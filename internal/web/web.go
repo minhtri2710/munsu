@@ -1,4 +1,4 @@
-// Package web serves munsu's browser workbench: server-rendered templ pages, htmx, the workspace's modules and xterm.js
+// Package web serves munsu's browser workbench: server-rendered templ pages, htmx and the workspace's modules
 // assets embedded in the binary, and browser sign-in on top of the host's token check. It knows
 // nothing of the CLI or of serve's listener, so any host can mount the handler New returns.
 package web
@@ -107,8 +107,8 @@ func newServer(c Config) (*server, http.Handler, error) {
 	s := &server{cfg: c, sessions: newSessions(c.Auth), loginFails: newFailLimiter(), terms: newTerms(), searches: make(chan struct{}, searchSlots), poll: cmp.Or(c.TermPoll, termPoll), idle: cmp.Or(c.TermIdle, termIdle),
 		hub: hub{conns: map[string]*conn{}}, channels: map[string]opener{}, markerKey: make([]byte, 32)}
 	rand.Read(s.markerKey)
-	s.channels["conversation"] = s.openConversation
 	s.channels["terminal"] = s.openTerminal
+	s.channels["conversation"] = s.openConversation
 	private := http.NewServeMux()
 	// A page's URL answers a browser with the workspace, which opens it as a tab, and the
 	// workspace with the page's own content.
@@ -144,8 +144,7 @@ func newServer(c Config) (*server, http.Handler, error) {
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/fork", s.forkSeat)
 	private.HandleFunc("GET /tasks/{id}/seats/{seat}/rewind", s.rewindTurns)
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/rewind", s.rewindSeat)
-	page("/tasks/{id}/seats/{seat}/terminal", s.terminal)
-	private.HandleFunc("GET /tasks/{id}/seats/{seat}/terminal/stream", s.stream)
+	page("/tasks/{id}/seats/{seat}/terminal", whole)
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/terminal/input", s.input)
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/terminal/leave", s.leave)
 	private.HandleFunc("GET /tasks/{id}/seats/{seat}/composer", s.composerGet)

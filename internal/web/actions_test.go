@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,6 +45,7 @@ type fakeHost struct {
 	typed      map[string][]byte
 	screens    map[string][]string
 	beforeView atomic.Pointer[func()]
+	views      atomic.Int32
 }
 
 func (f *fakeHost) typeIn(a pane.Addr, _ proc.Ident, input []byte) error {
@@ -57,6 +59,7 @@ func (f *fakeHost) typeIn(a pane.Addr, _ proc.Ident, input []byte) error {
 }
 
 func (f *fakeHost) view(a pane.Addr, _ proc.Ident, _ int) (pane.View, error) {
+	f.views.Add(1)
 	if hook := f.beforeView.Swap(nil); hook != nil {
 		(*hook)()
 	}
@@ -188,6 +191,21 @@ type actionRig struct {
 	beforeLoad *atomic.Pointer[func()]
 }
 
+// fromTree reports whether the caller is the read of the workspace's tree.
+func fromTree() bool {
+	pc := make([]uintptr, 16)
+	frames := runtime.CallersFrames(pc[:runtime.Callers(2, pc)])
+	for {
+		f, more := frames.Next()
+		if strings.HasSuffix(f.Function, ".(*server).readTree") {
+			return true
+		}
+		if !more {
+			return false
+		}
+	}
+}
+
 // up makes the home's watcher ready, as a running munsu watch does: a fresh beat naming this
 // process, with watch.lock held; down releases the lock, as a watcher that exits does.
 func (r *actionRig) up(t *testing.T) {
@@ -252,7 +270,8 @@ func newRig(t *testing.T, c Config) *actionRig {
 	t.Cleanup(host.killAll)
 	beforeLoad := &atomic.Pointer[func()]{}
 	load := func() (task.Env, error) {
-		if f := beforeLoad.Swap(nil); f != nil {
+		// A window's tree feed loads too, at times of its own; the hook is a request's.
+		if f := beforeLoad.Load(); f != nil && !fromTree() && beforeLoad.CompareAndSwap(f, nil) {
 			(*f)()
 		}
 		c, err := config.Load(h)

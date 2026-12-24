@@ -1,11 +1,6 @@
 # Vendored browser assets under static/vendor/, fetched once with npm pack --ignore-scripts.
 # Columns: SHA-256 of the file, path below static/, npm package@version, SHA-256 of the tarball.
 # TestVendorPins fails if an embedded vendored file differs from its pin or has none.
-14903579ff54664cd72f8e8699e6961a6272c21863ec1c3b118cdc8af5d4a972  vendor/xterm/xterm.js         @xterm/xterm@6.0.0       908e66e04af6c8dc6b00dd3b54de088e2e81e5ed866284fd6c2fb3c2d1c7a3f6
-854a7c0fb70e8b1a083c16797ab827299fb18744f5ad34f227b48337e33293c6  vendor/xterm/xterm.css        @xterm/xterm@6.0.0       908e66e04af6c8dc6b00dd3b54de088e2e81e5ed866284fd6c2fb3c2d1c7a3f6
-b569f629d00f2626a8100df2a1798210535621e42164dfd426a6fe5aac7b0ccd  vendor/xterm/LICENSE          @xterm/xterm@6.0.0       908e66e04af6c8dc6b00dd3b54de088e2e81e5ed866284fd6c2fb3c2d1c7a3f6
-ba3ea256ce0620a0992a197d6c9baea64823fc93d8da07a9e366ca9943c18527  vendor/addon-fit/addon-fit.js @xterm/addon-fit@0.11.0  26003b4517a132b64e4ff228fd88a5fda3fff5e606c76093f6dcff772e9ecec0
-e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f  vendor/addon-fit/LICENSE      @xterm/addon-fit@0.11.0  26003b4517a132b64e4ff228fd88a5fda3fff5e606c76093f6dcff772e9ecec0
 # htm's standalone module holds htm, Preact 10 and its hooks in one file. Neither the file nor the
 # package names the Preact release inside, so it is not recorded. Preact's licence comes from its own package.
 72284e8e9079c87817145df1110f74e8a2aa040b2fc384922e18dfcb46fc1fd7  vendor/htm/standalone.module.js htm@3.1.1              2425b9bee11409177bcabc7f32e319926fc6690c1701c0b257c88bdff2d5ba90

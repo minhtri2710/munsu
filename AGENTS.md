@@ -40,5 +40,5 @@ prerequisites, logs and what a run may touch before running it. `go test -race .
   direct require. Ask the Human before adding one. `github.com/a-h/templ` renders the browser
   workbench (`internal/web`); its generated `_templ.go` files are committed, so a build needs no
   templ CLI. After editing a `.templ` file run `go generate ./internal/web/...`. The workbench's
-  browser assets (htmx, htm with Preact inside, xterm.js and its fit addon) are vendored under
+  browser assets (htmx, and htm with Preact inside) are vendored under
   `internal/web/static/vendor` and pinned by SHA-256 in `internal/web/vendor.pins`.

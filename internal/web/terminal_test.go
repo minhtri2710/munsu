@@ -1,7 +1,7 @@
 package web
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,37 +28,44 @@ import (
 
 type sse struct{ event, data string }
 
-// follow opens a seat terminal's stream on c and sends its events to the channel until cancel.
-func follow(t *testing.T, c *http.Client, url string) (<-chan sse, context.CancelFunc) {
+// follow opens a workspace window as c, shows a seat's terminal in it for run uuid and
+// generation gen, and sends that channel's events, and the window's end, to the channel until
+// cancel closes the window.
+func follow(t *testing.T, c *http.Client, base, id, seat, uuid string, gen int) (<-chan sse, context.CancelFunc) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	in, cancel := window(t, c, base, nil)
+	t.Cleanup(cancel)
+	conn := connOf(t, nextEvent(t, in, "conn"))
+	body, err := json.Marshal(map[string]any{"rev": 1, "channels": []channel{{Key: "1", Kind: "terminal", Task: id, Seat: seat, UUID: uuid, Gen: gen}}})
 	noErr(t, err)
-	req.Header.Set("Accept", "text/event-stream")
+	req, err := http.NewRequestWithContext(t.Context(), "POST", base+"/ui/events/"+conn, bytes.NewReader(body))
+	noErr(t, err)
+	req.Header.Set("Origin", base)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	res, err := c.Do(req)
 	noErr(t, err)
-	if res.StatusCode != 200 {
-		cancel()
-		t.Fatalf("stream %s: %d", url, res.StatusCode)
+	res.Body.Close()
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("channels: %d", res.StatusCode)
 	}
-	ch := make(chan sse, 64)
+	ch := make(chan sse, 256)
 	go func() {
 		defer close(ch)
-		defer res.Body.Close()
-		var ev sse
-		for sc := bufio.NewScanner(res.Body); sc.Scan(); {
-			switch l := sc.Text(); {
-			case strings.HasPrefix(l, "event: "):
-				ev.event = l[len("event: "):]
-			case strings.HasPrefix(l, "data: "):
-				ev.data = l[len("data: "):]
-			case l == "" && ev.event != "":
-				ch <- ev
-				ev = sse{}
+		for ev := range in {
+			switch ev.event {
+			case "ch":
+				var said struct {
+					Event string
+					Data  json.RawMessage
+				}
+				if json.Unmarshal([]byte(ev.data), &said) == nil {
+					ch <- sse{said.Event, string(said.Data)}
+				}
+			case "end":
+				ch <- sse(ev)
 			}
 		}
 	}()
-	t.Cleanup(cancel)
 	return ch, cancel
 }
 
@@ -155,19 +162,19 @@ func TestSeatTerminal(t *testing.T) {
 		return res.StatusCode, body
 	}
 
-	// The task page links each seat's terminal; the page loads xterm and names its stream.
+	// The task page links each seat's terminal, whose address is the workspace under its own
+	// policy: no inline styles or scripts.
 	if _, body := do(t, browser, r.srv, call{"GET", "/tasks/term.t", nil, nil}); !strings.Contains(body, `href="`+base+`"`) {
 		t.Error("the task page does not link the seat's terminal")
 	}
-	res, body := do(t, browser, r.srv, call{"GET", base, nil, nil})
-	if res.StatusCode != 200 || !strings.Contains(body, "data-term-stream=\""+base+"/stream?gen=1&amp;uuid="+tk.UUID+"\"") || !strings.Contains(body, "data-term-input=") ||
-		!strings.Contains(body, "vendor/xterm/xterm.js") || !strings.Contains(body, "terminal.js") || !strings.Contains(res.Header.Get("Content-Security-Policy"), "script-src 'self';") {
-		t.Fatalf("terminal page: %d %v %s", res.StatusCode, res.Header, body)
+	res, body := do(t, browser, r.srv, call{"GET", base, map[string]string{"Sec-Fetch-Mode": "navigate"}, nil})
+	if p := res.Header.Get("Content-Security-Policy"); res.StatusCode != 200 || !strings.Contains(body, "ui/shell.js") || !strings.Contains(p, "style-src 'self';") || strings.Contains(p, "unsafe") {
+		t.Fatalf("terminal tab: %d %v %s", res.StatusCode, res.Header, body)
 	}
 
 	// The screen streams, and again only when it changes.
 	r.host.show(seat, "\x1b[32m$\x1b[0m ready")
-	ch, cancel := follow(t, browser, r.srv+base+"/stream?gen=1&uuid="+tk.UUID)
+	ch, cancel := follow(t, browser, r.srv, tk.ID, "soldier-1", tk.UUID, 1)
 	view := viewID(t, ch)
 	next(t, ch, "screen", "ready")
 	r.host.show(seat, "$ ready", "$ next")
@@ -278,7 +285,7 @@ func TestSeatTerminal(t *testing.T) {
 	noErr(t, task.Hold(e, seat, false))
 
 	// A stream that drops ends the session it typed in.
-	ch, cancel = follow(t, browser, r.srv+base+"/stream?gen=1&uuid="+tk.UUID)
+	ch, cancel = follow(t, browser, r.srv, tk.ID, "soldier-1", tk.UUID, 1)
 	view = viewID(t, ch)
 	if code, _ := input(browser, same, view, "z"); code != 204 || !held() {
 		t.Fatalf("input: %d, held %v", code, held())
@@ -292,7 +299,7 @@ func TestSeatTerminal(t *testing.T) {
 	// The seat's last view leaves while an input to it is between its view check and its typing:
 	// the input types nothing and puts no hold on, as no stream would end it. The nearest valid
 	// case, input to a view still open, types and holds.
-	ch, cancel = follow(t, browser, r.srv+base+"/stream?gen=1&uuid="+tk.UUID)
+	ch, cancel = follow(t, browser, r.srv, tk.ID, "soldier-1", tk.UUID, 1)
 	view = viewID(t, ch)
 	before := r.host.typedInto(seat)
 	left := 0
@@ -305,7 +312,7 @@ func TestSeatTerminal(t *testing.T) {
 		t.Errorf("input that raced the last leave: %d %s, leave %d, held %v, typed %q", code, body, left, held(), r.host.typedInto(seat)[len(before):])
 	}
 	cancel()
-	ch, cancel = follow(t, browser, r.srv+base+"/stream?gen=1&uuid="+tk.UUID)
+	ch, cancel = follow(t, browser, r.srv, tk.ID, "soldier-1", tk.UUID, 1)
 	view = viewID(t, ch)
 	if code, _ := input(browser, same, view, "r"); code != 204 || !held() {
 		t.Fatalf("input to an open view: %d, held %v", code, held())
@@ -321,7 +328,7 @@ func TestSeatTerminal(t *testing.T) {
 	if res, _ := do(t, other, r.srv, call{"POST", "/login", same, url.Values{"token": {token}}}); res.StatusCode != 303 {
 		t.Fatal("second sign-in")
 	}
-	ch, _ = follow(t, other, r.srv+base+"/stream?gen=1&uuid="+tk.UUID)
+	ch, _ = follow(t, other, r.srv, tk.ID, "soldier-1", tk.UUID, 1)
 	view = viewID(t, ch)
 	if code, _ := input(other, same, view, "w"); code != 204 {
 		t.Fatalf("input: %d", code)
@@ -335,7 +342,7 @@ func TestSeatTerminal(t *testing.T) {
 	typed(12, task.TypingExpired)
 
 	// Without a session nothing is typed; a cross-origin post with one is refused too.
-	ch, cancel = follow(t, browser, r.srv+base+"/stream?gen=1&uuid="+tk.UUID)
+	ch, cancel = follow(t, browser, r.srv, tk.ID, "soldier-1", tk.UUID, 1)
 	view = viewID(t, ch)
 	before = r.host.typedInto(seat)
 	anon := client(t)
@@ -345,14 +352,14 @@ func TestSeatTerminal(t *testing.T) {
 	if code, _ := input(browser, map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}, view, "x"); code != 403 {
 		t.Errorf("cross-origin input: %d, want 403", code)
 	}
-	for _, in := range []call{{"GET", base, map[string]string{"HX-Request": "true"}, nil}, {"GET", base + "/stream", map[string]string{"Accept": "text/event-stream"}, nil},
+	for _, in := range []call{{"GET", base, map[string]string{"HX-Request": "true"}, nil}, {"GET", "/ui/events", map[string]string{"Accept": "text/event-stream"}, nil},
 		{"POST", base + "/leave", same, url.Values{"view": {view}}}} {
 		if res, _ := do(t, anon, r.srv, in); res.StatusCode != 401 {
 			t.Errorf("%s %s without a session: %d, want 401", in.method, in.path, res.StatusCode)
 		}
 	}
 	if res, _ := do(t, anon, r.srv, call{"GET", base, map[string]string{"Sec-Fetch-Mode": "navigate"}, nil}); res.StatusCode != 303 {
-		t.Errorf("terminal page without a session: %d, want 303", res.StatusCode)
+		t.Errorf("terminal tab without a session: %d, want 303", res.StatusCode)
 	}
 	if got := r.host.typedInto(seat); got != before {
 		t.Errorf("a refused post typed %q", got[len(before):])
@@ -361,15 +368,23 @@ func TestSeatTerminal(t *testing.T) {
 	// A headless seat shows its run's activity, read-only: no reply text, and no keys.
 	tr, err := task.Load(e, "term.t")
 	noErr(t, err)
+	// A run that wrote nothing yet shows no lines, as a list the page can walk.
+	noErr(t, os.WriteFile(tr.SeatDir("reviewer-1.r1").HeadlessOut(), nil, 0o600))
+	quiet, qcancel := follow(t, browser, r.srv, tk.ID, "reviewer-1.r1", tk.UUID, 0)
+	next(t, quiet, "screen", `"lines":[]`)
 	noErr(t, os.WriteFile(tr.SeatDir("reviewer-1.r1").HeadlessOut(), []byte(`{"type":"system","subtype":"init","model":"m1"}`+"\n"+
 		`{"type":"assistant","message":{"content":[{"type":"text","text":"private reply"}]}}`+"\n"), 0o600))
+	next(t, quiet, "screen", "session started, model m1")
+	qcancel()
 	hbase := "/tasks/term.t/seats/reviewer-1.r1/terminal"
-	if _, body := do(t, browser, r.srv, call{"GET", hbase, nil, nil}); !strings.Contains(body, ">Why<") || !strings.Contains(body, "runs headless") ||
-		!strings.Contains(body, "munsu send "+reader) || strings.Contains(body, "data-term-input=") {
-		t.Errorf("headless seat page: %s", body)
+	hch, hcancel := follow(t, browser, r.srv, tk.ID, "reviewer-1.r1", tk.UUID, 0)
+	opened := next(t, hch, "view", "runs headless")
+	if !strings.Contains(opened.data, "munsu send "+reader) || strings.Contains(opened.data, `"input"`) {
+		t.Errorf("headless seat's view: %s", opened.data)
 	}
-	hch, hcancel := follow(t, browser, r.srv+hbase+"/stream?uuid="+tk.UUID)
-	hview := viewID(t, hch)
+	var hv struct{ View string }
+	noErr(t, json.Unmarshal([]byte(opened.data), &hv))
+	hview := hv.View
 	if ev := next(t, hch, "screen", "session started, model m1"); strings.Contains(ev.data, "private reply") {
 		t.Errorf("the headless view shows a reply's text: %s", ev.data)
 	}
@@ -389,9 +404,11 @@ func TestSeatTerminal(t *testing.T) {
 	r.host.mu.Lock()
 	r.host.noType = true
 	r.host.mu.Unlock()
-	if _, body := do(t, browser, r.srv, call{"GET", base, nil, nil}); !strings.Contains(body, "cannot type") || !strings.Contains(body, "munsu attach "+seat) || strings.Contains(body, "data-term-input=") {
-		t.Errorf("a host that cannot type: %s", body)
+	tch, tcancel := follow(t, browser, r.srv, tk.ID, "soldier-1", tk.UUID, 1)
+	if ev := next(t, tch, "view", "cannot type"); !strings.Contains(ev.data, "munsu attach "+seat) || strings.Contains(ev.data, `"input"`) {
+		t.Errorf("a host that cannot type: %s", ev.data)
 	}
+	tcancel()
 	r.host.mu.Lock()
 	r.host.noType = false
 	r.host.mu.Unlock()
@@ -439,9 +456,9 @@ func TestSeatTerminal(t *testing.T) {
 	next(t, ch, "notice", "not running")
 	next(t, ch, "end", "stopped")
 	cancel()
-	if res, body := do(t, browser, r.srv, call{"GET", base, hx, nil}); res.StatusCode != 409 || !strings.Contains(body, "is stopped") {
-		t.Errorf("terminal of a stopped task: %d %s", res.StatusCode, body)
-	}
+	sch, scancel := follow(t, browser, r.srv, tk.ID, "soldier-1", tk.UUID, 1)
+	next(t, sch, "refused", "is stopped")
+	scancel()
 	rec, err := task.Stopped(e, "term.t")
 	noErr(t, err)
 	testwait.Until(t, 10*time.Second, 20*time.Millisecond, func() bool {
@@ -477,23 +494,21 @@ func TestSeatTerminal(t *testing.T) {
 		t.Fatalf("queued input from the old run: %d", code)
 	}
 	for _, tc := range []struct {
-		query  string
-		status int
+		uuid  string
+		gen   int
+		event string
 	}{
-		{"?uuid=" + tk.UUID + "&gen=1", 409},
-		{"?gen=1", 409},
-		{"?uuid=" + newRun.UUID, 409},
-		{"?uuid=" + newRun.UUID + "&gen=2", 409},
-		{"?uuid=" + newRun.UUID + "&gen=1", 200},
+		{tk.UUID, 1, "refused"},
+		{"", 1, "refused"},
+		{newRun.UUID, 0, "refused"},
+		{newRun.UUID, 2, "refused"},
+		{newRun.UUID, 1, "view"},
 	} {
-		res, err := browser.Get(r.srv + base + "/stream" + tc.query)
-		noErr(t, err)
-		res.Body.Close()
-		if res.StatusCode != tc.status {
-			t.Errorf("reconnect %s: %d, want %d", tc.query, res.StatusCode, tc.status)
-		}
+		rch, rcancel := follow(t, browser, r.srv, newRun.ID, "soldier-1", tc.uuid, tc.gen)
+		next(t, rch, tc.event, "")
+		rcancel()
 	}
-	ch, cancel = follow(t, browser, r.srv+base+"/stream?uuid="+newRun.UUID+"&gen=1")
+	ch, cancel = follow(t, browser, r.srv, newRun.ID, "soldier-1", newRun.UUID, 1)
 	view = viewID(t, ch)
 	lk, err := store.LockTasks(r.h, []string{newRun.ID})
 	noErr(t, err)
@@ -662,6 +677,22 @@ func TestSeatTerminalViews(t *testing.T) {
 		}},
 		{"both views stream while the first types", 2, task.TypingIdle, func(p []page) { typeIn(p[0]) }},
 		{"one view types", 1, task.TypingIdle, func(p []page) { typeIn(p[0]) }},
+		{"the views of a seat share a read, however many they are", 8, task.TypingIdle, func(p []page) {
+			// Held in a read, the seat is read by no other view.
+			entered, resume := make(chan struct{}), make(chan struct{})
+			gate := func() { close(entered); <-resume }
+			r.host.beforeView.Store(&gate)
+			<-entered
+			before := r.host.views.Load()
+			time.Sleep(5 * poll)
+			during := r.host.views.Load() - before
+			close(resume)
+			time.Sleep(20 * poll)
+			if n := r.host.views.Load() - before; during != 0 || n > 40 {
+				t.Errorf("eight views read %d times during one read and %d in 20 ticks", during, n)
+			}
+			typeIn(p[0])
+		}},
 		{"a view leaves while config.yaml does not load", 2, task.TypingLeft, func(p []page) {
 			typeIn(p[0])
 			noErr(t, os.WriteFile(r.h.Config(), []byte("projects: [\n"), 0o600))
@@ -680,12 +711,43 @@ func TestSeatTerminalViews(t *testing.T) {
 			}
 			p[0].drop()
 		}},
+		{"a view that posted nothing does not keep the session of one that left", 2, task.TypingLeft, func(p []page) {
+			typeIn(p[0])
+			if res, _ := do(t, browser, r.srv, call{"POST", base + "/input", same, url.Values{"view": {p[1].id}, "data": {""}}}); res.StatusCode != 204 {
+				t.Fatalf("empty input: %d", res.StatusCode)
+			}
+			leave(p[0])
+		}},
+		{"a view refused before it typed does not keep the session of one that left meanwhile", 2, task.TypingLeft, func(p []page) {
+			typeIn(p[0])
+			hook := func() {
+				post("leave", p[0].id)
+				noErr(t, os.WriteFile(r.h.Config(), []byte("projects: [\n"), 0o600))
+			}
+			r.beforeLoad.Store(&hook)
+			code := post("input", p[1].id)
+			noErr(t, os.WriteFile(r.h.Config(), cfg, 0o600))
+			if code != 500 {
+				t.Fatalf("input while config.yaml does not load: %d", code)
+			}
+			p[0].drop()
+		}},
+		{"a view that leaves with its input on the way types nothing, while another watches", 2, task.TypingIdle, func(p []page) {
+			before, left := r.host.typedInto("views.t/soldier-1"), 0
+			hook := func() { left = post("leave", p[0].id) }
+			r.beforeLoad.Store(&hook)
+			if code := post("input", p[0].id); code != 409 || left != 204 || held() || r.host.typedInto("views.t/soldier-1") != before {
+				t.Fatalf("input that raced its view's leave: %d, leave %d, held %v", code, left, held())
+			}
+			p[0].drop()
+			typeIn(p[1])
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			before := len(ends())
 			var pages []page
 			for range c.views {
-				ch, cancel := follow(t, browser, r.srv+base+"/stream?gen=1&uuid="+tk.UUID)
+				ch, cancel := follow(t, browser, r.srv, tk.ID, "soldier-1", tk.UUID, 1)
 				p := page{viewID(t, ch), cancel}
 				pages = append(pages, p)
 				t.Cleanup(func() {

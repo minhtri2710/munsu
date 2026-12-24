@@ -60,11 +60,11 @@ export async function mark(page) {
 }
 
 // The elements a Human taps: links, buttons, form fields and summaries. A checkbox counts as its
-// label, which is what a finger hits; xterm's hidden input textarea is no target.
+// label, which is what a finger hits.
 function tapTargets() {
   const out = [];
   for (const el of document.querySelectorAll("a[href], button, input, select, textarea, summary")) {
-    if (el.type === "hidden" || el.classList.contains("xterm-helper-textarea")) continue;
+    if (el.type === "hidden") continue;
     let box = el;
     if (el.type === "checkbox" && el.closest("label")) box = el.closest("label");
     const r = box.getBoundingClientRect();

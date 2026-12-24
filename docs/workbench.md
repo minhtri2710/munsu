@@ -3,7 +3,7 @@
 `munsu serve` also serves a browser workbench at `/`: the tasks, seats, review rounds, seat terminals,
 mail and hand-ins that the CLI shows, in a page that works on a desktop and on a phone. It is
 rendered on the server (templ) and updated with htmx and server-sent events; its scripts (htmx,
-xterm.js and its fit addon) are embedded in the binary, so it loads nothing from the network. Every
+and Preact with htm for the workspace) are embedded in the binary, so it loads nothing from the network. Every
 action calls the same `task` functions as the matching command, so it has the same checks,
 refusals and caps; a refusal shows its why and its next step.
 
@@ -244,7 +244,8 @@ since, it is refused with `409` and nothing changes; a form without both is `400
 
 ### Seat terminal
 
-A running pane seat of a live task opens in xterm.js, for tmux and herdr hosts. The page streams the
+A running pane seat of a live task opens as a terminal in the workspace, for tmux, herdr and rex
+hosts, and several can run side by side. The window's one event stream carries the
 pane's screen (colors and scrollback, nothing else a pane could send) and posts what you type. Keys
 reach the seat byte for byte, and a key bar of **Esc**, **Tab**, **Ctrl-C**, the arrows and **Enter**
 covers what a phone keyboard lacks. [Seat terminal](api.md#seat-terminal) has the details of how
@@ -382,8 +383,7 @@ also ends the device's open terminal stream. An unknown id is refused with the s
   `Origin` or `Sec-Fetch-Site` says another origin gets `403`.
 - **Page headers.** Every response carries `Cache-Control: no-store`, a `Content-Security-Policy`
   that allows scripts only from the page's own origin, `X-Frame-Options: DENY`,
-  `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. Only the terminal page also
-  allows inline styles, which xterm.js needs.
+  `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
 - **Same trust as the API token.** A signed-in browser, like the token, is the lead for every
   project in the home and can start coding agents; the [API](api.md) page's advice on keeping the
   token from seats and on untrusted repositories applies.
@@ -411,7 +411,7 @@ CLI calls.
 
 After editing a `.templ` file regenerate its `_templ.go` (`go generate ./internal/web/...`, see
 [AGENTS.md](../AGENTS.md)); the generated files are committed, so a build needs no templ CLI. The
-vendored htmx and xterm.js files are pinned by SHA-256 in
+vendored htmx and htm files are pinned by SHA-256 in
 [`internal/web/vendor.pins`](../internal/web/vendor.pins).
 
 ## Browser tests

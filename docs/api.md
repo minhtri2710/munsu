@@ -152,8 +152,8 @@ that runs the request again, so a client that retries later should read the task
 The [browser workbench](workbench.md) that serve offers at `/` (sign in with the API token) shows each running
 seat of a live task in a terminal, linked from the task page as **Terminal**, at
 `/tasks/{id}/seats/{seat}/terminal`. It draws the seat's pane live, including its colors and
-scrollback, and the lead can type into it from the keyboard or the key bar (Esc, Tab, Ctrl-C,
-arrows, Enter). It works with tmux and herdr panes. The keys reach the seat's program byte for
+scrollback, over the window's one event stream, and the lead can type into it from the keyboard or the key bar (Esc, Tab, Ctrl-C,
+arrows, Enter). It works with tmux, herdr and rex panes. The keys reach the seat's program byte for
 byte, as in `munsu attach`. On tmux, a client attached read-only blocks `send-keys`, so munsu
 pastes the bytes instead; a paste cannot carry NUL (Ctrl-@ or Ctrl-Space). On herdr, NUL is sent
 as the key `ctrl+@`.
@@ -172,14 +172,25 @@ as the key `ctrl+@`.
   (`idle`, `left` or `expired`), how many bytes it typed in how many posts, how long it lasted,
   and what happened to the hold. The typed text is never recorded.
 - **Read-only.** A headless seat has no pane. Its terminal shows the run's activity and the end
-  of its stderr, as `munsu view` does, and takes no keys. A pane host that cannot type (rex)
-  shows nothing to type into; use `munsu attach` there. Keys are refused, with the reason and
+  of its stderr, as `munsu view` does, and takes no keys. Keys are refused, with the reason and
   the next step, once the seat's process has exited (`munsu restart`), when its state cannot be
   read, or when the task has stopped. Only the lead can open a terminal, never a seat.
-- **Screen safety.** munsu passes only color and style escapes from the pane to the browser, so
-  the pane's program cannot set the page's title, read its clipboard, or query the terminal.
+- **Screen safety.** munsu passes only color and style escapes, and on rex its moves over blank
+  cells, from the pane to the browser, which draws the rows as text, so the pane's program cannot
+  set the page's title, read its clipboard, query the terminal or add a link.
+- **Reading.** All views of a seat share one read of its screen. A screen that is costly to read,
+  as rex's is, is read less often while it does not change, so new output on a quiet rex seat can
+  show up to 2 seconds late. Typing into the seat, or opening a view, reads it at once.
+- **Pasting** more than one line asks first, since each new line is pressed as Enter.
+- **Keyboard.** While the terminal is being typed into, Tab, Esc and Ctrl keys go to the seat;
+  Ctrl + backquote leaves it, and Enter on the screen returns. Shift + PageUp and PageDown
+  scroll. The screen is a labelled log for a screen reader.
+- **Rex.** The bytes go to `rex send` on its stdin, never its arguments. Rex replaces bytes that
+  are not UTF-8, so a batch that holds any types nothing. Rex says nothing when it drops input
+  to a block whose process has just exited. The cursor is shown where rex reports it, and not
+  while the program hides it.
 
-The terminal page allows inline styles, which xterm.js needs, but no inline scripts. The input
+The input
 and leave posts use the session cookie and refuse cross-origin requests, as the other workbench
 forms do.
 

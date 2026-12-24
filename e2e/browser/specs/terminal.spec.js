@@ -16,7 +16,7 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
       constructor(url) { super(url); window.workspaceStream = this; }
     };
   });
-  await page.goto(rig.base + "/ui/shell?at=" + encodeURIComponent("/tasks/" + id + "/seats/soldier-1/terminal"));
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/terminal");
   const status = page.locator("[data-term-status]");
   const rows = page.locator(".term-rows");
   const field = page.getByRole("textbox", { name: "Type into " + seat });
@@ -64,6 +64,9 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
   await cdp.send("Input.insertText", { text: "tiếng Việt" });
   await expect.poll(() => posts.slice(before).join("")).toBe("tiếng Việt");
   await expect.poll(() => rig.capture(seat)).toContain("endtiếng Việt");
+  const entered = posts.length;
+  await key("Enter").click();
+  await expect.poll(() => posts.slice(entered)).toEqual(["\r"]);
 
   // Pasting more than one line asks first.
   const paste = (text) => field.evaluate((el, t) => {
@@ -79,6 +82,19 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
   await paste("yes-one\nyes-two");
   await page.getByRole("button", { name: "Paste", exact: true }).click();
   await expect.poll(() => posts.slice(unpasted).join("")).toBe("yes-one\ryes-two");
+
+  // A paste spends an armed Ctrl, also one that is cancelled: the next key is itself.
+  for (const [button, pasted] of [["Cancel", "a\nb"], ["", "g"]]) {
+    await field.focus();
+    await key("Ctrl").click();
+    const from = posts.length;
+    await paste(pasted);
+    if (button) await page.getByRole("button", { name: button }).click();
+    await expect(key("Ctrl")).toHaveAttribute("aria-pressed", "false");
+    await field.focus();
+    await page.keyboard.type("c");
+    await expect.poll(() => posts.slice(from).join("")).toBe((button ? "" : pasted) + "c");
+  }
 
   // A long paste is posted in batches of at most 16 KiB, in order. The pane reads a line at a
   // time and holds only a short one, so these posts are answered here.
@@ -107,7 +123,8 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
   await expect(rows).toContainText("bottom-mark-later");
 
   // Ctrl C goes to the seat while text elsewhere on the page is selected, and copies the
-  // terminal's own selection.
+  // terminal's own selection. The posts are answered here: a real ^C would end the seat.
+  await page.route("**/terminal/input", (route) => route.fulfill({ status: 204 }));
   const ctrlC = async (selector) => {
     const from = posts.length;
     await field.focus();
@@ -126,6 +143,7 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
   };
   expect(await ctrlC(".term-rows > div:last-child")).toEqual([]);
   expect(await ctrlC(".keys .muted")).toEqual(["\x03"]);
+  await page.unrouteAll({ behavior: "wait" });
 
   // Selected text stays selected while the seat prints, so it can be copied.
   await field.evaluate((el) => el.blur());
@@ -147,9 +165,11 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
   await page.keyboard.type("x");
   const route = await blocked.promise;
   await page.keyboard.type("discard-me");
+  await key("Ctrl").click();
   await route.fulfill({ status: 409, json: { refused: { why: "task busy" } } });
   await expect(page.locator("[data-term-notice]")).toContainText("discarded");
   await expect(page.locator("[data-term-key]:enabled")).toHaveCount(0);
+  await expect(key("Ctrl")).toHaveAttribute("aria-pressed", "false");
   const rejected = posts.length;
   await page.keyboard.type("suffix");
   expect(posts.length).toBe(rejected);
@@ -163,6 +183,29 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
   // Typing that idles gives the hold back.
   await expect(page.locator("[data-term-hold]")).toHaveCount(0, { timeout: 30_000 });
   expect(held()).toBe(false);
+
+  // Keys still queued when the stream is lost are never posted, however it is lost, also when the
+  // page was too busy to redraw before their batch was due.
+  for (const [loss, back] of [["error"], ["offline", "online"], ["pagehide", "pageshow"], ["end"]]) {
+    await field.focus();
+    const queued = posts.length;
+    await field.evaluate((el, how) => {
+      el.value = "never-sent";
+      el.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      if (how === "error") window.workspaceStream.dispatchEvent(new Event("error"));
+      else if (how === "end") window.workspaceStream.dispatchEvent(new MessageEvent("end", { data: '{"why":"synthetic end"}' }));
+      else window.dispatchEvent(new Event(how));
+      const until = Date.now() + 80;
+      while (Date.now() < until);
+    }, loss);
+    await expect(status, loss).toHaveText("disconnected");
+    await page.waitForTimeout(300);
+    expect(posts.length, loss).toBe(queued);
+    if (back) await page.evaluate((type) => window.dispatchEvent(new Event(type)), back);
+    if (loss === "end") await page.reload();
+    else await page.getByRole("button", { name: "Reopen terminal" }).click();
+    await expect(status, loss).toHaveText("live");
+  }
 
   // A lost stream closes the writable view, replays nothing and needs an explicit reopen.
   const lost = posts.length;
@@ -187,11 +230,11 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
   };
   await typeBye();
   const left = page.waitForRequest((r) => r.url().endsWith("/terminal/leave"));
-  await page.getByRole("button", { name: id + " / soldier-1" }).click();
+  await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Conversation" }).click();
   await left;
   await expect.poll(held, { timeout: 3_000 }).toBe(false);
   // Leaving the page does the same.
-  await page.reload();
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/terminal");
   await expect(status).toHaveText("live");
   await typeBye();
   await page.goto(rig.base + "/");
@@ -212,7 +255,7 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
       }
     };
   });
-  await readOnly.goto(rig.base + "/ui/shell?at=" + encodeURIComponent("/tasks/" + id + "/seats/soldier-1/terminal"));
+  await readOnly.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/terminal");
   await expect(readOnly.locator("[data-term-notice]")).toContainText("synthetic reason");
   await expect(readOnly.locator(".term-field, [data-term-key]")).toHaveCount(0);
   await readOnly.evaluate(() => window.workspaceStream.dispatchEvent(new Event("error")));
@@ -225,7 +268,7 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
 
 test("terminal frames draw colours, wide text and large screens", async ({ page, rig }, info) => {
   await signIn(page, rig);
-  await page.goto(rig.base + "/ui/shell");
+  await page.goto(rig.base + "/");
   const got = await page.evaluate(async () => {
     const url = document.querySelector('link[rel=modulepreload][href$="ui/terminal-screen.js"]').href;
     const { screen } = await import(url);

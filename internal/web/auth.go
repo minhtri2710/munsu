@@ -134,15 +134,6 @@ func whoOf(r *http.Request) who {
 	return w
 }
 
-// key names the principal for a terminal view, which only its own principal posts to; a
-// bearer's is "".
-func (w who) key() string {
-	if w.device != "" {
-		return "device " + w.device
-	}
-	return w.session
-}
-
 // principalHeader carries marker on every answer to an admitted request.
 const principalHeader = "X-Munsu-Principal"
 
