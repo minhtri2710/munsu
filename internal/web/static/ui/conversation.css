@@ -30,6 +30,7 @@ h3.md-h { font-size: 17px; }
 .msg a, .card a { color: var(--run); text-decoration: underline; overflow-wrap: anywhere; }
 .body.log .column > * { flex: none; }
 .at { display: flex; flex-direction: column; }
+.msg > .sr { user-select: none; }
 .compaction summary { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 28px; cursor: pointer; list-style: none; color: var(--text-2); font-size: 13px; }
 details pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .body.log > .column > .jump { position: sticky; bottom: 8px; align-self: center; box-shadow: var(--soft); }
