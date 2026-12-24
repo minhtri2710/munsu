@@ -3,18 +3,7 @@
 import { html, useState, useEffect, useLayoutEffect, useRef, api, useChannel, handinURL } from "./lib.js";
 import { Icon, Btn, Chip, Empty, toast } from "./kit.js";
 import * as changes from "./changes.js";
-
-// Bare http and https addresses become links; nothing else in a text does.
-const INLINE = /(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]}]|`[^`\n]+`)/;
-const inline = (text) => text.split(INLINE).map((part, i) => {
-  if (!(i % 2)) return part;
-  if (part[0] === "`") return html`<code>${part.slice(1, -1)}</code>`;
-  return html`<a href=${part} target="_blank" rel="noopener noreferrer">${part}</a>`;
-});
-// Fenced blocks are shown as they are.
-const Prose = ({ text = "" }) => text.split(/^```[^\n]*$/m).map((part, i) => i % 2
-  ? html`<pre tabindex="0">${part.replace(/^\n|\n$/g, "")}</pre>`
-  : part.trim() && html`<div class="prose">${inline(part.replace(/^\n+|\n+$/g, ""))}</div>`);
+import { Markdown } from "./markdown.js";
 
 const Cut = ({ on }) => on && html`<p class="muted">Cut here; the terminal or the session file has the rest.</p>`;
 
@@ -37,8 +26,8 @@ function Steps({ items }) {
 }
 
 function Said({ item, name }) {
-  if (item.type === "user") return html`<div class="msg you"><span class="sr">You: </span><${Prose} text=${item.text} /><${Cut} on=${item.cut} /></div>`;
-  if (item.type === "assistant") return html`<div class="msg"><span class="sr">${name}: </span><${Prose} text=${item.text} /><${Cut} on=${item.cut} /></div>`;
+  if (item.type === "user") return html`<div class="msg you"><span class="sr">You: </span><${Markdown} text=${item.text} /><${Cut} on=${item.cut} /></div>`;
+  if (item.type === "assistant") return html`<div class="msg"><span class="sr">${name}: </span><${Markdown} text=${item.text} /><${Cut} on=${item.cut} /></div>`;
   if (item.type === "interrupted") return html`<p class="muted mark-line">The turn was interrupted.</p>`;
   if (item.type === "error") return html`<div class="refusal"><p><b>The harness reported an error</b></p><p>${item.text}</p></div>`;
   return html`<div class="compaction"><p class="muted mark-line">${item.id === "cut" ? item.text : "The harness compacted the conversation here."}</p>
@@ -57,10 +46,10 @@ function Card({ card, run, seat, open }) {
   if (card.type === "unreadable") return html`<p class="muted mark-line">${card.text}</p>`;
   if (card.type === "mail") {
     const from = short(card.from, run) || "unknown", to = short(card.to, run) || "unknown";
-    if (from === "lead" && to === seat.name) return html`<div class="msg you"><${Prose} text=${card.text || ""} /><${Cut} on=${card.cut} /><small>Sent as mail</small></div>`;
+    if (from === "lead" && to === seat.name) return html`<div class="msg you"><${Markdown} text=${card.text} /><${Cut} on=${card.cut} /><small>Sent as mail</small></div>`;
     const sent = from === seat.name;
     return html`<div class="card"><div class="card-head"><${Icon} name="inbox" /><b>${sent ? "Mail to " + (to === "lead" ? "you" : to) : "Mail from " + from}</b></div>
-      <${Prose} text=${card.text || ""} /><${Cut} on=${card.cut} />
+      <${Markdown} text=${card.text} /><${Cut} on=${card.cut} />
       ${sent && to === "lead" && run.live && html`<div class="card-actions"><${Btn} kind="ghost sm" onClick=${reply}>Reply<//></div>`}</div>`;
   }
   const Shown = card.type === "handin" ? changes.HandinCard : changes.VerdictCard;

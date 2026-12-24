@@ -80,6 +80,57 @@ test("a conversation is followed, redacted and drawn as text", async ({ page, ri
   rig.munsu("stop", id, "--discard");
 });
 
+// What an answer marks up becomes elements; what it does not close, and anything that looks like
+// markup or a script, stays as typed.
+test("an answer's marks become elements and hostile text stays text", async ({ page, rig }, info) => {
+  const id = "marks." + info.project.name;
+  rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
+  const file = await sessionFile(rig, id);
+  const text = [
+    "## What is wrong", "", "It splits on **every newline** in `lines()`, not in __init__ or snake_case_name.", "",
+    "- one", "- two with **weight**", "  1. nested", "",
+    "| case | after |", "|---|---|", "| a very long cell that has to scroll inside its own box on a phone | **found** |", "",
+    "```go", "a := \"**not bold**\" // [x](https://no.example)", "```", "",
+    "[the docs](https://user@evil.example/p) [bad](javascript:alert(1)) <b>raw</b> **open and `half",
+  ].join("\n");
+  fs.writeFileSync(file, line({ type: "user", uuid: "u1", message: { content: "go" } }) +
+    line({ type: "assistant", uuid: "a1", parentUuid: "u1", message: { content: [{ type: "text", text }], stop_reason: "end_turn" } }));
+  await signIn(page, rig);
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
+  const log = page.getByLabel("Conversation of " + id + "/soldier-1");
+  await expect(log.getByRole("heading", { name: "What is wrong" })).toBeVisible();
+  await expect(log.locator(".msg strong")).toHaveText(["every newline", "weight", "found"]);
+  await expect(log.locator(".msg li")).toHaveCount(3);
+  await expect(log.locator(".msg ul ol li")).toHaveText("nested");
+  await expect(log.locator(".msg table th")).toHaveText(["case", "after"]);
+  await expect(log.locator(".msg pre")).toContainText('"**not bold**" // [x](https://no.example)');
+  // The link shows the host it really goes to; only http and https are links.
+  await expect(log.getByRole("link")).toHaveCount(1);
+  await expect(log.getByRole("link", { name: "the docs" })).toHaveAttribute("href", "https://user@evil.example/p");
+  await expect(log.locator(".md-host")).toHaveText("(evil.example)");
+  await expect(log).toContainText("[bad](javascript:alert(1)) <b>raw</b> **open and `half");
+  await expect(log).toContainText("__init__ or snake_case_name");
+  await expect(log.locator(".msg b")).toHaveCount(0);
+  await checkView(page, info, "conversation-marks");
+
+  // A megabyte made to make a renderer go back over itself is drawn in time that grows with it.
+  const slowest = await page.evaluate(async () => {
+    const at = performance.getEntriesByType("resource").find((e) => e.name.endsWith("/ui/conversation.js")).name;
+    const [{ Markdown }, { html, render }] = await Promise.all([import(at.replace("conversation.js", "markdown.js")), import(at.replace("conversation.js", "lib.js"))]);
+    let worst = 0;
+    for (const unit of ["**a", "a** ", "[a](", "[[[[", "` `` ", "```\n", "| a |\n|-|\n", "- x\n", "  - x\n", "http://.", "# "]) {
+      const text = unit.repeat(Math.ceil((1 << 20) / unit.length));
+      const box = document.createElement("div"), from = performance.now();
+      render(html`<${Markdown} text=${text} />`, box);
+      worst = Math.max(worst, performance.now() - from);
+      render(null, box);
+    }
+    return worst;
+  });
+  expect(slowest).toBeLessThan(8000);
+  rig.munsu("stop", id, "--discard");
+});
+
 test("a late page of earlier entries leaves the next conversation alone", async ({ page, rig }, info) => {
   const id = "paged." + info.project.name;
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
