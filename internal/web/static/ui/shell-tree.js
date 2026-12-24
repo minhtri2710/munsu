@@ -38,16 +38,18 @@ function Row({ level, id, path, name, mark, tags, count, strong, last, label, it
   };
   return html`<div role="treeitem" id=${id} class=${"row l" + Math.min(level, 5) + (on ? " sel" : "") + (strong ? " strong" : "") + (last ? " last" : "")} aria-level=${level}
       aria-expanded=${fold ? String(!shut) : null} aria-selected=${String(!!on)} aria-label=${label} tabindex="-1" data-fold=${fold} data-seq=${seq} onClick=${click}>
-    <span class=${"chev" + (fold && !shut ? " down" : "")}>${fold && html`<${Icon} name="chev" />`}</span>${mark}<span class="name">${name}</span>
+    <span class=${"chev" + (fold && !shut ? " down" : "")}>${fold && html`<${Icon} name="chev" />`}</span>${mark}<span class="name" title=${name}>${name}</span>
     ${items && html`<span class="acts">${is("split") && html`<${IconBtn} icon="beside" label=${"Open " + name + " beside"} tabindex="-1" onClick=${() => open(path, "beside")} />`}
       <${IconBtn} icon="more" label=${"Actions of " + name} tabindex="-1" aria-haspopup="menu" onClick=${(e) => openMenu(e.currentTarget, name, items())} /></span>`}
     ${tags}${count ? html`<span class="count" title=${count + " need you"}>${count}</span>` : null}
   </div>`;
 }
 
+const unread = (n) => n + " unread message" + (n === 1 ? "" : "s");
+
 const seatRow = (run, s, level, last, at) => html`<${Row} key=${at + run.id + "/" + s.name} level=${level} last=${last} path=${seatURL(run.id, s.name)} name=${at ? run.id + " / " + s.name : s.name} mark=${html`<${Mark} kind=${s.harness} state=${s.state} />`}
-  label=${s.name + " of " + run.id + ", " + s.harness + ", " + s.label + (s.hold ? ", on hold" : "")} items=${() => seatItems(run, s)}
-  tags=${html`${s.hold && html`<${Chip} tone="warn">held<//>`}${s.unacked > 0 && html`<${Chip}>${s.unacked}<//>`}<span class="tag">${s.harness}</span>`} />`;
+  label=${s.name + " of " + run.id + ", " + s.harness + ", " + s.label + (s.hold ? ", on hold" : "") + (s.unacked > 0 ? ", " + unread(s.unacked) : "")} items=${() => seatItems(run, s)}
+  tags=${html`${s.hold && html`<${Chip} tone="warn">held<//>`}${s.unacked > 0 && html`<span title=${unread(s.unacked)}><${Chip}>${s.unacked}<//></span>`}<span class="tag">${s.harness}</span>`} />`;
 
 function taskRows(run, level, last, kids, at = "") {
   const fold = "task " + run.id, need = run.needs[0], seats = at ? [] : run.seats, n = seats.length + (at ? 0 : run.observed.length);
