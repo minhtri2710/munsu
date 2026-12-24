@@ -689,9 +689,12 @@ func maskSpanning(text string) string {
 			}
 		}
 	}
-	for _, re := range []*regexp.Regexp{keyBlockRE(), keyEndRE()} {
-		for _, m := range re.FindAllStringIndex(text, -1) {
-			blank(m[0], m[1])
+	// Both patterns need these words, and most files a search reads have none.
+	if strings.Contains(text, "PRIVATE KEY") {
+		for _, re := range []*regexp.Regexp{keyBlockRE(), keyEndRE()} {
+			for _, m := range re.FindAllStringIndex(text, -1) {
+				blank(m[0], m[1])
+			}
 		}
 	}
 	// A search hands this whole files, so each pattern runs only where it can find something.
