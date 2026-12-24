@@ -92,7 +92,7 @@ test("an answer's marks become elements and hostile text stays text", async ({ p
     "- one", "- two with **weight**", "  1. nested", "",
     "| case | after |", "|---|---|", "| a very long cell that has to scroll inside its own box on a phone | **found** |", "",
     "```go", "a := \"**not bold**\" // [x](https://no.example)", "```", "",
-    "[the docs](https://user@evil.example/p) [bad](javascript:alert(1)) <b>raw</b> **open and `half",
+    "[the docs](https://user@evil.example/p) [bad](javascript:alert(1)) <b>raw</b> **open and `half", "", "https://a.example/q?password=hunter2horse [x](https://a.example/?password=hunter2horse)",
   ].join("\n");
   // What munsu types is told as its own; the same words after a person's draft stay theirs.
   const doorbell = ": munsu message waiting, run munsu inbox";

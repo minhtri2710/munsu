@@ -109,8 +109,12 @@ const BARE = /https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]}*]/y;
 
 const anchor = (href, label) => html`<a href=${href} target="_blank" rel="noopener noreferrer">${label}</a>`;
 
+// An address part of which was redacted leads nowhere it names, so it is no link.
+const hidden = (href) => href.includes("[redacted");
+
 // A written link shows where it really goes beside its words.
 function link(label, href) {
+  if (hidden(href)) return null;
   let host;
   try { host = new URL(href).host; } catch { return null; }
   return html`${anchor(href, html`<bdi>${label}</bdi>`)} <bdi class="md-host">(${host})</bdi>`;
@@ -162,7 +166,7 @@ function inline(text, bold = true) {
     } else {
       BARE.lastIndex = i;
       const l = BARE.exec(text);
-      if (!l) continue;
+      if (!l || hidden(l[0])) continue;
       put(i, BARE.lastIndex, anchor(l[0], l[0]));
       at = done;
     }
