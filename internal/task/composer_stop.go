@@ -100,7 +100,7 @@ func (t *Task) interruptible(e Env, seat string, s *taskdir.Seat) ([]byte, pane.
 		return nil, nil, proc.Ident{}, err
 	}
 	if a.Interrupt == "" {
-		return no("harness "+a.Name+" names no interrupt key", "press its own key in the pane")
+		return no("munsu cannot stop a turn of "+a.Name+" from here", "press its own key in the terminal")
 	}
 	host, err := e.Host(t.Host)
 	if err != nil {

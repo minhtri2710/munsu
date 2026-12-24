@@ -216,6 +216,9 @@ test("a busy seat with no readable session takes a steer and no stop", async ({ 
   hook("busy");
   await expect(page.getByRole("button", { name: "Steer" })).toBeVisible({ timeout: 15000 });
   await expect(page.getByRole("button", { name: "Stop the turn" })).toBeDisabled();
+  await expect(page.getByText("munsu cannot stop a turn of fake from here")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open the terminal" })).toBeVisible();
+  await expect(page.getByText("model unknown")).toHaveCount(0);
   await expect(box).toHaveAttribute("placeholder", /queued after this turn/);
   rig.munsu("stop", id, "--discard");
 });

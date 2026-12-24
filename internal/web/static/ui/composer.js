@@ -200,7 +200,7 @@ export function Composer({ run, seat, visible, show }) {
     : state && !current ? "The seat restarted: steer and stop wait until this box updates."
     : current?.stale ? ""
     : running && current ? (landing ? "Steer rings the seat now, in the middle of its turn." : current.steer.ok ? "Queue rings the seat when its turn ends." : current.steer.why)
-      + (current.stop.ok ? "" : " Stop is not available: " + current.stop.why + ".")
+      + (current.stop.ok ? "" : " " + current.stop.why + ".")
     : current?.turn.state === "unknown" && seat.state === "unknown" ? "munsu cannot tell whether a turn is running. Send queues the message; a turn is stopped in the terminal."
     : "";
   const dragged = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
@@ -237,12 +237,12 @@ export function Composer({ run, seat, visible, show }) {
             <button type="button" aria-pressed=${String(steer)} onClick=${() => setSteer(true)}>Steer</button>
           </div>` : null}
           <span class="spacer"></span>
-          <span class="who"><${Mark} kind=${seat.harness} state=${seat.state} /><span>${seat.harness}</span><span class="model">${seat.model || "model unknown"}</span>${seat.effort ? html`<${Chip} tone="run">${seat.effort}<//>` : null}</span>
+          <span class="who"><${Mark} kind=${seat.harness} state=${seat.state} /><span>${seat.harness}</span>${seat.model && html`<span class="model">${seat.model}</span>`}${seat.effort ? html`<${Chip} tone="run">${seat.effort}<//>` : null}</span>
           ${running ? html`<button type="button" class="stop" aria-label="Stop the turn" title=${current?.stop.why || "Stop the turn"} disabled=${busy || spent || !current?.stop.ok} onClick=${stop}><${Icon} name="stop" /></button>` : null}
           <button type="submit" class="send" aria-label=${label} title=${label} disabled=${busy || uploading || (!text.trim() && !files.length)}><${Icon} name="send" /></button>
         </div>
       </div>
-      ${how ? html`<p class="how">${how}</p>` : null}
+      ${how ? html`<p class="how">${how}${running && current && !current.stop.ok && show ? html` <button type="button" class="btn sm ghost" onClick=${() => show("terminal")}>Open the terminal</button>` : null}</p>` : null}
     </form>
     <p class=${sent && !state?.shows ? "column muted" : "sr"} role="status">${sent ? "Sent." : ""}</p>
     ${said ? html`<div class="column"><${Outcome} data=${said} />${said.kind !== "done" && !said.files && show ? html`<p><button type="button" class="btn sm ghost" onClick=${() => show("terminal")}>Open the terminal</button></p>` : null}</div>` : null}
