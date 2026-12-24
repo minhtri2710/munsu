@@ -201,7 +201,7 @@ func newServer(c Config) (*server, http.Handler, error) {
 	mux.HandleFunc("GET /static/{hash}/{path...}", serveAsset)
 	mux.HandleFunc("GET /sw.js", serveWorker)
 	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
-		s.render(w, r, http.StatusOK, loginPage(false, !s.local(r)))
+		s.render(w, r, http.StatusOK, loginPage(false, !s.local(r), linkNone))
 	})
 	mux.HandleFunc("POST /login", s.login)
 	if c.Open != nil {
