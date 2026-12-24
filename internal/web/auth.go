@@ -40,9 +40,9 @@ func whoOf(r *http.Request) who {
 const principalHeader = "X-Munsu-Principal"
 
 // marker names p to its own pages, so one that held a principal's data drops it once another
-// answers. It names the home and the build too: another home's serve, or another build's, takes
-// its pages anew, and a restart of the same serve keeps them. It says nothing of the credential,
-// and nothing accepts it as one.
+// answers. It names the home and the assets too: another home's serve, or a build with other
+// assets, takes its pages anew, and a restart of the same serve keeps them. It says nothing of the
+// credential, and nothing accepts it as one.
 func (s *server) marker(p who) string {
 	m := sha256.Sum256(fmt.Appendf(nil, "%q %s %t %q", s.cfg.Home.Root, assets().hash, p.local, p.device))
 	return hex.EncodeToString(m[:16])

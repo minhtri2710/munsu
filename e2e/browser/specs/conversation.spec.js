@@ -81,8 +81,6 @@ test("a conversation is followed, redacted and drawn as text", async ({ page, ri
   rig.munsu("stop", id, "--discard");
 });
 
-// What an answer marks up becomes elements; what it does not close, and anything that looks like
-// markup or a script, stays as typed.
 test("a dialog is answered in the terminal, which takes the focus", async ({ page, rig }, info) => {
   const id = "ask." + info.project.name;
   rig.munsu("start", id, "--project", "app", "-m", "need: NEED approve the tool call?");
@@ -119,6 +117,8 @@ test("a question is acked beside its reply", async ({ page, rig }, info) => {
   rig.munsu("stop", id, "--discard");
 });
 
+// What an answer marks up becomes elements; what it does not close, and anything that looks like
+// markup or a script, stays as typed.
 test("an answer's marks become elements and hostile text stays text", async ({ page, rig }, info) => {
   const id = "marks." + info.project.name;
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
