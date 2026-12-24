@@ -159,7 +159,8 @@ export function Terminal({ run, seat, visible }) {
       draw.current?.clear();
       setBehind(false);
       show(f);
-      setOver({ kept: f.lines.length > 0, why: f.why, step: f.step });
+      const what = f.lines.length > 0 ? "Last screen munsu kept, not live." : f.unread ? "The screen munsu saved of this seat cannot be read; see the munsu serve logs." : "munsu kept no screen of this seat.";
+      setOver({ kept: f.lines.length > 0, what, why: f.why, step: f.step });
       setInfo((i) => i && { ...i, input: "" });
       setNote(null);
       quit("ended");
@@ -285,7 +286,7 @@ export function Terminal({ run, seat, visible }) {
       ${hold && html`<span data-term-hold><${Chip} tone="warn">on hold while you type<//></span>`}
       ${info?.headless && html`<span class="muted">run output</span>`}
     </div>
-    ${over && html`<p class="term-over" role="status">${over.kept ? "Last screen munsu kept, not live." : "munsu kept no screen of this seat."} ${over.why}${over.step ? ". Next step: " + over.step : ""}</p>`}
+    ${over && html`<p class="term-over" role="status">${over.what} ${over.why}${over.step ? ". Next step: " + over.step : ""}</p>`}
     <div class="term-frame">
     <div class="term" hidden=${over && !over.kept} ref=${box} tabindex="0" role="log" aria-live="off" aria-label=${"Terminal of " + tag} data-term-screen
       onScroll=${scrolled}

@@ -799,20 +799,30 @@ func TestSeatTerminalExited(t *testing.T) {
 		name  string
 		setup func()
 		lines string
+		// unread: the saved screen is there but cannot be read.
+		unread bool
 	}{
-		{"the kept pane's screen", func() { r.host.show(seat, "\x1b[31mpanic\x1b[0m") }, `"lines":["\u001b[31mpanic\u001b[0m"]`},
+		{"the kept pane's screen", func() { r.host.show(seat, "\x1b[31mpanic\x1b[0m") }, `"lines":["\u001b[31mpanic\u001b[0m"]`, false},
 		{"the saved screen, without its escapes", func() {
 			r.host.show(seat)
 			noErr(t, os.WriteFile(file, []byte("saved\x1b]0;title\x07\nlast line\n"), 0o600))
-		}, `"lines":["saved","last line"]`},
-		{"no saved screen", func() { noErr(t, os.Remove(file)) }, `"lines":[]`},
-		{"a saved screen that links out of the task dir", func() { noErr(t, os.Symlink(outside, file)) }, `"lines":[]`},
+		}, `"lines":["saved","last line"]`, false},
+		{"no saved screen", func() { noErr(t, os.Remove(file)) }, `"lines":[]`, false},
+		{"a saved screen that links out of the task dir", func() { noErr(t, os.Symlink(outside, file)) }, `"lines":[]`, true},
 	} {
 		c.setup()
 		ch, cancel := follow(t, browser, r.srv, tk.ID, "soldier-1", tk.UUID, 1)
 		view := viewID(t, ch)
 		if ev := next(t, ch, "last", "not running"); !strings.Contains(ev.data, c.lines) || !strings.Contains(ev.data, "munsu restart "+seat) {
 			t.Errorf("%s: %s, want %s", c.name, ev.data, c.lines)
+		} else if strings.Contains(ev.data, `"unread":true`) != c.unread || strings.Contains(ev.data, outside) || strings.Contains(ev.data, "screen.txt") {
+			t.Errorf("%s: %s, want unread %v and no path", c.name, ev.data, c.unread)
+		}
+		// Several ticks read the same file; its failure is logged once, as the frame is sent.
+		logged := strings.Count(r.logs.String(), "the saved screen")
+		time.Sleep(20 * 10 * time.Millisecond)
+		if more := strings.Count(r.logs.String(), "the saved screen") - logged; more != 0 {
+			t.Errorf("%s: logged %d more times while the view stayed open", c.name, more)
 		}
 		res, body := do(t, browser, r.srv, call{"POST", "/tasks/gone.t/seats/soldier-1/terminal/input", same, url.Values{"view": {view}, "data": {"x"}}})
 		if res.StatusCode != 409 || !strings.Contains(body, "not running") || r.host.typedInto(seat) != "" {

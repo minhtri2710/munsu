@@ -285,6 +285,8 @@ type screen struct {
 type lastScreen struct {
 	screen
 	notice
+	// Unread is a saved screen that is there but cannot be read; the log says why.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // notice is a channel's word on why it shows no screen, a refusal's why and step.

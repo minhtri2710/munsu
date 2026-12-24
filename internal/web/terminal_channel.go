@@ -85,19 +85,17 @@ func (s *server) openTerminal(_ context.Context, p who, c channel) (feed, *notic
 }
 
 // lastOf is what an ended seat last showed: the screen its kept pane still holds, else the one
-// munsu saved.
-func (s *server) lastOf(e task.Env, tm *task.Terminal, kept pane.View, gone error) lastScreen {
-	tag := tm.ID + "/" + tm.Seat
-	out := lastScreen{frameOf(kept), s.termNotice(tag, gone)}
+// munsu saved, and why that one could not be read.
+func (s *server) lastOf(e task.Env, tm *task.Terminal, kept pane.View, gone error) (lastScreen, error) {
+	out := lastScreen{screen: frameOf(kept), notice: s.termNotice(tm.ID+"/"+tm.Seat, gone)}
+	var err error
 	if len(kept.Lines) == 0 {
-		lines, err := tm.LastScreen(e)
-		if err != nil {
-			s.cfg.Log.Printf("web: terminal %s: the saved screen: %v", tag, err)
-		}
-		out.screen = frameOf(pane.View{Lines: lines, Rows: len(lines), CursorY: -1})
+		var lines []string
+		lines, err = tm.LastScreen(e)
+		out.screen, out.Unread = frameOf(pane.View{Lines: lines, Rows: len(lines), CursorY: -1}), err != nil
 	}
 	out.Y = -1
-	return out
+	return out, err
 }
 
 // watchScreen reads v's screen every tick until ctx ends or the seat's terminal is over.
@@ -122,6 +120,7 @@ func (s *server) watchScreen(ctx context.Context, e task.Env, v *view, send func
 		}
 		pv, err := v.seat.screen(e, s.poll)
 		event, data := "screen", any(frameOf(pv))
+		var unread error
 		switch {
 		case errors.Is(err, task.ErrStopped):
 			send("end", notice{Why: "task " + tm.ID + " stopped", Step: "its task page keeps the record (in a terminal, munsu ls " + tm.ID + ")"})
@@ -130,12 +129,17 @@ func (s *server) watchScreen(ctx context.Context, e task.Env, v *view, send func
 			send("end", notice{Why: "seat " + tag + " restarted", Step: "open its terminal again"})
 			return
 		case errors.Is(err, task.ErrExited):
-			event, data = "last", s.lastOf(e, tm, pv, err)
+			event = "last"
+			data, unread = s.lastOf(e, tm, pv, err)
 		case err != nil:
 			event, data = "notice", s.termNotice(tag, err)
 		}
 		frame := must(json.Marshal(data))
 		if now := event + string(frame); now != last {
+			// Logged with the frame that says it, not at each tick's read.
+			if unread != nil {
+				s.cfg.Log.Printf("web: terminal %s: the saved screen: %v", tag, unread)
+			}
 			if !send(event, json.RawMessage(frame)) {
 				return
 			}

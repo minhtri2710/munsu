@@ -403,7 +403,6 @@ func once(s *Sys, p point, fn func()) {
 	})
 }
 
-// leadless drops the harness from duo's roles, so they run the lead's.
 // noOtherHarness shadows each built-in adapter in the home with one whose version command does
 // not exist, so none installed on the machine running the test counts.
 func (f *fixture) noOtherHarness() {
@@ -415,6 +414,7 @@ func (f *fixture) noOtherHarness() {
 	}
 }
 
+// leadless drops the harness from duo's roles, so they run the lead's.
 func (f *fixture) leadless() {
 	if err := os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.ReplaceAll(duo, "harness: fake, ", "")), 0o600); err != nil {
 		f.t.Fatal(err)
