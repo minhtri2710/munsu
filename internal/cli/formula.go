@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -155,9 +156,12 @@ munsu formula retry 838a01ea-7517-4c05-a4f8-c92aba805da1 build`, run, retry, dec
 				a.emit(d, func(w io.Writer) { fmt.Fprint(w, esc.Strip(string(b))) })
 				return nil
 			}},
-		&cobra.Command{Use: "status <run-id>", Short: "Show the steps and states of a run", Long: "Show the steps and states of the run <run-id>, which munsu formula run printed.", Args: args(1, 1), Annotations: opens(openWarn),
-			Example: `munsu formula status 838a01ea-7517-4c05-a4f8-c92aba805da1`,
+		&cobra.Command{Use: "status [<run-id>]", Short: "List recent runs, or show the steps and states of one", Long: "List the " + strconv.Itoa(runsShown) + " runs that changed last, newest first, or with <run-id> show the steps and states of one run.", Args: args(0, 1), Annotations: opens(openWarn),
+			Example: "munsu formula status\nmunsu formula status 838a01ea-7517-4c05-a4f8-c92aba805da1",
 			RunE: func(_ *cobra.Command, as []string) error {
+				if len(as) == 0 {
+					return a.formulaRuns()
+				}
 				r, err := formula.ReadRun(a.e, as[0])
 				if err != nil {
 					return err
@@ -167,6 +171,52 @@ munsu formula retry 838a01ea-7517-4c05-a4f8-c92aba805da1 build`, run, retry, dec
 			}})
 	c.GroupID = "task"
 	return c
+}
+
+// runsShown is how many runs a bare formula status lists.
+const runsShown = 20
+
+func (a *app) formulaRuns() error {
+	runs, total, err := formula.Runs(a.e, runsShown)
+	if err != nil {
+		return err
+	}
+	type listed struct {
+		ID      string        `json:"id"`
+		Formula string        `json:"formula,omitempty"`
+		Project string        `json:"project,omitempty"`
+		State   formula.State `json:"state,omitempty"`
+		Error   string        `json:"error,omitempty"`
+	}
+	out := struct {
+		Runs  []listed `json:"runs"`
+		Total int      `json:"total"`
+	}{[]listed{}, total}
+	for _, l := range runs {
+		v := listed{ID: l.ID}
+		if l.Err != nil {
+			v.Error = l.Err.Error()
+		} else {
+			v.Formula, v.Project, v.State = l.Run.Formula, l.Run.Project, l.Run.State()
+		}
+		out.Runs = append(out.Runs, v)
+	}
+	a.emit(out, func(w io.Writer) {
+		if total == 0 {
+			fmt.Fprintln(w, "No formula runs; munsu formula run <name> starts one")
+		}
+		for _, v := range out.Runs {
+			if v.Error != "" {
+				fmt.Fprintf(w, "%s cannot be read: %s\n", v.ID, esc.OneLine(v.Error))
+				continue
+			}
+			fmt.Fprintf(w, "%s %s (%s): %s\n", v.ID, v.Formula, esc.OneLine(v.Project), v.State)
+		}
+		if n := total - len(runs); n > 0 {
+			fmt.Fprintf(w, "%d older not listed\n", n)
+		}
+	})
+	return nil
 }
 
 func (a *app) emitFormula(r *formula.Run) {

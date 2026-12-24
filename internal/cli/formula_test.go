@@ -69,6 +69,20 @@ func TestFormulaInputs(t *testing.T) {
 			if tc.want == "" && code != 0 || tc.want != "" && (code != 1 || !strings.Contains(r.err.String(), tc.want)) {
 				t.Fatalf("exit %d, want %q; stdout %s, stderr %s", code, tc.want, r.out.String(), r.err.String())
 			}
+			if tc.command != "run" || tc.seat != "" {
+				return
+			}
+			// A bare status lists the runs there are, so a lost id is found again.
+			want := []string{`"total": 0`, `"runs": []`}
+			if tc.want == "" {
+				want = []string{`"total": 1`, `"formula": "flow"`, `"project": "app"`}
+			}
+			code = r.run("formula", "status")
+			for _, w := range want {
+				if code != 0 || !strings.Contains(r.out.String(), w) {
+					t.Errorf("formula status: exit %d, want %s: %s%s", code, w, r.out.String(), r.err.String())
+				}
+			}
 		})
 	}
 }
