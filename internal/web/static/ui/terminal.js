@@ -68,6 +68,8 @@ export function Terminal({ run, seat, visible }) {
   const [hold, setHold] = useState(false);
   const [ctrl, setCtrl] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // over is set once the seat runs no process: the screen is its last one, or none was kept.
+  const [over, setOver] = useState(null);
   // stopped is why this view is over until it is reopened: lost, or ended.
   const [stopped, setStopped] = useState("");
   const box = useRef(), rows = useRef(), field = useRef(), draw = useRef();
@@ -129,6 +131,7 @@ export function Terminal({ run, seat, visible }) {
       now.follow = true;
       setHold(false);
       setNote(null);
+      setOver(null);
       setInfo(v);
     },
     screen(f) {
@@ -137,6 +140,16 @@ export function Terminal({ run, seat, visible }) {
     },
     // Called as the stream drops, before any queued batch can be due.
     lost() { if (now.send) lost(now.send.busy); },
+    // The seat's process ended. A restart is another generation, which mounts this anew.
+    last(f) {
+      now.frame = now.pending = null;
+      draw.current?.clear();
+      show(f);
+      setOver({ kept: f.lines.length > 0, why: f.why, step: f.step });
+      setInfo((i) => i && { ...i, input: "" });
+      setNote(null);
+      quit("ended");
+    },
     typing: ({ typing }) => setHold(typing),
     notice: (n) => setNote((old) => (old?.resume ? old : n)),
     refused(n) {
@@ -257,7 +270,8 @@ export function Terminal({ run, seat, visible }) {
       ${hold && html`<span data-term-hold><${Chip} tone="warn">on hold while you type<//></span>`}
       ${info?.headless && html`<span class="muted">run output</span>`}
     </div>
-    <div class="term" ref=${box} tabindex="0" role="log" aria-live="off" aria-label=${"Terminal of " + tag} data-term-screen
+    ${over && html`<p class="term-over" role="status">${over.kept ? "Last screen munsu kept, not live." : "munsu kept no screen of this seat."} ${over.why}${over.step ? ". Next step: " + over.step : ""}</p>`}
+    <div class="term" hidden=${over && !over.kept} ref=${box} tabindex="0" role="log" aria-live="off" aria-label=${"Terminal of " + tag} data-term-screen
       onScroll=${scrolled}
       onKeyDown=${(e) => { if (e.key === "Enter" && e.target === box.current && writable) { e.preventDefault(); field.current.focus(); } }}
       onClick=${() => { if (writable && getSelection().isCollapsed) field.current.focus({ preventScroll: true }); }}>

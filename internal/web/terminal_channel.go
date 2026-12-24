@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -35,7 +36,7 @@ func (s *server) termNotice(tag string, err error) notice {
 
 // openTerminal opens a view of the seat's terminal for the run and generation c names. The
 // channel sends "view" first, then "screen" each time the screen differs from the last one sent,
-// "notice" while it cannot be read, "typing" each time a typing session of the seat, and with it
+// "notice" while it cannot be read, "last" with what it last showed once its process ended, "typing" each time a typing session of the seat, and with it
 // the workbench's hold, opens or ends, and "end" once the task stops or the seat restarts. Each
 // tick also ends a typing session that idled. The view leaves when the channel ends.
 func (s *server) openTerminal(_ context.Context, p who, c channel) (feed, *notice) {
@@ -83,6 +84,22 @@ func (s *server) openTerminal(_ context.Context, p who, c channel) (feed, *notic
 	}}, nil
 }
 
+// lastOf is what an ended seat last showed: the screen its kept pane still holds, else the one
+// munsu saved.
+func (s *server) lastOf(e task.Env, tm *task.Terminal, kept pane.View, gone error) lastScreen {
+	tag := tm.ID + "/" + tm.Seat
+	out := lastScreen{frameOf(kept), s.termNotice(tag, gone)}
+	if len(kept.Lines) == 0 {
+		lines, err := tm.LastScreen(e)
+		if err != nil {
+			s.cfg.Log.Printf("web: terminal %s: the saved screen: %v", tag, err)
+		}
+		out.screen = frameOf(pane.View{Lines: lines, Rows: len(lines), CursorY: -1})
+	}
+	out.Y = -1
+	return out
+}
+
 // watchScreen reads v's screen every tick until ctx ends or the seat's terminal is over.
 func (s *server) watchScreen(ctx context.Context, e task.Env, v *view, send func(string, any) bool) {
 	tm := v.seat.tm
@@ -112,6 +129,8 @@ func (s *server) watchScreen(ctx context.Context, e task.Env, v *view, send func
 		case errors.Is(err, task.ErrRestarted):
 			send("end", notice{Why: "seat " + tag + " restarted", Step: "open its terminal again"})
 			return
+		case errors.Is(err, task.ErrExited):
+			event, data = "last", s.lastOf(e, tm, pv, err)
 		case err != nil:
 			event, data = "notice", s.termNotice(tag, err)
 		}

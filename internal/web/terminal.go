@@ -281,6 +281,12 @@ type screen struct {
 	Y     int      `json:"y"`
 }
 
+// lastScreen is the screen of a seat that runs no process any more, and why.
+type lastScreen struct {
+	screen
+	notice
+}
+
 // notice is a channel's word on why it shows no screen, a refusal's why and step.
 type notice struct {
 	Why  string `json:"why"`

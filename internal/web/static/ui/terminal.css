@@ -11,6 +11,7 @@
 /* The field takes the keys and the input method's text at the cursor. 16px keeps a phone from zooming. */
 .term-field { position: absolute; left: 10px; top: 8px; width: 44px; height: 44px; padding: 0; border: 0; resize: none; overflow: hidden; opacity: 0; font: 16px/18px var(--mono); white-space: pre; pointer-events: none; }
 .term-field.composing { opacity: 1; width: 20ch; background: #262a34; color: #e6e8ee; }
+.term-over { margin: 0; padding: 0 12px; }
 .term-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 12px; }
 .keys { display: grid; gap: 6px; padding: 0 8px 8px; }
 .keybar { display: flex; gap: 4px; flex-wrap: wrap; }

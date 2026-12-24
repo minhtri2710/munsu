@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -453,7 +454,7 @@ func TestSeatTerminal(t *testing.T) {
 		t.Fatalf("stop: %d %s", res.StatusCode, body)
 	}
 	release()
-	next(t, ch, "notice", "not running")
+	next(t, ch, "last", "not running")
 	next(t, ch, "end", "stopped")
 	cancel()
 	sch, scancel := follow(t, browser, r.srv, tk.ID, "soldier-1", tk.UUID, 1)
@@ -767,5 +768,56 @@ func TestSeatTerminalViews(t *testing.T) {
 				t.Errorf("terminal.typed %q, want one ending %s with the hold taken off", got, c.end)
 			}
 		})
+	}
+}
+
+// TestSeatTerminalExited: a seat whose process ended shows its last screen, the one its kept
+// pane holds or else the one munsu saved, says it is not running and takes no keys. A saved
+// screen is read only as a file of the task dir and sent as text alone.
+func TestSeatTerminalExited(t *testing.T) {
+	r := newRig(t, Config{TermPoll: 10 * time.Millisecond})
+	browser := client(t)
+	same := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin"}
+	do(t, browser, r.srv, call{"POST", "/login", same, url.Values{"token": {token}}})
+	hx := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin", "HX-Request": "true"}
+	if res, body := do(t, browser, r.srv, call{"POST", "/tasks", hx, url.Values{"id": {"gone.t"}, "project": {"app"}, "brief": {"b"}, "harness": {"fake"}}}); res.StatusCode != 201 {
+		t.Fatalf("start: %d %s", res.StatusCode, body)
+	}
+	const seat = "gone.t/soldier-1"
+	e := task.Env{Home: r.h, Sys: task.OS()}
+	tk, err := task.Load(e, "gone.t")
+	noErr(t, err)
+	noErr(t, r.host.Kill(pane.SeatAddr(seat), proc.Ident{}))
+	testwait.Until(t, 10*time.Second, 20*time.Millisecond, func() bool {
+		id, _ := tk.SeatDir("soldier-1").ReadIdent()
+		return proc.Running(id, proc.Probe) != proc.Alive
+	}, "the seat's process to end")
+	file := tk.SeatDir("soldier-1").Screen()
+	outside := filepath.Join(t.TempDir(), "outside")
+	noErr(t, os.WriteFile(outside, []byte("not the seat's\n"), 0o600))
+	for _, c := range []struct {
+		name  string
+		setup func()
+		lines string
+	}{
+		{"the kept pane's screen", func() { r.host.show(seat, "\x1b[31mpanic\x1b[0m") }, `"lines":["\u001b[31mpanic\u001b[0m"]`},
+		{"the saved screen, without its escapes", func() {
+			r.host.show(seat)
+			noErr(t, os.WriteFile(file, []byte("saved\x1b]0;title\x07\nlast line\n"), 0o600))
+		}, `"lines":["saved","last line"]`},
+		{"no saved screen", func() { noErr(t, os.Remove(file)) }, `"lines":[]`},
+		{"a saved screen that links out of the task dir", func() { noErr(t, os.Symlink(outside, file)) }, `"lines":[]`},
+	} {
+		c.setup()
+		ch, cancel := follow(t, browser, r.srv, tk.ID, "soldier-1", tk.UUID, 1)
+		view := viewID(t, ch)
+		if ev := next(t, ch, "last", "not running"); !strings.Contains(ev.data, c.lines) || !strings.Contains(ev.data, "munsu restart "+seat) {
+			t.Errorf("%s: %s, want %s", c.name, ev.data, c.lines)
+		}
+		res, body := do(t, browser, r.srv, call{"POST", "/tasks/gone.t/seats/soldier-1/terminal/input", same, url.Values{"view": {view}, "data": {"x"}}})
+		if res.StatusCode != 409 || !strings.Contains(body, "not running") || r.host.typedInto(seat) != "" {
+			t.Errorf("%s: input into an ended seat: %d %s", c.name, res.StatusCode, body)
+		}
+		cancel()
 	}
 }

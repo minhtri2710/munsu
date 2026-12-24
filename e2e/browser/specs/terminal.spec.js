@@ -348,3 +348,32 @@ test("terminal frames draw colours, wide text and large screens", async ({ page,
   expect(got.first).toBeLessThan(3000);
   expect(got.next).toBeLessThan(500);
 });
+
+test("an ended seat shows its last screen and takes no keys until it is restarted", async ({ page, rig }, info) => {
+  const id = "ended." + info.project.name;
+  const seat = id + "/soldier-1";
+  rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
+  await signIn(page, rig);
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/terminal");
+  const status = page.locator("[data-term-status]");
+  const rows = page.locator(".term-rows");
+  await expect(rows).toContainText("fake ready");
+  // The watcher saves what it reads of the screen; then the process ends.
+  rig.tmux("send-keys", "-t", rig.pane(seat), "-l", "--", "last-words");
+  await expect(rows).toContainText("last-words");
+  await page.waitForTimeout(3000);
+  process.kill(Number(rig.tmux("display-message", "-p", "-t", rig.pane(seat), "#{pane_pid}").trim()), "SIGKILL");
+  await expect(status).toHaveText("ended");
+  await expect(page.getByText("Last screen munsu kept, not live.")).toBeVisible();
+  await expect(page.getByText("munsu restart " + seat)).toBeVisible();
+  await expect(rows).toContainText("last-words");
+  await expect(page.locator("[data-term-key], .term-field")).toHaveCount(0);
+  await checkView(page, info, "workspace-terminal-ended");
+  // A restart brings the live screen back by itself.
+  rig.munsu("restart", seat);
+  await expect(status).toHaveText("live");
+  await expect(rows).toContainText("fake ready");
+  await expect(page.getByText("Last screen munsu kept, not live.")).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Type into " + seat })).toHaveCount(1);
+  rig.munsu("stop", id, "--discard");
+});
