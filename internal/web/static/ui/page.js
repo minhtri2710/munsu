@@ -68,6 +68,7 @@ class Content {
     this.turn = 0;
     this.sig = null;
     this.visible = false;
+    this.closed = false;
     // held is the focus each request on its way gives back, by its xhr: a refresh may be answered
     // before what a person sent.
     this.held = new WeakMap();
@@ -106,6 +107,13 @@ class Content {
     const back = visible && !this.visible;
     this.visible = visible;
     if (back) for (const el of this.box.querySelectorAll("[hx-get][hx-trigger*='every '], [hx-get][hx-trigger*=journal], [hx-get][hx-trigger=load]")) htmx.ajax("GET", el.getAttribute("hx-get"), { source: el });
+  }
+
+  // ignores is all a closed tab does with htmx: it asks for nothing more and drops an answer still
+  // on its way. What a person sent is not stopped, since serve may have done it already.
+  ignores(e) {
+    if (e.type === "htmx:beforeRequest") e.preventDefault();
+    if (e.type === "htmx:beforeSwap") e.detail.shouldSwap = false;
   }
 
   asks(e) {
@@ -255,8 +263,9 @@ export function Page({ path, visible, beat, open, go, moved, onTitle, onDirty })
     const el = box.current, bind = { "htmx:beforeRequest": (e) => made.asks(e), "htmx:beforeSwap": (e) => made.swaps(e), "htmx:afterSettle": (e) => made.swapped(e),
       "htmx:sendError": (e) => made.unanswered(e), "htmx:responseError": (e) => made.unanswered(e), submit: (e) => made.submit(e), click: (e) => made.click(e), input: (e) => made.touched(e), change: (e) => made.touched(e),
       compositionstart: () => { made.composing = true; }, compositionend: () => { made.composing = false; } };
-    for (const [k, f] of Object.entries(bind)) el.addEventListener(k, f);
+    for (const [k, f] of Object.entries(bind)) el.addEventListener(k, (e) => (made.closed ? made.ignores(e) : f(e)));
     return () => {
+      made.closed = true;
       made.stop.abort();
       onDirty(false);
     };

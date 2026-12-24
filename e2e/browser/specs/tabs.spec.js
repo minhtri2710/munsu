@@ -170,6 +170,53 @@ test("a refused draft shows in the editor that sent it", async ({ page, rig, all
   await expect(page.locator(".tab-body[hidden] [id$=__editor-outcome]")).toBeEmpty();
 });
 
+test("a closed tab ignores the answer to its own form", async ({ page, rig }) => {
+  const [a, b] = ["closed.a", "closed.b"];
+  for (const id of [a, b]) rig.munsu("start", id, "--project", "app", "--layout", "webloop", "-m", "Wait.");
+  const held = (id) => rig.json("inspect", id + "/soldier-1").hold;
+  await signIn(page, rig);
+  const posts = [];
+  page.on("request", (r) => { if (r.method() === "POST" && !r.url().includes("/ui/")) posts.push(new URL(r.url()).pathname); });
+  // closeEarly clicks button in the tab on screen, closes that tab while serve's answer is held,
+  // then lets the answer go.
+  const closeEarly = async (path, button) => {
+    const late = Promise.withResolvers();
+    await page.route("**" + path, async (route) => {
+      const response = await route.fetch();
+      late.resolve(() => route.fulfill({ response }));
+    });
+    await tab(page).getByRole("button", { name: button }).click();
+    const answer = await late.promise;
+    await page.getByRole("tab", { selected: true }).press("Delete");
+    await expect(tab(page).locator("[id$=__task-state]")).toContainText(a);
+    const got = page.waitForResponse((r) => new URL(r.url()).pathname === path);
+    await answer();
+    await (await got).finished();
+    await page.waitForTimeout(500);
+    await expect(tab(page).locator("[id$=__outcome]").first()).toBeEmpty();
+    expect(posts.splice(0)).toEqual([path]);
+  };
+
+  await row(page, a).click();
+  await expect(tab(page).locator("[id$=__task-state]")).toContainText(a);
+  await row(page, b, "soldier-1").focus();
+  await page.keyboard.press("Shift+F10");
+  await page.getByRole("menuitem", { name: "Details, rewind and fork" }).click();
+  await expect(tab(page).locator("[id$=__seat-state]")).toBeVisible();
+  await closeEarly("/tasks/" + b + "/seats/soldier-1/hold", "Put on hold");
+  expect([held(a), held(b)]).toEqual([false, true]);
+  // The rest of the workspace learns of it.
+  await expect(row(page, b)).toHaveAccessibleName(/soldier-1 is on hold/, { timeout: 15_000 });
+
+  await row(page, b).click();
+  await expect(tab(page).locator("[id$=__task-state]")).toContainText(b);
+  await closeEarly("/tasks/" + b + "/stop/preview", "Preview stop");
+  for (const id of [a, b]) {
+    expect(rig.task(id), id + " is still live").toBeTruthy();
+    rig.munsu("stop", id, "--discard");
+  }
+});
+
 test("a list refreshes after an action whose button a refresh replaced", async ({ page, rig }) => {
   test.setTimeout(60_000);
   await signIn(page, rig);
