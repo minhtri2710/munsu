@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -562,6 +563,12 @@ func TestDoctorGolden(t *testing.T) {
 			r := newRig(t, c.tty)
 			r.fixture(t)
 			r.a.width = c.width
+			// A harness that passed for each project, so no note says a start would refuse.
+			write(t, r.h.Harnesses("fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\n"))
+			a, err := harness.Load("fake", r.h.Harnesses())
+			noErr(t, err)
+			fp := a.ArgsKey("", "", nil)
+			write(t, r.h.Verified(), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: direct, args: "+fp+"}\n- {harness: fake, version: \"1.0\", provider: nope, args: "+fp+"}\n"))
 			if c.failing {
 				// Project x's name carries an OSC 52 that no render may pass on.
 				write(t, r.h.Config(), []byte("labels: {lead: general}\ndefaults: {host: tmux}\n"+

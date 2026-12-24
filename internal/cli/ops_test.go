@@ -260,7 +260,7 @@ func TestCheck(t *testing.T) {
 		}
 		return map[string]string{"harnesses/fake.yaml": strings.Replace(fake, "isolate: {argv: [--isolate]}\n", "", 1), "verified.yaml": rows,
 			"layouts/mine.yaml": "name: mine\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md, worktree: probe}\n  reviewer: {count: 1, access: read, prompt: reviewer.md}\n",
-			"config.yaml":       "projects: {app: {path: /src/app, layout: advisor}}\n"}
+			"config.yaml":       "defaults: {roles: {advisor: {harness: pi}}}\nprojects: {app: {path: /src/app, layout: advisor}}\n"}
 	}
 	// worker is probe with passes for git-worktree and providers, its soldier on git-worktree and a
 	// direct writer worker that lists harness, if any.

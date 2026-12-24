@@ -1196,7 +1196,7 @@ func leadHarness(e Env, o StartOpts, command string) (string, string, error) {
 			adapters = append(adapters, a)
 		}
 	}
-	cmds, err := e.Sys.ancestry()
+	cmds, err := e.Sys.Ancestry()
 	if err != nil {
 		return "", "", err
 	}

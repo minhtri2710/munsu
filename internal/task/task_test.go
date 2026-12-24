@@ -345,7 +345,7 @@ func newFixture(t *testing.T) *fixture {
 	}, Warn: func(s string) { f.warns = append(f.warns, s) }, Sys: OS()}
 	boot := time.Now()
 	sys := f.e.Sys
-	sys.ancestry = func() ([]string, error) { return []string{"/bin/zsh -l"}, nil }
+	sys.Ancestry = func() ([]string, error) { return []string{"/bin/zsh -l"}, nil }
 	// Every seat's pid is the test process's, which runs the harness exec'd last.
 	var program atomic.Value
 	program.Store("fakeagent")
@@ -733,7 +733,7 @@ func TestStartRefusals(t *testing.T) {
 			"munsu start runs outside any agent harness and has no terminal to ask on; pass --harness H (munsu harness list shows them)"},
 		{"lead harness from an ancestor process", 0, func(f *fixture) {
 			f.leadless()
-			f.e.Sys.ancestry = func() ([]string, error) { return []string{"/bin/zsh -l", "fakeagent --session x"}, nil }
+			f.e.Sys.Ancestry = func() ([]string, error) { return []string{"/bin/zsh -l", "fakeagent --session x"}, nil }
 		}, "t1", ""},
 		{"--harness names no adapter", 0, func(f *fixture) { f.harness = "nope" }, "t1", `unknown harness "nope"; list adapters with munsu harness list`},
 		{"--harness names an adapter", 0, func(f *fixture) { f.harness = "fake" }, "t1", ""},
@@ -960,7 +960,7 @@ func TestResolveLayoutHarness(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.leadless()
-	f.e.Sys.ancestry = func() ([]string, error) { return []string{"/bin/sh"}, nil }
+	f.e.Sys.Ancestry = func() ([]string, error) { return []string{"/bin/sh"}, nil }
 	for _, tc := range []struct {
 		name, harness, refusal string
 	}{
@@ -2126,7 +2126,7 @@ func TestLeadResolution(t *testing.T) {
 		{"--harness", func(_ *fixture, o *StartOpts, h string) { o.Harness = h }},
 		{"requesting seat", func(_ *fixture, o *StartOpts, h string) { o.seatHarness = h }},
 		{"ancestor process", func(f *fixture, _ *StartOpts, h string) {
-			f.e.Sys.ancestry = func() ([]string, error) { return []string{"/bin/zsh -l", h + "agent --resume x"}, nil }
+			f.e.Sys.Ancestry = func() ([]string, error) { return []string{"/bin/zsh -l", h + "agent --resume x"}, nil }
 		}},
 		{"pick", func(_ *fixture, o *StartOpts, h string) {
 			o.Pick = func(c []string) (string, error) {
@@ -2197,7 +2197,7 @@ func TestMissingHarnessNamesRole(t *testing.T) {
 		}, "role captain has no harness, so it runs ghost (from your pick): nosuchbin-t3 --version: ", ""},
 		{"--harness installed", one, func(_ *fixture, o *StartOpts) { o.Harness = "fake" }, "", ""},
 		{"ancestor process not installed", one, func(f *fixture, _ *StartOpts) {
-			f.e.Sys.ancestry = func() ([]string, error) { return []string{"ghostagent --resume x"}, nil }
+			f.e.Sys.Ancestry = func() ([]string, error) { return []string{"ghostagent --resume x"}, nil }
 		}, "role captain has no harness, so it runs ghost (from the agent running munsu): nosuchbin-t3 --version: ", ""},
 		{"own harness not installed", strings.Replace(one, "{count", "{harness: ghost, count", 1), func(*fixture, *StartOpts) {},
 			"role captain: nosuchbin-t3 --version: ", "has no harness"},
@@ -2540,9 +2540,9 @@ func TestQueueDispatchReplay(t *testing.T) {
 			noErr(t, os.WriteFile(f.e.Home.Layouts("stand.yaml"), []byte(b), 0o600))
 			o := StartOpts{ID: "next", Project: "p", Brief: "x", Layout: "stand", After: []string{"t1"}}
 			noAncestor := func() ([]string, error) { return nil, nil }
-			f.e.Sys.ancestry = noAncestor
+			f.e.Sys.Ancestry = noAncestor
 			if source == "ancestor" {
-				f.e.Sys.ancestry = func() ([]string, error) { return []string{"fakeagent --resume x"}, nil }
+				f.e.Sys.Ancestry = func() ([]string, error) { return []string{"fakeagent --resume x"}, nil }
 			} else {
 				o.Pick = func([]string) (string, error) { return "fake", nil }
 			}
@@ -2550,7 +2550,7 @@ func TestQueueDispatchReplay(t *testing.T) {
 			if err != nil || next.Queued == nil {
 				t.Fatalf("start did not queue: %v, %v", next, err)
 			}
-			f.e.Sys.ancestry = noAncestor
+			f.e.Sys.Ancestry = noAncestor
 			if _, err := Stop(ctx, f.e, "t1", StopOpts{}); err != nil {
 				t.Fatal(err)
 			}

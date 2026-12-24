@@ -137,6 +137,8 @@ func newRig(t testing.TB, tty bool) *rig {
 		p, err := os.FindProcess(os.Getpid())
 		return p, nil, err
 	}
+	// The machine's own agent and shell are not the fixture's.
+	r.a.sys.Ancestry = func() ([]string, error) { return nil, nil }
 	r.a.bgReady = 30 * time.Second
 	return r
 }
