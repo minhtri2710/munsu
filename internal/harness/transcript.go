@@ -235,6 +235,12 @@ func (f fields) flag(key string) bool {
 	return b
 }
 
+// odd reports whether key holds a value that is neither a string nor null.
+func (f fields) odd(key string) bool {
+	var s *string
+	return f[key] != nil && json.Unmarshal(f[key], &s) != nil
+}
+
 // contentOf is a message's content, a string or a list of blocks, as blocks; ok is false when
 // any of it does not read. A block of a type this reader does not know is left to blocks.
 func contentOf(raw json.RawMessage) (out []contentBlock, ok bool) {
@@ -299,6 +305,8 @@ func entryOf(claude bool, line []byte) sessionEntry {
 		l.APIError, l.StopReason = f.flag("isApiErrorMessage"), m.text("stop_reason")
 		if l.Type == "user" || l.Type == "assistant" {
 			content()
+			// Without its stop reason an answer cannot say whether it ended the turn.
+			l.bad = l.bad || l.Type == "assistant" && m.odd("stop_reason")
 			// A meta entry shows nothing, so nothing of it is missed.
 			l.bad = l.bad && !l.IsMeta
 		}
@@ -322,6 +330,7 @@ func entryOf(claude bool, line []byte) sessionEntry {
 			content()
 		case "user", "assistant":
 			content()
+			l.bad = l.bad || l.Role == "assistant" && m.odd("stopReason")
 		case "bashExecution":
 			l.Command, ok = m.str("command")
 			l.bad, l.Output = !ok, m.text("output")

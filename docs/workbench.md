@@ -218,14 +218,14 @@ detail is only in serve's log.
 ### Conversations
 
 A claude or pi seat shows its conversation, whichever pane host runs it: what you and the agent
-said, its thinking, its tool calls with the start of each result, and where the harness compacted
-or a turn was interrupted, together with the seat's mail, hand-ins and verdicts. munsu reads it
-from the harness's own session file, which it opens by the session id it gave the seat, so it
-needs no transcript of the pane. A seat of another harness, or one with no file yet, says why and
-offers its terminal. A headless seat shows its latest run only. A page holds 100 entries, with a
-link to the ones before; of a file over 64 MiB only the newest end is read. A harness can change what it writes: an entry
-munsu cannot read is counted in a note on the page, never shown in part, and a turn it could
-decide reads as unknown.
+said, its thinking, its tool calls with the start of each result, and where the harness compacted or
+a turn was interrupted, together with the seat's mail, hand-ins and verdicts. munsu reads it from
+the harness's own session file, which it opens by the session id it gave the seat, so it needs no
+transcript of the pane. A seat of another harness, or one with no file yet, says why and offers its
+terminal. A headless seat shows its latest run only. A page holds 100 entries, with a link to the
+ones before; of a file over 64 MiB only the newest end is read. A harness can change what it writes:
+an entry munsu cannot read is counted in a note on the page. What of it does read may still show,
+and a turn it could decide reads as unknown.
 
 Every text is stripped of control sequences and redacted as search results are, tool input,
 output and errors included. **Redaction can miss things**: it matches key labels, known key
