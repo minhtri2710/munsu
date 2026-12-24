@@ -1,5 +1,5 @@
 // The Changes panel and a file's diff. Everything shown is of one run and one sha: the panel keeps
-// the sha it first showed until the person picks another, so a new hand-in never changes what an
+// the sha it first showed until the person picks or opens another, so a new hand-in never changes what an
 // Approve button or a file row is about.
 import { html, api, useState, useEffect, useLayoutEffect, useRef, handinURL } from "./lib.js";
 import { Btn, IconBtn, Icon, Chip, Empty, Outcome, ask, openDialog } from "./kit.js";
@@ -46,25 +46,26 @@ function changesPath(run, sha) {
   return taskPath(run.id) + "/changes?uuid=" + enc(run.uuid) + (sha ? "&sha=" + enc(sha) : "");
 }
 
-// Changes is the content of the right panel, or of its sheet: { run, sha, visible, open, close, narrow }.
+// Changes is the content of the right panel, or of its sheet: { run, sha, asked, visible, open, close,
+// narrow }. asked counts the hand-in addresses the person opened; each one shows its sha.
 export function Changes(props) {
   return html`<${Panel} key=${props.run.uuid} ...${props} />`;
 }
 
-function Panel({ run, sha, visible, open, close, narrow }) {
+function Panel({ run, sha, asked, visible, open, close, narrow }) {
   const [pin, setPin] = useState(sha || "");
   const [tab, setTab] = useState("changes");
   const [answer, setAnswer] = useState(null);
   const [busy, setBusy] = useState(false);
-  // The host passes the latest hand-in as sha when nothing else was chosen. That one moving on
-  // does not move the panel; any other change of sha is the person's choice.
-  const was = useRef({ sha, latest: run.sha });
+  // Only a new request moves the pin: the sha prop also follows the latest hand-in, and it does
+  // not change when the same address is opened again.
+  const seen = useRef(asked);
   useEffect(() => {
-    const before = was.current;
-    was.current = { sha, latest: run.sha };
-    const followed = before.sha === before.latest && sha === run.sha;
-    if (sha !== before.sha && !followed) setPin(sha || "");
-  }, [sha, run.sha]);
+    if (asked === seen.current) return;
+    seen.current = asked;
+    setAnswer(null);
+    setPin(sha || "");
+  }, [asked]);
   const moved = [run.sha, run.lane, run.state, run.seats.map((s) => s.state).join()].join(" ");
   const { body, error, again } = useRead(changesPath(run, pin), visible, moved, REFRESH);
   useEffect(() => {
