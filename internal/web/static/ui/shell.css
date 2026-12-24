@@ -97,6 +97,10 @@
 .tabs { display: flex; align-items: center; gap: 4px; padding: 5px 8px; border-bottom: 1px solid var(--line); }
 .tablist { display: flex; flex: 1; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .tab { display: flex; align-items: center; min-width: 140px; max-width: 230px; flex: 0 1 auto; border-radius: 99px; color: var(--text-2); border: 1px solid transparent; padding-right: 2px; cursor: grab; }
+.tab:has(.nm) { max-width: 320px; }
+/* A phone's title is too narrow for both on one line. */
+.title-text .nm.nm { flex-direction: column; }
+.title-text .nm.nm > .step { white-space: nowrap; font-size: 12px; }
 .tab:hover { background: var(--hover); }
 .tab.on { flex-shrink: 0; background: var(--card); border-color: var(--line); color: var(--strong); box-shadow: inset 0 1px 0 var(--hi), var(--soft); }
 .tab [role=tab] { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; height: 28px; padding: 0 4px 0 10px; border-radius: 99px; font-size: 13px; font-weight: 500; }
