@@ -1,9 +1,9 @@
 // The tree of projects, tasks and agents, which is the workspace's navigation, and the phone's list
 // of the same.
 import { html, seatURL, useState, useEffect, useRef, useFeed } from "./lib.js";
-import { Icon, IconBtn, Btn, Chip, Mark, Empty, Outcome, openMenu, toneOf } from "./kit.js";
+import { Icon, IconBtn, Btn, Chip, Mark, Name, Empty, Outcome, openMenu, toneOf } from "./kit.js";
 import { isPinned, onPins, pins } from "./pins.js";
-import { ws, is, PAGES, active, change, firstOf, open, taskURL } from "./shell-state.js";
+import { idOf, nameOf, ws, is, PAGES, active, change, firstOf, open, taskURL } from "./shell-state.js";
 import { keyOf } from "./layout.js";
 import { newTask, palette, seatItems, taskItems, taskState } from "./shell-dialogs.js";
 
@@ -11,7 +11,7 @@ const isDone = (r) => r.lane === "ready" || r.lane === "delivered";
 const FILTERS = [["all", "All", () => true], ["needs", "Needs you", (r) => r.needs.length > 0], ["run", "In progress", (r) => r.live && !isDone(r)], ["done", "Done", isDone]];
 const test = (key) => FILTERS.find((f) => f[0] === key)[2];
 const matches = (r) => {
-  const text = [r.id, r.project, r.title, ...(r.seats || []).flatMap((s) => [s.name, s.harness, s.role])].join(" ").toLowerCase();
+  const text = [r.id, r.name, r.project, r.title, ...(r.seats || []).flatMap((s) => [s.name, s.harness, s.role])].join(" ").toLowerCase();
   return ws.query.toLowerCase().split(/\s+/).filter(Boolean).every((w) => text.includes(w));
 };
 const runsOf = () => ws.tree?.runs || [];
@@ -29,7 +29,7 @@ function Filters() {
 
 const toggle = (key) => change(() => { if (!ws.closed.delete(key)) ws.closed.add(key); });
 
-function Row({ level, id, path, name, mark, tags, count, strong, last, label, items, fold, seq }) {
+function Row({ level, id, path, name, hint, mark, tags, count, strong, last, label, items, fold, seq }) {
   const on = path && keyOf(path) === keyOf(active().path), shut = ws.closed.has(fold);
   const click = (e) => {
     if (e.target.closest(".acts")) return;
@@ -38,7 +38,7 @@ function Row({ level, id, path, name, mark, tags, count, strong, last, label, it
   };
   return html`<div role="treeitem" id=${id} class=${"row l" + Math.min(level, 5) + (on ? " sel" : "") + (strong ? " strong" : "") + (last ? " last" : "")} aria-level=${level}
       aria-expanded=${fold ? String(!shut) : null} aria-selected=${String(!!on)} aria-label=${label} tabindex="-1" data-fold=${fold} data-seq=${seq} onClick=${click}>
-    <span class=${"chev" + (fold && !shut ? " down" : "")}>${fold && html`<${Icon} name="chev" />`}</span>${mark}<span class="name" title=${name}>${name}</span>
+    <span class=${"chev" + (fold && !shut ? " down" : "")}>${fold && html`<${Icon} name="chev" />`}</span>${mark}<span class="name" title=${hint || name}><${Name} text=${name} /></span>
     ${items && html`<span class="acts">${is("split") && html`<${IconBtn} icon="beside" label=${"Open " + name + " beside"} tabindex="-1" onClick=${() => open(path, "beside")} />`}
       <${IconBtn} icon="more" label=${"Actions of " + name} tabindex="-1" aria-haspopup="menu" onClick=${(e) => openMenu(e.currentTarget, name, items())} /></span>`}
     ${tags}${count ? html`<span class="count" title=${count + " need you"}>${count}</span>` : null}
@@ -47,14 +47,14 @@ function Row({ level, id, path, name, mark, tags, count, strong, last, label, it
 
 const unread = (n) => n + " unread message" + (n === 1 ? "" : "s");
 
-const seatRow = (run, s, level, last, at) => html`<${Row} key=${at + run.id + "/" + s.name} level=${level} last=${last} path=${seatURL(run.id, s.name)} name=${at ? run.id + " / " + s.name : s.name} mark=${html`<${Mark} kind=${s.harness} state=${s.state} />`}
-  label=${s.name + " of " + run.id + ", " + s.harness + ", " + s.label + (s.hold ? ", on hold" : "") + (s.unacked > 0 ? ", " + unread(s.unacked) : "")} items=${() => seatItems(run, s)}
+const seatRow = (run, s, level, last, at) => html`<${Row} key=${at + run.id + "/" + s.name} level=${level} last=${last} path=${seatURL(run.id, s.name)} name=${at ? nameOf(run) + " / " + s.name : s.name} mark=${html`<${Mark} kind=${s.harness} state=${s.state} />`}
+  label=${s.name + " of " + nameOf(run) + ", " + s.harness + ", " + s.label + (s.hold ? ", on hold" : "") + (s.unacked > 0 ? ", " + unread(s.unacked) : "")} items=${() => seatItems(run, s)}
   tags=${html`${s.hold && html`<${Chip} tone="warn">held<//>`}${s.unacked > 0 && html`<span title=${unread(s.unacked)}><${Chip}>${s.unacked}<//></span>`}<span class="tag">${s.harness}</span>`} />`;
 
 function taskRows(run, level, last, kids, at = "") {
   const fold = "task " + run.id, need = run.needs[0], seats = at ? [] : run.seats, n = seats.length + (at ? 0 : run.observed.length);
-  const out = [html`<${Row} key=${at + run.id} level=${level} last=${last} fold=${n ? fold : null} path=${taskURL(run.id)} name=${run.id} strong=${!!need} mark=${html`<${Mark} kind="task" state=${taskState(run)} />`}
-    label=${run.id + ", " + run.title + (need ? ", needs you: " + need : "")} items=${() => taskItems(run)} tags=${run.queued && html`<span class="tag">queued</span>`} />`];
+  const out = [html`<${Row} key=${at + run.id} level=${level} last=${last} fold=${n ? fold : null} path=${taskURL(run.id)} name=${nameOf(run)} hint=${idOf(run)} strong=${!!need} mark=${html`<${Mark} kind="task" state=${taskState(run)} />`}
+    label=${nameOf(run) + ", " + run.title + (need ? ", needs you: " + need : "")} items=${() => taskItems(run)} tags=${run.queued && html`<span class="tag">queued</span>`} />`];
   if (!n || ws.closed.has(fold)) return out;
   seats.forEach((s, i) => {
     out.push(seatRow(run, s, level + 1, i === n - 1, ""));
@@ -99,8 +99,8 @@ function rows() {
     const key = "stopped " + p, unfolded = ws.closed.has(key) !== !all;
     out.push(html`<div key=${key} role="treeitem" class="row l2" aria-level="2" aria-expanded=${String(unfolded)} aria-label=${"stopped tasks of " + p} tabindex="-1" data-fold=${key} data-flip="" onClick=${() => toggle(key)}>
       <span class=${"chev" + (unfolded ? " down" : "")}><${Icon} name="chev" /></span><span class="name">Stopped</span><span class="count plain">${gone.length}</span></div>`);
-    if (unfolded) gone.forEach((r, i) => out.push(html`<${Row} key=${"old " + r.uuid + r.at} level=${3} last=${i === gone.length - 1} path=${r.uuid ? taskURL(r.id, r.uuid) : "/"} name=${r.id} mark=${html`<${Mark} kind="task" state="stopped" />`}
-      label=${r.id + ", stopped " + r.at + (r.unreadable ? ", its record cannot be read" : "")} tags=${html`<span class="tag">${r.at.slice(0, 10)}</span>`} />`));
+    if (unfolded) gone.forEach((r, i) => out.push(html`<${Row} key=${"old " + r.uuid + r.at} level=${3} last=${i === gone.length - 1} path=${r.uuid ? taskURL(r.id, r.uuid) : "/"} name=${nameOf(r)} hint=${idOf(r)} mark=${html`<${Mark} kind="task" state="stopped" />`}
+      label=${nameOf(r) + ", stopped " + r.at + (r.unreadable ? ", its record cannot be read" : "")} tags=${html`<span class="tag">${r.at.slice(0, 10)}</span>`} />`));
   }
   if (tree.more && (ws.filter === "all" || ws.filter === "done") && !ws.query) out.push(html`<div key="more" class="tree-more"><${Btn} kind="sm ghost" onClick=${() => open("/#archive")}>Older stopped runs<//></div>`);
   return out;
@@ -182,11 +182,11 @@ export function Side() {
 }
 
 function Card({ run, kids }) {
-  const need = run.needs[0], agent = (r, s, child) => html`<button type="button" class=${"t-agent" + (child ? " child" : "")} onClick=${() => open(seatURL(r.id, s.name))} aria-label=${r.id + "/" + s.name + ", " + s.harness + ", " + s.label}>
-    <${Mark} kind=${s.harness} state=${s.state} /><span class="name">${child ? r.id + " · " + s.name : s.name}</span><${Chip} tone=${s.state === "done" ? "quiet" : toneOf(s.state)}>${s.label}<//><${Icon} name="chev" /></button>`;
+  const need = run.needs[0], agent = (r, s, child) => html`<button type="button" class=${"t-agent" + (child ? " child" : "")} onClick=${() => open(seatURL(r.id, s.name))} aria-label=${nameOf(r) + "/" + s.name + ", " + s.harness + ", " + s.label}>
+    <${Mark} kind=${s.harness} state=${s.state} /><span class="name">${child ? nameOf(r) + " · " + s.name : s.name}</span><${Chip} tone=${s.state === "done" ? "quiet" : toneOf(s.state)}>${s.label}<//><${Icon} name="chev" /></button>`;
   return html`<article class=${"t-card" + (need ? " needs" : "")}>
-    <button type="button" class="t-main" onClick=${() => open(taskURL(run.id))} aria-label=${run.id + ", " + run.title + (need ? ", needs you: " + need : "")}><${Mark} kind="task" state=${taskState(run)} size="lg" />
-      <span class="t-text"><b>${run.id}</b><span class="chips"><${Chip} tone=${need ? (run.tone === "bad" ? "bad" : "warn") : toneOf(taskState(run))}>${need || run.title}<//></span><span class="muted">${run.project}${run.layout ? " · " + run.layout : ""}</span></span></button>
+    <button type="button" class="t-main" onClick=${() => open(taskURL(run.id))} title=${idOf(run)} aria-label=${nameOf(run) + ", " + run.title + (need ? ", needs you: " + need : "")}><${Mark} kind="task" state=${taskState(run)} size="lg" />
+      <span class="t-text"><b>${nameOf(run)}</b><span class="chips"><${Chip} tone=${need ? (run.tone === "bad" ? "bad" : "warn") : toneOf(taskState(run))}>${need || run.title}<//></span><span class="muted">${run.project}${run.layout ? " · " + run.layout : ""}</span></span></button>
     ${run.seats.length > 0 && html`<div class="t-agents">${run.seats.map((s) => html`${agent(run, s)}${kids(run.id + "/" + s.name).map((c) => c.seats.map((b) => agent(c, b, true)))}`)}</div>`}
   </article>`;
 }
@@ -201,11 +201,11 @@ export function Hub() {
   return html`<nav id="side" aria-label="Workbench">
     <div class="hub-head"><div class="pill-bar"><button type="button" class="brand" aria-haspopup="menu" onClick=${(e) => openMenu(e.currentTarget, "Project", [scope("All projects", ""), ...(ws.tree?.projects || []).map((p) => scope(p, p))])}>${ws.project || "All projects"}<${Icon} name="down" /></button></div>
       <div class="pill-bar"><${IconBtn} icon="search" label="Go to" onClick=${() => palette()} /><${IconBtn} icon="gear" label="Settings" onClick=${() => open("/settings")} /></div></div>
-    ${need.length > 0 && html`<div class="chips strip" role="group" aria-label="Waiting on you">${need.map((r) => html`<${Btn} key=${r.id} onClick=${() => open(firstOf(r))}><${Mark} kind="task" state=${taskState(r)} /><span>${r.id}</span><//>`)}</div>`}
+    ${need.length > 0 && html`<div class="chips strip" role="group" aria-label="Waiting on you">${need.map((r) => html`<${Btn} key=${r.id} onClick=${() => open(firstOf(r))}><${Mark} kind="task" state=${taskState(r)} /><span title=${idOf(r)}><${Name} text=${nameOf(r)} /></span><//>`)}</div>`}
     <${Filters} /><${Notes} />
     <p class="p-label">Tasks</p>
     <${Body}><div class="cards">${top.map((r) => html`<${Card} key=${r.id} run=${r} kids=${kids} />`)}
-      ${ws.filter === "done" && old.map((r) => html`<article class="t-card" key=${r.uuid + r.at}><button type="button" class="t-main" onClick=${() => open(r.uuid ? taskURL(r.id, r.uuid) : "/")}><${Mark} kind="task" state="stopped" size="lg" /><span class="t-text"><b>${r.id}</b><span class="muted">${r.project} · stopped ${r.at.slice(0, 10)}</span></span></button></article>`)}
+      ${ws.filter === "done" && old.map((r) => html`<article class="t-card" key=${r.uuid + r.at}><button type="button" class="t-main" onClick=${() => open(r.uuid ? taskURL(r.id, r.uuid) : "/")}><${Mark} kind="task" state="stopped" size="lg" /><span class="t-text" title=${idOf(r)}><b>${nameOf(r)}</b><span class="muted">${r.project} · stopped ${r.at.slice(0, 10)}</span></span></button></article>`)}
       ${!top.length && !(ws.filter === "done" && old.length) && html`<${Empty} title=${ws.filter === "all" ? "No live tasks" : "Nothing here"}><p>${ws.filter === "all" ? "Start one with the + below." : "No task matches this filter."}</p><//>`}</div><//>
   </nav>`;
 }

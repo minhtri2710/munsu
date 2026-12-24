@@ -2,7 +2,7 @@
 import { html, api, seatURL, onSignedOut, useState, useEffect, useMemo, useRef, useLayoutEffect } from "./lib.js";
 import { Icon, Btn, Mark, Outcome, ask, openDialog, toast } from "./kit.js";
 import { isPinned, togglePin } from "./pins.js";
-import { ws, is, PAGES, active, change, closeTabs, focus, go, liveRun, moveTab, open, reopen, roomFor, showChanges, split, taskURL, toNewPane } from "./shell-state.js";
+import { ws, is, PAGES, active, change, closeTabs, focus, go, liveRun, moveTab, nameOf, open, reopen, roomFor, showChanges, split, taskURL, toNewPane } from "./shell-state.js";
 import { MAX_PANES, columns, focused, leaves, parse } from "./layout.js";
 
 const enc = encodeURIComponent;
@@ -160,7 +160,7 @@ export function more() {
 // switcher lists the open tabs and the agents of the task on screen, for a phone's title.
 export function switcher(titles, run) {
   const tabs = leaves(ws.layout.root).flatMap((p) => p.tabs), at = active();
-  const paths = [...tabs.map((t) => [t.path, titles(t)]), ...(run?.seats || []).map((s) => [seatURL(run.id, s.name, "chat", run.live ? "" : run.uuid), run.id + " / " + s.name])];
+  const paths = [...tabs.map((t) => [t.path, titles(t)]), ...(run?.seats || []).map((s) => [seatURL(run.id, s.name, "chat", run.live ? "" : run.uuid), nameOf(run) + " / " + s.name])];
   const seen = new Set();
   openDialog("Switch to", (close) => html`<div class="list">${paths.filter(([, t]) => !seen.has(t) && seen.add(t)).map(([p, t]) => html`
     <button type="button" class="nav" aria-current=${p === at.path ? "page" : null} onClick=${() => { close(); open(p); }}><span>${t}</span></button>`)}</div>`);
@@ -191,14 +191,14 @@ function Palette({ close, pane }) {
     const out = [["Actions", "New task", "", () => html`<${Icon} name="plus" />`, () => newTask()]], add = (...e) => out.push(e);
     if (is("split")) for (const [label, dir, icon] of [["Split right", "row", "splitR"], ["Split down", "col", "splitD"]]) add("Actions", label, "", () => html`<${Icon} name=${icon} />`, () => split(focused(ws.layout), dir));
     const runs = ws.tree?.runs || [];
-    for (const r of runs) add("Tasks", r.id, r.project + " · " + r.title, () => html`<${Mark} kind="task" state=${taskState(r)} />`, () => open(taskURL(r.id)));
-    for (const r of runs) for (const s of r.seats) add("Agents", r.id + " / " + s.name, s.harness + " · " + s.label, () => html`<${Mark} kind=${s.harness} state=${s.state} />`, () => open(seatURL(r.id, s.name)));
+    for (const r of runs) add("Tasks", nameOf(r), r.project + " · " + r.title, () => html`<${Mark} kind="task" state=${taskState(r)} />`, () => open(taskURL(r.id)), r.id);
+    for (const r of runs) for (const s of r.seats) add("Agents", nameOf(r) + " / " + s.name, s.harness + " · " + s.label, () => html`<${Mark} kind=${s.harness} state=${s.state} />`, () => open(seatURL(r.id, s.name)), r.id);
     for (const [p, [title, icon]] of Object.entries(PAGES)) add("Pages", title, "", () => html`<${Icon} name=${icon} />`, () => open(p));
-    for (const r of ws.tree?.stopped || []) if (r.uuid) add("Stopped", r.id, r.project + " · " + r.at.slice(0, 10), () => html`<${Mark} kind="task" state="stopped" />`, () => open(taskURL(r.id, r.uuid)));
+    for (const r of ws.tree?.stopped || []) if (r.uuid) add("Stopped", nameOf(r), r.project + " · " + r.at.slice(0, 10), () => html`<${Mark} kind="task" state="stopped" />`, () => open(taskURL(r.id, r.uuid)), r.id);
     return out;
   }, []);
   const groups = ["Actions", "Tasks", "Agents", "Pages", "Stopped"];
-  let shown = all.map((e, i) => ({ e, i, s: query.trim() ? score(e[1] + " " + e[2] + " " + e[0], query) : 0 })).filter((x) => x.s >= 0);
+  let shown = all.map((e, i) => ({ e, i, s: query.trim() ? score(e[1] + " " + e[2] + " " + e[0] + " " + (e[5] || ""), query) : 0 })).filter((x) => x.s >= 0);
   if (query.trim()) shown.sort((a, b) => a.s - b.s || a.i - b.i);
   shown = shown.slice(0, 60).sort((a, b) => query.trim() ? 0 : groups.indexOf(a.e[0]) - groups.indexOf(b.e[0]) || a.i - b.i).map((x) => x.e);
   if (query.trim()) shown.push(["Search", "Search all text for “" + query.trim() + "”", "briefs, mail, reviews", () => html`<${Icon} name="search" />`, () => open("/search?q=" + enc(query.trim()))]);

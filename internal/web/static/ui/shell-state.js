@@ -42,12 +42,19 @@ export const taskURL = (id, uuid = "") => "/tasks/" + enc(id) + (uuid ? "?uuid="
 export const active = () => L.activeTab(ws.layout);
 export const liveRun = (task, uuid = "") => ws.tree?.runs?.find((r) => r.id === task && r.live && (!uuid || r.uuid === uuid));
 
+// nameOf is what a person reads for run r, and idOf what its title adds: its id, when the name is
+// not that.
+export const nameOf = (r) => r.name || r.id;
+export const idOf = (r) => (r.name ? r.name + " (" + r.id + ")" : r.id);
+const known = (x) => liveRun(x.task, x.uuid) || ws.tree?.stopped?.find((r) => r.id === x.task && r.uuid === x.uuid);
+const taskName = (x) => known(x)?.name || x.task;
+
 export function titleOf(tab) {
   const x = L.parse(tab.path);
-  if (x.kind === "seat") return x.task + " / " + x.seat;
+  if (x.kind === "seat") return taskName(x) + " / " + x.seat;
   if (x.kind === "diff") return x.file.split("/").pop();
-  if (x.kind === "task") return x.task;
-  return PAGES[x.page]?.[0] || tab.title || x.seat || x.task || "Page";
+  if (x.kind === "task") return taskName(x);
+  return PAGES[x.page]?.[0] || tab.title || x.seat || (x.task && taskName(x)) || "Page";
 }
 export function iconOf(tab) {
   const x = L.parse(tab.path);

@@ -33,6 +33,9 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 code, pre, kbd, time { font-family: var(--mono); font-size: 12px; }
 code { overflow-wrap: anywhere; }
 kbd { color: var(--text-3); font-size: 11px; }
+.nm { display: inline-flex; max-width: 100%; min-width: 0; vertical-align: bottom; white-space: pre; }
+.nm > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.nm > span:first-child { flex-shrink: 1000; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .muted { color: var(--text-3); font-size: 12px; line-height: 17px; }
 .spacer { flex: 1; }
