@@ -10,11 +10,14 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/device"
+	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 )
@@ -165,5 +168,52 @@ func TestConversationChange(t *testing.T) {
 	})
 	if len(got) != 1 || got[0] != "end" {
 		t.Errorf("events %q", got)
+	}
+}
+
+// TestConversationFollow: the live follower sends a seat's session file as it grows, redacted by
+// key as the page is.
+func TestConversationFollow(t *testing.T) {
+	r := newActionRig(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	noErr(t, os.WriteFile(r.h.Harnesses("fake.yaml"), []byte("name: fake\nversion_cmd: [sh, -c, \"echo fake 1.2.3\"]\ncommand: [fakeagent]\nsession_new: [--session-id, \"{session}\"]\nsession_store: claude\nisolate:\n  argv: [--isolated]\n"), 0o600))
+	a, err := harness.Load("fake", r.h.Harnesses())
+	noErr(t, err)
+	noErr(t, (&harness.Verified{}).Record(r.h, harness.VerifiedRow{Harness: "fake", Version: "1.2.3", Provider: "direct", Args: a.ArgsKey("", "", nil), Date: "2026-12-18"}))
+	browser := client(t)
+	hx := map[string]string{"HX-Request": "true", "Origin": r.srv, "Sec-Fetch-Site": "same-origin"}
+	do(t, browser, r.srv, call{"POST", "/login", hx, url.Values{"token": {token}}})
+	if res, body := do(t, browser, r.srv, call{"POST", "/tasks", hx, url.Values{"id": {"talk"}, "project": {"app"}, "brief": {"b"}, "harness": {"fake"}}}); res.StatusCode != 201 {
+		t.Fatalf("start: %d %s", res.StatusCode, body)
+	}
+	tk, err := task.Load(task.Env{Home: r.h}, "talk")
+	noErr(t, err)
+	seat, err := tk.SeatDir("soldier-1").Seat()
+	noErr(t, err)
+	path := filepath.Join(home, ".claude", "projects", "-x", seat.Session+".jsonl")
+	noErr(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	call := func(id, parent, key string) string {
+		return `{"type":"assistant","uuid":"` + id + `","parentUuid":"` + parent + `","message":{"content":[{"type":"tool_use","id":"` + id + `","name":"Set","input":{"` + key + `":["alpha bravo"]}}]}}` + "\n"
+	}
+	noErr(t, os.WriteFile(path, []byte(call("a1", "", "password")), 0o600))
+
+	s := &server{cfg: Config{Home: r.h, Log: log.New(io.Discard, "", 0)}, poll: time.Millisecond}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var events []string
+	s.followConversation(ctx, "talk", "soldier-1", "", func(event string, data any) bool {
+		b, _ := json.Marshal(data)
+		events = append(events, event)
+		if strings.Contains(string(b), "bravo") || !strings.Contains(string(b), "[redacted]") {
+			t.Errorf("%s: %s", event, b)
+		}
+		if event == "page" {
+			noErr(t, os.WriteFile(path, []byte(call("a1", "", "password")+call("a2", "a1", "api_token")), 0o600))
+		}
+		return event != "items"
+	})
+	if !slices.Equal(events, []string{"page", "items"}) {
+		t.Errorf("events %q", events)
 	}
 }

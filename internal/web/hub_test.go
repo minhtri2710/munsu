@@ -274,7 +274,7 @@ func whoOfOnly(s *server) who {
 	s.sessions.mu.Lock()
 	defer s.sessions.mu.Unlock()
 	for id := range s.sessions.ids {
-		return who{session: id}
+		return who{session: id, loopback: true}
 	}
 	return who{}
 }
