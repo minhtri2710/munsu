@@ -3,7 +3,7 @@
 // the run page draws the same diagram from the run's steps with their states.
 import fs from "node:fs";
 import path from "node:path";
-import { test, expect, signIn, mark, checkView } from "../fixtures.js";
+import { test, expect, openHome, mark, checkView } from "../fixtures.js";
 
 const brief = [
   "Add made.txt.",
@@ -35,7 +35,7 @@ test("a workflow is created, edited and run from the browser", async ({ page, ri
     await page.locator("[id$=__save]").click();
   };
 
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.goto(rig.base + "/workflows");
   await page.getByRole("link", { name: "New workflow" }).click();
   const kept = await mark(page);

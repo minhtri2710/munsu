@@ -240,7 +240,7 @@ projects:
     state.base = `http://127.0.0.1:${state.port}`;
     save();
     start("serve", ["serve", "--listen", `127.0.0.1:${state.port}`]);
-    await waitFor("munsu serve answering", 15000, async () => (await fetch(state.base + "/login")).status === 200);
+    await waitFor("munsu serve answering", 15000, async () => (await fetch(state.base + "/")).status === 200);
     // A second serve with --lan, on loopback too, serves the pairing views over HTTPS with its
     // self-signed certificate; its log holds the pairing link it prints.
     state.lanPort = await freePort();

@@ -120,7 +120,7 @@ func (c *client) logout() error {
 	r, err := c.request(ctx, "/logout", url.Values{}, "")
 	if err == nil {
 		r.Body.Close()
-		if r.StatusCode == 303 && r.Header.Get("Location") == "/login" {
+		if r.StatusCode == 303 && r.Header.Get("Location") == "/" {
 			return nil
 		}
 	}

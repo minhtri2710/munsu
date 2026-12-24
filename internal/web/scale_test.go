@@ -102,7 +102,7 @@ func scaleHome(b *testing.B, live, stopped, events int) store.Home {
 	return h
 }
 
-// scaleServer serves the workbench over h signed in by bearer, its hosts reporting every pane
+// scaleServer serves the workbench over h its hosts reporting every pane
 // gone: the reads a board refresh makes, with no pane to ask.
 func scaleServer(b *testing.B, h store.Home) *httptest.Server {
 	lg := log.New(io.Discard, "", 0)
@@ -110,11 +110,11 @@ func scaleServer(b *testing.B, h store.Home) *httptest.Server {
 		c, err := config.Load(h)
 		return task.Env{Home: h, Config: c, Sys: task.OS(), Host: func(string) (pane.Host, error) { return goneHost{}, nil }}, err
 	}
-	wb, err := New(Config{Home: h, Load: load, Auth: func(s string) bool { return s == token }, Log: lg, Events: api.EventsHandler(h, lg), Activity: api.ActivityHandler(h, lg)})
+	wb, err := New(Config{Home: h, Load: load, Log: lg, Events: api.EventsHandler(h, lg), Activity: api.ActivityHandler(h, lg)})
 	noErr(b, err)
 	// As munsu serve mounts them: the API under /v1/, the workbench beside it.
 	mux := http.NewServeMux()
-	mux.Handle("/v1/", api.Handler(h, api.NewCreds(api.Keys{Token: token}), load, lg))
+	mux.Handle("/v1/", api.Handler(h, api.NewCreds(api.Keys{Token: "operator-token-0123456789abcdef0123"}), load, lg))
 	mux.Handle("/", wb)
 	srv := httptest.NewServer(mux)
 	b.Cleanup(srv.Close)
@@ -135,7 +135,6 @@ func BenchmarkScale(b *testing.B) {
 	srv := scaleServer(b, h)
 	get := func(b *testing.B, path string, hdr map[string]string) (int, []byte) {
 		req, _ := http.NewRequest("GET", srv.URL+path, nil)
-		req.Header.Set("Authorization", "Bearer "+token)
 		for k, v := range hdr {
 			req.Header.Set(k, v)
 		}

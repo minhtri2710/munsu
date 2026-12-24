@@ -36,10 +36,10 @@ func repairing(t *testing.T, h store.Home) formula.Run {
 	return run
 }
 
-// TestWorkflows reads formula runs behind sign-in and decides an approval step from the run
+// TestWorkflows reads formula runs and decides an approval step from the run
 // page: a decision is a request munsu binds and expires, applied only by its confirmation. Each
 // refusal (a moved hand-in, another attempt, a form without its binding, a forged or replaced
-// request, a cross-origin post, no session) sits beside the decision that holds, which runs
+// request, a cross-origin post) sits beside the decision that holds, which runs
 // once; reading a run decides nothing.
 func TestWorkflows(t *testing.T) {
 	r := newActionRig(t)
@@ -47,9 +47,6 @@ func TestWorkflows(t *testing.T) {
 	same := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin"}
 	hx := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin", "HX-Request": "true"}
 	cross := map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}
-	if res, _ := do(t, browser, r.srv, call{"POST", "/login", same, url.Values{"token": {token}}}); res.StatusCode != 303 {
-		t.Fatalf("sign-in: %d", res.StatusCode)
-	}
 	if res, body := do(t, browser, r.srv, call{"GET", "/workflows", nil, nil}); res.StatusCode != 200 || !strings.Contains(body, "No workflow runs") {
 		t.Fatalf("no runs: %d %s", res.StatusCode, body)
 	}
@@ -235,12 +232,6 @@ func TestWorkflows(t *testing.T) {
 		res, out := do(t, browser, r.srv, call{"POST", retry, hx, url.Values{"attempt": {tc.attempt}}})
 		if res.StatusCode != tc.code {
 			t.Fatalf("retry want %d got %d %s", tc.code, res.StatusCode, out)
-		}
-	}
-	anon := client(t)
-	for _, in := range []call{{"POST", create, same, input}, {"POST", retry, same, nil}, {"GET", "/workflows", map[string]string{"HX-Request": "true"}, nil}, {"GET", page, map[string]string{"HX-Request": "true"}, nil}, {"POST", decide, same, form()}, {"POST", confirm, same, conf(approve)}} {
-		if res, _ := do(t, anon, r.srv, in); res.StatusCode != 401 {
-			t.Errorf("%s %s without a session: %d, want 401", in.method, in.path, res.StatusCode)
 		}
 	}
 }

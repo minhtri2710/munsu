@@ -43,10 +43,6 @@ func TestComposerStop(t *testing.T) {
 		noErr(t, v.Record(r.h, harness.VerifiedRow{Harness: "fake", Version: "1.2.3", Provider: p, Args: a.ArgsKey("", "", nil), Date: "2026-12-18"}))
 	}
 	browser := client(t)
-	same := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin"}
-	if res, _ := do(t, browser, r.srv, call{"POST", "/login", same, url.Values{"token": {token}}}); res.StatusCode != 303 {
-		t.Fatalf("sign-in: %d", res.StatusCode)
-	}
 	hx := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin", "HX-Request": "true"}
 	if res, body := do(t, browser, r.srv, call{"POST", "/tasks", hx, url.Values{"id": {"st.t"}, "project": {"app"}, "brief": {"b"}, "harness": {"fake"}}}); res.StatusCode != 201 {
 		t.Fatalf("start: %d %s", res.StatusCode, body)

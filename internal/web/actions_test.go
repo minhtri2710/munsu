@@ -286,7 +286,7 @@ func newRig(t *testing.T, c Config) *actionRig {
 	}
 	logs := &strings.Builder{}
 	lg := log.New(logs, "", 0)
-	c.Home, c.Load, c.Auth, c.Log, c.Events = h, load, func(s string) bool { return s == token }, lg, api.EventsHandler(h, lg)
+	c.Home, c.Load, c.Log, c.Events = h, load, lg, api.EventsHandler(h, lg)
 	handler, err := New(c)
 	noErr(t, err)
 	srv := httptest.NewServer(handler)
@@ -326,15 +326,12 @@ func unsafeIDs(body string) []string {
 // TestTaskActions drives a task through the workbench as an operator would, each action calling
 // the task function the CLI calls: for start, review, dismiss and both halves of stop a refusal
 // row (409, its Why and Next step shown) and the nearest valid row; the task page from the real
-// task dir at each stage; the journal streamed behind the session; every new route behind sign-in.
+// task dir at each stage; the journal streamed.
 func TestTaskActions(t *testing.T) {
 	r := newActionRig(t)
 	browser := client(t)
 	same := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin"}
 	hx := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin", "HX-Request": "true"}
-	if res, _ := do(t, browser, r.srv, call{"POST", "/login", same, url.Values{"token": {token}}}); res.StatusCode != 303 {
-		t.Fatalf("sign-in: %d", res.StatusCode)
-	}
 	start := url.Values{"id": {"fix.login"}, "project": {"app"}, "brief": {"fix the login redirect"}, "harness": {"fake"}}
 	uuid := func() string { return r.uuid(t) }
 	const reader = "reviewer-1.r1"
@@ -621,11 +618,8 @@ func TestTaskActions(t *testing.T) {
 			}
 		}
 	}
-	if strings.Contains(r.logs.String(), token) {
-		t.Error("logs hold the token")
-	}
 
-	// The journal streams through the session: the API's events under the workbench's sign-in,
+	// The journal streams through the workbench: the API's events under its admission,
 	// ending once the stopped run's task.stopped is sent.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -650,24 +644,4 @@ func TestTaskActions(t *testing.T) {
 		}
 	}
 
-	// Every route the actions added is behind sign-in.
-	anon := client(t)
-	for _, in := range []call{
-		{"POST", "/tasks", same, start},
-		{"GET", "/tasks/fix.login", map[string]string{"HX-Request": "true"}, nil},
-		{"POST", "/tasks/fix.login/stop/preview", same, url.Values{}},
-		{"POST", "/tasks/fix.login/stop", same, url.Values{"uuid": {"x"}}},
-		{"POST", "/tasks/fix.login/review", same, nil},
-		{"POST", "/tasks/fix.login/dismiss", same, url.Values{"seat": {reader}}},
-		{"GET", "/tasks/fix.login/events?follow=1", map[string]string{"Accept": "text/event-stream"}, nil},
-		{"GET", "/tasks/fix.login/seats/soldier-1", map[string]string{"HX-Request": "true"}, nil},
-		at("hold", "x", "1"), at("release", "x", "1"), at("restart", "x", "1", "confirm"), at("fork", "x", "1", "confirm"),
-	} {
-		if res, _ := do(t, anon, r.srv, in); res.StatusCode != 401 {
-			t.Errorf("%s %s without a session: %d, want 401", in.method, in.path, res.StatusCode)
-		}
-	}
-	if res, _ := do(t, anon, r.srv, call{"GET", "/tasks/fix.login", map[string]string{"Sec-Fetch-Mode": "navigate"}, nil}); res.StatusCode != 303 {
-		t.Errorf("task page without a session: %d, want 303 to sign-in", res.StatusCode)
-	}
 }

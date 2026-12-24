@@ -1,12 +1,12 @@
 // The composer of the workspace: a message with a file and an @ name reaches the seat once.
 import fs from "node:fs";
 import path from "node:path";
-import { test, expect, signIn, checkView } from "../fixtures.js";
+import { test, expect, openHome, checkView } from "../fixtures.js";
 
 test("the composer sends a message with a pasted-in file and an @ name", async ({ page, rig }, info) => {
   const id = "compose." + info.project.name;
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
-  await signIn(page, rig);
+  await openHome(page, rig);
   const box = await openChat(page, rig, id);
   const send = page.getByRole("button", { name: "Send", exact: true });
   await expect(send).toBeDisabled();
@@ -70,22 +70,22 @@ test("the composer sends a message with a pasted-in file and an @ name", async (
   rig.munsu("stop", id, "--discard");
 });
 
-test("a draft outlives a reload and not the sign-in that typed it", async ({ page, rig, context }, info) => {
+test("a draft outlives a reload and not the principal that typed it", async ({ page, rig }, info) => {
   const id = "draft." + info.project.name;
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
-  await signIn(page, rig);
+  await openHome(page, rig);
   let box = await openChat(page, rig, id);
   await box.fill("half a thought");
   await page.reload();
   await expect(box).toHaveValue("half a thought");
-  // Leave first: an open page that finds its sign-in gone goes to /login on its own.
-  await page.goto("about:blank");
-  await context.clearCookies();
-  // Not signIn: the workspace brings back the saved tab, so the address is not "/" alone.
-  await page.goto(rig.base + "/login");
-  await page.getByLabel("API token").fill(rig.token);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByLabel("API token")).toHaveCount(0);
+  // As if a paired device had typed it: the draft bears another principal's marker.
+  const kept = await page.evaluate(() => {
+    const keys = Object.keys(sessionStorage).filter((k) => k.startsWith("munsu.draft."));
+    for (const k of keys) sessionStorage.setItem(k, JSON.stringify({ ...JSON.parse(sessionStorage.getItem(k)), principal: "another" }));
+    return keys.length;
+  });
+  expect(kept).toBe(1);
+  await page.reload();
   box = await openChat(page, rig, id);
   await expect(box).toHaveValue("");
   rig.munsu("stop", id, "--discard");
@@ -96,7 +96,7 @@ test("a draft outlives a reload and not the sign-in that typed it", async ({ pag
 test("a running turn offers queue or steer, and takes one stop", async ({ page, rig }, info) => {
   const id = "stop." + info.project.name;
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.route("**/composer?uuid=*", (route) => route.fulfill({ json: {
     uuid: "u", gen: 1, steer: { ok: true }, blocked: null, notes: [], stop: { ok: true }, turn: { id: "t1", state: "running" },
   } }));
@@ -126,7 +126,7 @@ async function openChat(page, rig, id) {
 // Opens seat soldier-1 of a fresh task and returns its message box.
 async function composer(page, rig, id) {
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
-  await signIn(page, rig);
+  await openHome(page, rig);
   return openChat(page, rig, id);
 }
 

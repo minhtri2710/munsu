@@ -1,9 +1,11 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,7 +21,7 @@ import (
 
 const lanURL = "https://192.168.1.20:7373"
 
-// lanRig is the workbench with LAN pairing on, driven with requests whose RemoteAddr says where
+// lanRig is a workbench, with LAN pairing on unless pairing is nil, driven with requests whose RemoteAddr says where
 // they come from.
 type lanRig struct {
 	t       *testing.T
@@ -31,13 +33,19 @@ type lanRig struct {
 
 func newLAN(t *testing.T) *lanRig {
 	h := store.Home{Root: t.TempDir()}
-	logs := &strings.Builder{}
 	p := device.NewPairing(device.PairTTL)
+	l := newLone(t, h, &LAN{Devices: device.NewStore(h), Pairing: p, URL: lanURL})
+	l.pairing = p
+	return l
+}
+
+func newLone(t *testing.T, h store.Home, lan *LAN) *lanRig {
+	logs := &strings.Builder{}
+	journal := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "[]") })
 	handler, err := New(Config{Home: h, Load: func() (task.Env, error) { return task.Env{}, errors.New("unused") },
-		Auth: func(s string) bool { return s == token }, Log: log.New(logs, "", 0),
-		LAN: &LAN{Devices: device.NewStore(h), Pairing: p, URL: lanURL}})
+		Log: log.New(logs, "", 0), LAN: lan, Events: journal, Activity: journal})
 	noErr(t, err)
-	return &lanRig{t: t, h: handler, home: h, pairing: p, logs: logs}
+	return &lanRig{t: t, h: handler, home: h, logs: logs}
 }
 
 const (
@@ -45,7 +53,11 @@ const (
 	loopPeer = "127.0.0.1:51000"
 )
 
-// lanReq is one request: from is its RemoteAddr; a POST is same-origin unless header says else.
+// loopHost is the address of the rig's listener on loopback.
+const loopHost = "127.0.0.1:7373"
+
+// lanReq is one request: from is its RemoteAddr. Its Host is the listener's at that address and a
+// POST is same-origin, unless header says else.
 type lanReq struct {
 	method, path, from string
 	header             map[string]string
@@ -59,15 +71,24 @@ func (l *lanRig) do(in lanReq) *httptest.ResponseRecorder {
 	if in.form != nil {
 		body = strings.NewReader(in.form.Encode())
 	}
-	req := httptest.NewRequest(in.method, lanURL+in.path, body)
+	host := strings.TrimPrefix(lanURL, "https://")
+	if device.Loopback(in.from) {
+		host = loopHost
+	}
+	req := httptest.NewRequest(in.method, "https://"+host+in.path, body)
 	req.RemoteAddr = in.from
+	req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.IPv4zero, Port: 7373}))
 	if in.form != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 	if in.method == "POST" {
-		req.Header.Set("Origin", lanURL)
+		req.Header.Set("Origin", "https://"+host)
 	}
 	for k, v := range in.header {
+		if k == "Host" {
+			req.Host = v
+			continue
+		}
 		req.Header.Set(k, v)
 	}
 	for _, c := range in.cookies {
@@ -102,54 +123,16 @@ func (l *lanRig) pair(name string) *http.Cookie {
 	return c
 }
 
-// TestLANAuth: with LAN pairing on, the API token admits only loopback requests, a paired
-// device's cookie admits it from the LAN until it is revoked, and every refusal has its nearest
-// valid case.
-func TestLANAuth(t *testing.T) {
+// TestLANDevices: a paired device's cookie admits it from the LAN until it is revoked, only this
+// machine mints a pairing code, and every refusal has its nearest valid case. TestAdmission has
+// who is let in at all.
+func TestLANDevices(t *testing.T) {
 	l := newLAN(t)
 	phone, tablet := l.pair("phone"), l.pair("tablet")
 	if !phone.HttpOnly || !phone.Secure || phone.SameSite != http.SameSiteStrictMode || phone.MaxAge < 300*24*3600 || phone.Path != "/" {
 		t.Errorf("device cookie %+v; want HttpOnly, Secure, SameSite=Strict, a long Max-Age", phone)
 	}
-	login := l.do(lanReq{method: "POST", path: "/login", from: loopPeer, form: url.Values{"token": {token}}})
-	session := cookieNamed(login, sessionCookiePrefix+"0")
-	if login.Code != 303 || session == nil {
-		t.Fatalf("loopback sign-in: %d", login.Code)
-	}
-	bearer := map[string]string{"Authorization": "Bearer " + token}
-	nav := map[string]string{"Sec-Fetch-Mode": "navigate"}
 	htmx := map[string]string{"HX-Request": "true"}
-
-	for _, c := range []struct {
-		name string
-		in   lanReq
-		code int
-		want string
-	}{
-		{"LAN page without a cookie goes to sign-in", lanReq{method: "GET", path: "/", from: lanPeer, header: nav}, 303, ""},
-		{"LAN htmx without a cookie is 401", lanReq{method: "GET", path: "/", from: lanPeer, header: htmx}, 401, "sign in"},
-		{"LAN sign-in page says to scan a pairing code", lanReq{method: "GET", path: "/login", from: lanPeer}, 200, "scan the pairing code"},
-		{"loopback sign-in page takes the token", lanReq{method: "GET", path: "/login", from: loopPeer}, 200, `name="token"`},
-		{"LAN device cookie lists tasks", lanReq{method: "GET", path: "/", from: lanPeer, cookies: []*http.Cookie{phone}}, 200, "No live tasks"},
-		{"LAN API bearer is 401", lanReq{method: "GET", path: "/", from: lanPeer, header: bearer}, 401, "bearer"},
-		{"loopback API bearer lists tasks", lanReq{method: "GET", path: "/", from: loopPeer, header: bearer}, 200, "No live tasks"},
-		{"LAN sign-in with the API token is 401", lanReq{method: "POST", path: "/login", from: lanPeer, form: url.Values{"token": {token}}}, 401, "scan the pairing code"},
-		{"loopback session used from the LAN is 401", lanReq{method: "GET", path: "/", from: lanPeer, header: htmx, cookies: []*http.Cookie{session}}, 401, ""},
-		{"loopback session lists tasks", lanReq{method: "GET", path: "/", from: loopPeer, cookies: []*http.Cookie{session}}, 200, "No live tasks"},
-		{"forged device cookie is 401", lanReq{method: "GET", path: "/", from: lanPeer, header: htmx, cookies: []*http.Cookie{{Name: deviceCookie, Value: "forged"}}}, 401, ""},
-		{"devices page lists both", lanReq{method: "GET", path: "/devices", from: lanPeer, cookies: []*http.Cookie{phone}}, 200, ">tablet<"},
-	} {
-		w := l.do(c.in)
-		if w.Code != c.code || !strings.Contains(w.Body.String(), c.want) {
-			t.Errorf("%s: %d, want %d and %q: %s", c.name, w.Code, c.code, c.want, w.Body)
-		}
-		if c.code == 303 && w.Header().Get("Location") != "/login" {
-			t.Errorf("%s: Location %q", c.name, w.Header().Get("Location"))
-		}
-		if strings.HasPrefix(c.name, "LAN sign-in with") && cookieNamed(w, sessionCookiePrefix+"0") != nil {
-			t.Errorf("%s set a session cookie", c.name)
-		}
-	}
 
 	// The tablet revokes the phone from the devices page; the phone's next request is refused,
 	// the tablet's still admitted.
@@ -175,17 +158,19 @@ func TestLANAuth(t *testing.T) {
 		t.Errorf("revoke of a revoked id: %d, want 404", w.Code)
 	}
 
-	// Minting: only a loopback sign-in or bearer; a device or the LAN may not.
+	// Minting: only this machine; a device, wherever it connects from, or the LAN may not.
 	for _, c := range []struct {
 		name string
 		in   lanReq
 		code int
 	}{
 		{"device mints", lanReq{method: "POST", path: "/devices/pair", from: lanPeer, cookies: []*http.Cookie{tablet}}, 403},
+		{"device mints from loopback", lanReq{method: "POST", path: "/devices/pair", from: loopPeer, cookies: []*http.Cookie{tablet}}, 403},
 		{"cross-origin revoke", lanReq{method: "POST", path: "/devices/" + phoneID + "/revoke", from: lanPeer, header: map[string]string{"Origin": "https://evil.example"}, cookies: []*http.Cookie{tablet}}, 403},
-		{"cross-site mint", lanReq{method: "POST", path: "/devices/pair", from: loopPeer, header: map[string]string{"Sec-Fetch-Site": "cross-site"}, cookies: []*http.Cookie{session}}, 403},
-		{"LAN bearer mints", lanReq{method: "POST", path: "/devices/pair", from: lanPeer, header: bearer}, 401},
-		{"loopback session mints", lanReq{method: "POST", path: "/devices/pair", from: loopPeer, cookies: []*http.Cookie{session}}, 200},
+		{"cross-site mint", lanReq{method: "POST", path: "/devices/pair", from: loopPeer, header: map[string]string{"Sec-Fetch-Site": "cross-site"}}, 403},
+		{"LAN mints", lanReq{method: "POST", path: "/devices/pair", from: lanPeer}, 401},
+		{"this machine mints", lanReq{method: "POST", path: "/devices/pair", from: loopPeer}, 200},
+		{"this machine has no sign-in to end", lanReq{method: "POST", path: "/logout", from: loopPeer}, 404},
 	} {
 		w := l.do(c.in)
 		if w.Code != c.code {
@@ -208,17 +193,25 @@ func TestLANAuth(t *testing.T) {
 		want bool
 	}{
 		{"device", lanReq{method: "GET", path: "/devices", from: lanPeer, cookies: []*http.Cookie{tablet}}, false},
-		{"loopback session", lanReq{method: "GET", path: "/devices", from: loopPeer, cookies: []*http.Cookie{session}}, true},
+		{"this machine", lanReq{method: "GET", path: "/devices", from: loopPeer}, true},
 	} {
 		if got := strings.Contains(l.do(c.in).Body.String(), `action="/devices/pair"`); got != c.want {
 			t.Errorf("%s: pair button shown %v, want %v", c.name, got, c.want)
 		}
 	}
 
+	// Its own sign-out unpairs the tablet, and only then is its page's cookie refused.
+	if w := l.do(lanReq{method: "POST", path: "/logout", from: lanPeer, cookies: []*http.Cookie{tablet}}); w.Code != 303 || w.Header().Get("Location") != "/" || cookieNamed(w, deviceCookie) == nil {
+		t.Errorf("sign-out: %d %v", w.Code, w.Header())
+	}
+	if w := l.do(lanReq{method: "GET", path: "/", from: lanPeer, header: htmx, cookies: []*http.Cookie{tablet}}); w.Code != 401 {
+		t.Errorf("signed-out device: %d, want 401", w.Code)
+	}
+
 	// Secrets stay out of the log and the devices file.
 	data, err := os.ReadFile(l.home.Devices())
 	noErr(t, err)
-	for _, secret := range []string{phone.Value, tablet.Value, session.Value, token} {
+	for _, secret := range []string{phone.Value, tablet.Value} {
 		if strings.Contains(l.logs.String(), secret) || strings.Contains(string(data), secret) {
 			t.Errorf("a secret is in the log or devices.yaml:\n%s\n%s", l.logs, data)
 		}
@@ -277,28 +270,4 @@ func TestPairFlow(t *testing.T) {
 		t.Error("the log holds a pairing code")
 	}
 
-	// With LAN pairing off there is no pairing route, and the API token works from any address
-	// the host lets in, as before.
-	h, err := New(Config{Home: store.Home{Root: t.TempDir()}, Load: func() (task.Env, error) { return task.Env{}, errors.New("unused") },
-		Auth: func(s string) bool { return s == token }, Log: log.New(io.Discard, "", 0)})
-	noErr(t, err)
-	for _, c := range []struct {
-		name, path string
-		header     map[string]string
-		code       int
-	}{
-		{"pair route without LAN", "/pair?code=x", nil, 303},
-		{"bearer from any address without LAN", "/", map[string]string{"Authorization": "Bearer " + token}, 200},
-	} {
-		req := httptest.NewRequest("GET", c.path, nil)
-		req.RemoteAddr = lanPeer
-		for k, v := range c.header {
-			req.Header.Set(k, v)
-		}
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, req)
-		if w.Code != c.code {
-			t.Errorf("%s: %d, want %d", c.name, w.Code, c.code)
-		}
-	}
 }

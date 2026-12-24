@@ -2,7 +2,7 @@
 // shows markup as text, redacts, and lets the machine's own browser change who else reads.
 import fs from "node:fs";
 import path from "node:path";
-import { test, expect, signIn, checkView } from "../fixtures.js";
+import { test, expect, openHome, checkView } from "../fixtures.js";
 
 // A line as claude 2.1.354 writes it: these keys, of these types, on every entry, and in a
 // message the ones below. Every value is made up.
@@ -48,7 +48,7 @@ test("a conversation is followed, redacted and drawn as text", async ({ page, ri
   fs.appendFileSync(file, line({ type: "assistant", uuid: "a9", parentUuid: "a0", timestamp: "2026-01-01T10:00:02Z",
     message: { content: [{ type: "text", text: { later: "format" } }], stop_reason: "end_turn" } }));
 
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
   const log = page.getByLabel("Conversation of " + id + "/soldier-1");
   await expect(log.getByText("Run the tests")).toBeVisible();
@@ -102,7 +102,7 @@ test("an answer's marks become elements and hostile text stays text", async ({ p
     line({ type: "user", uuid: "d2", parentUuid: "d1", message: { content: "my half typed line" + doorbell } }) +
     line({ type: "user", uuid: "u1", parentUuid: "d2", message: { content: "go" } }) +
     line({ type: "assistant", uuid: "a1", parentUuid: "u1", message: { content: [{ type: "text", text }], stop_reason: "end_turn" } }));
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
   const log = page.getByLabel("Conversation of " + id + "/soldier-1");
   await expect(log.getByRole("heading", { name: "What is wrong" })).toBeVisible();
@@ -155,7 +155,7 @@ test("a reader comes back to the place and the open folds", async ({ page, rig }
   fs.writeFileSync(file, Array.from({ length: 130 }, (_, i) =>
     line({ type: "user", uuid: "m" + i, parentUuid: i ? "m" + (i - 1) : null, message: { content: "entry " + i } })).join("") +
     line({ type: "assistant", uuid: "t", parentUuid: "m129", message: { content: [{ type: "tool_use", id: "c", name: "Bash", input: { command: "ls" } }], stop_reason: "tool_use" } }));
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
   const log = page.getByLabel("Conversation of " + id + "/soldier-1");
   await log.getByText("1 step").click();
@@ -204,7 +204,7 @@ test("a page sent again keeps what overlaps and never joins over a gap", async (
     line({ type: "user", uuid: word + (from + i), parentUuid: i ? word + (from + i - 1) : parent, message: { content: word + " " + (from + i) } })).join("");
   fs.writeFileSync(file, said(0, 130, "entry", null));
   allowed.push(/ERR_INTERNET_DISCONNECTED/);
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
   const log = page.getByLabel("Conversation of " + id + "/soldier-1");
   await log.getByRole("button", { name: "Show earlier" }).click();
@@ -257,7 +257,7 @@ test("a late page of earlier entries leaves the next conversation alone", async 
   fs.writeFileSync(file, Array.from({ length: 120 }, (_, i) =>
     line({ type: "user", uuid: "m" + i, parentUuid: i ? "m" + (i - 1) : null, message: { content: "entry " + i } })).join(""));
 
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
   let answer;
   const held = new Promise((r) => { answer = r; });

@@ -4,7 +4,7 @@
 // approved branch launches.
 import fs from "node:fs";
 import path from "node:path";
-import { test, expect, signIn, mark, checkView } from "../fixtures.js";
+import { test, expect, openHome, mark, checkView } from "../fixtures.js";
 import { openPage, tab } from "../workspace.js";
 
 const formulaYAML = `name: wfweb
@@ -20,7 +20,7 @@ steps:
 test("a workflow run awaits the lead, who approves it", async ({ page, rig, allowed }, info) => {
   fs.mkdirSync(path.join(rig.munsuHome, "formulas"), { recursive: true, mode: 0o700 });
   fs.writeFileSync(path.join(rig.munsuHome, "formulas", "wfweb.yaml"), formulaYAML, { mode: 0o600 });
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.goto(rig.base + "/workflows");
   await page.getByRole("link", { name: "Run wfweb" }).click();
   await page.getByLabel("topic").fill("shipping");
@@ -99,7 +99,7 @@ steps:
   const step = () => rig.json("formula", "status", run.id).steps[1];
   const queued = (id) => rig.json("queue").find((job) => job.id === id);
   await rig.waitFor("the first task to be live", 30_000, () => rig.task(build));
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.goto(rig.base + "/workflows/" + run.id);
   const kept = await mark(page);
   const row = page.locator('[data-step="test"]');
@@ -125,7 +125,7 @@ steps:
 });
 
 test("a schedule can be paused, resumed, run and removed", async ({ page, rig }, info) => {
-  await signIn(page, rig);
+  await openHome(page, rig);
   await openPage(page, info, "Schedules");
   const name = "daily-" + info.project.name;
   const summary = page.locator("summary").filter({ hasText: "Add a schedule" });

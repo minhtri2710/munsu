@@ -2,7 +2,7 @@
 // or one the person chooses, never the first of the list.
 import fs from "node:fs";
 import path from "node:path";
-import { test, expect, signIn } from "../fixtures.js";
+import { test, expect, openHome } from "../fixtures.js";
 
 test("New task keeps its text and guesses no project", async ({ page, rig }, info) => {
   const config = path.join(rig.munsuHome, "config.yaml"), one = fs.readFileSync(config, "utf8");
@@ -11,7 +11,7 @@ test("New task keeps its text and guesses no project", async ({ page, rig }, inf
     : page.getByRole("navigation", { name: "Workbench" }).getByRole("button", { name: "New task", exact: true }).first().click();
   const dialog = page.getByRole("dialog", { name: "New task" });
   const project = dialog.getByLabel("Project");
-  await signIn(page, rig);
+  await openHome(page, rig);
   try {
     // One project is chosen for the person.
     await open();

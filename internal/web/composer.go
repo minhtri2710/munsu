@@ -97,7 +97,7 @@ type composerState struct {
 	Stop    composerFlag `json:"stop"`
 	Turn    composerTurn `json:"turn"`
 	Stale   bool         `json:"stale,omitempty"`
-	// Shows is whether this sign-in reads conversations, so sees there what it sent.
+	// Shows is whether this principal reads conversations, so sees there what it sent.
 	Shows bool `json:"shows"`
 }
 

@@ -6,12 +6,14 @@ export { html, render, createContext, useState, useReducer, useEffect, useLayout
 
 const gone = new Set();
 
-// principal marks who this page was opened by: it is the same for one sign-in or paired device and
-// another after a new one. It proves nothing. Keep it with anything kept for this window, and
-// drop what bears another.
-export const principal = document.querySelector("meta[name=munsu-principal]")?.content || "";
+// principal marks who this page was opened by: the machine that runs munsu, or one paired device,
+// which paired says. It proves nothing. Keep it with anything kept for this window, and drop what
+// bears another.
+const opener = document.querySelector("meta[name=munsu-principal]");
+export const principal = opener?.content || "";
+export const paired = !!opener?.hasAttribute("data-device");
 
-// onSignedOut calls f once when this window's sign-in is over or another took its place, before
+// onSignedOut calls f once when this device was unpaired or another principal took its place, before
 // the page goes: drop what it shows and holds.
 export function onSignedOut(f) {
   gone.add(f);
@@ -31,7 +33,7 @@ function leave(go) {
   document.getElementById("app").replaceChildren();
   go();
 }
-export const signedOut = () => leave(() => location.assign("/login"));
+export const signedOut = () => leave(() => location.assign("/"));
 
 // check reloads the page when who answers is not who opened it.
 function check(who) {
@@ -40,7 +42,7 @@ function check(who) {
   return false;
 }
 
-// admitted is whether an answer of status, marked with principal who, is for this window's sign-in.
+// admitted is whether an answer of status, marked with principal who, is for this window's principal.
 // When it is not, the window drops what it holds and leaves, and the answer must not be used.
 export function admitted(status, who) {
   if (status !== 401) return check(who);
@@ -49,7 +51,7 @@ export function admitted(status, who) {
 }
 
 // request is fetch for this window: it never throws, and res is null when no answer came or when
-// the answer says this window's sign-in is over, which it then leaves for.
+// the answer says this device is no longer paired, which it then leaves for.
 export async function request(path, init = {}) {
   let res;
   try {
@@ -148,7 +150,7 @@ function connect() {
     drop("ended");
   });
   // The browser would reconnect to the same stream by itself; this one opens a new one instead,
-  // after asking whether the sign-in still holds, which a failed event stream does not say.
+  // after asking whether the device is still paired, which a failed event stream does not say.
   es.addEventListener("error", async () => {
     if (source !== es) return;
     drop("waiting");

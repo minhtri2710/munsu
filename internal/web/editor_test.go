@@ -70,9 +70,6 @@ func TestWorkflowEditor(t *testing.T) {
 	r := newActionRig(t)
 	browser := client(t)
 	hx := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin", "HX-Request": "true"}
-	if res, _ := do(t, browser, r.srv, call{"POST", "/login", hx, url.Values{"token": {token}}}); res.StatusCode != 303 {
-		t.Fatalf("sign-in: %d", res.StatusCode)
-	}
 	var body string
 	get := func(path string, code int) {
 		t.Helper()
@@ -247,22 +244,16 @@ func TestWorkflowEditor(t *testing.T) {
 	form := editorFields(t, body)
 	for _, tc := range []struct {
 		name    string
-		client  bool
 		headers map[string]string
 		form    url.Values
 		code    int
 	}{
-		{"cross-origin", true, map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}, form, 403},
-		{"no session", false, hx, form, 401},
-		{"over the limit", true, hx, url.Values{"draft": {strings.Repeat("x", maxEditorForm)}}, 413},
-		{"no draft", true, hx, url.Values{}, 400},
-		{"holds", true, hx, form, 200},
+		{"cross-origin", map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}, form, 403},
+		{"over the limit", hx, url.Values{"draft": {strings.Repeat("x", maxEditorForm)}}, 413},
+		{"no draft", hx, url.Values{}, 400},
+		{"holds", hx, form, 200},
 	} {
-		c := browser
-		if !tc.client {
-			c = client(t)
-		}
-		res, out := do(t, c, r.srv, call{"POST", "/workflows/editor", tc.headers, tc.form})
+		res, out := do(t, browser, r.srv, call{"POST", "/workflows/editor", tc.headers, tc.form})
 		if res.StatusCode != tc.code {
 			t.Errorf("%s: %d, want %d: %.300s", tc.name, res.StatusCode, tc.code, out)
 		}

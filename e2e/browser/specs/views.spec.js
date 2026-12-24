@@ -1,23 +1,27 @@
-// The views outside a task's loop: sign-in (refused, then signed in), the devices page, the
+// The views outside a task's loop: the first visit of two browsers, the devices page, the
 // inbox of every task and a missing page, each checked for sideways scroll and tap targets.
-import { test, expect, signIn, checkView } from "../fixtures.js";
+import { test, expect, openHome, checkView } from "../fixtures.js";
 import { openPage, tab } from "../workspace.js";
 
-test.describe("sign-in", () => {
-  test("refuses a wrong token, then signs in", async ({ page, rig, allowed }, info) => {
-    await page.goto(rig.base + "/");
-    await expect(page).toHaveURL(rig.base + "/login");
-    await expect(page.getByRole("heading", { name: "Sign in to the workbench" })).toBeVisible();
-    await checkView(page, info, "sign-in");
+test.describe("first visit", () => {
+  test("two browsers of this machine open the address and both see the tasks", async ({ page, rig, browser }, info) => {
+    const id = "first." + info.project.name;
+    rig.munsu("start", id, "--project", "app", "-m", "Wait.");
+    const other = await browser.newContext(info.project.use);
+    try {
+      for (const visitor of [page, await other.newPage()]) {
+        await openHome(visitor, rig);
+        await expect(visitor.getByRole("navigation", { name: "Workbench" })).toContainText(id);
+        expect(await visitor.context().cookies()).toEqual([]);
+      }
+    } finally {
+      await other.close();
+      rig.munsu("stop", id, "--discard");
+    }
+  });
 
-    // The refused sign-in answers 401, the one console error this test expects.
-    allowed.push(/status of 401 .*\/login\)$/);
-    await page.getByLabel("API token").fill("not-the-token-" + "x".repeat(32));
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page.getByRole("alert")).toContainText("not valid");
-    await checkView(page, info, "sign-in-refused");
-
-    await signIn(page, rig);
+  test("installs only the versioned static files", async ({ page, rig }, info) => {
+    await openHome(page, rig);
     await expect(page.getByRole("navigation", { name: "Workbench" }).getByRole("group", { name: "Show" })).toBeVisible();
 
     // Install uses only the embedded versioned URLs, never requests from this session.
@@ -60,8 +64,7 @@ test.describe("sign-in", () => {
     }
     await openPage(page, info, "Settings");
     await checkView(page, info, "settings");
-    await page.getByRole("button", { name: "Sign out" }).click();
-    await expect(page).toHaveURL(rig.base + "/login");
+    await expect(page.getByRole("button", { name: "Sign out" })).toHaveCount(0);
     expect(await inspect()).toEqual(assets);
   });
 });
@@ -72,7 +75,7 @@ test.describe("search", () => {
     const word = "quokka-" + info.project.name;
     rig.munsu("start", id, "--project", "app", "--layout", "webloop", "-m", `Wait. ${word} <b>bold</b>`, "--wait=false");
     try {
-      await signIn(page, rig);
+      await openHome(page, rig);
       await openPage(page, info, "Search");
       await expect(page).toHaveURL(rig.base + "/search");
       await expect(page.getByText("Conversations with agents are not searched here")).toBeVisible();
@@ -103,7 +106,7 @@ test.describe("search", () => {
 
 test.describe("other views", () => {
   test("devices, inbox and a missing page", async ({ page, rig, allowed }, info) => {
-    await signIn(page, rig);
+    await openHome(page, rig);
     await openPage(page, info, "Devices");
     await expect(page).toHaveURL(rig.base + "/devices");
     await expect(page.getByText("LAN pairing is off")).toBeVisible();

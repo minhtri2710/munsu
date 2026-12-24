@@ -14,10 +14,10 @@ test("a home without a project says what to do next", async ({ page, rig }, info
   const serve = spawn(path.join(rig.bin, "munsu"), ["serve", "--listen", "127.0.0.1:0"], { env: { ...rig.env, HOME: home }, stdio: ["ignore", "pipe", "pipe"] });
   for (const out of [serve.stdout, serve.stderr]) out.on("data", (d) => { said += d; });
   try {
-    await rig.waitFor("the link of the empty home", 15_000, () => /http:\/\/\S+\/open\?code=\S+/.test(said));
-    const link = /http:\/\/\S+\/open\?code=\S+/.exec(said)[0];
-    await page.goto(link);
-    await expect(page).toHaveURL(new URL(link).origin + "/");
+    await rig.waitFor("the address of the empty home", 15_000, () => /Open the workbench: http:\/\/\S+\/\n/.test(said));
+    const home = /Open the workbench: (\S+)/.exec(said)[1];
+    await page.goto(home);
+    await expect(page).toHaveURL(home);
     const side = page.getByRole("navigation", { name: "Workbench" });
     await expect(side).toContainText("No project yet");
     await expect(side).toContainText("munsu init");
@@ -26,12 +26,13 @@ test("a home without a project says what to do next", async ({ page, rig }, info
     await expect(page.getByRole("dialog", { name: "New task" }).getByLabel("Project")).toBeVisible();
     await page.keyboard.press("Escape");
     await openPage(page, info, "Settings");
-    await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Manage paired devices" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign out" })).toHaveCount(0);
     await checkView(page, info, "empty-settings");
 
     fs.rmSync(path.join(mh, "tasks"), { recursive: true, force: true });
     fs.writeFileSync(path.join(mh, "tasks"), "");
-    await page.goto(new URL(link).origin + "/");
+    await page.goto(home);
     await expect(side.getByRole("alert")).toContainText("the tasks cannot be read");
     await checkView(page, info, "tree-error");
     await page.getByRole("button", { name: /^Go to/ }).click();

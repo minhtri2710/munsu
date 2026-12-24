@@ -339,7 +339,7 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 			return
 		case f := <-c.out:
 			if !s.live(p) {
-				write("end", ended{notice{Why: "the sign-in ended", Step: "sign in again"}, true})
+				write("end", ended{notice{Why: "the sign-in ended", Step: "pair this device again"}, true})
 				return
 			}
 			if f.ch == nil {
@@ -363,7 +363,7 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 			}
 		case <-tick.C:
 			if !s.live(p) {
-				write("end", ended{notice{Why: "the sign-in ended", Step: "sign in again"}, true})
+				write("end", ended{notice{Why: "the sign-in ended", Step: "pair this device again"}, true})
 				return
 			}
 			c.mu.Lock()

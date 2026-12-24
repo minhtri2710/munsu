@@ -19,7 +19,7 @@ func TestLaunch(t *testing.T) {
 		}
 		return p
 	}
-	const ready = `echo 'Open the workbench: http://127.0.0.1:7381/open?code=ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+	const ready = `echo 'Open the workbench: http://127.0.0.1:7381/'
 `
 	for _, tc := range []struct{ name, serve, opener string }{
 		{"serve exits", `while [ ! -s "$TMPDIR/path" ]; do sleep 0.01; done; exit 42`, "exec sleep 30"},
@@ -34,60 +34,23 @@ func TestLaunch(t *testing.T) {
 			if err := launch(ctx, serve, opener); err == nil || !strings.Contains(err.Error(), "42") {
 				t.Fatalf("launch: %v", err)
 			}
-			path, err := os.ReadFile(filepath.Join(root, "path"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if filepath.Ext(string(path)) != ".html" || strings.Contains(string(path), "code=") {
-				t.Fatal("unsafe opener argument")
-			}
-			if _, err := os.Stat(string(path)); !os.IsNotExist(err) {
-				t.Fatal("redirect remains")
+			if at, err := os.ReadFile(filepath.Join(root, "path")); err != nil || string(at) != "http://127.0.0.1:7381/" {
+				t.Fatalf("opened %q, %v", at, err)
 			}
 		})
 	}
 }
 
-func TestRedirect(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
-	const origin = "http://127.0.0.1:7381"
-	const code = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-	var last string
+func TestAddress(t *testing.T) {
+	const at = "http://127.0.0.1:7381/"
 	for _, tc := range []struct {
-		base  string
+		at    string
 		valid bool
 	}{
-		{"https://127.0.0.1:7381", false}, {"http://192.0.2.1:7381", false}, {"http://127.0.0.1:65536", false}, {origin, true},
+		{"https://127.0.0.1:7381/", false}, {"http://192.0.2.1:7381/", false}, {"http://127.0.0.1:65536/", false}, {at + "x", false}, {at, true},
 	} {
-		link := tc.base + "/open?code=" + code
-		file, err := redirect("Open the workbench: " + link)
-		if !tc.valid {
-			if err == nil || strings.Contains(err.Error(), code) {
-				t.Fatalf("unsafe redirect: %v", err)
-			}
-			continue
+		if got, err := address("Open the workbench: " + tc.at); (err == nil) != tc.valid || tc.valid && got != at {
+			t.Errorf("%s: %q, %v", tc.at, got, err)
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		for path, mode := range map[string]os.FileMode{file: 0600, filepath.Dir(file): 0700} {
-			if info, err := os.Stat(path); err != nil || info.Mode().Perm() != mode {
-				t.Fatalf("not private: %s", path)
-			}
-		}
-		if b, err := os.ReadFile(file); err != nil || !strings.Contains(string(b), link) {
-			t.Fatal("missing local redirect")
-		}
-		last = file
-	}
-	then := time.Now().Add(-2 * lifetime)
-	if err := os.Chtimes(last, then, then); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := redirect("Open the workbench: " + origin + "/open?code=" + code); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(last); !os.IsNotExist(err) {
-		t.Fatal("expired redirect remains")
 	}
 }

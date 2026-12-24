@@ -2,7 +2,6 @@ package web
 
 import (
 	"net/url"
-	"runtime"
 	"strconv"
 	"time"
 
@@ -28,7 +27,7 @@ templ head(title string) {
 // workspacePage is the workspace: one document for every tab's URL, drawn by ui/shell.js. Its
 // modules are named up front so they load at once rather than import by import. htmx settles a swap
 // at once: it binds a new form only then, and a click before that would post it as a whole page.
-templ workspacePage(principal string) {
+templ workspacePage(principal string, device bool) {
 	<!DOCTYPE html>
 	<html lang="en">
 		<head>
@@ -36,7 +35,7 @@ templ workspacePage(principal string) {
 			<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"/>
 			<meta name="color-scheme" content="dark light"/>
 			<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"historyEnabled":false,"historyCacheSize":0,"defaultSettleDelay":0,"attributesToSettle":["class","width","height"]}'/>
-			<meta name="munsu-principal" content={ principal }/>
+			<meta name="munsu-principal" content={ principal } data-device?={ device }/>
 			<meta name="theme-color" content="#121419"/>
 			<title>munsu</title>
 			<link rel="manifest" href={ assetURL("app.webmanifest") }/>
@@ -448,39 +447,16 @@ templ archiveSection(v boardView) {
 	</section>
 }
 
-// loginPage is sign-in with the API token; lan is a request from the LAN, which pairs instead.
-// refused is a token that did not check, and link why a one-time link signed nothing in.
-templ loginPage(refused, lan bool, link linkRefusal) {
+// unpairedPage is what a browser on the LAN gets until its device is paired.
+templ unpairedPage() {
 	<!DOCTYPE html>
 	<html lang="en">
-		@head("Sign in")
+		@head("Pair this device")
 		<body class="login-body">
 			<main class="login">
 				@brand()
-				if lan {
-					<h1>Pair this device</h1>
-					<p class="muted">The API token works only on the machine that runs munsu serve. To use the workbench from this device, scan the pairing code that <code>munsu serve --lan</code> prints, or that its Devices page shows, on that machine.</p>
-				} else {
-					<h1>Sign in to the workbench</h1>
-					switch link {
-						case linkBad:
-							<p class="error" role="alert">That sign-in link was used, expired or not valid. Restart munsu serve for a new one, which also signs out every other browser, or paste the token below.</p>
-						case linkThrottled:
-							<p class="error" role="alert">Too many failed tries from this address; wait a minute, then open the link again or paste the token below.</p>
-					}
-					<p class="muted">Paste the API token from <code>~/.munsu/secrets/api-token</code>. The browser keeps a session cookie, never the token.</p>
-					if runtime.GOOS == "darwin" {
-						<p class="muted">To copy it, run <code>pbcopy &lt; ~/.munsu/secrets/api-token</code> on this machine.</p>
-					}
-					if refused {
-						<p class="error" role="alert">That token is not valid.</p>
-					}
-					<form method="post" action="/login" class="login-form">
-						<label for="token">API token</label>
-						<input id="token" name="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required autofocus/>
-						<button type="submit" class="primary">Sign in</button>
-					</form>
-				}
+				<h1>Pair this device</h1>
+				<p class="muted">To use the workbench from this device, scan the pairing code that <code>munsu serve --lan</code> prints, or that its Devices page shows, on the machine that runs it.</p>
 			</main>
 			<script type="module" src={ assetURL("signin.js") }></script>
 		</body>

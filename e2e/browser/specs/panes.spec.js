@@ -1,6 +1,6 @@
 // The workspace's own parts: panes and tabs that keep what is typed in them, the layout across a
 // reload, the banner of a task that waits, a part that fails, and two windows of four live panes.
-import { test, expect, signIn, checkView } from "../fixtures.js";
+import { test, expect, openHome, checkView } from "../fixtures.js";
 import { agent, tab, task } from "../workspace.js";
 
 test.use({ serviceWorkers: "block" });
@@ -12,7 +12,7 @@ test("panes split, resize, take a tab and come back after a reload", async ({ pa
   test.skip(info.project.name === "phone", "a phone shows one screen at a time");
   const id = "panes.desktop";
   start(rig, id);
-  await signIn(page, rig);
+  await openHome(page, rig);
   await agent(page, info, id, "soldier-1").click();
   const box = page.getByRole("textbox", { name: "Message to " + id + "/soldier-1" });
   await box.fill("kept while its tab moves");
@@ -54,7 +54,7 @@ test("a task that waits shows in the filters and the banner", async ({ page, rig
   const id = "calm." + info.project.name, held = "held." + info.project.name;
   for (const t of [id, held]) start(rig, t);
   rig.munsu("hold", held + "/soldier-1");
-  await signIn(page, rig);
+  await openHome(page, rig);
   await expect(task(page, info, held)).toHaveAccessibleName(/needs you: soldier-1 is on hold/);
   const show = page.getByRole("group", { name: "Show" });
   await show.getByRole("button", { name: /^Needs you/ }).click();
@@ -86,7 +86,7 @@ test("the first Tab offers a way past the tree to the focused pane's message box
   test.skip(info.project.name === "phone", "a phone shows one screen at a time");
   const id = "skip." + info.project.name;
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
   const box = page.getByRole("textbox", { name: "Message to " + id + "/soldier-1" });
   await expect(box).toBeVisible();
@@ -107,7 +107,7 @@ test("the first Tab offers a way past the tree to the focused pane's message box
 
 test("columns that do not fit show one pane, never slivers", async ({ page, rig }, info) => {
   test.skip(info.project.name === "phone", "a phone shows one screen at a time");
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.goto(rig.base + "/workflows");
   const pane = page.locator("#panes .pane");
   for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Split right", exact: true }).first().click();
@@ -124,7 +124,7 @@ test("the changes panel counts against the columns", async ({ page, rig }, info)
   test.skip(info.project.name === "phone", "a phone shows one screen at a time");
   const id = "cols." + info.project.name;
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.goto(rig.base + "/tasks/" + id);
   const pane = page.locator("#panes .pane");
   await page.getByRole("button", { name: "Split right", exact: true }).first().click();
@@ -156,7 +156,7 @@ test("a part that fails leaves the rest of the workspace working", async ({ page
   const id = "fault." + info.project.name;
   start(rig, id);
   await page.route("**/ui/changes.js", (route) => route.fulfill({ contentType: "text/javascript", body: 'export const Changes = () => { throw new Error("made to fail"); }; export const Diff = Changes, HandinCard = Changes, VerdictCard = Changes;' }));
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.goto(rig.base + chat(id));
   await page.getByRole("button", { name: "Changes and review" }).click();
   await expect(page.getByRole("alert")).toContainText("This part of the page failed");
@@ -171,7 +171,7 @@ test("two windows of four live panes each answer at once", async ({ page, rig },
   test.skip(info.project.name === "phone", "a phone shows one screen at a time");
   const ids = [1, 2, 3, 4].map((n) => "live" + n);
   for (const t of ids) start(rig, t);
-  await signIn(page, rig);
+  await openHome(page, rig);
   // The page saves its own layout once its first tab has loaded.
   await expect(tab(page).getByText("active tasks")).toBeVisible();
   const pane = (n) => ({ id: n, tabs: [{ id: n + 10, path: "/tasks/live" + n + "/seats/soldier-1/" + (n % 2 ? "terminal" : "chat"), title: "" }], active: 0 });

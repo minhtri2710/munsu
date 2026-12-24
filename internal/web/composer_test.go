@@ -17,23 +17,20 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/device"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
 // The composer's files and messages: an upload is kept private in the task's dir under a name of
-// munsu's own and its path reaches the seat; a send is bound to one run, one seat and the sign-in
+// munsu's own and its path reaches the seat; a send is bound to one run, one seat and the principal
 // that uploaded, and uses each upload once. Each refusal has the valid case beside it.
 func TestComposer(t *testing.T) {
-	r := newActionRig(t)
-	browser, other := client(t), client(t)
-	same := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin"}
-	for _, c := range []*http.Client{browser, other} {
-		if res, _ := do(t, c, r.srv, call{"POST", "/login", same, url.Values{"token": {token}}}); res.StatusCode != 303 {
-			t.Fatalf("sign-in: %d", res.StatusCode)
-		}
-	}
+	lan := &LAN{Pairing: device.NewPairing(device.PairTTL), URL: lanURL}
+	r := newRig(t, Config{LAN: lan})
+	browser := client(t)
+	other, _ := phone(t, r.srv, lan.Devices)
 	hx := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin", "HX-Request": "true"}
 	if res, body := do(t, browser, r.srv, call{"POST", "/tasks", hx, url.Values{"id": {"com.t"}, "project": {"app"}, "brief": {"b"}, "harness": {"fake"}}}); res.StatusCode != 201 {
 		t.Fatalf("start: %d %s", res.StatusCode, body)
@@ -144,7 +141,7 @@ func TestComposer(t *testing.T) {
 	}{
 		{"no run", browser, to, "", []string{name}},
 		{"another run", browser, to, "0000", []string{name}},
-		{"another sign-in", other, to, tk.UUID, []string{name}},
+		{"another principal", other, to, tk.UUID, []string{name}},
 		{"another seat", browser, "com.t/reviewer-1", tk.UUID, []string{name}},
 		{"a name never uploaded", browser, to, tk.UUID, []string{name, "../task.yaml"}},
 		{"too many files", browser, to, tk.UUID, slices.Repeat([]string{name}, task.AttachmentsPerSend+1)},

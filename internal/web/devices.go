@@ -34,7 +34,7 @@ type pairView struct {
 }
 
 func (s *server) devices(w http.ResponseWriter, r *http.Request) {
-	v := devicesView{On: s.cfg.LAN != nil, CanPair: s.cfg.LAN != nil && whoOf(r).device == "" && s.local(r)}
+	v := devicesView{On: s.cfg.LAN != nil, CanPair: s.cfg.LAN != nil && whoOf(r).local}
 	if v.On {
 		var err error
 		if v.List, err = s.cfg.LAN.Devices.List(); err != nil {
@@ -45,7 +45,7 @@ func (s *server) devices(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, devicesPage(v))
 }
 
-// mint makes a pairing code for a loopback sign-in or bearer; a device or a LAN request may not.
+// mint makes a pairing code for this machine; a device may not.
 func (s *server) mint(w http.ResponseWriter, r *http.Request) {
 	const title, back = "Pair a device", "/devices"
 	if s.cfg.LAN == nil {
@@ -53,7 +53,7 @@ func (s *server) mint(w http.ResponseWriter, r *http.Request) {
 			Why: "LAN pairing is off", Step: "run munsu serve --lan"})
 		return
 	}
-	if whoOf(r).device != "" || !s.local(r) {
+	if !whoOf(r).local {
 		s.respond(w, r, http.StatusForbidden, title, back, outcome{Kind: kindRefused, Title: "Refused",
 			Why: "only the workbench on this machine's loopback address mints a pairing code", Step: "open the workbench on this machine"})
 		return

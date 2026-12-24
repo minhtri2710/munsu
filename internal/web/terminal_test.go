@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/device"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
@@ -98,12 +99,13 @@ func viewID(t *testing.T, ch <-chan sse) string {
 
 // TestSeatTerminal drives a seat's terminal as the lead would from a browser: the screen
 // streams, keys reach the pane, the first key of a session puts the seat on hold and the hold
-// comes off when the typing idles, the page leaves, the stream drops or the sign-in ends, a hold
+// comes off when the typing idles, the page leaves, the stream drops or the device signs out, a hold
 // the lead put on stays, and each session's start and end are in the journal without the text.
 // Each refusal (a headless seat, a host that cannot type, a dead pane, a closed view, a stopped
-// task, no sign-in, a cross-origin post) has the valid case beside it.
+// task, a device signed out, a cross-origin post) has the valid case beside it.
 func TestSeatTerminal(t *testing.T) {
-	r := newRig(t, Config{TermPoll: 20 * time.Millisecond, TermIdle: 400 * time.Millisecond})
+	lan := &LAN{Pairing: device.NewPairing(device.PairTTL), URL: lanURL}
+	r := newRig(t, Config{LAN: lan, TermPoll: 20 * time.Millisecond, TermIdle: 400 * time.Millisecond})
 	// fake gets a headless mode, and layout term a headless reader, which a review of a hand-in
 	// opens.
 	noErr(t, os.WriteFile(r.h.Harnesses("fake.yaml"), []byte("name: fake\nversion_cmd: [sh, -c, \"echo fake 1.2.3\"]\ncommand: [fakeagent]\nisolate:\n  argv: [--isolated]\nheadless: {args: [-p], format: claude-stream-json}\n"), 0o600))
@@ -119,9 +121,6 @@ func TestSeatTerminal(t *testing.T) {
 
 	browser := client(t)
 	same := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin"}
-	if res, _ := do(t, browser, r.srv, call{"POST", "/login", same, url.Values{"token": {token}}}); res.StatusCode != 303 {
-		t.Fatalf("sign-in: %d", res.StatusCode)
-	}
 	hx := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin", "HX-Request": "true"}
 	if res, body := do(t, browser, r.srv, call{"POST", "/tasks", hx, url.Values{"id": {"term.t"}, "project": {"app"}, "brief": {"b"}, "layout": {"term"}}}); res.StatusCode != 201 {
 		t.Fatalf("start: %d %s", res.StatusCode, body)
@@ -240,10 +239,10 @@ func TestSeatTerminal(t *testing.T) {
 	// A serve that ended mid-session left that hold, which no typing of the next one ends: its
 	// page names munsu hold --off.
 	again, err := New(Config{Home: r.h, Load: func() (task.Env, error) { return task.Env{}, errors.New("restarted") },
-		Auth: func(s string) bool { return s == token }, Log: log.New(io.Discard, "", 0)})
+		Log: log.New(io.Discard, "", 0)})
 	noErr(t, err)
 	restarted := httptest.NewServer(again)
-	_, body = do(t, http.DefaultClient, restarted.URL, call{"GET", "/tasks/term.t", map[string]string{"Authorization": "Bearer " + token}, nil})
+	_, body = do(t, http.DefaultClient, restarted.URL, call{"GET", "/tasks/term.t", nil, nil})
 	restarted.Close()
 	if !strings.Contains(body, "munsu hold --off "+seat) || strings.Contains(body, "while the lead types") {
 		t.Error("a restarted serve's task page does not name munsu hold --off for the hold left behind")
@@ -324,43 +323,30 @@ func TestSeatTerminal(t *testing.T) {
 		t.Error("a dropped stream left the seat on hold")
 	}
 
-	// A sign-in that ends ends the stream, and the session with it.
-	other := client(t)
-	if res, _ := do(t, other, r.srv, call{"POST", "/login", same, url.Values{"token": {token}}}); res.StatusCode != 303 {
-		t.Fatal("second sign-in")
-	}
+	// A device that signs out ends its stream, and the session with it.
+	other, _ := phone(t, r.srv, lan.Devices)
 	ch, _ = follow(t, other, r.srv, tk.ID, "soldier-1", tk.UUID, 1)
 	view = viewID(t, ch)
 	if code, _ := input(other, same, view, "w"); code != 204 {
 		t.Fatalf("input: %d", code)
 	}
-	// Another sign-in cannot post to this view.
+	// Another principal cannot post to this view.
 	if code, _ := input(browser, same, view, "q"); code != 409 {
-		t.Errorf("input into another sign-in's view: %d, want 409", code)
+		t.Errorf("input into another principal's view: %d, want 409", code)
 	}
 	do(t, other, r.srv, call{"POST", "/logout", same, nil})
 	next(t, ch, "end", "sign-in ended")
 	typed(12, task.TypingExpired)
 
-	// Without a session nothing is typed; a cross-origin post with one is refused too.
+	// A device that is not paired types nothing; a cross-origin post is refused too.
 	ch, cancel = follow(t, browser, r.srv, tk.ID, "soldier-1", tk.UUID, 1)
 	view = viewID(t, ch)
 	before = r.host.typedInto(seat)
-	anon := client(t)
-	if code, _ := input(anon, same, view, "x"); code != 401 {
-		t.Errorf("input without a session: %d, want 401", code)
+	if code, _ := input(other, map[string]string{"X-Forwarded-For": "192.0.2.1"}, view, "x"); code != 403 {
+		t.Errorf("input of a device signed out: %d, want 403", code)
 	}
 	if code, _ := input(browser, map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}, view, "x"); code != 403 {
 		t.Errorf("cross-origin input: %d, want 403", code)
-	}
-	for _, in := range []call{{"GET", base, map[string]string{"HX-Request": "true"}, nil}, {"GET", "/ui/events", map[string]string{"Accept": "text/event-stream"}, nil},
-		{"POST", base + "/leave", same, url.Values{"view": {view}}}} {
-		if res, _ := do(t, anon, r.srv, in); res.StatusCode != 401 {
-			t.Errorf("%s %s without a session: %d, want 401", in.method, in.path, res.StatusCode)
-		}
-	}
-	if res, _ := do(t, anon, r.srv, call{"GET", base, map[string]string{"Sec-Fetch-Mode": "navigate"}, nil}); res.StatusCode != 303 {
-		t.Errorf("terminal tab without a session: %d, want 303", res.StatusCode)
 	}
 	if got := r.host.typedInto(seat); got != before {
 		t.Errorf("a refused post typed %q", got[len(before):])
@@ -609,9 +595,6 @@ func TestSeatTerminalViews(t *testing.T) {
 	r := newRig(t, Config{TermPoll: poll, TermIdle: idle})
 	browser := client(t)
 	same := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin"}
-	if res, _ := do(t, browser, r.srv, call{"POST", "/login", same, url.Values{"token": {token}}}); res.StatusCode != 303 {
-		t.Fatalf("sign-in: %d", res.StatusCode)
-	}
 	hx := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin", "HX-Request": "true"}
 	if res, body := do(t, browser, r.srv, call{"POST", "/tasks", hx, url.Values{"id": {"views.t"}, "project": {"app"}, "brief": {"b"}, "harness": {"fake"}}}); res.StatusCode != 201 {
 		t.Fatalf("start: %d %s", res.StatusCode, body)
@@ -778,7 +761,6 @@ func TestSeatTerminalExited(t *testing.T) {
 	r := newRig(t, Config{TermPoll: 10 * time.Millisecond})
 	browser := client(t)
 	same := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin"}
-	do(t, browser, r.srv, call{"POST", "/login", same, url.Values{"token": {token}}})
 	hx := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin", "HX-Request": "true"}
 	if res, body := do(t, browser, r.srv, call{"POST", "/tasks", hx, url.Values{"id": {"gone.t"}, "project": {"app"}, "brief": {"b"}, "harness": {"fake"}}}); res.StatusCode != 201 {
 		t.Fatalf("start: %d %s", res.StatusCode, body)

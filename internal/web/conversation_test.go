@@ -27,8 +27,6 @@ import (
 func TestConversationAccess(t *testing.T) {
 	l := newLAN(t)
 	phone := []*http.Cookie{l.pair("phone")}
-	session := []*http.Cookie{cookieNamed(l.do(lanReq{method: "POST", path: "/login", from: loopPeer, form: url.Values{"token": {token}}}), sessionCookiePrefix+"0")}
-	bearer := map[string]string{"Authorization": "Bearer " + token}
 	const page, access = "/tasks/t1/seats/soldier-1/conversation", "/ui/conversation/access"
 	get := func(path, from string, c []*http.Cookie) lanReq {
 		return lanReq{method: "GET", path: path, from: from, cookies: c}
@@ -44,20 +42,19 @@ func TestConversationAccess(t *testing.T) {
 		code   int
 		want   string
 	}{
-		{"loopback session reads", nil, get(page, loopPeer, session), 404, ""},
-		{"loopback bearer reads", nil, lanReq{method: "GET", path: page, from: loopPeer, header: bearer}, 404, ""},
+		{"this machine reads", nil, get(page, loopPeer, nil), 404, ""},
 		{"device from the LAN is refused", nil, get(page, lanPeer, phone), 403, "paired devices"},
 		{"device from loopback is still a device", nil, get(page, loopPeer, phone), 403, "paired devices"},
 		{"device sees it may not change", nil, get(access, loopPeer, phone), 200, `{"paired_devices":false,"may_change":false}`},
-		{"loopback sees it may", nil, get(access, loopPeer, session), 200, `{"paired_devices":false,"may_change":true}`},
+		{"loopback sees it may", nil, get(access, loopPeer, nil), 200, `{"paired_devices":false,"may_change":true}`},
 		{"device turns it on", nil, set(loopPeer, "1", phone), 403, "loopback"},
-		{"cross-origin turn on", nil, lanReq{method: "POST", path: access, from: loopPeer, cookies: session, header: map[string]string{"Origin": "https://evil.example"}, form: url.Values{"paired_devices": {"1"}}}, 403, ""},
-		{"no value", nil, set(loopPeer, "yes", session), 400, "1 or 0"},
-		{"loopback turns it on", nil, set(loopPeer, "1", session), 200, `"paired_devices":true`},
+		{"cross-origin turn on", nil, lanReq{method: "POST", path: access, from: loopPeer, header: map[string]string{"Origin": "https://evil.example"}, form: url.Values{"paired_devices": {"1"}}}, 403, ""},
+		{"no value", nil, set(loopPeer, "yes", nil), 400, "1 or 0"},
+		{"loopback turns it on", nil, set(loopPeer, "1", nil), 200, `"paired_devices":true`},
 		{"device now reads", nil, get(page, lanPeer, phone), 404, ""},
-		{"nobody signed in still does not", nil, lanReq{method: "GET", path: page, from: lanPeer, header: map[string]string{"HX-Request": "true"}}, 401, ""},
+		{"a device not paired still does not", nil, lanReq{method: "GET", path: page, from: lanPeer, header: map[string]string{"HX-Request": "true"}}, 401, ""},
 		{"a setting that does not read is off", func() { noErr(t, os.WriteFile(file, []byte("paired_devices: maybe\n"), 0o600)) }, get(page, lanPeer, phone), 403, "paired devices"},
-		{"turned off", nil, set(loopPeer, "0", session), 200, `"paired_devices":false`},
+		{"turned off", nil, set(loopPeer, "0", nil), 200, `"paired_devices":false`},
 		{"device refused again", nil, get(page, lanPeer, phone), 403, ""},
 	} {
 		if c.before != nil {
@@ -75,7 +72,7 @@ func TestConversationChannel(t *testing.T) {
 	home := store.Home{Root: t.TempDir()}
 	devices := device.NewStore(home)
 	_, h, err := newServer(Config{Home: home, Load: func() (task.Env, error) { return task.Env{}, errors.New("unused") },
-		Auth: func(k string) bool { return k == token }, Log: log.New(io.Discard, "", 0), TermPoll: 10 * time.Millisecond,
+		Log: log.New(io.Discard, "", 0), TermPoll: 10 * time.Millisecond,
 		LAN: &LAN{Devices: devices, Pairing: device.NewPairing(device.PairTTL), URL: lanURL}})
 	noErr(t, err)
 	srv := httptest.NewServer(h)
@@ -183,7 +180,6 @@ func TestConversationFollow(t *testing.T) {
 	noErr(t, (&harness.Verified{}).Record(r.h, harness.VerifiedRow{Harness: "fake", Version: "1.2.3", Provider: "direct", Args: a.ArgsKey("", "", nil), Date: "2026-12-18"}))
 	browser := client(t)
 	hx := map[string]string{"HX-Request": "true", "Origin": r.srv, "Sec-Fetch-Site": "same-origin"}
-	do(t, browser, r.srv, call{"POST", "/login", hx, url.Values{"token": {token}}})
 	if res, body := do(t, browser, r.srv, call{"POST", "/tasks", hx, url.Values{"id": {"talk"}, "project": {"app"}, "brief": {"b"}, "harness": {"fake"}}}); res.StatusCode != 201 {
 		t.Fatalf("start: %d %s", res.StatusCode, body)
 	}

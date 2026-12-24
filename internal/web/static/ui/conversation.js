@@ -7,7 +7,7 @@ import { Markdown } from "./markdown.js";
 
 // places is where each conversation was being read: the entry at the top, how far it sat from
 // there, and which folds were open. It holds ids only, never a word of the conversation, and
-// lives as long as this window's sign-in.
+// lives as long as this window's principal.
 const places = new Map();
 onSignedOut(() => places.clear());
 // How many pages of earlier entries are read again to get back to a place.

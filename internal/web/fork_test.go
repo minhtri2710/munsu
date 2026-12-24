@@ -30,9 +30,6 @@ func TestForkAction(t *testing.T) {
 	noErr(t, os.WriteFile(r.h.Config(), append(cfg, "defaults:\n  worktree: clone\n"...), 0o600))
 	browser := client(t)
 	hx := map[string]string{"HX-Request": "true", "Origin": r.srv, "Sec-Fetch-Site": "same-origin"}
-	if res, _ := do(t, browser, r.srv, call{"POST", "/login", hx, url.Values{"token": {token}}}); res.StatusCode != 303 {
-		t.Fatalf("sign-in: %d", res.StatusCode)
-	}
 	res, body := do(t, browser, r.srv, call{"POST", "/tasks", hx, url.Values{"id": {"fix.login"}, "project": {"app"}, "brief": {"fix it"}, "harness": {"fake"}}})
 	if res.StatusCode != 201 {
 		t.Fatalf("start: %d %s", res.StatusCode, body)

@@ -25,9 +25,6 @@ func TestChangesRoutes(t *testing.T) {
 	r := newActionRig(t)
 	browser := client(t)
 	same := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin"}
-	if res, _ := do(t, browser, r.srv, call{"POST", "/login", same, url.Values{"token": {token}}}); res.StatusCode != 303 {
-		t.Fatalf("sign-in: %d", res.StatusCode)
-	}
 	if res, body := do(t, browser, r.srv, call{"POST", "/tasks", same, url.Values{"id": {"fix.login"}, "project": {"app"}, "brief": {"fix it"}, "harness": {"fake"}}}); res.StatusCode != 201 {
 		t.Fatalf("start: %d %s", res.StatusCode, body)
 	}
@@ -199,14 +196,11 @@ func TestChangesRoutes(t *testing.T) {
 // changed and its counts, its diff lines, the checks record with each check's pass or fail, exit
 // and output tail, the empty state with no record, a seat's markup carried as data with its
 // escapes stripped, and refusals of a sha that is no hand-in (409), of no sha (400), of an
-// unknown task (404) and of no session (401). The old hand-in URL opens the workspace.
+// unknown task (404). The old hand-in URL opens the workspace.
 func TestChangesHandIns(t *testing.T) {
 	r := newActionRig(t)
 	browser := client(t)
 	same := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin"}
-	if res, _ := do(t, browser, r.srv, call{"POST", "/login", same, url.Values{"token": {token}}}); res.StatusCode != 303 {
-		t.Fatalf("sign-in: %d", res.StatusCode)
-	}
 	if res, body := do(t, browser, r.srv, call{"POST", "/tasks", same, url.Values{"id": {"fix.login"}, "project": {"app"}, "brief": {"fix it"}, "harness": {"fake"}}}); res.StatusCode != 201 {
 		t.Fatalf("start: %d %s", res.StatusCode, body)
 	}
@@ -318,11 +312,6 @@ func TestChangesHandIns(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"/tasks/fix.login/changes", "/tasks/fix.login/changes/file", "/tasks/fix.login/handin/" + second} {
-		if res, _ := do(t, client(t), r.srv, call{"GET", path, map[string]string{"Sec-Fetch-Mode": "cors"}, nil}); res.StatusCode != 401 {
-			t.Errorf("%s without a session: %d, want 401", path, res.StatusCode)
-		}
-	}
 }
 
 // TestOverviewWaiting says that nothing waits only when no task, no line of no task and no unread
@@ -331,9 +320,6 @@ func TestOverviewWaiting(t *testing.T) {
 	r := newActionRig(t)
 	browser := client(t)
 	same := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin"}
-	if res, _ := do(t, browser, r.srv, call{"POST", "/login", same, url.Values{"token": {token}}}); res.StatusCode != 303 {
-		t.Fatalf("sign-in: %d", res.StatusCode)
-	}
 	if res, body := do(t, browser, r.srv, call{"POST", "/tasks", same, url.Values{"id": {"fix.login"}, "project": {"app"}, "brief": {"fix it"}, "harness": {"fake"}}}); res.StatusCode != 201 {
 		t.Fatalf("start: %d %s", res.StatusCode, body)
 	}

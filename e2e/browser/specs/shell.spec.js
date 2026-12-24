@@ -1,9 +1,9 @@
 // The workspace: one page whose tree and live views come over one event stream.
-import { test, expect, signIn, checkView } from "../fixtures.js";
+import { test, expect, openHome, checkView } from "../fixtures.js";
 import { agent } from "../workspace.js";
 
 test("a form field with several values is posted once for each", async ({ page, rig }) => {
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.route("**/posted", (route) => route.fulfill({ json: { body: route.request().postData() } }));
   const lib = await page.locator('link[rel="modulepreload"][href$="/ui/lib.js"]').getAttribute("href");
   const res = await page.evaluate(async (src) => (await import(src)).api("/posted", { form: { id: ["a,b", "c"], steer: true, dry: false, to: "x" } }), lib);
@@ -15,7 +15,7 @@ test("a form field with several values is posted once for each", async ({ page, 
 test("a named run shows its name, its step readable", async ({ page, rig }, info) => {
   const id = "named." + info.project.name, name = "a-formula-with-a-very-long-name-that-cannot-fit-a-row · review #2 (abc123)";
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
   const src = await page.locator('link[rel="modulepreload"][href$="/ui/shell-state.js"]').getAttribute("href");
   await expect(page.getByRole("heading", { level: 1 })).toContainText(id);
@@ -48,7 +48,7 @@ test("a named run shows its name, its step readable", async ({ page, rig }, info
 test("the workspace lists a live task's agents over one stream", async ({ page, rig }, info) => {
   const id = "shell." + info.project.name;
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
-  await signIn(page, rig);
+  await openHome(page, rig);
   const streams = [];
   page.on("request", (r) => { if (r.url().includes("/ui/events") && r.method() === "GET") streams.push(r.url()); });
   await page.goto(rig.base + "/");

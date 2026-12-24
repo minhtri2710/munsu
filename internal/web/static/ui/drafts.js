@@ -1,5 +1,5 @@
 // A draft is the unsent text of one seat of one run, kept in this window and shown only to the
-// sign-in that typed it: principal is the server's marker of it, and no draft is read or kept
+// principal that typed it: principal is the server's marker of it, and no draft is read or kept
 // while it is unknown. Storage that fails keeps nothing.
 
 const PREFIX = "munsu.draft.";

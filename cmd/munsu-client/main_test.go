@@ -79,7 +79,7 @@ func TestClient(t *testing.T) {
 	load := func() (task.Env, error) {
 		return task.Env{Home: home, Sys: task.OS(), Host: func(string) (pane.Host, error) { return nil, errors.New("no panes") }}, nil
 	}
-	wb, err := web.New(web.Config{Home: home, Load: load, Auth: func(string) bool { return false }, LAN: lan, Log: log, Activity: stream})
+	wb, err := web.New(web.Config{Home: home, Load: load, LAN: lan, Log: log, Activity: stream})
 	check(err)
 	var lost, redirect atomic.Bool
 	var sends atomic.Int32
@@ -87,6 +87,8 @@ func TestClient(t *testing.T) {
 		if r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "" || r.Header.Get("Authorization") != "" {
 			t.Error("unexpected auth header")
 		}
+		// The client is another computer: what this machine's own address admits is not its doing.
+		r.RemoteAddr = "192.0.2.1:5000"
 		if redirect.Load() {
 			http.Redirect(w, r, "https://127.0.0.1:1/", http.StatusSeeOther)
 			return

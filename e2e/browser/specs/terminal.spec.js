@@ -1,14 +1,14 @@
 // The workspace's seat terminal against a real tmux pane: typing, the hold, the key bar, pasting,
 // an input method, the reader's place, a refused batch and a lost stream; then the drawing of
 // synthetic frames for colours, wide text and large screens.
-import { test, expect, signIn, checkView } from "../fixtures.js";
+import { test, expect, openHome, checkView } from "../fixtures.js";
 
 test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) => {
   const id = "term." + info.project.name;
   const seat = id + "/soldier-1";
   const held = () => rig.json("ls", id).tasks[0].seats.find((s) => s.name === "soldier-1").hold;
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
-  await signIn(page, rig);
+  await openHome(page, rig);
   const posts = [];
   page.on("request", (r) => { if (r.url().endsWith("/terminal/input")) posts.push(new URLSearchParams(r.postData()).get("data")); });
   await page.addInitScript(() => {
@@ -278,7 +278,7 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
 });
 
 test("terminal frames draw colours, wide text and large screens", async ({ page, rig }, info) => {
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.goto(rig.base + "/");
   const got = await page.evaluate(async () => {
     const url = document.querySelector('link[rel=modulepreload][href$="ui/terminal-screen.js"]').href;
@@ -364,7 +364,7 @@ test("an ended seat shows its last screen and takes no keys until it is restarte
   const id = "ended." + info.project.name;
   const seat = id + "/soldier-1";
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/terminal");
   const status = page.locator("[data-term-status]");
   const rows = page.locator(".term-rows");

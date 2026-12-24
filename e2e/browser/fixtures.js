@@ -1,4 +1,4 @@
-// The fixtures every spec uses: the rig, a page signed in to munsu serve that fails its test on a
+// The fixtures every spec uses: the rig, a page of munsu serve that fails its test on a
 // page error, a CSP violation or a console error, and view checks (no sideways scroll, 44px tap
 // targets on a phone) that also save a screenshot of the view.
 import { test as base, expect } from "@playwright/test";
@@ -21,7 +21,7 @@ export const test = base.extend({
   rig: async ({}, use) => {
     await use(Rig.load());
   },
-  // allowed names console errors a test expects, as a refused sign-in's 401 is; a test may push
+  // allowed names console errors a test expects, as a refused request's 409 is; a test may push
   // a pattern just before the step that causes one.
   allowed: async ({}, use) => {
     await use([]);
@@ -40,11 +40,10 @@ export const test = base.extend({
   },
 });
 
-// signIn signs page in with the rig's API token, as the Human pastes it on /login.
-export async function signIn(page, rig, base = rig.base) {
-  await page.goto(base + "/login");
-  await page.getByLabel("API token").fill(rig.token);
-  await page.getByRole("button", { name: "Sign in" }).click();
+// openHome opens the address munsu serve prints, as the Human types it: nothing else is asked.
+export async function openHome(page, rig, base = rig.base) {
+  await page.goto(base + "/");
+  await expect(page.getByRole("navigation", { name: "Workbench" })).toBeVisible();
   await expect(page).toHaveURL(base + "/");
 }
 

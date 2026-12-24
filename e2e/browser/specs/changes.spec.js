@@ -3,7 +3,7 @@
 // numbers, approves the awaiting step through its confirmation and opens a review round.
 import fs from "node:fs";
 import path from "node:path";
-import { test, expect, signIn, checkView } from "../fixtures.js";
+import { test, expect, openHome, checkView } from "../fixtures.js";
 
 const formulaYAML = `name: wfchanges
 steps:
@@ -22,7 +22,7 @@ test("the changes panel shows a hand-in and decides it", async ({ page, rig }, i
   await rig.waitFor("the build hand-in", 90_000, () => status().steps[1].sha);
   const [{ task: id }, { sha }] = status().steps;
 
-  await signIn(page, rig);
+  await openHome(page, rig);
   // A hand-in's URL, as the task page links it, opens the task with the panel at it: at the
   // side, or in a sheet.
   const handin = rig.base + "/tasks/" + id + "/handin/" + sha;
@@ -128,7 +128,7 @@ test("the changes panel moves only when a person asks", async ({ page, rig }, in
     "soldier: echo one > one.txt && git add one.txt && git commit -qm one && munsu done -m one\n" +
     "reviewer: munsu done FAIL -m 'one is not enough'\n" +
     "soldier-bell: n=$(git rev-list --count HEAD); echo $n > more$n.txt && git add -A && git commit -qm more$n && munsu done -m more");
-  await signIn(page, rig);
+  await openHome(page, rig);
   const latest = async () => (await (await page.request.get(rig.base + "/tasks/" + id + "/changes")).json()).latest;
   // handIn waits for a hand-in other than last and returns it.
   const handIn = async (last) => {
@@ -181,7 +181,7 @@ test("a blocked hand-in shows why until a good one is taken", async ({ page, rig
   rig.munsu("start", id, "--project", "app", "-m",
     "soldier: git rm -q README && git commit -qm drop && munsu done -m drop\n" +
     "soldier-bell: grep -q 'restore the readme' \"$FAKE_DIR/inbox\" && test ! -e README && { d=internal/a/very/deeply/nested/package/path/that/goes/on; mkdir -p $d && touch $d/handler_with_a_very_long_descriptive_name_1.go $d/handler_with_a_very_long_descriptive_name_2.go && echo back > README && git add -A && git commit -qm back && munsu done -m back; }");
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.goto(rig.base + "/tasks/" + id);
   const next = page.locator(".tab-body:not([hidden]) .next");
   await expect(next).toContainText("is blocked by required checks: readme (exit 1)", { timeout: 90_000 });

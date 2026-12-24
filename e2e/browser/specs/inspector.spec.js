@@ -1,7 +1,7 @@
 // A seat's page at each viewport: its generation, policy and capabilities, a hold the CLI sees, an
 // action from a page of another generation refused in place, and a confirmed restart, which the
 // page follows without a reload, then a fork and a rewind from the page.
-import { test, expect, signIn, mark, checkView } from "../fixtures.js";
+import { test, expect, openHome, mark, checkView } from "../fixtures.js";
 import { tab } from "../workspace.js";
 
 // shown is whether the action's result is on screen, inside its tab.
@@ -18,7 +18,7 @@ test("inspect a seat, hold it, refuse a stale action, restart it", async ({ page
   const id = "inspect." + info.project.name;
   rig.munsu("start", id, "--project", "app", "--layout", "webloop", "-m", "turns\nWait.", "--wait=false");
   const inspect = () => rig.json("inspect", id + "/soldier-1");
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.goto(rig.base + "/tasks/" + id);
   await expect(page.locator('[data-seat="soldier-1"] .pill')).toHaveText("alive", { timeout: 60_000 });
   await page.locator('[data-seat="soldier-1"]').getByRole("link", { name: "Inspect" }).click();

@@ -9,7 +9,7 @@ const HEAD = { Accept: "text/html", "X-Requested-With": "munsu" };
 const bare = (path) => path.split("#")[0];
 
 // htmx acts on an answer's headers before any event of its own reaches a listener here when the
-// asking element is gone, so the sign-in is checked on the request itself, as its headers arrive.
+// asking element is gone, so the principal is checked on the request itself, as its headers arrive.
 document.addEventListener("htmx:beforeRequest", (e) => {
   const { xhr, elt } = e.detail;
   xhr.addEventListener("readystatechange", () => {

@@ -13,20 +13,14 @@ import (
 
 func TestSchedules(t *testing.T) {
 	r := newActionRig(t)
-	browser, anon := client(t), client(t)
+	browser := client(t)
 	same := map[string]string{"Origin": r.srv}
 	hx := map[string]string{"Origin": r.srv, "HX-Request": "true"}
 	cross := map[string]string{"Origin": "https://evil.example"}
-	if res, _ := do(t, browser, r.srv, call{"POST", "/login", same, url.Values{"token": {token}}}); res.StatusCode != 303 {
-		t.Fatal(res.StatusCode)
-	}
 	const root = "/schedules"
 	const daily = root + "/daily/"
 	input := url.Values{"name": {"daily"}, "cron": {"@daily"}, "project": {"app"}, "brief": {"<review>"}, "harness": {"fake"}, "paused": {"on"}}
 	for _, path := range []string{root, daily + "run", daily + "pause", daily + "resume", daily + "preview", daily + "remove"} {
-		if res, _ := do(t, anon, r.srv, call{"POST", path, same, input}); res.StatusCode != 401 {
-			t.Errorf("anon %s: %d", path, res.StatusCode)
-		}
 		if res, _ := do(t, browser, r.srv, call{"POST", path, cross, input}); res.StatusCode != 403 {
 			t.Errorf("foreign %s: %d", path, res.StatusCode)
 		}

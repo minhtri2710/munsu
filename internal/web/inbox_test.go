@@ -18,15 +18,12 @@ import (
 // the task function munsu inbox and munsu send call: viewing the lead's or a seat's inbox acks
 // nothing, an ack and a send each have their refusal rows (409 with Why and Next step, 400, 404)
 // beside the nearest valid one, an internal fault is a 500 that names no path of the home, and
-// every route is behind sign-in and the cross-origin check.
+// every post is behind the cross-origin check.
 func TestInbox(t *testing.T) {
 	r := newActionRig(t)
 	browser := client(t)
 	same := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin"}
 	hx := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin", "HX-Request": "true"}
-	if res, _ := do(t, browser, r.srv, call{"POST", "/login", same, url.Values{"token": {token}}}); res.StatusCode != 303 {
-		t.Fatalf("sign-in: %d", res.StatusCode)
-	}
 	if res, body := do(t, browser, r.srv, call{"POST", "/tasks", hx, url.Values{"id": {"fix.login"}, "project": {"app"}, "brief": {"fix it"}, "harness": {"fake"}}}); res.StatusCode != 201 {
 		t.Fatalf("start: %d %s", res.StatusCode, body)
 	}
@@ -217,20 +214,6 @@ func TestInbox(t *testing.T) {
 		}
 	}
 
-	anon := client(t)
-	for _, in := range []call{
-		{"GET", "/tasks/fix.login/inbox", map[string]string{"HX-Request": "true"}, nil},
-		{"GET", "/tasks/fix.login/seats/soldier-1/inbox", map[string]string{"HX-Request": "true"}, nil},
-		{"POST", "/inbox/ack", same, url.Values{"id": {leadID}}},
-		{"POST", "/send", same, url.Values{"to": {"fix.login/soldier-1"}, "text": {"x"}}},
-	} {
-		if res, _ := do(t, anon, r.srv, in); res.StatusCode != 401 {
-			t.Errorf("%s %s without a session: %d, want 401", in.method, in.path, res.StatusCode)
-		}
-	}
-	if res, _ := do(t, anon, r.srv, call{"GET", "/inbox", map[string]string{"Sec-Fetch-Mode": "navigate"}, nil}); res.StatusCode != 303 {
-		t.Errorf("inbox page without a session: %d, want 303 to sign-in", res.StatusCode)
-	}
 	before := len(outbox())
 	cross := map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}
 	for _, in := range []call{

@@ -3,7 +3,7 @@
 // or closed asks for nothing. Pages share ids, so without each tab's own a form posts for another.
 import fs from "node:fs";
 import path from "node:path";
-import { test, expect, signIn, mark } from "../fixtures.js";
+import { test, expect, openHome, mark } from "../fixtures.js";
 import { tab } from "../workspace.js";
 
 // A request the service worker sees is not one a route here can answer.
@@ -26,7 +26,7 @@ test("each tab's forms act on its own task and answer in it", async ({ page, rig
   const [a, b] = ["tabs.a", "tabs.b"];
   for (const id of [a, b]) rig.munsu("start", id, "--project", "app", "--layout", "webloop", "-m", brief, "--wait=false");
   for (const id of [a, b]) await rig.waitFor("the hand-in of " + id, 90_000, () => rig.task(id)?.unreviewed);
-  await signIn(page, rig);
+  await openHome(page, rig);
   const posts = [];
   page.on("request", (r) => { if (r.method() === "POST" && !r.url().includes("/ui/")) posts.push(new URL(r.url()).pathname); });
   await row(page, a).click();
@@ -109,7 +109,7 @@ test("each tab's forms act on its own task and answer in it", async ({ page, rig
 test("a tab opened before the tree knew its run drops the uuid once it does", async ({ page, rig }) => {
   const id = "tabs.unpin", address = rig.base + "/tasks/" + id + "/seats/soldier-1";
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
-  await signIn(page, rig);
+  await openHome(page, rig);
   let release;
   const held = new Promise((r) => (release = r));
   await page.route("**/ui/events", async (route) => { await held; await route.continue(); });
@@ -136,7 +136,7 @@ test("seats, hidden and closed tabs keep apart", async ({ page, rig }) => {
   const [a, b] = ["seats.a", "seats.b"];
   for (const id of [a, b]) rig.munsu("start", id, "--project", "app", "--layout", "webloop", "-m", "turns\nWait.");
   const seat = (id) => rig.json("inspect", id + "/soldier-1");
-  await signIn(page, rig);
+  await openHome(page, rig);
   for (const id of [a, b]) {
     await row(page, id, "soldier-1").focus();
     await page.keyboard.press("Shift+F10");
@@ -177,7 +177,7 @@ test("a refused draft shows in the editor that sent it", async ({ page, rig, all
   const dir = path.join(rig.munsuHome, "formulas");
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.writeFileSync(path.join(dir, "twice.yaml"), "name: twice\nsteps:\n  - {id: one, brief: \"\\n\\nTwo lines down.\"}\n", { mode: 0o600 });
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.getByRole("navigation", { name: "Workbench" }).getByRole("button", { name: "Workflows" }).click();
   await tab(page).getByRole("link", { name: "New workflow" }).click();
   await expect(tab(page).locator("[id$=__wf-name]")).toBeVisible();
@@ -201,7 +201,7 @@ test("a closed tab ignores the answer to its own form", async ({ page, rig }) =>
   const [a, b] = ["closed.a", "closed.b"];
   for (const id of [a, b]) rig.munsu("start", id, "--project", "app", "--layout", "webloop", "-m", "Wait.");
   const held = (id) => rig.json("inspect", id + "/soldier-1").hold;
-  await signIn(page, rig);
+  await openHome(page, rig);
   const posts = [];
   page.on("request", (r) => { if (r.method() === "POST" && !r.url().includes("/ui/")) posts.push(new URL(r.url()).pathname); });
   // closeEarly clicks button in the tab on screen, closes that tab while serve's answer is held,
@@ -246,7 +246,7 @@ test("a closed tab ignores the answer to its own form", async ({ page, rig }) =>
 
 test("a list refreshes after an action whose button a refresh replaced", async ({ page, rig }) => {
   test.setTimeout(60_000);
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.goto(rig.base + "/schedules");
   const form = page.locator("summary").filter({ hasText: "Add a schedule" });
   if (await form.evaluate((el) => !el.parentElement.open)) await form.click();
@@ -276,7 +276,7 @@ test("a list refreshes after an action whose button a refresh replaced", async (
 
 test("a form acts in its tab from the moment it is drawn", async ({ page, rig }) => {
   test.setTimeout(60_000);
-  await signIn(page, rig);
+  await openHome(page, rig);
   await page.goto(rig.base + "/schedules");
   const form = page.locator("summary").filter({ hasText: "Add a schedule" });
   if (await form.evaluate((el) => !el.parentElement.open)) await form.click();
@@ -302,9 +302,9 @@ test("a form acts in its tab from the moment it is drawn", async ({ page, rig })
 });
 
 for (const [what, answer] of [["ended", { status: 401, headers: { "HX-Redirect": "/elsewhere" } }], ["changed", { status: 200, headers: { "X-Munsu-Principal": "another", "HX-Redirect": "/elsewhere" } }]]) {
-  test("a sign-in that " + what + " is seen though the asking part is gone", async ({ page, rig, allowed }) => {
+  test("a principal that " + what + " is seen though the asking part is gone", async ({ page, rig, allowed }) => {
     allowed.push(/status of 401 /);
-    await signIn(page, rig);
+    await openHome(page, rig);
     await expect(tab(page).locator("[id$=__home]")).toBeVisible();
     const kept = await mark(page), left = [];
     page.on("framenavigated", (f) => left.push(new URL(f.url()).pathname));
@@ -314,7 +314,7 @@ for (const [what, answer] of [["ended", { status: 401, headers: { "HX-Redirect":
     const route = await asked.promise;
     await page.evaluate(() => document.querySelector("[id$=__home]").remove());
     await route.fulfill({ contentType: "text/html", body: "<p>not for this window</p>", ...answer });
-    await expect.poll(() => left[0]).toBe(what === "ended" ? "/login" : "/");
+    await expect.poll(() => left[0]).toBe("/");
     await page.waitForLoadState();
     expect(await kept.same()).toBe(false);
     expect(left).not.toContain("/elsewhere");

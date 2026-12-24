@@ -59,19 +59,13 @@ func (s *server) pairedMayRead() bool {
 }
 
 // conversationRefusal is the one policy of every surface that shows what an agent said or was
-// told in its conversation, nil when p may read it. A paired device is a device wherever it
-// connects from, and reads only while the setting allows devices; anyone else reads only from a
-// loopback address.
+// told in its conversation, nil when p may read it: this machine always, and a paired device,
+// wherever it connects from, only while the setting allows devices.
 func (s *server) conversationRefusal(p who) *notice {
-	switch {
-	case p.device == "" && p.loopback:
+	if p.local || p.device != "" && s.pairedMayRead() {
 		return nil
-	case p.device != "" && s.pairedMayRead():
-		return nil
-	case p.device != "":
-		return &notice{"conversations are shown only on the machine that runs munsu", "there, turn on paired devices in the workbench's settings"}
 	}
-	return &notice{"conversations are shown only on the machine that runs munsu", "open the workbench there"}
+	return &notice{"conversations are shown only on the machine that runs munsu", "there, turn on paired devices in the workbench's settings"}
 }
 
 func conversationEnv(home store.Home) task.Env { return task.Env{Home: home, Environ: os.Environ()} }
@@ -209,16 +203,13 @@ type conversationAccess struct {
 	MayChange     bool `json:"may_change"`
 }
 
-// mayChangeAccess is a principal that is not a paired device, on a loopback address.
-func mayChangeAccess(p who) bool { return p.device == "" && p.loopback }
-
 func (s *server) getConversationAccess(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, conversationAccess{s.pairedMayRead(), mayChangeAccess(whoOf(r))})
+	writeJSON(w, http.StatusOK, conversationAccess{s.pairedMayRead(), whoOf(r).local})
 }
 
 // setConversationAccess is POST /ui/conversation/access with paired_devices 1 or 0.
 func (s *server) setConversationAccess(w http.ResponseWriter, r *http.Request) {
-	if !mayChangeAccess(whoOf(r)) {
+	if !whoOf(r).local {
 		writeJSON(w, http.StatusForbidden, notice{"only the workbench on this machine's loopback address changes who reads conversations", "open the workbench on this machine"})
 		return
 	}

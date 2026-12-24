@@ -3,7 +3,7 @@
 // the key bar, send the seat a message it reads, read the hand-in's diff and checks, open a
 // review round, dismiss its FAIL, then preview a --discard stop and stop.
 import fs from "node:fs";
-import { test, expect, signIn, mark, checkView } from "../fixtures.js";
+import { test, expect, openHome, mark, checkView } from "../fixtures.js";
 import { openPage, openTask, tab, task } from "../workspace.js";
 
 // The brief the fake harness runs: the soldier hands in on its first doorbell, once; the reader
@@ -32,7 +32,7 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   const seatState = (name) => rig.json("ls", id).tasks[0].seats.find((s) => s.name === name);
   const here = tab(page), journal = here.locator(".journal-rows");
 
-  await signIn(page, rig);
+  await openHome(page, rig);
 
   // Start from the form; the tree shows the task without a reload, and the task opens.
   const list = await mark(page);
@@ -255,7 +255,7 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
 test("a CLI stop updates the open task page", async ({ page, rig }, info) => {
   const id = "cli." + info.project.name;
   rig.munsu("start", id, "--project", "app", "--layout", "webloop", "-m", "Wait.", "--wait=false");
-  await signIn(page, rig);
+  await openHome(page, rig);
   // The tree's filter narrows to the task; the go-to palette, a phone's way too, opens it.
   await expect(task(page, info, id)).toBeVisible();
   if (info.project.name === "desktop") {

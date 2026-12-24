@@ -1,7 +1,7 @@
 // The workspace: the tree, up to four panes of tabs, the changes panel, and on a phone one screen at
 // a time. A tab's body is placed over its pane rather than inside it, so moving a tab or splitting
 // a pane never builds it again and nothing typed in it is lost.
-import { html, render, api, startStream, useFeed, useMedia, useState, useEffect, useLayoutEffect, useReducer, useRef, useErrorBoundary, seatURL, onSignedOut } from "./lib.js";
+import { html, render, api, startStream, useFeed, useMedia, useState, useEffect, useLayoutEffect, useReducer, useRef, useErrorBoundary, seatURL, paired, onSignedOut } from "./lib.js";
 import { Overlays, Icon, IconBtn, Btn, Chip, Mark, Name, Empty, Outcome, openMenu, toneOf, RUN_TONE } from "./kit.js";
 import { Conversation, AccessSetting } from "./conversation.js";
 import { Composer, clearDrafts } from "./composer.js";
@@ -67,8 +67,8 @@ function Settings() {
     <h2>Privacy</h2><div class="card setting-card"><${AccessSetting} />
       <div class="setting next"><div><b>Paired devices</b><p class="muted">Phones and computers that open this workspace over the LAN.</p></div><${Btn} kind="sm" aria-label="Manage paired devices" onClick=${() => open("/devices")}>Manage<//></div></div>
     <h2>Keyboard</h2><dl class="kv keys-list">${KEYS.map(([k, what]) => html`<div><dt><kbd>${k}</kbd></dt><dd>${what}</dd></div>`)}</dl>
-    <h2>This browser</h2><div class="card setting-card"><div class="setting"><div><b>Sign out</b><p class="muted">Ends this browser's sign-in, and unpairs it when it is a paired device. Unsent drafts go.</p></div>
-      <form method="post" action="/logout" onSubmit=${clearDrafts}><button type="submit" class="btn danger sm">Sign out</button></form></div></div>
+    ${paired && html`<h2>This device</h2><div class="card setting-card"><div class="setting"><div><b>Sign out</b><p class="muted">Unpairs this device. Unsent drafts go.</p></div>
+      <form method="post" action="/logout" onSubmit=${clearDrafts}><button type="submit" class="btn danger sm">Sign out</button></form></div></div>`}
   </div></div>`;
 }
 

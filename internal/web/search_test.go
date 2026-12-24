@@ -21,7 +21,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-// TestSearchPage: the page needs a session, shows a hit escaped with a link to its run, never
+// TestSearchPage: the page shows a hit escaped with a link to its run, never
 // searches conversations however it is asked, logs nothing of a search, pages on, and serves
 // only a few searches at once.
 func TestSearchPage(t *testing.T) {
@@ -46,7 +46,7 @@ func TestSearchPage(t *testing.T) {
 	var hold chan struct{}
 	held := make(chan struct{}, searchSlots)
 	logs := &strings.Builder{}
-	handler, err := New(Config{Home: h, Log: log.New(logs, "", 0), Auth: func(s string) bool { return s == token }, Load: func() (task.Env, error) {
+	handler, err := New(Config{Home: h, Log: log.New(logs, "", 0), Load: func() (task.Env, error) {
 		mu.Lock()
 		c := hold
 		mu.Unlock()
@@ -59,7 +59,6 @@ func TestSearchPage(t *testing.T) {
 	noErr(t, err)
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	bearer := map[string]string{"Authorization": "Bearer " + token}
 
 	for _, c := range []struct {
 		name, path string
@@ -67,21 +66,20 @@ func TestSearchPage(t *testing.T) {
 		code       int
 		want, not  []string
 	}{
-		{"no session goes to sign-in", "/search?q=zebra", map[string]string{"Sec-Fetch-Mode": "navigate"}, 303, nil, []string{"zebra"}},
-		{"an empty query is the form alone", "/search?q=", bearer, 200, []string{`action="/search"`, "munsu search --conversations"}, []string{"search-h"}},
-		{"a hit, escaped, linking to its run", "/search?q=zebra", bearer, 200,
+		{"an empty query is the form alone", "/search?q=", nil, 200, []string{`action="/search"`, "munsu search --conversations"}, []string{"search-h"}},
+		{"a hit, escaped, linking to its run", "/search?q=zebra", nil, 200,
 			[]string{"zebra &lt;script&gt;", `href="/tasks/fix.login?uuid=00000000-0000-4000-8000-000000000001"`, "soldier-1"}, []string{"<script>alert", "zebra transcript", "zebra onscreen", "Older results"}},
-		{"a transcript is not searched", "/search?q=zebra+transcript", bearer, 200, []string{"No hit."}, []string{"data-hit"}},
-		{"nor a notice's screen", "/search?q=zebra+onscreen", bearer, 200, []string{"No hit."}, []string{"data-hit"}},
-		{"the notice before its screen is", "/search?q=quiet&kind=mail", bearer, 200, []string{`data-hit="mail"`}, nil},
-		{"kind mail", "/search?q=zebra&kind=mail", bearer, 200, []string{`data-hit="mail"`}, nil},
-		{"kind conversation", "/search?q=zebra&kind=conversation", bearer, 400, []string{"never searched here", "munsu search --conversations"}, []string{"data-hit"}},
-		{"asking for conversations", "/search?q=zebra&conversations=1", bearer, 400, []string{"never searched here"}, []string{"data-hit"}},
-		{"an unknown kind", "/search?q=zebra&kind=mails", bearer, 400, []string{"not a search kind"}, nil},
-		{"a query too short", "/search?q=z", bearer, 400, []string{"2 to 200 bytes", "one word or phrase"}, nil},
-		{"the shortest query", "/search?q=ze", bearer, 200, []string{"data-hit"}, nil},
-		{"a cursor munsu did not give", "/search?q=zebra&after=nonsense", bearer, 400, []string{"search again without it"}, nil},
-		{"a full page links on", "/search?q=many+lines&project=app", bearer, 200, []string{"Older results"}, nil},
+		{"a transcript is not searched", "/search?q=zebra+transcript", nil, 200, []string{"No hit."}, []string{"data-hit"}},
+		{"nor a notice's screen", "/search?q=zebra+onscreen", nil, 200, []string{"No hit."}, []string{"data-hit"}},
+		{"the notice before its screen is", "/search?q=quiet&kind=mail", nil, 200, []string{`data-hit="mail"`}, nil},
+		{"kind mail", "/search?q=zebra&kind=mail", nil, 200, []string{`data-hit="mail"`}, nil},
+		{"kind conversation", "/search?q=zebra&kind=conversation", nil, 400, []string{"never searched here", "munsu search --conversations"}, []string{"data-hit"}},
+		{"asking for conversations", "/search?q=zebra&conversations=1", nil, 400, []string{"never searched here"}, []string{"data-hit"}},
+		{"an unknown kind", "/search?q=zebra&kind=mails", nil, 400, []string{"not a search kind"}, nil},
+		{"a query too short", "/search?q=z", nil, 400, []string{"2 to 200 bytes", "one word or phrase"}, nil},
+		{"the shortest query", "/search?q=ze", nil, 200, []string{"data-hit"}, nil},
+		{"a cursor munsu did not give", "/search?q=zebra&after=nonsense", nil, 400, []string{"search again without it"}, nil},
+		{"a full page links on", "/search?q=many+lines&project=app", nil, 200, []string{"Older results"}, nil},
 	} {
 		res, body := do(t, client(t), srv.URL, call{"GET", c.path, c.header, nil})
 		if res.StatusCode != c.code {
@@ -100,12 +98,12 @@ func TestSearchPage(t *testing.T) {
 		}
 	}
 
-	_, body := do(t, client(t), srv.URL, call{"GET", "/search?q=many+lines", bearer, nil})
+	_, body := do(t, client(t), srv.URL, call{"GET", "/search?q=many+lines", nil, nil})
 	older := regexp.MustCompile(`href="(/search\?after=[^"]+)"`).FindStringSubmatch(body)
 	if older == nil {
 		t.Fatalf("no older link in\n%s", body)
 	}
-	if res, body := do(t, client(t), srv.URL, call{"GET", html.UnescapeString(older[1]), bearer, nil}); res.StatusCode != 200 || strings.Count(body, "data-hit=") != 1 {
+	if res, body := do(t, client(t), srv.URL, call{"GET", html.UnescapeString(older[1]), nil, nil}); res.StatusCode != 200 || strings.Count(body, "data-hit=") != 1 {
 		t.Errorf("older page %d:\n%s", res.StatusCode, body)
 	}
 	if strings.Contains(logs.String(), "zebra") || strings.Contains(logs.String(), "many") {
@@ -122,7 +120,6 @@ func TestSearchPage(t *testing.T) {
 		if err != nil {
 			return 0, err.Error()
 		}
-		req.Header.Set("Authorization", "Bearer "+token)
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			return 0, err.Error()

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/device"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -104,8 +105,9 @@ func connOf(t *testing.T, ev hubEvent) string {
 // sign-in ends what it covered.
 func TestHub(t *testing.T) {
 	home := store.Home{Root: t.TempDir()}
+	devices := device.NewStore(home)
 	s, h, err := newServer(Config{Home: home, Load: func() (task.Env, error) { return task.Env{}, errors.New("unused") },
-		Auth: func(k string) bool { return k == token || k == "other-token" }, Log: log.New(io.Discard, "", 0), TermPoll: 10 * time.Millisecond})
+		LAN: &LAN{Devices: devices, Pairing: device.NewPairing(device.PairTTL), URL: lanURL}, Log: log.New(io.Discard, "", 0), TermPoll: 10 * time.Millisecond})
 	noErr(t, err)
 	var opened, open atomic.Int32
 	var permitted atomic.Bool
@@ -135,10 +137,7 @@ func TestHub(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	same := map[string]string{"Origin": srv.URL, "Sec-Fetch-Site": "same-origin"}
-	browser := client(t)
-	if res, _ := do(t, browser, srv.URL, call{"POST", "/login", same, url.Values{"token": {token}}}); res.StatusCode != 303 {
-		t.Fatalf("sign-in: %d", res.StatusCode)
-	}
+	browser, id := phone(t, srv.URL, devices)
 	set := func(c *http.Client, conn string, hdr map[string]string, rev int, channels ...channel) int {
 		t.Helper()
 		b, _ := json.Marshal(map[string]any{"rev": rev, "channels": channels})
@@ -164,7 +163,7 @@ func TestHub(t *testing.T) {
 		hdr  map[string]string
 		code int
 	}{
-		{"another principal", client(t), conn, map[string]string{"Authorization": "Bearer other-token"}, 404},
+		{"another principal", client(t), conn, same, 404},
 		{"another origin", browser, conn, map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}, 403},
 		{"no such stream", browser, "guess", same, 404},
 		{"its own window", browser, conn, same, 204},
@@ -212,7 +211,7 @@ func TestHub(t *testing.T) {
 	w2, end2 := window(t, browser, srv.URL, nil)
 	defer end2()
 	conn2 := connOf(t, nextEvent(t, w2, "conn"))
-	s.hub.of(conn2, whoOfOnly(s)).wait = 50 * time.Millisecond
+	s.hub.of(conn2, who{device: id}).wait = 50 * time.Millisecond
 	set(browser, conn2, same, 1, channel{Key: "a", Kind: "deaf", Task: "d", Seat: "x"})
 	nextEvent(t, w2, `"key":"a"`, "deaf")
 	set(browser, conn2, same, 2, channel{Key: "b", Kind: "view", Task: "d", Seat: "x"}, channel{Key: "c", Kind: "view", Task: "d", Seat: "y"})
@@ -242,9 +241,8 @@ func TestHub(t *testing.T) {
 	if res, _ := do(t, browser, srv.URL, call{"HEAD", "/ui/events", nil, nil}); res.StatusCode != 200 {
 		t.Errorf("HEAD: %d", res.StatusCode)
 	}
-	bearer := map[string]string{"Authorization": "Bearer other-token"}
 	for i := range hubWindows + 1 {
-		w, end := window(t, client(t), srv.URL, bearer)
+		w, end := window(t, client(t), srv.URL, nil)
 		defer end()
 		if i < hubWindows {
 			nextEvent(t, w, "conn")
@@ -269,16 +267,6 @@ func TestHub(t *testing.T) {
 	if s.hub.of(conn, who{}) != nil {
 		t.Error("the ended stream is still registered")
 	}
-}
-
-// whoOfOnly is the one signed-in session of s.
-func whoOfOnly(s *server) who {
-	s.sessions.mu.Lock()
-	defer s.sessions.mu.Unlock()
-	for id := range s.sessions.ids {
-		return who{session: id, loopback: true}
-	}
-	return who{}
 }
 
 // TestTurnState: a seat shows only what its records prove, and unknown otherwise.
@@ -376,7 +364,7 @@ func TestRelay(t *testing.T) {
 func TestEmptyTree(t *testing.T) {
 	h := store.Home{Root: t.TempDir()}
 	handler, err := New(Config{Home: h, Load: func() (task.Env, error) { return task.Env{Home: h, Sys: task.OS(), Config: &config.Config{}}, nil },
-		Auth: func(k string) bool { return k == token }, Log: log.New(io.Discard, "", 0)})
+		Log: log.New(io.Discard, "", 0)})
 	noErr(t, err)
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
@@ -389,7 +377,7 @@ func TestEmptyTree(t *testing.T) {
 		{"tasks that cannot be read", func() { noErr(t, os.WriteFile(h.Tasks(), nil, 0o600)) }, true},
 	} {
 		c.before()
-		res, body := do(t, client(t), srv.URL, call{"GET", "/ui/tree", map[string]string{"Authorization": "Bearer " + token}, nil})
+		res, body := do(t, client(t), srv.URL, call{"GET", "/ui/tree", nil, nil})
 		var v map[string]any
 		noErr(t, json.Unmarshal([]byte(body), &v))
 		for _, k := range []string{"notes", "projects", "runs", "stopped"} {
@@ -407,8 +395,7 @@ func TestEmptyTree(t *testing.T) {
 // reads while config.yaml does not load, and an action answers a component in JSON.
 func TestWorkspacePage(t *testing.T) {
 	srv, _ := workbench(t)
-	auth := map[string]string{"Authorization": "Bearer " + token}
-	res, body := do(t, client(t), srv.URL, call{"GET", "/tasks/fix.login", map[string]string{"Authorization": "Bearer " + token, "Sec-Fetch-Mode": "navigate"}, nil})
+	res, body := do(t, client(t), srv.URL, call{"GET", "/tasks/fix.login", map[string]string{"Sec-Fetch-Mode": "navigate"}, nil})
 	if res.StatusCode != 200 || res.Header.Get("Content-Security-Policy") != csp || strings.Contains(body, "style=") {
 		t.Fatalf("workspace: %d %v", res.StatusCode, res.Header)
 	}
@@ -421,29 +408,17 @@ func TestWorkspacePage(t *testing.T) {
 			t.Errorf("the page does not name %s", a)
 		}
 	}
-	_, body = do(t, client(t), srv.URL, call{"GET", "/ui/tree", auth, nil})
-	// Two sign-ins differ, one stays the same, and neither marker holds the session id.
-	marks := map[string]bool{}
-	for range 2 {
-		c := client(t)
-		do(t, c, srv.URL, call{"POST", "/login", map[string]string{"Origin": srv.URL}, url.Values{"token": {token}}})
-		a, _ := do(t, c, srv.URL, call{"GET", "/ui/tree", nil, nil})
-		b, _ := do(t, c, srv.URL, call{"GET", "/ui/tree", nil, nil})
-		m := a.Header.Get(principalHeader)
-		if m == "" || m != b.Header.Get(principalHeader) || strings.Contains(a.Request.Header.Get("Cookie"), m) {
-			t.Errorf("marker %q of one sign-in", m)
-		}
-		marks[m] = true
-	}
-	if len(marks) != 2 {
-		t.Errorf("markers of two sign-ins: %v", marks)
+	_, body = do(t, client(t), srv.URL, call{"GET", "/ui/tree", nil, nil})
+	// The marker stays the same for every browser of this machine; TestAdmission has a device's.
+	if again, _ := do(t, client(t), srv.URL, call{"GET", "/ui/tree", nil, nil}); again.Header.Get(principalHeader) != mark {
+		t.Errorf("marker of another browser: %q, want %q", again.Header.Get(principalHeader), mark)
 	}
 	var v treeView
 	noErr(t, json.Unmarshal([]byte(body), &v))
 	if len(v.Runs) != 1 || v.Runs[0].ID != "fix.login" || v.Runs[0].UUID != "u-1" || !v.Runs[0].Live || len(v.Runs[0].Observed) != 1 || len(v.Notes) == 0 {
 		t.Errorf("tree: %s", body)
 	}
-	res, body = do(t, client(t), srv.URL, call{"POST", "/tasks/fix.login/review", map[string]string{"Authorization": "Bearer " + token, "Accept": "application/json"}, url.Values{"uuid": {"u-1"}}})
+	res, body = do(t, client(t), srv.URL, call{"POST", "/tasks/fix.login/review", map[string]string{"Accept": "application/json"}, url.Values{"uuid": {"u-1"}}})
 	var o outcome
 	noErr(t, json.Unmarshal([]byte(body), &o))
 	if res.StatusCode != 500 || o.Kind != kindError || o.Step == "" {
