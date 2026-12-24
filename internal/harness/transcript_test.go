@@ -19,6 +19,11 @@ const (
 	pAbort  = `{"type":"message","id":"00000008","parentId":"00000007","message":{"role":"assistant","content":[],"stopReason":"aborted"}}`
 )
 
+// claudeKeys adds to line the keys claude writes on each entry, its version a string.
+func claudeKeys(line string) string {
+	return `{"version":"2.1.354","sessionId":"s","cwd":"/x","gitBranch":"main","userType":"external","entrypoint":"cli","isSidechain":false,` + line[1:]
+}
+
 // shows is a block as one word per field a reader sees.
 func shows(bs []Block) []string {
 	var out []string
@@ -48,7 +53,14 @@ func TestTranscript(t *testing.T) {
 		{"pi running", "pi", []string{pHead, pM, pU1, pC1, pA1, pU2, pCalls}, []string{"user one", "user two", `tool read {"path":"a.go"}`}, TurnRunning, "00000005"},
 		{"pi aborted", "pi", []string{pHead, pM, pU1, pC1, pA1, pU2, pCalls, pOutput, pAbort}, []string{"user one", "user two", `tool read {"path":"a.go"} package a done`, "interrupted"}, TurnInterrupted, "00000005"},
 	} {
-		tr := stores[tc.store].Follow(session(t, tc.lines...))
+		lines := tc.lines
+		if tc.store == "claude" {
+			lines = nil
+			for _, l := range tc.lines {
+				lines = append(lines, claudeKeys(l))
+			}
+		}
+		tr := stores[tc.store].Follow(session(t, lines...))
 		p, err := tr.Page("", 100)
 		noErr(t, err)
 		state, turn, err := tr.LastTurn()
@@ -99,5 +111,69 @@ func TestTranscriptFollow(t *testing.T) {
 	noErr(t, os.Remove(path))
 	if _, err := tr.Page("", 1); !errors.Is(err, ErrNoSessionFile) {
 		t.Errorf("gone: %v", err)
+	}
+}
+
+// The lines of a session as claude 2.1.354 and pi 1.11.0 write them, every key and value type of
+// an entry, every value made up.
+const (
+	rcBase = `"version":"2.1.354","sessionId":"s","session_id":"s","cwd":"/x","gitBranch":"main","userType":"external","entrypoint":"cli","isSidechain":false,"timestamp":"2026-01-01T10:00:00.000Z"`
+	rcUser = `{` + rcBase + `,"type":"user","uuid":"u1","parentUuid":null,"message":{"role":"user","content":"do it"},"origin":{"kind":"human"},"promptId":"p","promptSource":"typed","permissionMode":"default","turnOrigin":"human","turnPosition":{"promptIndex":1,"turnIndex":1},"turnPromptId":"p","sandboxed":false}`
+	rcAtt  = `{` + rcBase + `,"type":"attachment","uuid":"t1","parentUuid":"u1","attachment":{"type":"context","content":"c","addedNames":["a"],"isInitial":true,"skillCount":2,"files":[]},"rendered":[{"content":"r"}],"renderedRole":"user"}`
+	rcCall = `{` + rcBase + `,"type":"assistant","uuid":"a1","parentUuid":"t1","apiBlockIndex":0,"madeBy":"m","requestRef":"r","requestedModel":"m","thinkingDurationMs":5,"toolInputStreamMs":5,"perTurnEffort":null,"wireToolInputs":{"c1":{"command":"ls"}},"message":{"id":"m","type":"message","role":"assistant","model":"m","container":null,"context_management":null,"diagnostics":null,"stop_details":null,"stop_sequence":null,"stop_reason":"tool_use","usage":{"input_tokens":1},"content":[{"type":"thinking","thinking":"hm","signature":"s"},{"type":"text","text":"looking"},{"type":"tool_use","id":"c1","name":"Bash","input":{"command":"ls"},"caller":{"type":"direct"}}]}}`
+	rcRes  = `{` + rcBase + `,"type":"user","uuid":"r1","parentUuid":"a1","sourceToolAssistantUUID":"a1","toolUseResult":{"stdout":"a.go","stderr":""},"toolResultScreened":false,"permissionDecision":{"decision":"allow","reasonType":"mode","source":"mode"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":"a.go","is_error":false}]}}`
+	rcSys  = `{` + rcBase + `,"type":"system","subtype":"turn_duration","uuid":"y1","parentUuid":"r1","isMeta":false,"level":"info","stopReason":"","durationMs":5,"messageCount":3,"hasOutput":true,"hookCount":1,"hookInfos":[{"command":"h","durationMs":1}],"hookErrors":[],"preventedContinuation":false,"toolUseID":"c1"}`
+	rcDone = `{` + rcBase + `,"type":"assistant","uuid":"a2","parentUuid":"y1","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}}`
+
+	rpHead  = `{"type":"session","version":3,"id":"s","timestamp":"2026-01-01T10:00:00.000Z","cwd":"/x"}`
+	rpSys   = `{"type":"message","id":"00000001","parentId":null,"timestamp":"2026-01-01T10:00:00.000Z","message":{"role":"system","content":"","sections":{"cwd":"/x"},"toolsAdded":[{"name":"read","description":"d","parameters":{}}],"timestamp":1767261600000}}`
+	rpModel = `{"type":"model_change","id":"00000002","parentId":"00000001","timestamp":"2026-01-01T10:00:00.000Z","provider":"p","modelId":"m"}`
+	rpUser  = `{"type":"message","id":"00000003","parentId":"00000002","timestamp":"2026-01-01T10:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"do it"}],"timestamp":1767261601000}}`
+	rpCall  = `{"type":"message","id":"00000004","parentId":"00000003","timestamp":"2026-01-01T10:00:02.000Z","message":{"role":"assistant","api":"a","provider":"p","model":"m","thinkingLevel":"high","usage":{"input":1,"cost":{"total":0}},"stopReason":"toolUse","timestamp":1767261602000,"content":[{"type":"thinking","thinking":"hm","thinkingSignature":"s"},{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"ls"}}]}}`
+	rpRes   = `{"type":"message","id":"00000005","parentId":"00000004","timestamp":"2026-01-01T10:00:03.000Z","message":{"role":"toolResult","toolCallId":"c1","toolName":"bash","isError":false,"content":[{"type":"text","text":"a.go"}],"details":{"truncated":false},"timestamp":1767261603000}}`
+	rpUsage = `{"type":"usage","id":"00000006","parentId":"00000005","timestamp":"2026-01-01T10:00:04.000Z","kind":"cache_warm","provider":"p","model":"m","usage":{"input":0}}`
+	rpDone  = `{"type":"message","id":"00000007","parentId":"00000006","timestamp":"2026-01-01T10:00:05.000Z","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"stopReason":"stop","timestamp":1767261605000}}`
+)
+
+// TestTranscriptFormats: the harnesses' own shapes are read whole; a key of another format or of
+// another type costs nothing; and an entry that does not read is counted, keeps the rest and
+// leaves a turn it could decide unknown.
+func TestTranscriptFormats(t *testing.T) {
+	claude := []string{rcUser, rcAtt, rcCall, rcRes, rcSys, rcDone}
+	pi := []string{rpHead, rpSys, rpModel, rpUser, rpCall, rpRes, rpUsage, rpDone}
+	said := []string{"user do it", "thinking hm", "assistant looking", `tool Bash {"command":"ls"} a.go done`, "assistant done"}
+	swap := func(lines []string, i int, old, new string) []string {
+		out := slices.Clone(lines)
+		out[i] = strings.Replace(out[i], old, new, 1)
+		return out
+	}
+	for _, tc := range []struct {
+		name, store string
+		lines       []string
+		want        []string
+		unread      int
+		state       string
+	}{
+		{"claude 2.1.354", "claude", claude, said, 0, TurnEnded},
+		{"pi 1.11.0", "pi", pi, []string{"user do it", "thinking hm", `tool bash {"command":"ls"} a.go done`, "assistant done"}, 0, TurnEnded},
+		{"keys the format does not use", "claude", swap(claude, 5, `"type":"assistant",`, `"type":"assistant","summary":{},"error":1,"Command":[],"id":7,"parentId":{},`), said, 0, TurnEnded},
+		{"a block of a new type", "claude", swap(claude, 5, `"content":[`, `"content":[{"type":"new_kind","x":1},`), said, 0, TurnEnded},
+		{"text of a wrong type", "claude", swap(claude, 2, `"text":"looking"`, `"text":{"a":1}`), []string{"user do it", "thinking hm", `tool Bash {"command":"ls"} a.go done`, "assistant done"}, 1, TurnEnded},
+		{"a meta entry, which shows nothing, unreadable", "claude", append(slices.Clone(claude), strings.Replace(strings.Replace(rcDone, `"uuid":"a2","parentUuid":"y1"`, `"uuid":"m1","parentUuid":"a2","isMeta":true`, 1), `"content":[{"type":"text","text":"done"}]`, `"content":7`, 1)), said, 0, TurnEnded},
+		{"the last answer unreadable", "claude", swap(claude, 5, `"content":[{"type":"text","text":"done"}]`, `"content":7`), said[:4], 1, TurnEnded},
+		{"the leaf unreadable in a turn", "claude", append(slices.Clone(claude[:4]), strings.Replace(strings.Replace(rcDone, `"end_turn"`, `7`, 1), `"y1"`, `"r1"`, 1)), said, 0, TurnRunning},
+		{"a prompt unreadable", "claude", swap(claude[:1], 0, `"content":"do it"`, `"content":{}`), nil, 1, TurnUnknown},
+		{"an entry with no uuid at the end", "claude", append(slices.Clone(claude[:4]), strings.Replace(rcDone, `"uuid":"a2"`, `"uuid":2`, 1)), said[:4], 1, TurnUnknown},
+		{"a half-written line", "claude", append(slices.Clone(claude), rcDone[:80]), said, 0, TurnEnded},
+		{"pi message with no role", "pi", swap(pi, 7, `"role":"assistant",`, ""), []string{"user do it", "thinking hm", `tool bash {"command":"ls"} a.go done`}, 1, TurnUnknown},
+	} {
+		tr := stores[tc.store].Follow(session(t, tc.lines...))
+		p, err := tr.Page("", 100)
+		noErr(t, err)
+		state, _, err := tr.LastTurn()
+		noErr(t, err)
+		if got := shows(p.Blocks); !slices.Equal(got, tc.want) || p.Unread != tc.unread || state != tc.state {
+			t.Errorf("%s: %q unread %d %s, want %q %d %s", tc.name, got, p.Unread, state, tc.want, tc.unread, tc.state)
+		}
 	}
 }

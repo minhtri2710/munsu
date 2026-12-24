@@ -194,7 +194,7 @@ func TestConversationFollow(t *testing.T) {
 	path := filepath.Join(home, ".claude", "projects", "-x", seat.Session+".jsonl")
 	noErr(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	call := func(id, parent, key string) string {
-		return `{"type":"assistant","uuid":"` + id + `","parentUuid":"` + parent + `","message":{"content":[{"type":"tool_use","id":"` + id + `","name":"Set","input":{"` + key + `":["alpha bravo"]}}]}}` + "\n"
+		return `{"version":"2.1.354","type":"assistant","uuid":"` + id + `","parentUuid":"` + parent + `","message":{"content":[{"type":"tool_use","id":"` + id + `","name":"Set","input":{"` + key + `":["alpha bravo"]}}]}}` + "\n"
 	}
 	noErr(t, os.WriteFile(path, []byte(call("a1", "", "password")), 0o600))
 

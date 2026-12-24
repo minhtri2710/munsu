@@ -250,6 +250,7 @@ func (c *Transcripts) Page(ctx context.Context, e Env, id, name, uuid, before st
 	}
 	p := ConversationPage{Session: src.epoch(), Harness: src.harness, Items: []ConversationItem{}, Cards: []ConversationCard{}, Unavailable: src.none}
 	var since, until time.Time
+	unread := 0
 	if src.none == nil {
 		at, ok := strings.CutPrefix(before, p.Session+":")
 		if before != "" && !ok {
@@ -273,6 +274,9 @@ func (c *Transcripts) Page(ctx context.Context, e Env, id, name, uuid, before st
 			p.Items = append(p.Items, f.item(b))
 		}
 		p.Last, until = w.Last, w.Next
+		if before == "" {
+			unread = w.Unread
+		}
 		if w.Older != "" {
 			p.Older = p.Session + ":" + w.Older
 			if len(p.Items) > 0 {
@@ -284,6 +288,11 @@ func (c *Transcripts) Page(ctx context.Context, e Env, id, name, uuid, before st
 	}
 	if p.Cards, err = src.cards(e, since, until); err != nil {
 		return ConversationPage{}, err
+	}
+	// An entry that does not read is told, never left out in silence.
+	if unread > 0 {
+		p.Cards = append(p.Cards, ConversationCard{ID: "unread", At: atEnd, Type: cardUnreadable,
+			Text: fmt.Sprintf("munsu could not read %s of this conversation, so not all of it shows here. The harness may have changed its file format.", strconv.Itoa(unread)+" "+Plural(unread, "entry", "entries"))})
 	}
 	return p, nil
 }

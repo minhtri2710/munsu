@@ -24,6 +24,10 @@ func TestConversation(t *testing.T) {
 	line := func(v any) string {
 		b, err := json.Marshal(v)
 		noErr(t, err)
+		// claude writes its version, a string, on every entry.
+		if m, ok := v.(map[string]any); ok && m["type"] != nil {
+			b = append([]byte(`{"version":"2.1.354",`), b[1:]...)
+		}
 		return string(b)
 	}
 	path := filepath.Join(filepath.Dir(f.e.Home.Root), ".claude", "projects", "-x", seatOf(f, tk, "soldier-1").Session+".jsonl")
@@ -68,6 +72,15 @@ func TestConversation(t *testing.T) {
 	}
 	if _, err := c.Page(t.Context(), f.e, "t1", "soldier-1", "", "0000000000000000:u1"); err == nil {
 		t.Error("a cursor of another conversation was taken")
+	}
+	// An entry of a shown type that does not read is told on the newest page, not left out.
+	whole, err := os.ReadFile(path)
+	noErr(t, err)
+	noErr(t, os.WriteFile(path, append(whole, line(map[string]any{"type": "assistant", "uuid": "a9", "parentUuid": "r1", "message": map[string]any{"content": 7}})+"\n"...), 0o600))
+	p, err = c.Page(t.Context(), f.e, "t1", "soldier-1", "", "")
+	noErr(t, err)
+	if out = line(p.Cards); !strings.Contains(out, "could not read 1 entry of") {
+		t.Errorf("an unread entry: %s", out)
 	}
 	noErr(t, os.Remove(path))
 	p, err = c.Page(t.Context(), f.e, "t1", "soldier-1", tk.UUID, "")

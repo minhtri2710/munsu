@@ -52,6 +52,8 @@ type TranscriptPage struct {
 	Cut         bool
 	// Next is when the entry before which the page was read was written, zero for the newest.
 	Next time.Time
+	// Unread is how many lines of the file it could not read.
+	Unread int
 }
 
 // ErrMoved is a cursor the current branch does not hold: the conversation moved on to another.
@@ -74,6 +76,8 @@ type node struct {
 	shows bool
 	// prompt opens a turn; final ends one, as interrupted does by a person's cut.
 	prompt, final, interrupted bool
+	// bad is an entry that does not read whole, which may have done any of these.
+	bad bool
 }
 
 // Transcript follows one session file by offset: it indexes each complete line once and reads a
@@ -90,6 +94,10 @@ type Transcript struct {
 	nodes   map[string]node
 	results map[string]span
 	leaf    string
+	// bad are the offsets of the lines it could not read whole, and lost that of the last one
+	// it could not even place.
+	bad  map[int64]bool
+	lost int64
 }
 
 // Follow is the Transcript of the session file at path.
@@ -100,6 +108,7 @@ func (ss Sessions) Follow(path string) *Transcript {
 func (t *Transcript) reset() {
 	t.file, t.off, t.cut, t.header, t.leaf = nil, 0, false, false, ""
 	t.nodes, t.results = map[string]node{}, map[string]span{}
+	t.bad, t.lost = map[int64]bool{}, 0
 }
 
 // open opens the file and indexes what it gained since the last read; a file that shrank or is
@@ -171,88 +180,195 @@ func (t *Transcript) sync(f *os.File) error {
 	}
 }
 
-// line is what a Transcript reads of an entry of either harness.
+// sessionEntry is what a Transcript reads of an entry of either harness, filled by entryOf from
+// its own format's keys.
 type sessionEntry struct {
-	Type, Subtype string
-	ID            string `json:"id"`
-	UUID          string
-	ParentID      string `json:"parentId"`
-	ParentUUID    string `json:"parentUuid"`
-	// claude starts a compacted branch with no parent, and names the entry it follows here.
-	LogicalParentUUID                     string `json:"logicalParentUuid"`
-	Version                               int
+	Type, Subtype, ID, ParentID           string
 	Timestamp                             time.Time
 	IsSidechain, IsMeta, IsCompactSummary bool
-	APIError                              bool `json:"isApiErrorMessage"`
-	Summary                               string
-	Message                               struct {
-		Role       string
-		Content    json.RawMessage
-		StopReason string `json:"stopReason"`
-		ClaudeStop string `json:"stop_reason"`
-		Error      string `json:"errorMessage"`
-		// pi's tool result names its call here, claude's in its block.
-		ToolCallID string `json:"toolCallId"`
-		IsError    bool   `json:"isError"`
-		// pi's own shell run, typed with !.
-		Command, Output string
-	}
+	APIError                              bool
+	// Summary is pi's compaction; Version its header's, as written.
+	Summary, Version string
+	// Role, ToolCallID, Command, Output and IsError are pi's message: its tool result names its
+	// call there, and Command and Output are its own shell run, typed with !.
+	Role, StopReason, Error, ToolCallID, Command, Output string
+	IsError                                              bool
+	Content                                              []contentBlock
+	// bad is an entry of a type this reader shows that it cannot read whole.
+	bad bool
 }
 
 type contentBlock struct {
 	Type, Text, Thinking, ID, Name string
 	Input, Arguments, Content      json.RawMessage
-	ToolUseID                      string `json:"tool_use_id"`
-	IsError                        bool   `json:"is_error"`
+	ToolUseID                      string
+	IsError                        bool
 }
 
-// contentOf is a message's content, a string or a list of blocks, as blocks.
-func contentOf(raw json.RawMessage) []contentBlock {
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return []contentBlock{{Type: "text", Text: s}}
+// fields is a JSON object read by its exact keys, each on its own: a key a format does not use,
+// or a value of another type, costs nothing else.
+type fields map[string]json.RawMessage
+
+func fieldsOf(raw []byte) fields {
+	var f fields
+	_ = json.Unmarshal(raw, &f)
+	return f
+}
+
+// str is the string at key, and whether one is there.
+func (f fields) str(key string) (string, bool) {
+	var s *string
+	if json.Unmarshal(f[key], &s) != nil || s == nil {
+		return "", false
 	}
-	var b []contentBlock
-	_ = json.Unmarshal(raw, &b)
+	return *s, true
+}
+
+func (f fields) text(key string) string {
+	s, _ := f.str(key)
+	return s
+}
+
+func (f fields) flag(key string) bool {
+	var b bool
+	_ = json.Unmarshal(f[key], &b)
 	return b
 }
 
-func (t *Transcript) index(line []byte, at span) error {
-	var l sessionEntry
-	// A line of another shape is one this reader does not show.
-	if json.Unmarshal(line, &l) != nil {
-		return nil
+// contentOf is a message's content, a string or a list of blocks, as blocks; ok is false when
+// any of it does not read. A block of a type this reader does not know is left to blocks.
+func contentOf(raw json.RawMessage) (out []contentBlock, ok bool) {
+	var s *string
+	if json.Unmarshal(raw, &s) == nil && s != nil {
+		return []contentBlock{{Type: "text", Text: *s}}, true
 	}
+	var list []json.RawMessage
+	if json.Unmarshal(raw, &list) != nil || list == nil {
+		return nil, false
+	}
+	ok = true
+	for _, item := range list {
+		f := fieldsOf(item)
+		b := contentBlock{Text: f.text("text"), Thinking: f.text("thinking"), ID: f.text("id"), Name: f.text("name"), ToolUseID: f.text("tool_use_id"),
+			Input: f["input"], Arguments: f["arguments"], Content: f["content"], IsError: f.flag("is_error")}
+		var typed bool
+		b.Type, typed = f.str("type")
+		var need []string
+		switch b.Type {
+		case "text", "thinking":
+			need = []string{b.Type}
+		case "tool_use", "toolCall":
+			need = []string{"id", "name"}
+		case "tool_result":
+			need = []string{"tool_use_id"}
+			if b.Content != nil {
+				_, read := contentOf(b.Content)
+				ok = ok && read
+			}
+		}
+		whole := typed
+		for _, key := range need {
+			_, there := f.str(key)
+			whole = whole && there
+		}
+		if ok = ok && whole; whole {
+			out = append(out, b)
+		}
+	}
+	return out, ok
+}
+
+// entryOf reads a line of claude's format, or else pi's.
+func entryOf(claude bool, line []byte) sessionEntry {
+	f := fieldsOf(line)
+	m := fieldsOf(f["message"])
+	l := sessionEntry{Type: f.text("type")}
+	l.Timestamp, _ = time.Parse(time.RFC3339Nano, f.text("timestamp"))
+	content := func() {
+		var ok bool
+		l.Content, ok = contentOf(m["content"])
+		l.bad = l.bad || !ok
+	}
+	if claude {
+		l.ID, l.Subtype = f.text("uuid"), f.text("subtype")
+		// claude starts a compacted branch with no parent, and names the entry it follows.
+		if l.ParentID = f.text("parentUuid"); l.ParentID == "" {
+			l.ParentID = f.text("logicalParentUuid")
+		}
+		l.IsSidechain, l.IsMeta, l.IsCompactSummary = f.flag("isSidechain"), f.flag("isMeta"), f.flag("isCompactSummary")
+		l.APIError, l.StopReason = f.flag("isApiErrorMessage"), m.text("stop_reason")
+		if l.Type == "user" || l.Type == "assistant" {
+			content()
+			// A meta entry shows nothing, so nothing of it is missed.
+			l.bad = l.bad && !l.IsMeta
+		}
+		return l
+	}
+	l.ID, l.ParentID, l.Version = f.text("id"), f.text("parentId"), string(f["version"])
+	switch l.Type {
+	case "compaction":
+		var ok bool
+		l.Summary, ok = f.str("summary")
+		l.bad = !ok
+	case "message":
+		var ok bool
+		l.Role, ok = m.str("role")
+		l.bad = !ok
+		l.StopReason, l.Error = m.text("stopReason"), m.text("errorMessage")
+		switch l.Role {
+		case "toolResult":
+			l.ToolCallID, ok = m.str("toolCallId")
+			l.bad, l.IsError = !ok, m.flag("isError")
+			content()
+		case "user", "assistant":
+			content()
+		case "bashExecution":
+			l.Command, ok = m.str("command")
+			l.bad, l.Output = !ok, m.text("output")
+		}
+	}
+	return l
+}
+
+// shownType is an entry of a type this reader shows, which it has to place to show.
+func (t *Transcript) shownType(l *sessionEntry) bool {
+	if t.claude {
+		return (l.Type == "user" || l.Type == "assistant") && !l.IsMeta
+	}
+	return l.Type == "message" || l.Type == "compaction"
+}
+
+func (t *Transcript) index(line []byte, at span) error {
+	l := entryOf(t.claude, line)
 	if !t.claude && !t.header && !t.cut {
-		if l.Type != "session" || l.Version != piVersion {
+		if l.Type != "session" || l.Version != strconv.Itoa(piVersion) {
 			return fmt.Errorf("it does not start with a version %d session header", piVersion)
 		}
 		t.header = true
 		return nil
 	}
-	n := node{span: at, at: l.Timestamp}
-	id := l.ID
+	// The header, read again while it has no newline yet, is no entry.
+	if t.claude && l.IsSidechain || !t.claude && l.Type == "session" {
+		return nil
+	}
+	if l.ID == "" {
+		if t.shownType(&l) {
+			t.bad[at.off], t.lost = true, at.off
+		}
+		return nil
+	}
+	if l.bad {
+		t.bad[at.off] = true
+	}
+	n := node{span: at, at: l.Timestamp, parent: l.ParentID, bad: l.bad}
 	if t.claude {
-		if id = l.UUID; id == "" || l.IsSidechain {
-			return nil
-		}
-		if n.parent = l.ParentUUID; n.parent == "" {
-			n.parent = l.LogicalParentUUID
-		}
-		for _, b := range contentOf(l.Message.Content) {
+		for _, b := range l.Content {
 			if b.Type == "tool_result" {
 				t.results[b.ToolUseID] = at
 			}
 		}
-	} else {
-		// The header, read again while it has no newline yet, is no entry.
-		if id == "" || l.Type == "session" {
-			return nil
-		}
-		n.parent = l.ParentID
-		if l.Type == "message" && l.Message.Role == "toolResult" {
-			t.results[l.Message.ToolCallID] = at
-		}
+	} else if l.Type == "message" && l.Role == "toolResult" {
+		t.results[l.ToolCallID] = at
 	}
 	for _, b := range t.blocks(&l, nil) {
 		n.shows = true
@@ -261,16 +377,16 @@ func (t *Transcript) index(line []byte, at span) error {
 	}
 	if t.claude {
 		// A local command's output ends what its entry opened.
-		said, _ := textOf(l.Message.Content)
+		said := joinText(l.Content)
 		n.final = l.Type == "system" && l.Subtype == "local_command" || l.Type == "user" && strings.HasPrefix(said, "<local-command-stdout>") ||
-			l.Type == "assistant" && (l.APIError || slices.Contains([]string{"end_turn", "stop_sequence", "max_tokens"}, l.Message.ClaudeStop))
+			l.Type == "assistant" && (l.APIError || slices.Contains([]string{"end_turn", "stop_sequence", "max_tokens"}, l.StopReason))
 	} else {
-		n.final = l.Message.Role == "assistant" && slices.Contains([]string{"stop", "length", "error"}, l.Message.StopReason)
+		n.final = l.Role == "assistant" && slices.Contains([]string{"stop", "length", "error"}, l.StopReason)
 	}
-	t.nodes[id] = n
+	t.nodes[l.ID] = n
 	// Another kind of claude entry may link two of these, but none is the branch's end.
 	if !t.claude || l.Type == "user" || l.Type == "assistant" || l.Type == "system" || l.Type == "attachment" {
-		t.leaf = id
+		t.leaf = l.ID
 	}
 	return nil
 }
@@ -278,9 +394,6 @@ func (t *Transcript) index(line []byte, at span) error {
 // blocks are what entry l shows. result gives a tool call's result line, nil while indexing.
 func (t *Transcript) blocks(l *sessionEntry, result func(call string) *sessionEntry) []Block {
 	id := l.ID
-	if t.claude {
-		id = l.UUID
-	}
 	var out []Block
 	add := func(b Block) {
 		b.ID, b.At = id+"."+strconv.Itoa(len(out)), l.Timestamp
@@ -297,13 +410,14 @@ func (t *Transcript) blocks(l *sessionEntry, result func(call string) *sessionEn
 			if r := result(b.ID); r != nil {
 				c.Done = true
 				if t.claude {
-					for _, rb := range contentOf(r.Message.Content) {
+					for _, rb := range r.Content {
 						if rb.Type == "tool_result" && rb.ToolUseID == b.ID {
-							c.Output, c.Failed = joinText(contentOf(rb.Content)), rb.IsError
+							out, _ := contentOf(rb.Content)
+							c.Output, c.Failed = joinText(out), rb.IsError
 						}
 					}
 				} else {
-					c.Output, c.Failed = joinText(contentOf(r.Message.Content)), r.Message.IsError
+					c.Output, c.Failed = joinText(r.Content), r.IsError
 				}
 			}
 		}
@@ -311,9 +425,9 @@ func (t *Transcript) blocks(l *sessionEntry, result func(call string) *sessionEn
 	}
 	switch {
 	case t.claude && l.IsCompactSummary:
-		text(BlockCompaction, joinText(contentOf(l.Message.Content)))
+		text(BlockCompaction, joinText(l.Content))
 	case t.claude && l.Type == "user" && !l.IsMeta:
-		for _, b := range contentOf(l.Message.Content) {
+		for _, b := range l.Content {
 			switch {
 			case b.Type == "image":
 				text(BlockUser, "[image]")
@@ -329,7 +443,7 @@ func (t *Transcript) blocks(l *sessionEntry, result func(call string) *sessionEn
 			}
 		}
 	case t.claude && l.Type == "assistant":
-		for _, b := range contentOf(l.Message.Content) {
+		for _, b := range l.Content {
 			switch b.Type {
 			case "text":
 				if l.APIError {
@@ -346,16 +460,16 @@ func (t *Transcript) blocks(l *sessionEntry, result func(call string) *sessionEn
 	case !t.claude && l.Type == "compaction":
 		add(Block{Type: BlockCompaction, Text: l.Summary})
 	case !t.claude && l.Type == "message":
-		switch m := l.Message; m.Role {
+		switch l.Role {
 		case "user":
-			for _, b := range contentOf(m.Content) {
+			for _, b := range l.Content {
 				if b.Type == "image" {
 					b.Text = "[image]"
 				}
 				text(BlockUser, b.Text)
 			}
 		case "assistant":
-			for _, b := range contentOf(m.Content) {
+			for _, b := range l.Content {
 				switch b.Type {
 				case "text":
 					text(BlockAssistant, b.Text)
@@ -365,15 +479,15 @@ func (t *Transcript) blocks(l *sessionEntry, result func(call string) *sessionEn
 					tool(b, b.Arguments)
 				}
 			}
-			switch m.StopReason {
+			switch l.StopReason {
 			case "aborted":
 				add(Block{Type: BlockInterrupted})
 			case "error":
-				add(Block{Type: BlockError, Text: m.Error})
+				add(Block{Type: BlockError, Text: l.Error})
 			}
 		case "bashExecution":
-			input, _ := json.Marshal(map[string]string{"command": m.Command})
-			add(Block{Type: BlockTool, Name: "shell", Input: input, Output: m.Output, Done: true})
+			input, _ := json.Marshal(map[string]string{"command": l.Command})
+			add(Block{Type: BlockTool, Name: "shell", Input: input, Output: l.Output, Done: true})
 		}
 	}
 	return out
@@ -397,15 +511,17 @@ func interruptText(s string) bool {
 	return s == "[Request interrupted by user]" || s == "[Request interrupted by user for tool use]"
 }
 
-func readEntry(f *os.File, at span) (*sessionEntry, error) {
+func readEntry(f *os.File, claude bool, at span) (*sessionEntry, error) {
 	buf := make([]byte, at.n)
 	if _, err := f.ReadAt(buf, at.off); err != nil {
 		return nil, err
 	}
-	var l sessionEntry
-	if err := json.Unmarshal(bytes.TrimSpace(buf), &l); err != nil {
-		return nil, err
+	buf = bytes.TrimSpace(buf)
+	// The file was rewritten under its index.
+	if !json.Valid(buf) {
+		return nil, errors.New("an entry is not where it was")
 	}
+	l := entryOf(claude, buf)
 	return &l, nil
 }
 
@@ -439,7 +555,7 @@ func (t *Transcript) Page(before string, limit int) (TranscriptPage, error) {
 	if !held {
 		return TranscriptPage{}, ErrMoved
 	}
-	w := TranscriptPage{Cut: !root, Next: t.nodes[before].at}
+	w := TranscriptPage{Cut: !root, Next: t.nodes[before].at, Unread: len(t.bad)}
 	var size int64
 	n := 0
 	for n < len(shown) && n < limit && (n == 0 || size+t.nodes[shown[n]].n <= windowBytes) {
@@ -457,7 +573,7 @@ func (t *Transcript) Page(before string, limit int) (TranscriptPage, error) {
 	}
 	results := maps.Clone(t.results)
 	for _, id := range ids {
-		l, err := readEntry(f, t.nodes[id].span)
+		l, err := readEntry(f, t.claude, t.nodes[id].span)
 		if err != nil {
 			t.file = nil
 			return TranscriptPage{}, fmt.Errorf("read %s: %w", t.path, err)
@@ -467,7 +583,7 @@ func (t *Transcript) Page(before string, limit int) (TranscriptPage, error) {
 			if !ok || at.n > windowBytes {
 				return nil
 			}
-			r, err := readEntry(f, at)
+			r, err := readEntry(f, t.claude, at)
 			if err != nil {
 				return nil
 			}
@@ -496,6 +612,10 @@ func (t *Transcript) LastTurn() (state, id string, err error) {
 	}
 	defer f.Close()
 	state = TurnUnknown
+	// A line past the end of the branch that could not be placed may be its end.
+	if t.lost > t.nodes[t.leaf].off {
+		return state, "", nil
+	}
 	for seen, at := map[string]bool{}, t.leaf; !seen[at]; {
 		n, ok := t.nodes[at]
 		if !ok {
@@ -508,9 +628,15 @@ func (t *Transcript) LastTurn() (state, id string, err error) {
 				state = TurnInterrupted
 			case n.final:
 				state = TurnEnded
+			case n.bad:
+				return TurnUnknown, "", nil
 			case n.prompt:
 				state = TurnRunning
 			}
+		}
+		// It may have been the prompt that opened the turn.
+		if n.bad {
+			return state, "", nil
 		}
 		if n.prompt {
 			return state, at, nil

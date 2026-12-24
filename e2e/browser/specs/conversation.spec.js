@@ -4,7 +4,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { test, expect, signIn, checkView } from "../fixtures.js";
 
-const line = (o) => JSON.stringify(o) + "\n";
+// A line as claude 2.1.354 writes it: these keys, of these types, on every entry, and in a
+// message the ones below. Every value is made up.
+const line = (o) => JSON.stringify({
+  version: "2.1.354", sessionId: "s", session_id: "s", cwd: "/x", gitBranch: "main", userType: "external", entrypoint: "cli", isSidechain: false,
+  ...o,
+  ...(o.type === "user" && { message: { role: "user", ...o.message }, origin: { kind: "human" }, promptId: "p", permissionMode: "default", turnPosition: { promptIndex: 1, turnIndex: 1 }, sandboxed: false }),
+  ...(o.type === "assistant" && { apiBlockIndex: 0, requestedModel: "m", thinkingDurationMs: 5, perTurnEffort: null,
+    message: { id: "m", type: "message", role: "assistant", model: "m", container: null, context_management: null, diagnostics: null, stop_details: null, stop_sequence: null, usage: { input_tokens: 1 }, ...o.message } }),
+}) + "\n";
 
 // The seat's own session file, by the id munsu gave it: other seats write theirs at any time.
 async function sessionFile(rig, id) {
@@ -36,6 +44,10 @@ test("a conversation is followed, redacted and drawn as text", async ({ page, ri
   fs.appendFileSync(file, line({ type: "assistant", uuid: "a0", parentUuid: "r1", timestamp: "2026-01-01T10:00:02Z",
     message: { content: [{ type: "text", text: "\u001b[0m\u001b[1m" }], stop_reason: "end_turn" } }));
 
+  // An entry whose text is of another type is told of, and costs only itself.
+  fs.appendFileSync(file, line({ type: "assistant", uuid: "a9", parentUuid: "a0", timestamp: "2026-01-01T10:00:02Z",
+    message: { content: [{ type: "text", text: { later: "format" } }], stop_reason: "end_turn" } }));
+
   await signIn(page, rig);
   await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
   const log = page.getByLabel("Conversation of " + id + "/soldier-1");
@@ -46,9 +58,11 @@ test("a conversation is followed, redacted and drawn as text", async ({ page, ri
   await expect(log.getByLabel("Input")).toContainText("[redacted]");
   await expect(log).not.toContainText("ghp_0123456789");
 
-  fs.appendFileSync(file, line({ type: "assistant", uuid: "a2", parentUuid: "a0", timestamp: "2026-01-01T10:00:03Z",
+  fs.appendFileSync(file, line({ type: "assistant", uuid: "a2", parentUuid: "a9", timestamp: "2026-01-01T10:00:03Z",
     message: { content: [{ type: "text", text: "All pass <img src=x onerror=alert(1)> javascript:alert(1)" }], stop_reason: "end_turn" } }));
   await expect(log.getByText("All pass <img")).toBeVisible();
+  await expect(log.getByText("munsu could not read 1 entry of this conversation")).toBeVisible();
+  await expect(log).not.toContainText("later");
   await expect(log.locator("img")).toHaveCount(0);
   await expect(log.getByRole("link")).toHaveCount(1);
   await checkView(page, info, "conversation");
