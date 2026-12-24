@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
@@ -338,5 +339,31 @@ func TestRedactVariants(t *testing.T) {
 	}
 	if failed > 0 {
 		t.Errorf("%d failures", failed)
+	}
+}
+
+// TestBriefText: a page shows a brief without munsu's protocol, redacted, and says when it cut it.
+func TestBriefText(t *testing.T) {
+	tk := &Task{ID: "t", place: placeOf(store.Home{Root: t.TempDir()}, "t")}
+	if _, _, err := tk.BriefText(); err == nil {
+		t.Error("a brief that is not there gave no error")
+	}
+	if err := os.MkdirAll(string(tk.dir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		brief, want string
+		cut         bool
+	}{
+		{protocol + "fix it\x1b[2J\npassword: hunter2hunter2\n", "fix it\npassword: [redacted]", false},
+		{"no protocol\rpassword: hunter2hunter2", "no protocol password: [redacted]", false},
+		{strings.Repeat("a", 2*briefShown), strings.Repeat("a", briefShown), true},
+	} {
+		if err := os.WriteFile(tk.dir.Brief(), []byte(c.brief), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got, cut, err := tk.BriefText(); err != nil || got != c.want || cut != c.cut {
+			t.Errorf("%.40q: %.80q %v %v", c.brief, got, cut, err)
+		}
 	}
 }

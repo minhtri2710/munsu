@@ -182,6 +182,8 @@
   .kind label { flex: 1; }
   .picks { max-height: 40vh; overflow: auto; }
   .panel { padding: 14px 16px; border-radius: 18px; border: 1px solid var(--line); box-shadow: inset 0 1px 0 var(--hi), var(--soft); }
+  .brief > summary { cursor: pointer; }
+  .brief > pre { max-height: 50vh; overflow: auto; }
   .panel.start > summary { min-height: 32px; display: flex; align-items: center; cursor: pointer; font-weight: 600; color: var(--strong); }
   > * + * { margin-top: 10px; }
   .stats .stat-warn dd { color: var(--warn); }

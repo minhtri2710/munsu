@@ -540,6 +540,15 @@ templ taskState(v detailView) {
 					<div><dt>parent</dt><dd>{ v.Parent }</dd></div>
 				}
 			</dl>
+			if v.Brief != "" {
+				<details id={ domID("brief", v.UUID) } hx-preserve class="brief">
+					<summary>Brief</summary>
+					<pre class="msg-text" tabindex="0">{ v.Brief }</pre>
+					if v.BriefCut {
+						<p class="muted">Cut here; the run's brief.md has the rest.</p>
+					}
+				</details>
+			}
 			for _, n := range v.Notes {
 				<p class="notice">{ n }</p>
 			}

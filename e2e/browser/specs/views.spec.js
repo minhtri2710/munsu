@@ -101,6 +101,12 @@ test.describe("search", () => {
     await hit.getByRole("link", { name: id }).click();
     await expect(page).toHaveURL(new RegExp(`/tasks/${id}\\?uuid=`));
     await expect(page.getByRole("heading", { level: 1 })).toContainText(id);
+    // The task page holds the brief, folded.
+    const brief = tab(page).locator("details.brief");
+    await expect(brief.locator("pre")).toBeHidden();
+    await brief.locator("summary").click();
+    await expect(brief.locator("pre")).toHaveText("Wait. " + word + " <b>bold</b>");
+    await checkView(page, info, "task-brief");
   });
 });
 

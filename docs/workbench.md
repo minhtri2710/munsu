@@ -203,6 +203,8 @@ a promise.
 The task page shows the task's state, project, layout and lead, any notes (an unreadable seat, a
 watcher that is not running, a config that does not load), and:
 
+- **Brief**: what the task was asked to do, folded; its first 16 KiB, with likely credentials
+  redacted as in search.
 - **Seats**: state, role, harness, provider, tree and branch, with links to the
   [seat's page](#one-seat) (**Inspect**), its **Inbox** and its **Terminal**. A seat the workbench holds while the lead types is noted (see
   [Seat terminal](#seat-terminal)).

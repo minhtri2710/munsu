@@ -63,6 +63,9 @@ type detailView struct {
 	Rounds   []roundRow
 	// Decide is the workflow step that awaits a decision on HandedIn, "" for none.
 	Decide string
+	// Brief is what the run was asked to do; BriefCut says there is more.
+	Brief    string
+	BriefCut bool
 	// SendTo is what the send form starts with (soleWriter).
 	SendTo string
 	// Undone are the seats that exited and left work.
@@ -139,6 +142,11 @@ func (s *server) view(e task.Env, cfgErr error, id, pin string) (detailView, err
 		v.Notes = append(v.Notes, "the latest hand-in cannot be read: "+err.Error())
 	} else {
 		v.HandedIn = sha
+	}
+	if t.Run != nil {
+		if v.Brief, v.BriefCut, err = t.Run.BriefText(); err != nil {
+			v.Notes = append(v.Notes, "the brief cannot be read: "+oneLine(err.Error()))
+		}
 	}
 	if v.Live {
 		if t.Run != nil {

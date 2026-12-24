@@ -749,7 +749,7 @@ func (r *searchRun) stage(stage int, seats []string) []searchItem {
 		}
 		add("", "", func() []searchLine {
 			data, _, _, _ := r.read("brief.md", false)
-			return lines(string(data), r.protocolLen(data), 0, SearchBrief, time.Time{})
+			return lines(string(data), protocolLen(data), 0, SearchBrief, time.Time{})
 		})
 		for _, s := range seats {
 			rel := "seats/" + s + "/brief.md"
@@ -759,7 +759,7 @@ func (r *searchRun) stage(stage int, seats []string) []searchItem {
 			add(s, s, func() []searchLine {
 				data, _, _, _ := r.read(rel, false)
 				// A seat's brief starts with the task's, which its own item holds.
-				from := r.protocolLen(data)
+				from := protocolLen(data)
 				if task, _, _, ok := r.read("brief.md", false); ok && strings.HasPrefix(string(data), string(task)) {
 					from = len(task)
 				}
@@ -889,7 +889,7 @@ var unescape = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\n`, " ", `\r`, " ", `
 
 // protocolLen is the length of munsu's seat protocol at the start of a brief, which is munsu's
 // text in every task and is not searched.
-func (r *searchRun) protocolLen(brief []byte) int {
+func protocolLen(brief []byte) int {
 	if strings.HasPrefix(string(brief), protocol) {
 		return len(protocol)
 	}

@@ -513,6 +513,21 @@ func bounded(s string, limit int) (string, bool) {
 	return s[:n], true
 }
 
+// briefShown is how much of a brief a page shows, in bytes.
+const briefShown = 16 << 10
+
+// BriefText is what t was asked to do, without munsu's protocol before it, stripped, redacted and
+// within briefShown, and whether it was cut.
+func (t *Task) BriefText() (text string, cut bool, err error) {
+	b, err := store.ReadNoFollow(t.dir.Brief(), 1<<20)
+	if err != nil {
+		return "", false, err
+	}
+	// A CR is a space, as in match, so stripping it glues nothing to the start of a key.
+	text, cut = bounded(strings.ReplaceAll(string(b[protocolLen(b):]), "\r", " "), briefShown)
+	return strings.TrimSpace(text), cut, nil
+}
+
 // saidByMunsu is what the page says of a user entry that munsu typed, "" for one it did not: the
 // whole text must be a line munsu types, so a person's words around one keep the entry theirs.
 func saidByMunsu(text string) string {
