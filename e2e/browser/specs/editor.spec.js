@@ -152,8 +152,8 @@ test("a workflow is created, edited and run from the browser", async ({ page, ri
   await page.locator("[data-diagram]").evaluate((el) => addEventListener("resize", () => (el.scrollLeft = el.scrollWidth), { once: true }));
   await page.setViewportSize({ width: 320, height: size.height });
   await expect(page.getByRole("tree")).toHaveCount(0);
+  await expect.poll(scrolled).toBeGreaterThan(0);
   const left320 = await scrolled();
-  expect(left320).toBeGreaterThan(0);
   const drawn = await page.locator("[data-diagram]").elementHandle();
   await page.waitForFunction((el) => !el.isConnected, drawn, { timeout: 15_000 });
   await expect.poll(scrolled).toBe(left320);
