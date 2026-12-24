@@ -11,7 +11,7 @@ import (
 // The diagram's grid; two columns fit a phone. Every layer shares the columns, so the space between two columns is free
 // from top to bottom: an edge that passes a layer runs down it, never behind a box.
 const (
-	boxW, boxH      = 144, 56
+	boxW, boxH      = 168, 56
 	gapX, gapY      = 20, 48
 	diagramMargin   = 16
 	maxDiagramEdges = 3000

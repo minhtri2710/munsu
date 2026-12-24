@@ -43,6 +43,8 @@ test("a workflow run awaits the lead, who approves it", async ({ page, rig, allo
   await expect(page).toHaveURL(rig.base + "/workflows/" + run.id);
   await expect(page.locator('[data-step="go"]')).toHaveAttribute("data-state", "running");
   await expect(page.locator('[data-step="ship"]')).toHaveAttribute("data-state", "waiting");
+  // The diagram's box holds what it says of the awaiting step, uncut.
+  expect(await page.locator('[data-box="go"] .dg-sub').evaluate((e) => [e.textContent, e.scrollWidth - e.clientWidth])).toEqual(["approval · awaiting you", 0]);
   const decision = page.locator('[data-decision="go"]');
   await expect(decision).toContainText(build);
   await checkView(page, info, "workflow-run");
