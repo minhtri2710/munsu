@@ -18,7 +18,8 @@ const (
 	// hubWindows is how many windows one principal may stream to, and hubConns how many all may.
 	hubWindows = 8
 	hubConns   = 64
-	// hubChannels is how many live views one window may show; the workspace has four panes.
+	// hubChannels is how many live views one window may run, those still closing included; the
+	// workspace has four panes.
 	hubChannels = 12
 	// hubWrite is how long one write may take before a reader that stalled is dropped.
 	hubWrite     = 10 * time.Second
@@ -84,6 +85,17 @@ type running struct {
 	// allowed and lost are the feed's, set under conn.mu once it is open.
 	allowed func() bool
 	lost    notice
+	// spare is a channel over the cap, which only says so.
+	spare bool
+}
+
+func (r *running) runs() bool {
+	select {
+	case <-r.done:
+		return false
+	default:
+		return !r.spare
+	}
 }
 
 // frame is an event on its way to the writer: ch is nil for the window's own events. took says
@@ -166,29 +178,36 @@ func (c *conn) set(rev int, want []channel, open func(channel) opener) bool {
 	for key, r := range c.open {
 		if keep[key] != r.channel {
 			r.cancel()
-			select {
-			case <-r.done:
-			default:
+			if r.runs() {
 				c.closing[r] = true
 			}
 			delete(c.open, key)
 		}
 	}
-	for i, ch := range want {
+	n := 0
+	for _, r := range c.open {
+		if r.runs() {
+			n++
+		}
+	}
+	for _, ch := range want {
 		if c.open[ch.Key] != nil {
 			continue
 		}
 		r := &running{channel: ch, done: make(chan struct{})}
 		r.ctx, r.cancel = context.WithCancel(c.ctx)
 		c.open[ch.Key] = r
+		full := n+len(c.closing) >= hubChannels
 		var after []*running
 		for old := range c.closing {
-			if old.Task == ch.Task && old.Seat == ch.Seat {
+			if full || old.Task == ch.Task && old.Seat == ch.Seat {
 				after = append(after, old)
 			}
 		}
 		op := open(ch)
-		if i >= hubChannels {
+		if n++; n > hubChannels {
+			n--
+			r.spare, after = true, nil
 			op = refuse(notice{Why: fmt.Sprintf("this window already shows %d live views", hubChannels), Step: "close one of its panes"})
 		}
 		c.wg.Go(func() { c.serve(r, after, op) })
@@ -216,7 +235,7 @@ func (c *conn) serve(r *running, after []*running, open opener) {
 		select {
 		case <-old.done:
 		case <-late.C:
-			c.push(r.ctx, r, "refused", notice{Why: "the last view of this seat has not closed yet", Step: "open it again in a moment"})
+			c.push(r.ctx, r, "refused", notice{Why: "a view this one replaces has not closed yet", Step: "open it again in a moment"})
 			return
 		case <-r.ctx.Done():
 			return
