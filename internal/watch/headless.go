@@ -400,11 +400,15 @@ func (w *watcher) pending(t *task.Task, s string) bool {
 	return err != nil && !errors.Is(err, fs.ErrNotExist) || len(ents) > 0 || exists(w.seatDir(t, s).Done())
 }
 
-// headlessEnd keeps that headless seat s's run ended, as a pane seat's exit, and tells the lead
-// why with the end of its output, unless the round counts a reader absent now.
+// headlessEnd tells the lead why headless seat s's run ended, with the end of its output, then
+// keeps the end, as a pane seat's exit: an end whose notice is not written yet is not kept, so a
+// later pass, or the next watcher, tells it. A reader the round counts absent now is only kept.
 func (w *watcher) headlessEnd(t *task.Task, s string, st *taskdir.Seat, why string, tail []string) {
 	reader := t.Layout.Roles[st.Role].Access == layout.AccessRead
-	if !w.keep(t, s, st.Gen, taskdir.ExitedOwn) || reader && w.lapsed(t, s, "exit") {
+	if reader && w.overdue(t) {
+		if w.keep(t, s, st.Gen, taskdir.ExitedOwn) {
+			w.lapsed(t, s, "exit")
+		}
 		return
 	}
 	tag, what := seatTag(t, s), "verdict"
@@ -412,5 +416,9 @@ func (w *watcher) headlessEnd(t *task.Task, s string, st *taskdir.Seat, why stri
 		what = "hand-in"
 	}
 	text := fmt.Sprintf("headless seat %s ended with no %s: %s.", tag, what, why) + task.Evidence(tail) + "\n" + w.e.RestartStep(t, s, "Restart it with munsu restart "+tag)
-	w.toLead(t, t.NoticeKey(task.NoticeExit, s, st.Gen), text)
+	k := t.NoticeKey(task.NoticeExit, s, st.Gen)
+	w.toLead(t, k, text)
+	if lb, err := w.leadBox(t); err != nil || !w.unposted(lb, k) {
+		w.keep(t, s, st.Gen, taskdir.ExitedOwn)
+	}
 }

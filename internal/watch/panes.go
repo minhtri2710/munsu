@@ -526,6 +526,13 @@ func (w *watcher) save(t *task.Task, s string, rd pane.Screen) {
 func (w *watcher) attention(t *task.Task, s string, st *taskdir.Seat, code string, screen []string, exited string) bool {
 	st.SetAttention(code, w.sys.now(), screenHash(screen))
 	recorded := w.saveSeat(t, s, st)
+	w.tellFlag(t, s, st, code, screen, exited, recorded)
+	return recorded
+}
+
+// tellFlag is attention once seat.yaml recorded the code, or could not. Told again, as by
+// leftovers, it posts nothing new.
+func (w *watcher) tellFlag(t *task.Task, s string, st *taskdir.Seat, code string, screen []string, exited string, recorded bool) {
 	tag := seatTag(t, s)
 	head, restart := fmt.Sprintf("seat %s is blocked: %s shows %s.", tag, st.Harness, code), "munsu restart "+tag
 	switch exited {
@@ -588,7 +595,6 @@ func (w *watcher) attention(t *task.Task, s string, st *taskdir.Seat, code strin
 	if read {
 		w.absent(t, s, "attention_required "+code)
 	}
-	return recorded
 }
 
 func (w *watcher) answered(t *task.Task, s string, st *taskdir.Seat) {

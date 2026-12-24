@@ -536,11 +536,23 @@ func (w *watcher) answer(t *task.Task, s, name string, result task.NoticeKind, d
 // the rest of t: a consumed request not answered is replayed once its action began, and refused
 // ("interrupted") before that. Consumed hand-ins not answered are re-delivered, and an open round
 // its verdicts decide is tallied, by the pass itself. The notices of a decided round that a
-// restart silenced are posted (silenced).
+// restart silenced are posted (silenced), and so is a live seat's flag no notice told; the pane
+// pass handles an exit again itself.
 // The caller holds the flock.
 func (w *watcher) leftovers(t *task.Task) {
 	for _, s := range w.seatsOf(t.ID) {
 		w.recoverSeat(t, s)
+		st, _, err := w.seatDir(t, s).ReadSeat()
+		if err != nil || st.Attention == "" || st.Retired {
+			continue
+		}
+		if _, over := t.EndedRound(s); over {
+			continue
+		}
+		if why, ok := w.exitWhy(t, s, st.Gen); ok && why == "" {
+			screen, _ := store.ReadNoFollow(w.seatDir(t, s).Screen(), 1<<20)
+			w.tellFlag(t, s, st, st.Attention, strings.Split(strings.TrimRight(string(screen), "\n"), "\n"), "", true)
+		}
 	}
 	w.silenced(t)
 }

@@ -2987,6 +2987,61 @@ func TestNoticeUnsent(t *testing.T) {
 	}
 }
 
+// A watcher that died once seat.yaml held a flag, before its notice, left what these rows write;
+// the next one tells it.
+func TestFlagUntold(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		row, seat string
+		then      func(f *fixture, k string)
+		told      bool
+	}{
+		{"a flag never told", "soldier-1", func(*fixture, string) {}, true},
+		{"a reader's, its absence not counted yet", "reviewer-1.r1", func(*fixture, string) {}, true},
+		{"a flag told and acked", "soldier-1", func(f *fixture, k string) {
+			sd := f.sd("t1", taskdir.Lead)
+			noErr(f.t, errors.Join(os.WriteFile(filepath.Join(sd.Inbox(), k), []byte("told"), 0o600), os.WriteFile(filepath.Join(sd.Ack(), k), nil, 0o600)))
+		}, false},
+		{"a flag cleared since", "soldier-1", func(f *fixture, _ string) {
+			st := f.seat("t1", "soldier-1")
+			st.ClearAttention()
+			noErr(f.t, store.WriteYAML(f.sd("t1", "soldier-1").SeatYAML(), st))
+		}, false},
+		{"a seat restarted since", "soldier-1", func(f *fixture, _ string) {
+			noErr(f.t, task.Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""))
+		}, false},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.start("t1", "")
+			f.handIn("t1")
+			f.files()
+			sd, st := f.sd("t1", tc.seat), f.seat("t1", tc.seat)
+			st.SetAttention("trust_gate", f.clock, "")
+			lead := f.sd("t1", taskdir.Lead)
+			noErr(t, errors.Join(os.MkdirAll(lead.Inbox(), 0o700), os.MkdirAll(lead.Ack(), 0o700), store.WriteYAML(sd.SeatYAML(), st), os.WriteFile(sd.Screen(), []byte("TRUST?\n"), 0o600)))
+			k := f.key("attention", "t1", tc.seat, st.Gen, f.clock.UnixNano())
+			tc.then(f, k)
+			f.w = newWatcher(context.Background(), f.e, f.sys)
+			f.files()
+			f.files()
+			n := slices.DeleteFunc(f.inbox("t1", taskdir.Lead), func(n string) bool { return !strings.HasPrefix(n, "attention_") })
+			if tc.told {
+				if !slices.Equal(n, []string{k}) {
+					t.Fatalf("lead %v, want %s", n, k)
+				}
+				f.notice("t1", k, []string{"seat t1/" + tc.seat + " is blocked: fake shows trust_gate.", "TRUST?"}, nil)
+			} else if u := f.unacked("t1", taskdir.Lead); slices.ContainsFunc(u, func(n string) bool { return strings.HasPrefix(n, "attention_") }) || slices.Contains(n, k) && f.read(filepath.Join(lead.Inbox(), k)) != "told" {
+				t.Fatalf("lead %v, unacked %v", n, u)
+			}
+			if v := f.read(sd.Verdict()); (tc.seat != "soldier-1") != (v == "ABSENT attention_required trust_gate\n") {
+				t.Fatalf("verdict %q", v)
+			}
+		})
+	}
+}
+
 // The hook's quarantine write waits on the config lock the test holds, so the reload lands
 // while the hook is in flight; -race flags a hook that reads w.e.Plugins itself.
 func TestNoticeHookHost(t *testing.T) {

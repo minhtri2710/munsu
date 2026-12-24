@@ -347,6 +347,7 @@ func TestHeadlessWriter(t *testing.T) {
 	for _, tc := range []struct{ name, mode, exit, again string }{
 		{"a run that commits and hands in", "commit", "", ""},
 		{"a reply with no munsu done, then a restart that commits", "reply", "ended with no hand-in: its run made no munsu done", "commit"},
+		{"a reply its lead's inbox cannot take, then a new watcher", "reply", "ended with no hand-in: its run made no munsu done", ""},
 		{"a run past review_timeout", "hang", "ended with no hand-in: munsu ended its run once it had run review_timeout", ""},
 		// The first run's answer, its mtime past the restart, is not the second run's.
 		{"a run that commits, then a restart that only replies", "commit", "", "reply"},
@@ -427,7 +428,16 @@ func TestHeadlessWriter(t *testing.T) {
 				}
 				return id
 			}
+			in, cut := f.sd("t1", "lead").Inbox(), strings.HasSuffix(tc.name, "a new watcher")
+			if cut {
+				noErr(t, errors.Join(os.MkdirAll(in, 0o700), os.Chmod(in, 0o500)))
+			}
 			first := run()
+			if cut {
+				noErr(t, os.Chmod(in, 0o700))
+				f.w = newWatcher(context.Background(), f.e, f.sys)
+				f.files()
+			}
 			lead := func() string {
 				tk, err := task.Load(f.e, "t1")
 				noErr(t, err)
