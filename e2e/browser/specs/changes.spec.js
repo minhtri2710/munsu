@@ -78,6 +78,17 @@ test("the changes panel shows a hand-in and decides it", async ({ page, rig }, i
   fs.writeFileSync(record, kept);
   await expect(panel).not.toContainText("so no decision is offered here");
   await panel.getByRole("button", { name: /notes\.txt/ }).click();
+  if (!phone) {
+    // The open file is marked, and with focus still on the list j and k step the diff.
+    const row = panel.getByRole("button", { name: /notes\.txt/ });
+    await expect(row).toHaveAttribute("aria-current", "true");
+    await row.focus();
+    await page.keyboard.press("j");
+    await expect(page.locator(".view-head code.path")).not.toHaveText("notes.txt");
+    await expect(row).not.toHaveAttribute("aria-current", "true");
+    await page.keyboard.press("k");
+    await expect(row).toHaveAttribute("aria-current", "true");
+  }
 
   const diff = page.getByLabel("Diff of notes.txt");
   await expect(diff.locator(".ln.a")).toHaveText(["1+one", "2+<i>two</i>"]);

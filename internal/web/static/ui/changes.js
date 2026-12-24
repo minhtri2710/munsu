@@ -7,6 +7,18 @@ import { Btn, IconBtn, Icon, Chip, Empty, Outcome, ask, openDialog } from "./kit
 const REFRESH = 10000;
 const short = (sha) => (sha || "").slice(0, 7);
 const enc = encodeURIComponent;
+
+// stepKey is 1 for j, -1 for k and 0 for any other key, a chord, or one typed into a field.
+function stepKey(e) {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, textarea, select")) return 0;
+  return e.key === "j" ? 1 : e.key === "k" ? -1 : 0;
+}
+
+// after is the file by places on from path among those that open, none with fewer than two.
+function after(files, path, by) {
+  const open = files.filter((f) => !f.unopened), at = open.findIndex((f) => f.path === path);
+  return at < 0 || open.length < 2 ? null : open[(at + by + open.length) % open.length];
+}
 const taskPath = (id) => "/tasks/" + enc(id);
 // The tones of a run, as the top bar draws them.
 const RUN_TONE = { live: "ok", bad: "bad", warn: "warn", notice: "run" };
@@ -119,7 +131,15 @@ function Panel({ run, sha, asked, visible, open, close, narrow }) {
   // The address is the tab on screen: the file of this hand-in it shows is the one marked here.
   const at = new URL(location.href), here = at.pathname === new URL(handinURL(run.id, b.sha), at).pathname ? at.searchParams.get("file") : null;
 
-  return html`
+  // Focus stays on the list after a file is opened from it, so j and k step the diff from here too.
+  const keys = (e) => {
+    const by = stepKey(e), to = by && here && after(b.files, here, by);
+    if (!to) return;
+    e.preventDefault();
+    open(handinURL(run.id, b.sha, { uuid: run.uuid, file: to.path }));
+  };
+
+  return html`<div class="changes" onKeyDown=${keys}>
     <div class="seg p-tabs" role="group" aria-label="Panel">
       ${[["changes", "Changes"], ["review", "Review"]].map(([k, label]) => html`<button type="button" aria-pressed=${String(tab === k)} onClick=${() => setTab(k)}>${label}${k === "changes" && b.sha ? html`<span class="count plain">${b.files.length}</span>` : null}${k === "review" && failed ? html`<${Chip} tone="bad">FAIL<//>` : null}</button>`)}
     </div>
@@ -150,7 +170,7 @@ function Panel({ run, sha, asked, visible, open, close, narrow }) {
         ${b.filesCut && html`<p class="need"><${Icon} name="alert" /><span>${b.filesCut}</span></p>`}
         <ul class="files">${b.files.map((f) => html`<li key=${f.path}><${FileRow} f=${f} on=${f.path === here} onOpen=${() => show(f)} /></li>`)}</ul>`}
     ` : html`<${Review} run=${run} b=${b} busy=${busy} act=${act} pick=${pick} />`}
-  `;
+  </div>`;
 }
 
 function Counts({ f }) {
@@ -256,16 +276,16 @@ function FileDiff({ run, sha, file, visible, open }) {
   useLayoutEffect(() => {
     if (box.current) box.current.scrollTop = 0;
   }, [file]);
-  const files = (list?.files || []).filter((f) => !f.unopened);
-  const at = files.findIndex((f) => f.path === file);
+  const files = list?.files || [], steps = !!after(files, file, 1);
   const go = (by) => {
-    if (at < 0 || files.length < 2) return;
-    open(handinURL(run.id, sha, { uuid: run.uuid, file: files[(at + by + files.length) % files.length].path }));
+    const to = after(files, file, by);
+    if (to) open(handinURL(run.id, sha, { uuid: run.uuid, file: to.path }));
   };
   const keys = (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey || (e.key !== "j" && e.key !== "k")) return;
+    const by = stepKey(e);
+    if (!by) return;
     e.preventDefault();
-    go(e.key === "j" ? 1 : -1);
+    go(by);
   };
   const lines = shown ? shown.lines.filter((l) => l.k !== "meta" || !headerLine.test(l.t)) : [];
   return html`<div class="view" onKeyDown=${keys}>
@@ -274,8 +294,8 @@ function FileDiff({ run, sha, file, visible, open }) {
       ${shown && html`<${Counts} f=${shown.file} />`}
       <span class="spacer"></span>
       <span class="meta">${shown ? short(shown.base) + ".." : ""}${short(sha)}</span>
-      <${IconBtn} icon="back" label="Previous file (k)" disabled=${files.length < 2} onClick=${() => go(-1)} />
-      <${IconBtn} icon="chev" label="Next file (j)" disabled=${files.length < 2} onClick=${() => go(1)} />
+      <${IconBtn} icon="back" label="Previous file (k)" disabled=${!steps} onClick=${() => go(-1)} />
+      <${IconBtn} icon="chev" label="Next file (j)" disabled=${!steps} onClick=${() => go(1)} />
     </div>
     <div class="body diff" tabindex="0" aria-label=${"Diff of " + file} ref=${box}>
       ${error && html`<${Outcome} data=${error} />`}
