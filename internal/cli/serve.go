@@ -139,6 +139,9 @@ munsu serve --lan --lan-host 192.168.1.20`,
 				network = "tcp4"
 			}
 			ln, err := net.Listen(network, addr.String())
+			if errors.Is(err, syscall.EADDRINUSE) {
+				return fmt.Errorf("%w; another munsu serve may be running there: stop it, or pass --listen with another port", err)
+			}
 			if err != nil {
 				return err
 			}

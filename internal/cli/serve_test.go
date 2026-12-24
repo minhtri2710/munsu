@@ -250,6 +250,11 @@ func TestServeListeners(t *testing.T) {
 	if u, err := url.Parse(at); err != nil || u.Scheme != "http" || !netip.MustParseAddrPort(u.Host).Addr().IsLoopback() {
 		t.Errorf("default serve listens on %q, want http on loopback", at)
 	}
+	// A second serve on a taken port is told why and how to pick another; the free port above is
+	// the nearest valid case.
+	if code := r.run("serve", "--listen", strings.TrimPrefix(at, "http://")); code == 0 || !strings.Contains(r.err.String(), "may be running") || !strings.Contains(r.err.String(), "--listen") {
+		t.Errorf("serve on a taken port: exit %d: %s", code, r.err.String())
+	}
 	stop()
 
 	out, errs, at, stop := startServe(t, r, "--lan", "--listen", "127.0.0.1:0")
