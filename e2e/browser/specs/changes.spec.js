@@ -109,7 +109,11 @@ test("the changes panel shows a hand-in and decides it", async ({ page, rig }, i
   // A phone's Back from a diff returns to where the file was opened, not to the task list.
   if (info.project.name === "phone") {
     await page.goto(rig.base + "/tasks/" + id);
-    await page.getByRole("button", { name: "Changes and review" }).click();
+    const opener = page.getByRole("button", { name: "Changes and review" });
+    await opener.click();
+    await page.getByRole("button", { name: "Close changes" }).press("Enter");
+    await expect(opener).toBeFocused();
+    await opener.click();
     await page.getByRole("dialog", { name: "Changes and review" }).getByRole("button", { name: /notes\.txt/ }).first().click();
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect(page.getByRole("link", { name: /^Latest hand-in/ })).toBeVisible();

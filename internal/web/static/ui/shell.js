@@ -2,7 +2,7 @@
 // a time. A tab's body is placed over its pane rather than inside it, so moving a tab or splitting
 // a pane never builds it again and nothing typed in it is lost.
 import { html, render, api, startStream, useFeed, useMedia, useState, useEffect, useLayoutEffect, useReducer, useRef, useErrorBoundary, seatURL, paired, onSignedOut } from "./lib.js";
-import { Overlays, Icon, IconBtn, Btn, Chip, Mark, Name, Empty, Outcome, openMenu, toneOf, RUN_TONE } from "./kit.js";
+import { Overlays, Icon, IconBtn, Btn, Chip, Mark, Name, Empty, Outcome, modal, openMenu, toneOf, RUN_TONE } from "./kit.js";
 import { Conversation, AccessSetting } from "./conversation.js";
 import { Composer, clearDrafts } from "./composer.js";
 import { Terminal } from "./terminal.js";
@@ -230,9 +230,7 @@ function Panel({ run, dock, phone }) {
   const ref = useRef(null), close = () => change(() => { ws.panel = { ...ws.panel, open: false }; });
   useLayoutEffect(() => {
     if (dock) return;
-    const from = document.activeElement;
-    ref.current.showModal();
-    return () => { if (from?.isConnected) from.focus(); };
+    return modal(ref.current);
   }, [dock]);
   const mine = ws.panel.task === run.id && (!ws.panel.uuid || ws.panel.uuid === run.uuid);
   const body = html`<${Guard}><${Changes} run=${run} sha=${mine && ws.panel.sha || run.sha} asked=${mine ? ws.panel.asked : 0} visible open=${open} close=${close} narrow=${!dock} /><//>`;

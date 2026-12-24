@@ -193,7 +193,7 @@ function Menu({ menu }) {
 
 // modal opens dialog el and returns what ends it: the focus goes back once, to what had it, unless
 // something else took it since.
-function modal(el) {
+export function modal(el) {
   const from = document.activeElement;
   el.showModal();
   return () => {
