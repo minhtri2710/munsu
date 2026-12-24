@@ -10,7 +10,7 @@ import { Changes, Diff } from "./changes.js";
 import { Page } from "./page.js";
 import { Side, Hub, waiting } from "./shell-tree.js";
 import { help, more, newTask, palette, paneItems, seatItems, switcher, taskItems, KEYS } from "./shell-dialogs.js";
-import { ws, media, is, roomFor, columnsQuery, canAddColumn, idOf, nameOf, active, change, closeTabs, firstOf, focus, go, iconOf, liveRun, moved, moveTab, open, select, split, start, taskURL, titleOf, toHub } from "./shell-state.js";
+import { ws, media, is, unpinTabs, roomFor, columnsQuery, canAddColumn, idOf, nameOf, active, change, closeTabs, firstOf, focus, go, iconOf, liveRun, moved, moveTab, open, select, split, start, taskURL, titleOf, toHub } from "./shell-state.js";
 import * as L from "./layout.js";
 
 // Guard keeps a fault of one part from the rest of the workspace.
@@ -80,7 +80,7 @@ function Queued({ run }) {
 // Tab is one tab's body. It stays as long as the tab does, hidden while another is active.
 function Tab({ tab, style, visible, focused, on, phone }) {
   const x = L.parse(tab.path), { run, error } = useRun(x.task || "", x.uuid || "");
-  const page = () => html`<${Page} path=${tab.path} visible=${visible} beat=${ws.tree} open=${open} go=${(p) => go(tab, p)} moved=${(p) => moved(tab, p)}
+  const page = () => html`<${Page} path=${tab.path} was=${tab.was} visible=${visible} beat=${ws.tree} open=${open} go=${(p) => go(tab, p)} moved=${(p) => moved(tab, p)}
     onTitle=${(t) => { if (tab.title !== t) change(() => { tab.title = t; }); }} onDirty=${(d) => { if (d) ws.dirty.add(tab.id); else ws.dirty.delete(tab.id); }} />`;
   const body = () => {
     if (x.kind === "page") return x.page === "/settings" ? html`<${Settings} />` : page();
@@ -290,6 +290,7 @@ function Shell() {
   const [, draw] = useReducer((n) => n + 1, 0);
   ws.draw = draw;
   ws.tree = useFeed().tree || ws.tree;
+  useEffect(unpinTabs, [ws.tree]);
   const phone = useMedia(media.phone), wide = useMedia(media.split), dock = useMedia(media.dock), at = useShown();
   const panel = ws.panel.open && at.run && !(phone && ws.hub);
   useEffect(() => { document.title = (phone && ws.hub ? "Tasks" : at.title) + " · munsu"; });

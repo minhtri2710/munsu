@@ -91,6 +91,7 @@ test("each tab's forms act on its own task and answer in it", async ({ page, rig
   await expect(here.locator("[id$=__task-state]")).toHaveAttribute("data-live", "", { timeout: 20_000 });
   // The live row comes in above the stopped ones, so it is waited for before one of them is clicked.
   await expect(row(page, b)).toBeVisible({ timeout: 20_000 });
+  await expect(row(page, b, "soldier-1")).toBeVisible({ timeout: 20_000 });
   await page.getByRole("treeitem", { name: "stopped tasks of app" }).click();
   await page.getByRole("treeitem", { name: new RegExp("^tabs\\.b, stopped") }).first().click();
   await expect(page).toHaveURL(/\/tasks\/tabs\.b\?uuid=/);
@@ -103,6 +104,34 @@ test("each tab's forms act on its own task and answer in it", async ({ page, rig
   await expect(page.locator(".tab-body[hidden]").filter({ hasText: "read-only" }).locator("[id$=__outcome]").first()).toBeEmpty();
   rig.munsu("stop", b, "--discard");
   rig.munsu("stop", a, "--discard");
+});
+
+// A link clicked before the tree lists a new run keeps the run's uuid in its address. Once the tree
+// says the run is live, the tab drops it, so the tree's own way to that page finds the same tab.
+test("a tab opened before the tree knew its run drops the uuid once it does", async ({ page, rig }) => {
+  const id = "tabs.unpin", address = rig.base + "/tasks/" + id + "/seats/soldier-1";
+  rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
+  await signIn(page, rig);
+  let release;
+  const held = new Promise((r) => (release = r));
+  await page.route("**/ui/events", async (route) => { await held; await route.continue(); });
+  await page.goto(rig.base + "/tasks/" + id);
+  await page.locator('[data-seat="soldier-1"]').getByRole("link", { name: "Inspect" }).click();
+  await expect(page).toHaveURL(new RegExp("/seats/soldier-1\\?uuid="));
+  const typed = page.locator(".tab-body:not([hidden])").getByRole("textbox").first();
+  await typed.fill("typed before the tree");
+  const steps = await page.evaluate(() => history.length), tabs = await page.getByRole("tab").count();
+  release();
+  await expect(page).toHaveURL(address);
+  expect(await page.evaluate(() => history.length), "a new history step").toBe(steps);
+  // The page is the one it was, not loaded again.
+  await expect(typed).toHaveValue("typed before the tree");
+  await page.getByRole("treeitem", { name: "soldier-1 of " + id + ", " }).hover();
+  await page.getByRole("button", { name: "Actions of soldier-1" }).click();
+  await page.getByRole("menuitem", { name: "Details, rewind and fork" }).click();
+  await expect(page).toHaveURL(address);
+  await expect(page.getByRole("tab")).toHaveCount(tabs);
+  rig.munsu("stop", id, "--discard");
 });
 
 test("seats, hidden and closed tabs keep apart", async ({ page, rig }) => {
