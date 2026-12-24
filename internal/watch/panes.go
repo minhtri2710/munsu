@@ -737,8 +737,23 @@ const (
 	typed  // someone typed in its pane: the host held the ring
 	dialog // an attention code shows on its idle screen
 	unsure // its host cannot tell whether it runs
+	unread
+	unrung
+	unloaded
 	dead
 )
+
+// holds is, for each state a lasting hold of a seat's rings is told in, why no ring goes and
+// when one will. A seat never seen ready has none: NoticeStuck tells it.
+var holds = map[ringState][2]string{
+	busy:     {"it stayed busy", "it is free"},
+	typed:    {"someone is typing in its pane", "it is free"},
+	dialog:   {"its screen looks like a dialog, where munsu types nothing", "it no longer does"},
+	unsure:   {"munsu cannot tell whether it still runs", "it can"},
+	unread:   {"munsu cannot read its pane", "it can"},
+	unrung:   {"its host fails the ring", "one goes through"},
+	unloaded: {"its harness file does not load", "it does"},
+}
 
 func (w *watcher) doorbells(t *task.Task, ps *pass) {
 	var boxes []box
@@ -879,20 +894,13 @@ func (w *watcher) doorbell(b box) {
 			}
 		}
 		bl.rings = rings + 1
-	case busy, typed, dialog, unsure:
+	default:
 		// A ring ends the busy spell, and so does an ack of every mail that came before the rest if
 		// the rest came after the last ring; the spell is next read when the re-ring is due, reRing
 		// after a ring.
-		if since, rung, start := bl.wait(); start.After(bl.told) && w.sys.now().Sub(start) >= t.Layout.Watch.SilentAfter {
-			why, until := "it stayed busy", "it is free"
-			switch rs {
-			case typed:
-				why = "someone is typing in its pane"
-			case dialog:
-				why, until = "its screen looks like a dialog, where munsu types nothing", "it no longer does"
-			case unsure:
-				why, until = "munsu cannot tell whether it still runs", "it can"
-			}
+		h, held := holds[rs]
+		if since, rung, start := bl.wait(); held && start.After(bl.told) && w.sys.now().Sub(start) >= t.Layout.Watch.SilentAfter {
+			why, until := h[0], h[1]
 			waited := w.sys.now().Sub(since).Round(time.Second).String()
 			if rung == 0 {
 				why += ", and munsu has waited to ring it for " + waited
@@ -906,8 +914,6 @@ func (w *watcher) doorbell(b box) {
 			w.undelivered(b, why+"; munsu keeps them queued and rings the seat once "+until+", so do not send them again", true, task.NoticeUndeliveredHeld)
 			bl.told = start
 		}
-		fallthrough
-	default:
 		bl.next = w.sys.now().Add(panePoll)
 	}
 }
@@ -1065,7 +1071,13 @@ func (w *watcher) ring(b box, steer bool) ringState {
 		return again
 	}
 	if !r.rings() {
-		if r.shows && hold == wait {
+		switch {
+		case hold != wait || st.Attention != "":
+		case err != nil:
+			return unloaded
+		case rerr != nil:
+			return unread
+		case r.shows:
 			return dialog
 		}
 		return hold
@@ -1074,6 +1086,8 @@ func (w *watcher) ring(b box, steer bool) ringState {
 	switch {
 	case errors.Is(err, pane.ErrHeld):
 		return typed
+	case err != nil && hold == wait:
+		return unrung
 	case err != nil:
 		return hold
 	}

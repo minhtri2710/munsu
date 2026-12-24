@@ -662,7 +662,8 @@ func TestBusyHold(t *testing.T) {
 		// mail next, once shown is gone and, with ack, the first mail is acked, and rings is how
 		// often it is rung while busy. held, unless "", makes the seat idle and is why no ring goes:
 		// "typed", its host holds them; "dialog", its screen quotes a marker; "unknown", its host
-		// cannot tell whether it runs.
+		// cannot tell whether it runs; "unread", its pane cannot be read; "unrung", its host fails
+		// the ring; "unloaded", its harness file does not load.
 		// every, unless 0, sends it plain mail that often while it stays busy.
 		steer, plain, ack bool
 		held              string
@@ -676,6 +677,9 @@ func TestBusyHold(t *testing.T) {
 		{"live, held while typed in, then plain mail", "soldier-1", "", false, true, false, "typed", nil, 0, 0, func(*fixture) {}},
 		{"live, its idle screen quoting a dialog, then plain mail", "soldier-1", "", false, true, false, "dialog", nil, 0, 0, func(*fixture) {}},
 		{"live, its host cannot tell, then plain mail", "soldier-1", "", false, true, false, "unknown", nil, 0, 0, func(*fixture) {}},
+		{"live, its pane unreadable, then plain mail", "soldier-1", "", false, true, false, "unread", nil, 0, 0, func(*fixture) {}},
+		{"live, its host fails the ring, then plain mail", "soldier-1", "", false, true, false, "unrung", nil, 0, 0, func(*fixture) {}},
+		{"live, its harness file broken, then plain mail", "soldier-1", "", false, true, false, "unloaded", nil, 0, 0, func(*fixture) {}},
 		{"live, steer", "soldier-1", "", true, false, false, "", nil, 1, 0, func(*fixture) {}},
 		{"live, steer, then plain mail", "soldier-1", "", true, true, false, "", nil, 1, 0, func(*fixture) {}},
 		{"live, steer, attention showing", "soldier-1", "", true, false, false, "", []string{"TRUST?"}, 0, 0, func(*fixture) {}},
@@ -703,8 +707,14 @@ func TestBusyHold(t *testing.T) {
 			hold := func(on bool) {
 				state := map[bool]string{true: "busy", false: "idle"}[on && tc.held == ""]
 				noErr(t, os.WriteFile(f.sd("t1", tc.seat).Busy(), []byte("gen=1 state="+state), 0o600))
-				f.host.held, f.host.state["t1/"+tc.seat] = "", proc.Alive
+				f.host.held, f.host.readFail, f.host.ringFail, f.host.state["t1/"+tc.seat] = "", "", "", proc.Alive
 				switch {
+				case tc.held == "unread" && on:
+					f.host.readFail = "t1/" + tc.seat
+				case tc.held == "unrung" && on:
+					f.host.ringFail = "t1/" + tc.seat
+				case tc.held == "unloaded":
+					noErr(t, os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(map[bool]string{true: "{", false: fakeHarness}[on]), 0o600))
 				case tc.held == "typed" && on:
 					f.host.held = "t1/" + tc.seat
 				case tc.held == "unknown" && on:
@@ -713,7 +723,8 @@ func TestBusyHold(t *testing.T) {
 					f.host.screen["t1/"+tc.seat] = map[bool][]string{true: {"the gate shows TRUST? on start", "READY"}, false: {"READY"}}[on]
 				}
 			}
-			why := map[string]string{"": "it stayed busy", "typed": "someone is typing in its pane", "dialog": "its screen looks like a dialog, where munsu types nothing", "unknown": "munsu cannot tell whether it still runs"}[tc.held]
+			why := map[string]string{"": "it stayed busy", "typed": "someone is typing in its pane", "dialog": "its screen looks like a dialog, where munsu types nothing", "unknown": "munsu cannot tell whether it still runs",
+				"unread": "munsu cannot read its pane", "unrung": "its host fails the ring", "unloaded": "its harness file does not load"}[tc.held]
 			hold(true)
 			if tc.shown != nil {
 				f.host.screen["t1/"+tc.seat] = tc.shown

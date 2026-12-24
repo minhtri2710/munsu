@@ -50,6 +50,7 @@ type fakeHost struct {
 	killFail string   // a tag whose kill fails
 	killMsg  string   // that kill's error, when set
 	readFail string   // a tag whose screen read fails
+	ringFail string   // a tag whose Ring fails
 	held     string   // a tag whose Ring the host holds, as tmux does while someone types in it
 	gone     []string // tags whose pane is gone, by Kill or by hand: Read answers pane.ErrGone
 	dead     []string // tags whose pane reads dead, as tmux's once it reaps and drains its process
@@ -153,6 +154,9 @@ func (h *fakeHost) Ring(a pane.Addr, id proc.Ident) error {
 	}
 	if tag == h.held {
 		return pane.ErrHeld
+	}
+	if tag == h.ringFail {
+		return errors.New("no ring")
 	}
 	h.rings = append(h.rings, tag)
 	return nil
