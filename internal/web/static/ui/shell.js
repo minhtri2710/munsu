@@ -284,7 +284,14 @@ function Shell() {
   useEffect(unpinTabs, [ws.tree]);
   const phone = useMedia(media.phone), wide = useMedia(media.split), dock = useMedia(media.dock), at = useShown();
   const panel = ws.panel.open && at.run && !(phone && ws.hub);
-  useEffect(() => { document.title = (phone && ws.hub ? "Tasks" : at.title) + " · munsu"; });
+  // How many tasks wait on the Human, said when it rises and not at load.
+  const need = ws.tree && !ws.tree.error ? waiting().length : null, before = useRef(null), [said, say] = useState("");
+  useEffect(() => {
+    if (need === null) return;
+    say(before.current !== null && need > before.current ? need + (need === 1 ? " task needs you" : " tasks need you") : "");
+    before.current = need;
+  }, [need]);
+  useEffect(() => { document.title = (need ? "(" + need + ") " : "") + (phone && ws.hub ? "Tasks" : at.title) + " · munsu"; });
   // A window that stops being a phone has no hub to show.
   useEffect(() => { if (!phone && ws.hub) change(() => { ws.hub = false; }); }, [phone]);
   const top = !["page", "task"].includes(at.x.kind) || at.x.kind === "task" || !["/", "/inbox", "/workflows"].includes(at.x.page);
@@ -295,7 +302,7 @@ function Shell() {
     <${Panes} phone=${phone} wide=${wide} />
     ${panel && html`<${Panel} key=${String(dock)} run=${at.run} dock=${dock} phone=${phone} />`}
     ${phone && (ws.hub || !top) && html`<${Bar} />`}
-  </div><${Overlays} />`;
+  </div><p class="sr" role="status">${said}</p><${Overlays} />`;
 }
 
 onSignedOut(clearDrafts);

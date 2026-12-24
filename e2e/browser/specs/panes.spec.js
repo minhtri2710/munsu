@@ -79,6 +79,17 @@ test("a task that waits shows in the filters and the banner", async ({ page, rig
   await expect(banner).toHaveCount(0);
   await expect(page).toHaveURL(rig.base + "/tasks/" + held);
   await expect(page.locator("[data-pane]")).toHaveCount(info.project.name === "phone" ? 0 : 2);
+
+  // The count is in the title from the start, and is said only once it rises.
+  const said = page.getByRole("status").filter({ hasText: /needs? you$/ });
+  const n = Number(/^\((\d+)\) /.exec(await page.title())?.[1]);
+  expect(n).toBeGreaterThan(0);
+  await expect(said).toHaveCount(0);
+  rig.munsu("hold", id + "/soldier-1");
+  await expect(said).toHaveText(n + 1 + " tasks need you");
+  await expect(page).toHaveTitle(new RegExp("^\\(" + (n + 1) + "\\) "));
+  rig.munsu("hold", id + "/soldier-1", "--off");
+  await expect(said).toHaveCount(0);
   for (const t of [id, held]) rig.munsu("stop", t, "--discard");
 });
 
