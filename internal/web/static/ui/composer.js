@@ -25,6 +25,7 @@ export function Composer({ run, seat, visible, show }) {
   const [steer, setSteer] = useState(false);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState(null);
+  const [sent, setSent] = useState(false);
   const [menu, setMenu] = useState(null);
   const [over, setOver] = useState(false);
   const [pressed, setPressed] = useState("");
@@ -65,6 +66,7 @@ export function Composer({ run, seat, visible, show }) {
   }, [visible, run.live, run.uuid, seat.state, seat.hold, running, again]);
 
   const type = (value, caret) => {
+    setSent(false);
     setText(value);
     writeDraft(principal, run.uuid, seat.name, value);
     const at = AT.exec(value.slice(0, caret));
@@ -127,6 +129,7 @@ export function Composer({ run, seat, visible, show }) {
     close();
     setBusy(true);
     setSaid(null);
+    setSent(false);
     const body = new URLSearchParams({ to: tag, uuid: run.uuid, text });
     if (landing) body.set("steer", "1");
     for (const f of files) body.append("attachment", f.name);
@@ -143,7 +146,12 @@ export function Composer({ run, seat, visible, show }) {
       setFiles((now) => now.filter((f) => !went.has(f.id)));
       setAgain((n) => n + 1);
     }
-    setSaid(res.status === 0 ? { ...res.data, hint: "The message may have gone: look at the conversation before sending it again." } : res.data);
+    if (res.ok) {
+      // The conversation shows what went; only what becomes of it is left to say.
+      const lines = (res.data.lines || []).filter((l) => l.subject !== "route");
+      setSent(!lines.length && !res.data.warnings?.length);
+      setSaid(lines.length || res.data.warnings?.length ? { kind: "done", title: "Sent.", lines, warnings: res.data.warnings } : null);
+    } else setSaid(res.status === 0 ? { ...res.data, why: "The message may have gone.", step: "check that munsu serve runs, and look at the conversation before sending it again" } : res.data);
   };
 
   // One key a turn: serve refuses a second, and the button stays off meanwhile.
@@ -158,7 +166,7 @@ export function Composer({ run, seat, visible, show }) {
     setBusy(false);
     setAgain((n) => n + 1);
     if (res.ok) setSaid(res.data.stopped ? { kind: "done", title: res.data.text } : { kind: "unproven", title: res.data.text, step: "Read its screen in the terminal." });
-    else setSaid(res.status === 0 ? { ...res.data, hint: "The key may have been sent: look at the conversation." } : { kind: "refused", title: "Not stopped", ...res.data });
+    else setSaid(res.status === 0 ? { ...res.data, why: "The key may have been sent.", step: "check that munsu serve runs, and look at the conversation" } : { kind: "refused", title: "Not stopped", ...res.data });
   };
 
   const keys = (e) => {
@@ -232,6 +240,7 @@ export function Composer({ run, seat, visible, show }) {
       </div>
       ${how ? html`<p class="how">${how}</p>` : null}
     </form>
+    <p class=${sent && !state?.shows ? "column muted" : "sr"} role="status">${sent ? "Sent." : ""}</p>
     ${said ? html`<div class="column"><${Outcome} data=${said} />${said.kind !== "done" && show ? html`<p><button type="button" class="btn sm ghost" onClick=${() => show("terminal")}>Open the terminal</button></p>` : null}</div>` : null}
   </div>`;
 }
