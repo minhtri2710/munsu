@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/pane"
@@ -19,6 +21,8 @@ import (
 const (
 	termPoll = 250 * time.Millisecond
 	termIdle = 5 * time.Second
+	// termSlow is the longest a costly screen that does not change goes unread.
+	termSlow = 2 * time.Second
 	// termMax is the most bytes one input post types.
 	termMax = 16 << 10
 )
@@ -48,6 +52,38 @@ type seatTerm struct {
 	orphan  string
 	// closed is set once the last view left, and closed once the terminal is.
 	closed chan struct{}
+	// readMu guards the screen last read, which every view of the seat shows: when its read
+	// began, and how long it stays good. stale asks for a new read at once.
+	readMu sync.Mutex
+	at     time.Time
+	wait   time.Duration
+	last   pane.View
+	err    error
+	stale  atomic.Bool
+}
+
+// screen is the seat's screen, read once for all its views. A screen that is costly to read, as
+// rex's is, is read less often while it does not change, up to termSlow apart; typing into the
+// seat, or a new view of it, reads it at once.
+func (st *seatTerm) screen(e task.Env, poll time.Duration) (pane.View, error) {
+	st.readMu.Lock()
+	defer st.readMu.Unlock()
+	stale := st.stale.Swap(false)
+	// The views tick on their own clocks, so a read just short of the wait is due.
+	if !stale && !st.at.IsZero() && time.Since(st.at) < st.wait-poll/2 {
+		return st.last, st.err
+	}
+	at := time.Now()
+	v, err := st.tm.View(e, task.ScreenLines)
+	cost := time.Since(at)
+	same := !stale && !st.at.IsZero() && reflect.DeepEqual(v, st.last) && fmt.Sprint(err) == fmt.Sprint(st.err)
+	if same {
+		st.wait = min(2*st.wait, max(poll, min(termSlow, 8*cost)))
+	} else {
+		st.wait = poll
+	}
+	st.at, st.last, st.err = at, v, err
+	return v, err
 }
 
 // view is one channel: its seat, and the principal that opened it.
@@ -79,6 +115,7 @@ func (ts *terms) open(tm *task.Terminal, p who) *view {
 		ts.seats[key] = st
 	}
 	st.views++
+	st.stale.Store(true)
 	v := &view{id: rand.Text(), key: key, p: p, seat: st}
 	ts.views[v.id] = v
 	return v
@@ -118,6 +155,7 @@ func (ts *terms) write(e task.Env, v *view, data []byte) (open bool, err error) 
 	}
 	was := st.tm.Typing()
 	err = st.tm.Type(e, data)
+	st.stale.Store(true)
 	// A write that failed after it opened the session is still this view's to end.
 	if len(data) > 0 && (err == nil || !was && st.tm.Typing()) {
 		ts.mu.Lock()

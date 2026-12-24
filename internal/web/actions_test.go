@@ -45,6 +45,7 @@ type fakeHost struct {
 	typed      map[string][]byte
 	screens    map[string][]string
 	beforeView atomic.Pointer[func()]
+	views      atomic.Int32
 }
 
 func (f *fakeHost) typeIn(a pane.Addr, _ proc.Ident, input []byte) error {
@@ -58,6 +59,7 @@ func (f *fakeHost) typeIn(a pane.Addr, _ proc.Ident, input []byte) error {
 }
 
 func (f *fakeHost) view(a pane.Addr, _ proc.Ident, _ int) (pane.View, error) {
+	f.views.Add(1)
 	if hook := f.beforeView.Swap(nil); hook != nil {
 		(*hook)()
 	}

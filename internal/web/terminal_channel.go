@@ -103,7 +103,7 @@ func (s *server) watchScreen(ctx context.Context, e task.Env, v *view, send func
 			}
 			typing = now
 		}
-		pv, err := tm.View(e, task.ScreenLines)
+		pv, err := v.seat.screen(e, s.poll)
 		event, data := "screen", any(frameOf(pv))
 		switch {
 		case errors.Is(err, task.ErrStopped):

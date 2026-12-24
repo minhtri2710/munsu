@@ -677,6 +677,22 @@ func TestSeatTerminalViews(t *testing.T) {
 		}},
 		{"both views stream while the first types", 2, task.TypingIdle, func(p []page) { typeIn(p[0]) }},
 		{"one view types", 1, task.TypingIdle, func(p []page) { typeIn(p[0]) }},
+		{"the views of a seat share a read, however many they are", 8, task.TypingIdle, func(p []page) {
+			// Held in a read, the seat is read by no other view.
+			entered, resume := make(chan struct{}), make(chan struct{})
+			gate := func() { close(entered); <-resume }
+			r.host.beforeView.Store(&gate)
+			<-entered
+			before := r.host.views.Load()
+			time.Sleep(5 * poll)
+			during := r.host.views.Load() - before
+			close(resume)
+			time.Sleep(20 * poll)
+			if n := r.host.views.Load() - before; during != 0 || n > 40 {
+				t.Errorf("eight views read %d times during one read and %d in 20 ticks", during, n)
+			}
+			typeIn(p[0])
+		}},
 		{"a view leaves while config.yaml does not load", 2, task.TypingLeft, func(p []page) {
 			typeIn(p[0])
 			noErr(t, os.WriteFile(r.h.Config(), []byte("projects: [\n"), 0o600))
