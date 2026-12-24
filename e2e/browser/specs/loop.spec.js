@@ -273,6 +273,7 @@ test("a CLI stop updates the open task page", async ({ page, rig }, info) => {
   await expect(palette.getByRole("option").first()).toContainText(id);
   await palette.getByRole("combobox").press("Enter");
   await expect(page).toHaveURL(rig.base + "/tasks/" + id);
+  await expect(tab(page), "the focus after a pick").toBeFocused();
   await expect(tab(page).locator("[id$=__journal-h] [data-status]")).toHaveText("live");
   await expect(tab(page).locator("[id$=__task-state] .pill").first()).toHaveText("live");
   const live = await mark(page);

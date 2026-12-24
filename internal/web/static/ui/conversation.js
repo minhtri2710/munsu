@@ -4,6 +4,7 @@ import { html, useState, useEffect, useLayoutEffect, useRef, api, useChannel, ha
 import { Icon, Btn, Chip, Empty, JumpLatest, toast } from "./kit.js";
 import * as changes from "./changes.js";
 import { Markdown } from "./markdown.js";
+import { arrive } from "./shell-state.js";
 
 // places is where each conversation was being read: the entry at the top, how far it sat from
 // there, and which folds were open. It holds ids only, never a word of the conversation, and
@@ -250,7 +251,7 @@ export function Conversation({ run, seat, visible, open, show }) {
     <div class="column">${body}
       ${run.live && seat.attention && html`<div class="card warn-edge" role="status"><div class="card-head"><${Icon} name="alert" /><b>${seat.name} ${seat.label || "needs you"}</b></div>
         <p class="muted">munsu flags what waits on you and answers no dialog.</p>
-        ${!seat.headless && html`<div class="card-actions"><${Btn} kind="primary sm" onClick=${() => show("terminal")}>Answer in the terminal<//></div>`}</div>`}
+        ${!seat.headless && html`<div class="card-actions"><${Btn} kind="primary sm" onClick=${() => { show("terminal"); arrive(); }}>Answer in the terminal<//></div>`}</div>`}
     </div></div>`;
 }
 

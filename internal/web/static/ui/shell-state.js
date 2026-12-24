@@ -154,6 +154,16 @@ export function focus(id) {
   visit(false);
   change();
 }
+// toTab gives the focus to what the focused pane's tab is for: its message box, its terminal, else
+// the tab itself. On a phone the box would bring up the keyboard over the conversation.
+export function toTab() {
+  const body = document.getElementById("body-" + active().id);
+  if (!body) return;
+  body.tabIndex = -1;
+  (!is("phone") && body.querySelector(".composer textarea") || body.querySelector("[data-term-screen]") || body).focus();
+}
+// arrive is toTab once what was chosen is drawn, unless that was a dialog.
+export const arrive = () => requestAnimationFrame(() => { if (!document.querySelector("dialog[open]")) toTab(); });
 export function toHub() {
   ws.hub = true;
   visit();

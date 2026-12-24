@@ -2,7 +2,7 @@
 import { html, api, seatURL, onSignedOut, useState, useEffect, useMemo, useRef, useLayoutEffect } from "./lib.js";
 import { Icon, Btn, Mark, Outcome, ask, openDialog, toast } from "./kit.js";
 import { isPinned, togglePin } from "./pins.js";
-import { ws, is, PAGES, active, change, closeTabs, focus, go, liveRun, moveTab, nameOf, open, reopen, canAddColumn, showChanges, split, taskURL, toNewPane } from "./shell-state.js";
+import { ws, is, PAGES, active, arrive, change, closeTabs, focus, go, liveRun, moveTab, nameOf, open, reopen, canAddColumn, showChanges, split, taskURL, toNewPane } from "./shell-state.js";
 import { MAX_PANES, focused, leaves, parse } from "./layout.js";
 
 const enc = encodeURIComponent;
@@ -155,7 +155,7 @@ export function help() {
 
 export function more() {
   openDialog("More", (close) => html`<div class="list">${["/", "/search", "/reviews", "/agents", "/schedules", "/activity", "/cost", "/devices", "/settings"].map((p) => html`
-    <button type="button" class="nav" onClick=${() => { close(); open(p); }}><${Icon} name=${PAGES[p][1]} /><span>${PAGES[p][0]}</span></button>`)}</div>`);
+    <button type="button" class="nav" onClick=${() => { close(); open(p); arrive(); }}><${Icon} name=${PAGES[p][1]} /><span>${PAGES[p][0]}</span></button>`)}</div>`);
 }
 
 // switcher lists the open tabs and the agents of the task on screen, for a phone's title.
@@ -164,7 +164,7 @@ export function switcher(titles, run) {
   const paths = [...tabs.map((t) => [t.path, titles(t)]), ...(run?.seats || []).map((s) => [seatURL(run.id, s.name, "chat", run.live ? "" : run.uuid), nameOf(run) + " / " + s.name])];
   const seen = new Set();
   openDialog("Switch to", (close) => html`<div class="list">${paths.filter(([, t]) => !seen.has(t) && seen.add(t)).map(([p, t]) => html`
-    <button type="button" class="nav" aria-current=${p === at.path ? "page" : null} onClick=${() => { close(); open(p); }}><span>${t}</span></button>`)}</div>`);
+    <button type="button" class="nav" aria-current=${p === at.path ? "page" : null} onClick=${() => { close(); open(p); arrive(); }}><span>${t}</span></button>`)}</div>`);
 }
 
 // score is how well text matches every word of query, its letters in order; -1 for no match.
@@ -209,6 +209,7 @@ function Palette({ close, pane }) {
     close();
     if (pane) focus(pane.id);
     e[4]();
+    arrive();
   };
   const keys = (e) => {
     const to = { ArrowDown: (at + 1) % shown.length, ArrowUp: (at + shown.length - 1) % shown.length }[e.key];

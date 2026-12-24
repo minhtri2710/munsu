@@ -10,7 +10,7 @@ import { Changes, Diff } from "./changes.js";
 import { Page } from "./page.js";
 import { Side, Hub, waiting } from "./shell-tree.js";
 import { help, more, newTask, palette, paneItems, seatItems, switcher, taskItems, KEYS } from "./shell-dialogs.js";
-import { ws, media, is, unpinTabs, roomFor, columnsQuery, canAddColumn, idOf, nameOf, active, change, closeTabs, firstOf, focus, go, iconOf, liveRun, moved, moveTab, open, select, split, start, taskURL, titleOf, toHub } from "./shell-state.js";
+import { ws, media, is, unpinTabs, roomFor, columnsQuery, canAddColumn, idOf, nameOf, active, change, closeTabs, firstOf, focus, go, iconOf, liveRun, moved, moveTab, open, select, split, start, taskURL, titleOf, toHub, toTab } from "./shell-state.js";
 import * as L from "./layout.js";
 
 // Guard keeps a fault of one part from the rest of the workspace.
@@ -192,15 +192,6 @@ function Panes({ phone, wide }) {
       const p = seen.get(t.id);
       return html`<${Tab} key=${"tab" + t.id} tab=${t} visible=${!!p} focused=${p === front} on=${on} phone=${phone} style=${p ? under(panes.get(p.id)) : {}} />`;
     })}</div></main>`;
-}
-
-// toTab gives the focus to what the focused pane's tab is for: its message box, its terminal, else
-// the tab itself.
-function toTab() {
-  const body = document.getElementById("body-" + active().id);
-  if (!body) return;
-  body.tabIndex = -1;
-  (body.querySelector(".composer textarea") || body.querySelector("[data-term-screen]") || body).focus();
 }
 
 // useShown is the run the top bar and the changes panel are of: the active tab's.
