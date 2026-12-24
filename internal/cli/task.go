@@ -514,7 +514,7 @@ func (a *app) pick(choices []string) (string, error) {
 		fmt.Fprint(a.out, "\r\x1b[K")
 	}
 	if len(choices) == 1 {
-		fmt.Fprintf(a.err, "munsu: roles that set no harness run %s, the only one with a live pass\n", choices[0])
+		fmt.Fprintf(a.err, "munsu: roles that set no harness run %s, the only one with a live pass\n", esc.Strip(choices[0]))
 		return choices[0], nil
 	}
 	var h string

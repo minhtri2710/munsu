@@ -333,6 +333,7 @@ func TestPickHarness(t *testing.T) {
 		in, want, err string
 	}{
 		{[]string{"claude"}, "", "claude", "roles that set no harness run claude, the only one with a live pass"},
+		{[]string{"x\x1b]0;t\a"}, "", "x\x1b]0;t\a", "harness run x, the only"},
 		{[]string{"claude", "pi"}, "2\n", "pi", ""},
 	} {
 		r := newRig(t, true)
