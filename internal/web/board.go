@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/beat"
+	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -52,6 +53,8 @@ const archivePage = 15
 // of ready and delivered.
 type card struct {
 	ID, UUID, Project, Layout, Lane string
+	// Name is a workflow task's formula and step, "" to show ID.
+	Name string
 	// Blocked says which hand-in of a live run required checks hold back, "" for none.
 	Blocked string
 	// Queued is a start the queue holds, which is no run yet: QState is its queue state.
@@ -123,6 +126,9 @@ type statView struct {
 
 // need is a line of the attention list: what waits on the Human and the live task it is of.
 type need struct{ Task, Line string }
+
+// label is what a person reads for the card's task.
+func (c card) label() string { return cmpOr(c.Name, c.ID) }
 
 type filters struct{ Project, Lane, Harness string }
 
@@ -244,6 +250,7 @@ func (s *server) home(w http.ResponseWriter, r *http.Request) {
 // reviews is the review center: each run with a hand-in, its sha, round, verdicts and checks.
 func (s *server) reviews(w http.ResponseWriter, r *http.Request) {
 	if v, ok := s.read(w, r, "Reviews", "/reviews", false); ok {
+		s.name(r, v.Cards, v.Lanes)
 		s.render(w, r, http.StatusOK, reviewsPage(v))
 	}
 }
@@ -251,6 +258,7 @@ func (s *server) reviews(w http.ResponseWriter, r *http.Request) {
 // agents is every seat of the live runs: its state, attention, exit and hold.
 func (s *server) agents(w http.ResponseWriter, r *http.Request) {
 	if v, ok := s.read(w, r, "Agents", "/agents", false); ok {
+		s.name(r, v.Cards, v.Lanes)
 		s.render(w, r, http.StatusOK, agentsPage(v))
 	}
 }
@@ -363,6 +371,7 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 	// The overview and the tree, which also read the archive, count the tasks that wait alike.
 	if archive {
 		v.Runs, v.Awaiting, v.Names, v.RunsNote = s.runsOf(e, cards)
+		nameCards(cards, v.Names)
 		listed := map[string]bool{}
 		for _, n := range v.Attention {
 			listed[n.Task] = true
@@ -680,3 +689,39 @@ func laneTitle(key string) string {
 
 // oneLine is s on one line, as a card shows an error.
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// name gives the cards of a page that reads no tree their workflow names; runs that do not read
+// name nothing, and a card shows its id.
+func (s *server) name(r *http.Request, cards []card, lanes []laneView) {
+	e, _ := s.readEnv(r)
+	names := map[string]string{}
+	runs, _, err := formula.Runs(e, workflowsShown)
+	if err != nil {
+		return
+	}
+	for _, l := range runs {
+		if l.Err == nil {
+			workflowNames(l.Run, names)
+		}
+	}
+	nameCards(cards, names)
+	for _, l := range lanes {
+		nameCards(l.Cards, names)
+	}
+}
+
+func nameCards(cards []card, names map[string]string) {
+	for i := range cards {
+		cards[i].Name = names[cards[i].UUID]
+	}
+}
+
+// labelOf is what a person reads for task id in the overview's list.
+func (v boardView) labelOf(id string) string {
+	for _, c := range v.Cards {
+		if c.ID == id {
+			return c.label()
+		}
+	}
+	return id
+}

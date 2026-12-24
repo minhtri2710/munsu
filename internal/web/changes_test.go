@@ -140,6 +140,13 @@ func TestChangesRoutes(t *testing.T) {
 	if len(seen.Runs) != 1 || len(seen.Runs[0].Needs) < 2 || !strings.Contains(overview, "<dt>needs you</dt><dd>1</dd>") {
 		t.Errorf("the overview does not count the one task that waits: %v: %s", seen.Runs, overview)
 	}
+	// The overview, reviews and agents show the name, with the id in the title; a task of no
+	// workflow shows its id, as the rows of TestTaskActions assert.
+	for _, path := range []string{"/", "/reviews", "/agents"} {
+		if _, body := do(t, browser, r.srv, call{"GET", path, nil, nil}); !strings.Contains(body, "title=\"fix.login\"") || !strings.Contains(body, ">gated · build ("+run.ID[:6]+")</a>") {
+			t.Errorf("%s does not name the run: %s", path, body)
+		}
+	}
 	// The workflow's task is named by its formula and step, and a retry and another run differ.
 	want := "gated · build (" + run.ID[:6] + ")"
 	for _, path := range []string{"/ui/tree", "/ui/runs/fix.login"} {

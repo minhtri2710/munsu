@@ -122,7 +122,7 @@ templ homePage(v boardView) {
 					<ul class="attention-list">
 						for _, n := range v.Attention {
 							<li data-need={ n.Task }>
-								<a class="link mono" href={ templ.SafeURL("/tasks/" + url.PathEscape(n.Task)) }>{ n.Task }</a>
+								<a class="link mono" title={ n.Task } href={ templ.SafeURL("/tasks/" + url.PathEscape(n.Task)) }>{ v.labelOf(n.Task) }</a>
 								<span>{ n.Line }</span>
 							</li>
 						}
@@ -209,7 +209,7 @@ templ reviewsPage(v boardView) {
 					for _, c := range rows {
 						<li class="row" data-review={ c.ID } data-in={ c.Lane }>
 							<div class="task-main">
-								<a class="task-id task-open" href={ templ.SafeURL("/tasks/" + url.PathEscape(c.ID)) }>{ c.ID }</a>
+								<a class="task-id task-open" title={ c.ID } href={ templ.SafeURL("/tasks/" + url.PathEscape(c.ID)) }>{ c.label() }</a>
 								<span class={ "pill", "pill-" + c.Tone }>{ c.title() }</span>
 								if c.Sha != "" {
 									<a class="link mono" title={ c.Sha } href={ templ.SafeURL(c.Handin()) }>{ short(c.Sha) }</a>
@@ -281,7 +281,7 @@ templ agentsPage(v boardView) {
 								</span>
 							</div>
 							<dl class="task-meta">
-								<div><dt>task</dt><dd><a class="link mono" href={ templ.SafeURL("/tasks/" + url.PathEscape(a.Card.ID)) }>{ a.Card.ID }</a></dd></div>
+								<div><dt>task</dt><dd><a class="link mono" title={ a.Card.ID } href={ templ.SafeURL("/tasks/" + url.PathEscape(a.Card.ID)) }>{ a.Card.label() }</a></dd></div>
 								if a.Seat.Role != "" {
 									<div><dt>role</dt><dd>{ a.Seat.Role }</dd></div>
 								}
