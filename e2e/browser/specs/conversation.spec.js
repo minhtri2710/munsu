@@ -92,6 +92,7 @@ test("an answer's marks become elements and hostile text stays text", async ({ p
     "- one", "- two with **weight**", "  1. nested", "",
     "| case | after |", "|---|---|", "| a very long cell that has to scroll inside its own box on a phone | **found** |", "",
     "```go", "a := \"**not bold**\" // [x](https://no.example)", "```", "",
+    "`a` then an *emphasis with `*code*`* here, *see https://a.example/x* too", "", "2*3*4, *.go and *.js, a * b, _under_", "",
     "[the docs](https://user@evil.example/p) [bad](javascript:alert(1)) <b>raw</b> **open and `half", "", "https://a.example/q?password=hunter2horse [x](https://a.example/?password=hunter2horse)",
   ].join("\n");
   // What munsu types is told as its own; the same words after a person's draft stay theirs.
@@ -106,12 +107,15 @@ test("an answer's marks become elements and hostile text stays text", async ({ p
   const log = page.getByLabel("Conversation of " + id + "/soldier-1");
   await expect(log.getByRole("heading", { name: "What is wrong" })).toBeVisible();
   await expect(log.locator(".msg strong")).toHaveText(["every newline", "weight", "found"]);
+  // One star marks emphasis only where it opens and closes around words.
+  await expect(log.locator(".msg em")).toHaveText(["emphasis with *code*", "see https://a.example/x"]);
+  await expect(log).toContainText("2*3*4, *.go and *.js, a * b, _under_");
   await expect(log.locator(".msg li")).toHaveCount(3);
   await expect(log.locator(".msg ul ol li")).toHaveText("nested");
   await expect(log.locator(".msg table th")).toHaveText(["case", "after"]);
   await expect(log.locator(".msg pre")).toContainText('"**not bold**" // [x](https://no.example)');
   // The link shows the host it really goes to; only http and https are links.
-  await expect(log.getByRole("link")).toHaveCount(1);
+  await expect(log.getByRole("link")).toHaveCount(2);
   await expect(log.getByRole("link", { name: "the docs" })).toHaveAttribute("href", "https://user@evil.example/p");
   await expect(log.locator(".md-host")).toHaveText("(evil.example)");
   await expect(log).toContainText("[bad](javascript:alert(1)) <b>raw</b> **open and `half");
@@ -130,7 +134,7 @@ test("an answer's marks become elements and hostile text stays text", async ({ p
     const many = (unit) => unit.repeat(Math.ceil((1 << 20) / unit.length));
     // Shapes that end in what turns every earlier opening down.
     const texts = ["a" + many("\n") + "b", many("http://") + "[redacted]", many("[a](http://x/") + "[redacted])", many("**a ") + "\n\nb**"];
-    texts.push(...["**a", "a** ", "[a](", "[[[[", "` `` ", "```\n", "| a |\n|-|\n", "- x\n", "  - x\n", "http://.", "# ", "- a\n1. a\n"].map(many));
+    texts.push(...["*", "*a ", "a* ", "*a* ", "**a", "a** ", "[a](", "[[[[", "` `` ", "```\n", "| a |\n|-|\n", "- x\n", "  - x\n", "http://.", "# ", "- a\n1. a\n"].map(many));
     for (const text of texts) {
       const box = document.createElement("div"), from = performance.now();
       render(html`<${Markdown} text=${text} />`, box);

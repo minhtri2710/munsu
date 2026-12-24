@@ -1,4 +1,4 @@
-// The marks an agent writes, built as elements: headings, bold, lists, fenced and inline code,
+// The marks an agent writes, built as elements: headings, bold, *emphasis*, lists, fenced and inline code,
 // tables, and http and https links. Everything else stays as it was typed, and so does a mark
 // that is not closed. Nothing is ever read as markup. Each pass moves forward only, so a long or
 // hostile text costs its length. _x_ and __x__ are left alone: they are names in code.
@@ -111,7 +111,7 @@ function draw(nodes) {
   return out;
 }
 
-const TOKEN = /`+|\*\*|\[|https?:\/\//g;
+const TOKEN = /`+|\*\*|\*|\[|https?:\/\//g;
 // Bounded, and no part can hold its own opening mark, so a failed try costs little.
 const LINK = /\[([^[\]\n]{1,300})\]\((https?:\/\/(?:[^\s()<>"]|\([^\s()<>"]{0,200}\)){1,2000})\)/y;
 const BARE = /https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]}*]/y;
@@ -129,7 +129,34 @@ function link(label, href) {
   return html`${anchor(href, html`<bdi>${label}</bdi>`)} <bdi class="md-host">(${host})</bdi>`;
 }
 
-function inline(text, bold = true) {
+const WORD = /[\p{L}\p{N}*]/u;
+
+// The places one * may close emphasis, in order: after neither a space nor a *, before no letter,
+// digit or *, and outside code and link addresses.
+function ends(text, ticks) {
+  const held = [], runs = [...text.matchAll(/`+/g)];
+  let past = 0;
+  // Pairs are told from the start, wherever the caller's cursors stand.
+  for (const run of ticks.values()) run.next = 0;
+  for (const m of runs) {
+    if (m.index < past) continue;
+    const run = ticks.get(m[0].length);
+    while (run.next < run.at.length && run.at[run.next] <= m.index) run.next++;
+    if (run.at[run.next] !== undefined) held.push([m.index, past = run.at[run.next] + m[0].length]);
+  }
+  for (const run of ticks.values()) run.next = 0;
+  for (const form of [LINK, BARE]) for (const m of text.matchAll(new RegExp(form.source, "g"))) held.push([m.index, m.index + m[0].length]);
+  held.sort((a, b) => a[0] - b[0]);
+  const out = [];
+  let next = 0, until = 0;
+  for (let i = text.indexOf("*"); i >= 0; i = text.indexOf("*", i + 1)) {
+    while (next < held.length && held[next][0] <= i) until = Math.max(until, held[next++][1]);
+    if (i >= until && i > 0 && !/[\s*]/.test(text[i - 1]) && !WORD.test(text[i + 1] || "")) out.push(i);
+  }
+  return out;
+}
+
+function inline(text, bold = true, emphasis = true) {
   // Where each run of backticks of a length lies, and where a ** can close.
   const ticks = new Map(), closers = [];
   for (const m of text.matchAll(/`+/g)) {
@@ -138,8 +165,9 @@ function inline(text, bold = true) {
   }
   if (bold) for (let i = text.indexOf("**"); i >= 0; i = text.indexOf("**", i + 1)) if (i > 0 && !/\s/.test(text[i - 1])) closers.push(i);
   const out = [];
-  // blank is the next blank line, found once however many openers lie before it.
-  let done = 0, close = 0, blank = -1;
+  // blank is the next blank line and line the next line end, each found once however many openers
+  // lie before it.
+  let done = 0, close = 0, blank = -1, line = -1, single, shut = 0;
   const put = (from, to, node) => {
     if (from > done) out.push(text.slice(done, from));
     out.push(node);
@@ -164,7 +192,17 @@ function inline(text, bold = true) {
       // A blank line ends what a mark can reach.
       if (blank < at) blank = (text.indexOf("\n\n", at) + 1 || Infinity) - 1;
       if (blank < end) continue;
-      put(i, end + 2, html`<strong>${inline(text.slice(at, end), false)}</strong>`);
+      put(i, end + 2, html`<strong>${inline(text.slice(at, end), false, emphasis)}</strong>`);
+      at = done;
+    } else if (mark === "*") {
+      if (!emphasis || WORD.test(text[i - 1] || "") || at >= text.length || /[\s*]/.test(text[at])) continue;
+      single ||= ends(text, ticks);
+      while (shut < single.length && single[shut] <= at) shut++;
+      const end = single[shut];
+      if (end === undefined) continue;
+      if (line < at) line = (text.indexOf("\n", at) + 1 || Infinity) - 1;
+      if (line < end) continue;
+      put(i, end + 1, html`<em>${inline(text.slice(at, end), bold, false)}</em>`);
       at = done;
     } else if (mark === "[") {
       LINK.lastIndex = i;
