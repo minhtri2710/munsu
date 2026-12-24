@@ -15,6 +15,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -107,6 +108,8 @@ type treeSeat struct {
 	Hold      bool   `json:"hold"`
 	Held      int    `json:"held"`
 	Unacked   int    `json:"unacked"`
+	// Undone: the seat exited and left work (undone).
+	Undone bool `json:"undone"`
 }
 
 type treeObserved struct {
@@ -358,7 +361,13 @@ func (s *server) treeRunOf(c card, reports func(harness string) bool) treeRun {
 func (s *server) runNeeds(t snapshot.Task) []string {
 	out := []string{}
 	for _, sv := range t.Seats {
-		if sv.Attention != "" {
+		if undone(t, sv) {
+			// It leads: a row and a card show the first alone.
+			out = append(out, sv.Name+" exited")
+		}
+	}
+	for _, sv := range t.Seats {
+		if sv.Attention != "" && sv.State != snapshot.SeatDead {
 			out = append(out, sv.Name+" needs you: "+strings.ReplaceAll(sv.Attention, "_", " "))
 		}
 		if sv.Hold && !s.terms.typing(t.ID, sv.Name) {
@@ -370,9 +379,6 @@ func (s *server) runNeeds(t snapshot.Task) []string {
 		if sv.InboxError != "" {
 			out = append(out, "the inbox of "+sv.Name+" cannot be read")
 		}
-	}
-	if t.AllDeadNext != "" {
-		out = append(out, "every seat reads dead at once")
 	}
 	if t.Unacked > 0 {
 		n, newest := task.Count(t.Unacked, "message")+" to you", ""
@@ -395,6 +401,23 @@ func (s *server) runNeeds(t snapshot.Task) []string {
 		out = append(out, "hand-in "+short(t.Unreviewed)+" is unreviewed")
 	}
 	return out
+}
+
+// undone reports whether seat sv of live run t exited and left work: a reader that voted did not,
+// nor a headless run that handed in. A headless seat counts once its end is recorded, since each
+// of its runs ends by itself and its hand-in is taken after.
+func undone(t snapshot.Task, sv snapshot.Seat) bool {
+	if v, _ := verdictOf(t, sv.Name); sv.State != snapshot.SeatDead || v != "" || t.Run == nil {
+		return false
+	}
+	if !t.Run.Headless(sv.Name) {
+		return true
+	}
+	if sv.Exit == "" {
+		return false
+	}
+	why, err := t.Run.WriterEnd(sv.Name, sv.Gen, proc.Ident{}, time.Now())
+	return err != nil || why != ""
 }
 
 // runJSON is one run as the tree shows a live one: a stopped run, or one the tree lost since.
@@ -423,7 +446,11 @@ func (s *server) runJSON(w http.ResponseWriter, r *http.Request) {
 }
 
 func treeSeatOf(t snapshot.Task, sv snapshot.Seat, reports func(harness string) bool) treeSeat {
-	out := treeSeat{Name: sv.Name, Role: sv.Role, Harness: sv.Harness, Gen: sv.Gen, Attention: sv.Attention, Hold: sv.Hold, Held: sv.Held, Unacked: sv.Unacked}
+	out := treeSeat{Name: sv.Name, Role: sv.Role, Harness: sv.Harness, Gen: sv.Gen, Attention: sv.Attention, Hold: sv.Hold, Held: sv.Held, Unacked: sv.Unacked,
+		Undone: undone(t, sv)}
+	if sv.State == snapshot.SeatDead {
+		out.Attention = "" // no one answers a dialog of a process that is gone
+	}
 	if t.Run != nil {
 		ro := t.Run.Layout.Roles[sv.Role]
 		out.Headless, out.Model, out.Effort = ro.Headless, ro.Model, ro.Effort

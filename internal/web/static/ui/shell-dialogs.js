@@ -19,22 +19,24 @@ export async function act(path, form) {
 const pin = (key) => ({ label: isPinned(key) ? "Unpin" : "Pin to the top", run: () => togglePin(key) });
 const beside = (path) => !is("phone") && { label: "Open beside", run: () => open(path, "beside"), why: is("split") ? "" : "needs a wider window" };
 
+export async function restart(run, seat, fresh) {
+  const tag = run.id + "/" + seat.name;
+  const sure = await ask({ title: "Restart " + tag + (fresh ? " with a new conversation" : ""), danger: true, ok: "Restart",
+    text: "This ends generation " + seat.gen + (fresh ? " and leaves its conversation behind." : "; it goes on in the same conversation where its harness can.") });
+  if (sure) act(seatURL(run.id, seat.name, "") + "/restart", { uuid: run.uuid, gen: seat.gen, confirm: true, fresh });
+}
+
 export function seatItems(run, seat, view) {
   const tag = run.id + "/" + seat.name, path = seatURL(run.id, seat.name, "", run.live ? "" : run.uuid), chat = seatURL(run.id, seat.name, view || "chat", run.live ? "" : run.uuid);
   const stopped = run.live ? "" : "the task has stopped", at = { uuid: run.uuid, gen: seat.gen };
-  const restart = async (fresh) => {
-    const sure = await ask({ title: "Restart " + tag + (fresh ? " with a new conversation" : ""), danger: true, ok: "Restart",
-      text: "This ends generation " + seat.gen + (fresh ? " and leaves its conversation behind." : "; it goes on in the same conversation where its harness can.") });
-    if (sure) act(path + "/restart", { ...at, confirm: true, fresh });
-  };
   return [
     view && is("phone") && { label: view === "terminal" ? "Show conversation" : "Show terminal", run: () => open(seatURL(run.id, seat.name, view === "terminal" ? "chat" : "terminal", run.live ? "" : run.uuid)) },
     beside(chat),
     run.live && pin("seat " + tag),
     { label: seat.hold ? "Take off hold" : "Put on hold", why: stopped, run: () => act(path + "/hold", { ...at, off: seat.hold }) },
     seat.held > 0 && { label: "Release held messages", run: () => act(path + "/release", at) },
-    { label: "Restart…", why: stopped, run: () => restart(false) },
-    { label: "Restart, new conversation…", why: stopped, run: () => restart(true) },
+    { label: "Restart…", why: stopped, run: () => restart(run, seat, false) },
+    { label: "Restart, new conversation…", why: stopped, run: () => restart(run, seat, true) },
     null,
     { label: "Details, rewind and fork", run: () => open(path) },
     { label: "Mail of this agent", why: stopped, run: () => open(path + "/inbox") },

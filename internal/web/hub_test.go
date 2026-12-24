@@ -12,6 +12,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -325,6 +327,54 @@ func TestTurnState(t *testing.T) {
 		sv.Name = "r"
 		if got := treeSeatOf(reader, sv, func(string) bool { return true }); got.State != c.want || got.Label != c.label {
 			t.Errorf("%s: %s %q", c.verdict, got.State, got.Label)
+		}
+	}
+}
+
+// TestUndone: a seat that exited waits on the lead unless its work is in.
+func TestUndone(t *testing.T) {
+	h := store.Home{Root: t.TempDir()}
+	d := taskdir.Dir(h.Tasks("t"))
+	noErr(t, os.MkdirAll(d.Seat("auto-1").AnsweredHandin(), 0o700))
+	noErr(t, store.WriteYAML(d.TaskYAML(), task.Task{ID: "t", UUID: "u"}))
+	noErr(t, os.WriteFile(d.LayoutYAML(), []byte("name: l\nroles:\n  soldier: {count: 1, access: write, hand_in: true}\n  auto: {count: 1, access: write, headless: true}\n  reviewer: {count: 1, access: read}\n"), 0o600))
+	noErr(t, store.WriteYAML(filepath.Join(d.Seat("auto-1").AnsweredHandin(), "a"), taskdir.Answer{Gen: 2, Result: "ok"}))
+	tk, err := task.Load(task.Env{Home: h}, "t")
+	noErr(t, err)
+	run := snapshot.Task{Run: tk, Rounds: []snapshot.Round{{N: 1, Reasons: []snapshot.Reason{{Seat: "reviewer-1.r1", Verdict: taskdir.VerdictPass}}}}}
+	for _, c := range []struct {
+		name string
+		seat snapshot.Seat
+		want bool
+	}{
+		{"a pane seat", snapshot.Seat{Name: "soldier-1", State: snapshot.SeatDead, Attention: "trust_gate"}, true},
+		{"one that lives", snapshot.Seat{Name: "soldier-1", State: snapshot.SeatAlive}, false},
+		{"one retired", snapshot.Seat{Name: "soldier-1", State: snapshot.SeatRetired}, false},
+		{"a reader that did not vote", snapshot.Seat{Name: "reviewer-2.r1", State: snapshot.SeatDead}, true},
+		{"one that voted", snapshot.Seat{Name: "reviewer-1.r1", State: snapshot.SeatDead}, false},
+		{"one of an ended round", snapshot.Seat{Name: "reviewer-2.r1", State: snapshot.SeatEnded}, false},
+		{"a headless run with no hand-in", snapshot.Seat{Name: "auto-1", State: snapshot.SeatDead, Gen: 3, Exit: taskdir.ExitedOwn}, true},
+		{"one that handed in", snapshot.Seat{Name: "auto-1", State: snapshot.SeatDead, Gen: 2, Exit: taskdir.ExitedOwn}, false},
+		{"one whose end is not recorded yet", snapshot.Seat{Name: "auto-1", State: snapshot.SeatDead, Gen: 3}, false},
+	} {
+		run.Seats = []snapshot.Seat{c.seat}
+		needs := (&server{}).runNeeds(run)
+		if got := slices.Equal(needs, []string{c.seat.Name + " exited"}); got != c.want || !c.want && len(needs) > 0 {
+			t.Errorf("%s: needs %q, want exited %v", c.name, needs, c.want)
+		}
+		if got := treeSeatOf(run, c.seat, func(string) bool { return true }); got.Undone != c.want || got.Attention != "" {
+			t.Errorf("%s: %+v", c.name, got)
+		}
+	}
+	for _, c := range []struct {
+		v    detailView
+		want string
+	}{
+		{detailView{Live: true, Undone: []string{"soldier-1"}}, "soldier-1 exited: restart it under Inspect, below."},
+		{detailView{Live: true, Undone: []string{"soldier-1"}, Unreviewed: "abcdef0123"}, "open a review round."},
+	} {
+		if got := c.v.Next(); !strings.HasPrefix(got, "soldier-1 exited") || !strings.HasSuffix(got, c.want) {
+			t.Errorf("next: %q", got)
 		}
 	}
 }

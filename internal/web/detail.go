@@ -61,6 +61,8 @@ type detailView struct {
 	// Observed are the panes munsu reads and did not launch, which it never types into.
 	Observed []observedRow
 	Rounds   []roundRow
+	// Undone are the seats that exited and left work.
+	Undone []string
 	// Notes are what the page cannot show or the operator should know: unreadable seats or
 	// rounds, a watcher that is not running, a config.yaml that does not load, a stopped run.
 	Notes []string
@@ -152,6 +154,9 @@ func (s *server) view(e task.Env, cfgErr error, id, pin string) (detailView, err
 		v.Notes = append(v.Notes, snap.WatcherNote+"; "+snap.WatcherStep)
 	}
 	for _, sv := range t.Seats {
+		if v.Live && undone(t, sv) {
+			v.Undone = append(v.Undone, sv.Name)
+		}
 		row := seatRow{Name: sv.Name, Role: sv.Role, Harness: sv.Harness, State: string(sv.State), Tone: seatTone(sv.State), Tree: sv.Tree, Branch: sv.Branch}
 		if st, err := dir.Seat(sv.Name).Seat(); err == nil {
 			row.Provider = st.Provider
@@ -187,6 +192,17 @@ func (v detailView) Next() string {
 	if !v.Live {
 		return ""
 	}
+	if len(v.Undone) == 0 {
+		return v.step()
+	}
+	lead := strings.Join(v.Undone, ", ") + " exited: restart it under Inspect, below."
+	if v.Blocked == nil && v.Unreviewed == "" && len(v.Rounds) == 0 {
+		return lead
+	}
+	return lead + " " + v.step()
+}
+
+func (v detailView) step() string {
 	// No hand-in was taken since it, so it is the newest thing to act on.
 	if b := v.Blocked; b != nil {
 		return upperFirst(b.Why()) + ". Send the writer what to fix, then it hands in a new commit."

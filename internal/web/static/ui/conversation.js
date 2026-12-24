@@ -4,7 +4,7 @@ import { html, useState, useEffect, useLayoutEffect, useRef, api, useChannel, ha
 import { Icon, Btn, Chip, Empty, JumpLatest, toast } from "./kit.js";
 import * as changes from "./changes.js";
 import { Markdown } from "./markdown.js";
-import { act } from "./shell-dialogs.js";
+import { act, restart } from "./shell-dialogs.js";
 import { arrive } from "./shell-state.js";
 
 // places is where each conversation was being read: the entry at the top, how far it sat from
@@ -260,6 +260,9 @@ export function Conversation({ run, seat, visible, open, show }) {
       ${run.live && seat.attention && html`<div class="card warn-edge" role="status"><div class="card-head"><${Icon} name="alert" /><b>${seat.name} ${seat.label || "needs you"}</b></div>
         <p class="muted">munsu flags what waits on you and answers no dialog.</p>
         ${!seat.headless && html`<div class="card-actions"><${Btn} kind="primary sm" onClick=${() => { show("terminal"); arrive(); }}>Answer in the terminal<//></div>`}</div>`}
+      ${run.live && seat.undone && html`<div class="card warn-edge" role="status"><div class="card-head"><${Icon} name="alert" /><b>${seat.name} exited</b></div>
+        <p class="muted">It left work undone.</p>
+        <div class="card-actions"><${Btn} kind="primary sm" onClick=${() => restart(run, seat, false)}>Restart…<//></div></div>`}
     </div></div>`;
 }
 

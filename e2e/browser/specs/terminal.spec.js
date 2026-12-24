@@ -380,8 +380,14 @@ test("an ended seat shows its last screen and takes no keys until it is restarte
   await expect(rows).toContainText("last-words");
   await expect(page.locator("[data-term-key], .term-field")).toHaveCount(0);
   await checkView(page, info, "workspace-terminal-ended");
-  // A restart brings the live screen back by itself.
-  rig.munsu("restart", seat);
+  // The task waits on the lead, whose restart brings the live screen back.
+  await page.goto(rig.base + "/tasks/" + id);
+  await expect(page.locator(".next")).toContainText("soldier-1 exited: restart it");
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
+  await page.getByRole("button", { name: "Restart…" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Restart", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Restart…" })).toHaveCount(0);
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/terminal");
   await expect(status).toHaveText("live");
   await expect(rows).toContainText("fake ready");
   await expect(page.getByText("Last screen munsu kept, not live.")).toHaveCount(0);

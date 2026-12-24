@@ -232,10 +232,10 @@ export function showChanges(run) {
   if (!run.sha) change(() => { ws.panel.sha = ""; });
 }
 
-// firstOf is the tab to open for a run that waits: its waiting seat, its inbox when only mail
+// firstOf is the tab to open for a run that waits: its waiting or exited seat, its inbox when only mail
 // waits, else its task.
 export function firstOf(run) {
-  const seat = run.seats.find((s) => s.state === "waiting") || run.seats.find((s) => s.attention);
+  const seat = run.seats.find((s) => s.state === "waiting") || run.seats.find((s) => s.attention || s.undone);
   if (seat) return "/tasks/" + enc(run.id) + "/seats/" + enc(seat.name) + "/chat";
   return taskURL(run.id) + (run.mail && run.needs.length === 1 ? "/inbox" : "");
 }
