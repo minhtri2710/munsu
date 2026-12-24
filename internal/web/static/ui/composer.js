@@ -10,6 +10,10 @@ const MAX_BYTES = 10 << 20;
 const MAX_FILES = 10;
 const AT = /(^|\s)@([^\s@]*)$/;
 
+// The boxes on screen, told of each send that went through: one mounted while its seat's send
+// was pending still shows the text that has now gone.
+const boxes = new Set();
+
 // Composer sends a seat a message: { run, seat, visible, open, show }.
 export function Composer({ run, seat, visible, show }) {
   const tag = run.id + "/" + seat.name;
@@ -28,10 +32,23 @@ export function Composer({ run, seat, visible, show }) {
   const box = useRef(null), picker = useRef(null), alive = useRef(true), asked = useRef(0), ids = useRef(0);
 
   useEffect(() => () => { alive.current = false; }, []);
+  useEffect(() => {
+    const gone = (uuid, name, sent) => {
+      if (uuid === run.uuid && name === seat.name) setText((now) => now === sent ? "" : now);
+    };
+    boxes.add(gone);
+    return () => boxes.delete(gone);
+  }, [run.uuid, seat.name]);
+
+  // An answer about another generation of the seat is not used to steer or stop: this box is of
+  // seat.gen, and is mounted again once the tree says the seat restarted.
+  const current = state && state.gen === seat.gen ? state : null;
+  // Busy is what the seat's hook or its session says; only the session proves a turn to stop.
+  const running = seat.state === "running" || state?.turn?.state === "running";
+  const steerable = running && !!current?.steer.ok;
 
   // The turn and the notes change on their own, so they are read again while the box shows, and
   // sooner while a turn may be running.
-  const lively = seat.state === "running" || state?.turn?.state === "running";
   useEffect(() => {
     if (!visible || !run.live) return;
     let done = false, timer = 0;
@@ -41,11 +58,11 @@ export function Composer({ run, seat, visible, show }) {
         if (done) return;
         setState(res.ok ? res.data : { failed: res.data });
       }
-      timer = setTimeout(read, lively ? 2500 : 10000);
+      timer = setTimeout(read, running ? 2500 : 10000);
     };
     read();
     return () => { done = true; clearTimeout(timer); };
-  }, [visible, run.live, run.uuid, seat.state, seat.hold, lively, again]);
+  }, [visible, run.live, run.uuid, seat.state, seat.hold, running, again]);
 
   const type = (value, caret) => {
     setText(value);
@@ -103,8 +120,7 @@ export function Composer({ run, seat, visible, show }) {
   };
 
   const uploading = files.some((f) => !f.name);
-  const running = state?.turn?.state === "running";
-  const landing = running && state?.steer?.ok && steer;
+  const landing = steerable && steer;
 
   const send = async () => {
     if (busy || uploading || (!text.trim() && !files.length)) return;
@@ -114,27 +130,30 @@ export function Composer({ run, seat, visible, show }) {
     const body = new URLSearchParams({ to: tag, uuid: run.uuid, text });
     if (landing) body.set("steer", "1");
     for (const f of files) body.append("attachment", f.name);
-    const sent = text;
+    // The box stays open while this is pending, so only what went is cleared.
+    const sent = text, went = new Set(files.map((f) => f.id));
     const res = await api("/send", { body });
-    if (res.ok) writeDraft(principal, run.uuid, seat.name, "");
+    if (res.ok) {
+      if (readDraft(principal, run.uuid, seat.name) === sent) writeDraft(principal, run.uuid, seat.name, "");
+      for (const gone of boxes) gone(run.uuid, seat.name, sent);
+    }
     if (!alive.current) return;
     setBusy(false);
     if (res.ok) {
-      setText((now) => now === sent ? "" : now);
-      setFiles([]);
+      setFiles((now) => now.filter((f) => !went.has(f.id)));
       setAgain((n) => n + 1);
     }
     setSaid(res.status === 0 ? { ...res.data, hint: "The message may have gone: look at the conversation before sending it again." } : res.data);
   };
 
   // One key a turn: serve refuses a second, and the button stays off meanwhile.
-  const sent = state?.turn && pressed === state.turn.id;
+  const spent = current?.turn && pressed === current.turn.id;
 
   const stop = async () => {
-    setPressed(state.turn.id);
+    setPressed(current.turn.id);
     setBusy(true);
     setSaid(null);
-    const res = await api(base + "interrupt", { json: { uuid: run.uuid, gen: state.gen, turn: state.turn.id } });
+    const res = await api(base + "interrupt", { json: { uuid: run.uuid, gen: seat.gen, turn: current.turn.id } });
     if (!alive.current) return;
     setBusy(false);
     setAgain((n) => n + 1);
@@ -143,7 +162,8 @@ export function Composer({ run, seat, visible, show }) {
   };
 
   const keys = (e) => {
-    if (e.isComposing) return;
+    // Safari gives the Enter that ends a composition as key code 229, not as composing.
+    if (e.isComposing || e.keyCode === 229) return;
     if (menu) {
       const n = menu.items.length;
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); return close(); }
@@ -165,9 +185,11 @@ export function Composer({ run, seat, visible, show }) {
   const list = "composer-at-" + run.uuid + "-" + seat.name;
   const label = landing ? "Send as steer" : "Send";
   const how = state?.failed ? state.failed.why
-    : !running ? ""
-    : (landing ? "Steer rings the seat now, in the middle of its turn." : state.steer.ok ? "Queue rings the seat when its turn ends." : state.steer.why)
-      + (state.stop.ok ? "" : " Stop is not available: " + state.stop.why + ".");
+    : state && !current ? "The seat restarted: steer and stop wait until this box updates."
+    : running && current ? (landing ? "Steer rings the seat now, in the middle of its turn." : current.steer.ok ? "Queue rings the seat when its turn ends." : current.steer.why)
+      + (current.stop.ok ? "" : " Stop is not available: " + current.stop.why + ".")
+    : current?.turn.state === "unknown" && seat.state === "unknown" ? "munsu cannot tell whether a turn is running. Send queues the message; a turn is stopped in the terminal."
+    : "";
   const dragged = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
 
   return html`<div class="composer-wrap">
@@ -197,13 +219,13 @@ export function Composer({ run, seat, visible, show }) {
         <div class="composer-row">
           <input ref=${picker} type="file" multiple hidden onChange=${(e) => { attach(e.target.files); e.target.value = ""; }} />
           <${IconBtn} icon="clip" label="Attach files" class="clip" onClick=${() => picker.current.click()} />
-          ${running && state.steer.ok ? html`<div class="seg" role="group" aria-label="When it lands">
+          ${steerable ? html`<div class="seg" role="group" aria-label="When it lands">
             <button type="button" aria-pressed=${String(!steer)} onClick=${() => setSteer(false)}>Queue</button>
             <button type="button" aria-pressed=${String(steer)} onClick=${() => setSteer(true)}>Steer</button>
           </div>` : null}
           <span class="spacer"></span>
           <span class="who"><${Mark} kind=${seat.harness} state=${seat.state} /><span>${seat.harness}</span><span class="model">${seat.model || "model unknown"}</span>${seat.effort ? html`<${Chip} tone="run">${seat.effort}<//>` : null}</span>
-          ${running ? html`<button type="button" class="stop" aria-label="Stop the turn" title=${state.stop.why || "Stop the turn"} disabled=${busy || sent || !state.stop.ok} onClick=${stop}><${Icon} name="stop" /></button>` : null}
+          ${running ? html`<button type="button" class="stop" aria-label="Stop the turn" title=${current?.stop.why || "Stop the turn"} disabled=${busy || spent || !current?.stop.ok} onClick=${stop}><${Icon} name="stop" /></button>` : null}
           <button type="submit" class="send" aria-label=${label} title=${label} disabled=${busy || uploading || (!text.trim() && !files.length)}><${Icon} name="send" /></button>
         </div>
       </div>
