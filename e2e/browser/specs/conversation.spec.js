@@ -127,8 +127,11 @@ test("an answer's marks become elements and hostile text stays text", async ({ p
     const at = performance.getEntriesByType("resource").find((e) => e.name.endsWith("/ui/conversation.js")).name;
     const [{ Markdown }, { html, render }] = await Promise.all([import(at.replace("conversation.js", "markdown.js")), import(at.replace("conversation.js", "lib.js"))]);
     let worst = 0;
-    for (const unit of ["**a", "a** ", "[a](", "[[[[", "` `` ", "```\n", "| a |\n|-|\n", "- x\n", "  - x\n", "http://.", "# "]) {
-      const text = unit.repeat(Math.ceil((1 << 20) / unit.length));
+    const many = (unit) => unit.repeat(Math.ceil((1 << 20) / unit.length));
+    // Shapes that end in what turns every earlier opening down.
+    const texts = ["a" + many("\n") + "b", many("http://") + "[redacted]", many("[a](http://x/") + "[redacted])", many("**a ") + "\n\nb**"];
+    texts.push(...["**a", "a** ", "[a](", "[[[[", "` `` ", "```\n", "| a |\n|-|\n", "- x\n", "  - x\n", "http://.", "# ", "- a\n1. a\n"].map(many));
+    for (const text of texts) {
       const box = document.createElement("div"), from = performance.now();
       render(html`<${Markdown} text=${text} />`, box);
       worst = Math.max(worst, performance.now() - from);
@@ -199,6 +202,7 @@ test("a page sent again keeps what overlaps and never joins over a gap", async (
   const jump = log.getByRole("button", { name: "Jump to latest" });
   await expect(jump).toBeVisible();
   await expect(older).toBeInViewport();
+  await checkView(page, info, "conversation-jump");
   await jump.click();
   await expect(log.getByText("news 200", { exact: true })).toBeInViewport();
   await expect(jump).toHaveCount(0);

@@ -22,7 +22,10 @@ export function Markdown({ text = "" }) {
   const open = new Set();
   let plain = [];
   const flush = () => {
-    const said = plain.join("\n").replace(/^\n+|\n+$/g, "");
+    let from = 0, to = plain.length;
+    while (from < to && !plain[from]) from++;
+    while (to > from && !plain[to - 1]) to--;
+    const said = plain.slice(from, to).join("\n");
     plain = [];
     if (said.trim()) out.push(html`<div class="prose">${inline(said)}</div>`);
   };
@@ -58,7 +61,7 @@ export function Markdown({ text = "" }) {
         else break;
       }
       i--;
-      out.push(...list(items));
+      for (const node of list(items)) out.push(node);
       continue;
     }
     if (line.includes("|") && i + 1 < lines.length && lines[i + 1].includes("-")) {
@@ -129,7 +132,8 @@ function inline(text, bold = true) {
   }
   if (bold) for (let i = text.indexOf("**"); i >= 0; i = text.indexOf("**", i + 1)) if (i > 0 && !/\s/.test(text[i - 1])) closers.push(i);
   const out = [];
-  let done = 0, close = 0;
+  // blank is the next blank line, found once however many openers lie before it.
+  let done = 0, close = 0, blank = -1;
   const put = (from, to, node) => {
     if (from > done) out.push(text.slice(done, from));
     out.push(node);
@@ -151,24 +155,25 @@ function inline(text, bold = true) {
       while (close < closers.length && closers[close] <= at) close++;
       const end = closers[close];
       if (end === undefined) continue;
-      // A line that is all one bold span; a blank line ends what a mark can reach.
-      const said = text.slice(at, end);
-      if (said.includes("\n\n")) continue;
-      put(i, end + 2, html`<strong>${inline(said, false)}</strong>`);
+      // A blank line ends what a mark can reach.
+      if (blank < at) blank = (text.indexOf("\n\n", at) + 1 || Infinity) - 1;
+      if (blank < end) continue;
+      put(i, end + 2, html`<strong>${inline(text.slice(at, end), false)}</strong>`);
       at = done;
     } else if (mark === "[") {
       LINK.lastIndex = i;
       const l = LINK.exec(text);
-      const node = l && link(l[1], l[2]);
-      if (!node) continue;
-      put(i, LINK.lastIndex, node);
-      at = done;
+      if (!l) continue;
+      // A refused one stays as typed and is passed whole, never read again from inside.
+      const node = link(l[1], l[2]);
+      if (node) put(i, LINK.lastIndex, node);
+      at = LINK.lastIndex;
     } else {
       BARE.lastIndex = i;
       const l = BARE.exec(text);
-      if (!l || hidden(l[0])) continue;
-      put(i, BARE.lastIndex, anchor(l[0], l[0]));
-      at = done;
+      if (!l) continue;
+      if (!hidden(l[0])) put(i, BARE.lastIndex, anchor(l[0], l[0]));
+      at = BARE.lastIndex;
     }
   }
   if (done < text.length) out.push(text.slice(done));
