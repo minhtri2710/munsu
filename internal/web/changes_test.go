@@ -352,6 +352,12 @@ func TestOverviewWaiting(t *testing.T) {
 			if !strings.Contains(tree, `"mail":"Stopped tasks hold unacked mail: fix.login (1)"`) || strings.Contains(tree, "read each unacked") {
 				t.Errorf("tree mail: %s", tree)
 			}
+			local := regexp.MustCompile(`(?:"at":"|"state":"stopped |stopped )\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [+-]\d\d:\d\d`)
+			for _, path := range []string{"/ui/tree", "/ui/runs/fix.login?uuid=" + tk.UUID, "/tasks/fix.login?uuid=" + tk.UUID} {
+				if _, body := do(t, browser, r.srv, call{"GET", path, nil, nil}); !local.MatchString(body) {
+					t.Errorf("%s does not say in local time when the run stopped: %s", path, body)
+				}
+			}
 		}, []string{"data-stopped-mail", "read each unacked message"}, false},
 	} {
 		c.set()

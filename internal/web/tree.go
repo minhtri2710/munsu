@@ -246,7 +246,7 @@ func (s *server) readTree() treeView {
 		}
 	}
 	for _, a := range v.Archive {
-		out.Stopped = append(out.Stopped, treeStopped{a.ID, a.UUID, v.Names[a.UUID], a.Project, a.At, a.Why, a.Unreadable})
+		out.Stopped = append(out.Stopped, treeStopped{a.ID, a.UUID, v.Names[a.UUID], a.Project, a.Shown, a.Why, a.Unreadable})
 	}
 	return out
 }
@@ -440,7 +440,7 @@ func (s *server) runJSON(w http.ResponseWriter, r *http.Request) {
 	out.Name = namesOf(runs)[t.UUID]
 	if t.Stopped != nil {
 		out.Live, out.Lane, out.Title, out.Tone, out.Needs = false, "stopped", "Stopped", "quiet", []string{}
-		out.State = "stopped " + t.Stopped.At
+		out.State = "stopped " + whenAt(t.Stopped.At)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

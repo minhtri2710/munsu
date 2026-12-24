@@ -126,7 +126,7 @@ func (s *server) view(e task.Env, cfgErr error, id, pin string) (detailView, err
 		Live: t.State == "live", Unreviewed: t.Unreviewed}
 	if t.Stopped != nil {
 		dir = taskdir.Dir(t.Stopped.Path)
-		note := "stopped " + t.Stopped.At
+		note := "stopped " + whenAt(t.Stopped.At)
 		if t.Stopped.Why != "" {
 			note += " (" + t.Stopped.Why + ")"
 		}
