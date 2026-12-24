@@ -149,7 +149,7 @@ test("a workflow is created, edited and run from the browser", async ({ page, ri
   const size = page.viewportSize();
   // It is scrolled as the window becomes a phone's, before the workspace is drawn again as one.
   const scrolled = () => page.locator("[data-diagram]").evaluate((el) => el.scrollLeft);
-  await page.locator("[data-diagram]").evaluate((el) => matchMedia("(max-width: 759px)").addEventListener("change", () => (el.scrollLeft = el.scrollWidth), { once: true }));
+  await page.locator("[data-diagram]").evaluate((el) => addEventListener("resize", () => (el.scrollLeft = el.scrollWidth), { once: true }));
   await page.setViewportSize({ width: 320, height: size.height });
   await expect(page.getByRole("tree")).toHaveCount(0);
   const left320 = await scrolled();
