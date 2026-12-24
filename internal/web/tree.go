@@ -211,9 +211,9 @@ func (s *server) readTree() treeView {
 		if d := decide[c.UUID]; d != "" && c.UUID != "" {
 			r.Needs = append(r.Needs, d)
 		}
-		if b := s.blocked(e, c); b != "" {
+		if c.Blocked != "" {
 			// It leads: a row and a card show the first alone.
-			r.Needs = append([]string{b}, r.Needs...)
+			r.Needs = append([]string{c.Blocked}, r.Needs...)
 		}
 		if c.run != nil {
 			out.Inbox += c.run.Unacked
@@ -224,21 +224,6 @@ func (s *server) readTree() treeView {
 		out.Stopped = append(out.Stopped, treeStopped{a.ID, a.UUID, names[a.UUID], a.Project, a.At, a.Why, a.Unreadable})
 	}
 	return out
-}
-
-// blocked says which hand-in of live run c required checks hold back, "" for none.
-func (s *server) blocked(e task.Env, c card) string {
-	if c.run == nil {
-		return ""
-	}
-	b, err := task.BlockedHandin(e, c.ID, c.UUID)
-	if err != nil {
-		s.cfg.Log.Printf("web: blocked hand-in of %s: %v", c.ID, err)
-	}
-	if b == nil {
-		return ""
-	}
-	return b.Why()
 }
 
 // workflowNames names each task attempt of run r by uuid: its formula and step, the attempt past

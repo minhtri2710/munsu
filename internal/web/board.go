@@ -51,6 +51,8 @@ const archivePage = 15
 // state; Warn is what of its records cannot be read, which keeps it out of ready and delivered.
 type card struct {
 	ID, UUID, Project, Layout, Lane string
+	// Blocked says which hand-in of a live run required checks hold back, "" for none.
+	Blocked string
 	// Queued is a start the queue holds, which is no run yet: QState is its queue state.
 	Queued    bool
 	QState    string
@@ -309,8 +311,11 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 			}
 		}
 		c := liveCard(e, t)
-		if b := s.blocked(e, c); b != "" {
-			v.Attention = append(v.Attention, need{t.ID, b})
+		if b, err := task.BlockedHandin(e, t.ID, t.UUID); err != nil {
+			c.Warn = append(c.Warn, "a hand-in the checks may hold back cannot be read: "+oneLine(err.Error()))
+		} else if b != nil {
+			c.Blocked = b.Why()
+			v.Attention = append(v.Attention, need{t.ID, c.Blocked})
 		}
 		cards = append(cards, c)
 	}
