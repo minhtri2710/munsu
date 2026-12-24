@@ -169,6 +169,44 @@ test("a reader comes back to the place and the open folds", async ({ page, rig }
   rig.munsu("stop", id, "--discard");
 });
 
+// A lost connection sends the page again: it is joined to what shows only where the two overlap.
+test("a page sent again keeps what overlaps and never joins over a gap", async ({ page, rig, context, allowed }, info) => {
+  const id = "again." + info.project.name;
+  rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
+  const file = await sessionFile(rig, id);
+  const said = (from, to, word, parent) => Array.from({ length: to - from }, (_, i) =>
+    line({ type: "user", uuid: word + (from + i), parentUuid: i ? word + (from + i - 1) : parent, message: { content: word + " " + (from + i) } })).join("");
+  fs.writeFileSync(file, said(0, 130, "entry", null));
+  allowed.push(/ERR_INTERNET_DISCONNECTED/);
+  await signIn(page, rig);
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
+  const log = page.getByLabel("Conversation of " + id + "/soldier-1");
+  await log.getByRole("button", { name: "Show earlier" }).click();
+  await expect(log.getByText("entry 0", { exact: true })).toHaveCount(1);
+  const away = async (change) => {
+    await context.setOffline(true);
+    await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+    change();
+    await context.setOffline(false);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  };
+  // Some more: the pages overlap, so what was read stays.
+  await away(() => fs.appendFileSync(file, said(130, 135, "entry", "entry129")));
+  await expect(log.getByText("entry 134", { exact: true })).toHaveCount(1);
+  await expect(log.getByText("entry 0", { exact: true })).toHaveCount(1);
+  // The branch went back: what it left goes, what it kept stays.
+  await away(() => fs.appendFileSync(file, said(0, 3, "instead", "entry120")));
+  await expect(log.getByText("instead 2", { exact: true })).toHaveCount(1);
+  await expect(log.getByText("entry 121", { exact: true })).toHaveCount(0);
+  await expect(log.getByText("entry 0", { exact: true })).toHaveCount(1);
+  // More than a page while away: no overlap, so the new page stands alone.
+  await away(() => fs.appendFileSync(file, said(0, 150, "later", "instead2")));
+  await expect(log.getByText("later 149", { exact: true })).toHaveCount(1);
+  await expect(log.getByText("entry 0", { exact: true })).toHaveCount(0);
+  await expect(log.getByRole("button", { name: "Show earlier" })).toBeVisible();
+  rig.munsu("stop", id, "--discard");
+});
+
 test("a late page of earlier entries leaves the next conversation alone", async ({ page, rig }, info) => {
   const id = "paged." + info.project.name;
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");

@@ -98,6 +98,19 @@ function merge(list, more) {
 }
 const byTime = (cards) => cards.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
+// resume joins a page sent again, as after a lost connection, to what is shown. Only the same
+// session with its first entry among those held is joined: what came before that entry stays, and
+// everything from it on is the new page's, so an entry the branch left goes. Anything else
+// replaces, so nothing is ever joined over a gap.
+function resume(held, now) {
+  if (!held || held.session !== now.session || held.unavailable || now.unavailable) return now;
+  const first = now.items.find((i) => i.id !== "cut");
+  const k = first ? held.items.findIndex((i) => i.id === first.id) : -1;
+  if (k <= 0) return now;
+  return { ...now, older: held.older, items: [...held.items.slice(0, k), ...now.items.filter((i) => i.id !== "cut")],
+    cards: byTime(merge(held.cards.filter((c) => Date.parse(c.at) < Date.parse(first.at)), now.cards)) };
+}
+
 // Conversation is a seat's conversation: { run, seat, visible, open, show }.
 export function Conversation({ run, seat, visible, open, show }) {
   const [page, setPage] = useState(null);
@@ -112,6 +125,8 @@ export function Conversation({ run, seat, visible, open, show }) {
   const place = places.get(key);
   // back counts the pages read to get to the place again, null once there.
   const back = useRef(0);
+  const held = useRef(null);
+  held.current = page;
   const drop = (why) => {
     drawn.current++;
     back.current = 0;
@@ -136,9 +151,10 @@ export function Conversation({ run, seat, visible, open, show }) {
         place.at = null;
         place.folds.clear();
       }
-      stick.current = !place.at;
+      // A page that is drawn anew goes to the place; one joined to what shows leaves the view be.
+      if (!held.current) stick.current = !place.at;
       setOver(null);
-      setPage(p);
+      setPage((was) => resume(was, p));
     },
     items: (more) => setPage((p) => p && { ...p, items: merge(p.items, more.items), cards: byTime(merge(p.cards, more.cards)) }),
     refused: drop,
