@@ -10,7 +10,7 @@ import { Changes, Diff } from "./changes.js";
 import { Page } from "./page.js";
 import { Side, Hub, waiting } from "./shell-tree.js";
 import { help, more, newTask, palette, paneItems, seatItems, switcher, taskItems, KEYS } from "./shell-dialogs.js";
-import { ws, media, is, roomFor, idOf, nameOf, active, change, closeTabs, firstOf, focus, go, iconOf, liveRun, moved, moveTab, open, select, split, start, taskURL, titleOf, toHub } from "./shell-state.js";
+import { ws, media, is, roomFor, columnsQuery, canAddColumn, idOf, nameOf, active, change, closeTabs, firstOf, focus, go, iconOf, liveRun, moved, moveTab, open, select, split, start, taskURL, titleOf, toHub } from "./shell-state.js";
 import * as L from "./layout.js";
 
 // Guard keeps a fault of one part from the rest of the workspace.
@@ -100,7 +100,7 @@ const paneAt = (e) => L.leaves(ws.layout.root).find((p) => {
 });
 
 function Strip({ pane, n, single }) {
-  const all = L.leaves(ws.layout.root), full = all.length >= L.MAX_PANES, narrow = !roomFor(L.columns(ws.layout.root) + 1);
+  const all = L.leaves(ws.layout.root), full = all.length >= L.MAX_PANES, narrow = !canAddColumn();
   const list = single ? all.flatMap((p) => p.tabs.map((t, i) => [p, t, i])) : pane.tabs.map((t, i) => [pane, t, i]);
   const box = useRef(null), now = pane.tabs[pane.active].id;
   // The active tab stays in view, also when its pane is made narrower.
@@ -156,8 +156,8 @@ function Sep({ sep }) {
 function Panes({ phone, wide }) {
   const l = ws.layout, all = L.leaves(l.root), front = L.focused(l);
   // Where the columns would not fit, the focused pane shows alone, with every tab in its strip.
-  useMedia("(min-width: " + (L.columns(l.root) * 280 + 296) + "px)");
-  useMedia("(min-width: " + ((L.columns(l.root) + 1) * 280 + 296) + "px)");
+  useMedia(columnsQuery(L.columns(l.root)));
+  useMedia(columnsQuery(L.columns(l.root) + 1));
   const single = !wide || all.length === 1 || !roomFor(L.columns(l.root));
   const { panes, seps } = single ? { panes: new Map([[front.id, { left: "0px", top: "0px", width: "100%", height: "100%" }]]), seps: [] } : L.place(l);
   const shown = ws.hub && phone ? [] : all.filter((p) => panes.has(p.id));

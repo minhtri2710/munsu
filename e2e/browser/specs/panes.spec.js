@@ -119,6 +119,31 @@ test("columns that do not fit show one pane, never slivers", async ({ page, rig 
   await expect(pane).toHaveCount(4);
 });
 
+// The docked changes panel takes room too, and a resize across that limit draws again.
+test("the changes panel counts against the columns", async ({ page, rig }, info) => {
+  test.skip(info.project.name === "phone", "a phone shows one screen at a time");
+  const id = "cols." + info.project.name;
+  rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
+  await signIn(page, rig);
+  await page.goto(rig.base + "/tasks/" + id);
+  const pane = page.locator("#panes .pane");
+  await page.getByRole("button", { name: "Split right", exact: true }).first().click();
+  await pane.first().getByRole("tab", { name: id }).click();
+  await page.getByRole("button", { name: "Changes and review" }).click();
+  await expect(pane).toHaveCount(2);
+  await page.setViewportSize({ width: 1150, height: 800 });
+  await expect(pane).toHaveCount(1);
+  // No way adds a column here: not the strip, not the palette.
+  await expect(page.getByRole("button", { name: /^Split right:/ })).toBeDisabled();
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("option", { name: "Split down" })).toBeVisible();
+  await expect(page.getByRole("option", { name: "Split right" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(pane).toHaveCount(2);
+  rig.munsu("stop", id, "--discard");
+});
+
 test("a part that fails leaves the rest of the workspace working", async ({ page, rig }, info) => {
   const id = "fault." + info.project.name;
   start(rig, id);

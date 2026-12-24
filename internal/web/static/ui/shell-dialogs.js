@@ -2,8 +2,8 @@
 import { html, api, seatURL, onSignedOut, useState, useEffect, useMemo, useRef, useLayoutEffect } from "./lib.js";
 import { Icon, Btn, Mark, Outcome, ask, openDialog, toast } from "./kit.js";
 import { isPinned, togglePin } from "./pins.js";
-import { ws, is, PAGES, active, change, closeTabs, focus, go, liveRun, moveTab, nameOf, open, reopen, roomFor, showChanges, split, taskURL, toNewPane } from "./shell-state.js";
-import { MAX_PANES, columns, focused, leaves, parse } from "./layout.js";
+import { ws, is, PAGES, active, change, closeTabs, focus, go, liveRun, moveTab, nameOf, open, reopen, canAddColumn, showChanges, split, taskURL, toNewPane } from "./shell-state.js";
+import { MAX_PANES, focused, leaves, parse } from "./layout.js";
 
 const enc = encodeURIComponent;
 
@@ -58,12 +58,13 @@ export function taskItems(run) {
 export function paneItems(pane) {
   const all = leaves(ws.layout.root), tab = pane.tabs[pane.active];
   const full = !is("split") ? "needs a wider window" : all.length >= MAX_PANES ? "four panes at most" : "";
+  const right = full || (canAddColumn() ? "" : "needs a wider window");
   return [
-    { label: "Split right", why: full || (roomFor(columns(ws.layout.root) + 1) ? "" : "needs a wider window"), run: () => split(pane, "row") },
+    { label: "Split right", why: right, run: () => split(pane, "row") },
     { label: "Split down", why: full, run: () => split(pane, "col") },
     null,
     ...all.map((p, i) => p !== pane && { label: "Move tab to pane " + (i + 1), run: () => moveTab(pane, pane.tabs.indexOf(tab), p) }),
-    { label: "Move tab to a new pane", why: full || (pane.tabs.length < 2 ? "it is the only tab" : ""), run: () => toNewPane(pane, pane.tabs.indexOf(tab), "row") },
+    { label: "Move tab to a new pane", why: right || (pane.tabs.length < 2 ? "it is the only tab" : ""), run: () => toNewPane(pane, pane.tabs.indexOf(tab), "row") },
     null,
     { label: "Close tab", run: () => closeTabs([tab]) },
     { label: "Close other tabs", why: pane.tabs.length < 2 ? "it is the only tab" : "", run: () => closeTabs(pane.tabs.filter((t) => t !== tab)) },
@@ -189,7 +190,8 @@ function Palette({ close, pane }) {
   const list = useRef(null), field = useRef(null);
   const all = useMemo(() => {
     const out = [["Actions", "New task", "", () => html`<${Icon} name="plus" />`, () => newTask()]], add = (...e) => out.push(e);
-    if (is("split")) for (const [label, dir, icon] of [["Split right", "row", "splitR"], ["Split down", "col", "splitD"]]) add("Actions", label, "", () => html`<${Icon} name=${icon} />`, () => split(focused(ws.layout), dir));
+    const splits = [canAddColumn() && ["Split right", "row", "splitR"], is("split") && ["Split down", "col", "splitD"]];
+    if (leaves(ws.layout.root).length < MAX_PANES) for (const [label, dir, icon] of splits.filter(Boolean)) add("Actions", label, "", () => html`<${Icon} name=${icon} />`, () => split(focused(ws.layout), dir));
     const runs = ws.tree?.runs || [];
     for (const r of runs) add("Tasks", nameOf(r), r.project + " · " + r.title, () => html`<${Mark} kind="task" state=${taskState(r)} />`, () => open(taskURL(r.id)), r.id);
     for (const r of runs) for (const s of r.seats) add("Agents", nameOf(r) + " / " + s.name, s.harness + " · " + s.label, () => html`<${Mark} kind=${s.harness} state=${s.state} />`, () => open(seatURL(r.id, s.name)), r.id);
