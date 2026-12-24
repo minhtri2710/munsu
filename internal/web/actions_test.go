@@ -400,6 +400,7 @@ func TestTaskActions(t *testing.T) {
 		}
 		return call{"POST", "/tasks/fix.login/seats/soldier-1/" + sub, hx, f}
 	}
+	var starting *store.Lock
 	pending := func() string { return filepath.Join(live().SeatDir("soldier-1").Handin(), "req-1") }
 
 	for _, c := range []struct {
@@ -574,7 +575,14 @@ func TestTaskActions(t *testing.T) {
 		{"board pages stopped runs past the last", nil, func() call { return call{"GET", "/?stopped=15", nil, nil} }, 200, []string{"No stopped run here", ">Newer<"}, []string{"data-archived="}},
 		{"stopped task page is its read-only record", nil, func() call { return call{"GET", "/tasks/fix.login", nil, nil} }, 200,
 			[]string{"pill-stopped", "read-only", "data-round=\"1\"", "PASS"}, []string{"/stop/preview", "/review\"", "id=\"dismiss__", "class=\"next\"", "data-live", "action=\"/send\""}},
-		{"stopped task's inbox says so and takes no mail", nil, func() call { return call{"GET", "/tasks/fix.login/inbox", nil, nil} }, 409,
+		{"a refresh while a start has the id leaves the page as it is", func() {
+			noErr(t, os.Mkdir(r.h.Tasks("fix.login"), 0o700))
+			lk, err := store.LockTasks(r.h, []string{"fix.login"})
+			noErr(t, err)
+			starting = lk
+		}, func() call { return call{"GET", "/tasks/fix.login", hx, nil} }, 204, nil, []string{"No such task"}},
+		{"a page opened while a start has the id is 404", nil, func() call { return call{"GET", "/tasks/fix.login", nil, nil} }, 404, []string{"No such task"}, nil},
+		{"stopped task's inbox says so and takes no mail", func() { starting.Unlock(); noErr(t, os.Remove(r.h.Tasks("fix.login"))) }, func() call { return call{"GET", "/tasks/fix.login/inbox", nil, nil} }, 409,
 			[]string{"fix.login stopped", "takes no more mail", "Or in a terminal", "lead mail is in"}, []string{"action=\"/send\"", "hx-trigger=\"every"}},
 		{"a stopped run reads as one, asking for nothing", nil, func() call { return call{"GET", "/ui/runs/fix.login?uuid=" + run, nil, nil} }, 200,
 			[]string{"\"live\":false", "\"lane\":\"stopped\"", "\"needs\":[]", "\"name\":\"soldier-1\"", "\"state\":\"stopped\""}, nil},

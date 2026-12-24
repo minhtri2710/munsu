@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -78,6 +79,12 @@ func (s *server) detail(w http.ResponseWriter, r *http.Request) {
 		e = task.Env{Home: s.cfg.Home, Sys: task.OS(), Host: func(string) (pane.Host, error) { return nil, cfgErr }}
 	}
 	v, err := s.view(e, cfgErr, id, pin)
+	if errors.As(err, new(*store.NoTask)) && r.Header.Get("HX-Request") != "" {
+		// A start has the id but no record yet. An answer here would take the place of the section
+		// that refreshes, for good; without one the page stays and asks again.
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if err != nil {
 		status, o := s.classify(r, "Task "+id, err)
 		s.respond(w, r, status, "Task "+id, "/", o)
