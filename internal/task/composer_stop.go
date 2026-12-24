@@ -1,11 +1,13 @@
 package task
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
 	"time"
@@ -24,6 +26,11 @@ const (
 	stopPoll  = 200 * time.Millisecond
 )
 
+// hookSettled is how old the hook line must be at the key for Interrupt to mark it. A mark names
+// a line by its bytes and time, so a later write of the same line must get another time: it
+// does on any file system whose clock is finer than this.
+const hookSettled = 2 * time.Second
+
 // Composer is what the workbench's message box needs of one seat of one run. Blocked is why no
 // message is queued for it, and NoStop why its turn cannot be interrupted now.
 type Composer struct {
@@ -32,6 +39,9 @@ type Composer struct {
 	Headless        bool
 	Blocked, NoStop *refusal.Refusal
 	Turn            Turn
+	// StaleBusy is a turn the session shows interrupted while the seat's hook still reads busy,
+	// so the watcher rings no queued message into it.
+	StaleBusy bool
 }
 
 // ComposerOf reads the composer of seat in the run uuid of task id.
@@ -58,6 +68,10 @@ func ComposerOf(e Env, id, seat, uuid string) (Composer, error) {
 	}
 	if c.Turn, err = TurnOf(e, id, seat); err != nil {
 		return c, err
+	}
+	if c.Turn.State == harness.TurnInterrupted {
+		data, rerr := t.SeatDir(seat).ReadBusy()
+		c.StaleBusy = rerr == nil && harness.ParseBusy(data, s.Gen) == harness.Working
 	}
 	_, _, _, err = t.interruptible(e, seat, s)
 	if err == nil && c.Turn.State != harness.TurnRunning {
@@ -130,13 +144,14 @@ func (t *Task) uninterrupted(seat string, gen int, turn string) error {
 // run uuid is in the turn the lead saw, and reports whether the session file then shows that
 // turn stopped. The journal records the key and the outcome.
 func Interrupt(ctx context.Context, e Env, id, seat, uuid string, gen int, turn string) (bool, error) {
-	if err := pressInterrupt(e, id, seat, uuid, gen, turn); err != nil {
+	before, err := pressInterrupt(e, id, seat, uuid, gen, turn)
+	if err != nil {
 		return false, err
 	}
 	proven := false
 	for end := time.Now().Add(stopProof); ; {
 		var over bool
-		if proven, over = provenStopped(e, id, seat, uuid, gen, turn); proven || over || time.Now().After(end) || ctx.Err() != nil {
+		if proven, over = provenStopped(e, id, seat, uuid, gen, turn, before); proven || over || time.Now().After(end) || ctx.Err() != nil {
 			break
 		}
 		select {
@@ -154,10 +169,19 @@ func Interrupt(ctx context.Context, e Env, id, seat, uuid string, gen int, turn 
 	return proven, nil
 }
 
+// hookLine is a seat's rw/busy as it stood at an interrupt's key.
+type hookLine struct {
+	data []byte
+	at   time.Time
+	// settled is a line at least hookSettled old when it was read.
+	settled bool
+}
+
 // provenStopped reads, under the flock, whether seat of the run uuid, still at generation gen,
-// records turn as interrupted. over is a run or generation that is gone, which proves nothing:
-// a later one under the same id is not the one the key went to.
-func provenStopped(e Env, id, seat, uuid string, gen int, turn string) (proven, over bool) {
+// records turn as interrupted, and then ends the busy state of that turn's hook line before.
+// over is a run or generation that is gone, which proves nothing: a later one under the same id
+// is not the one the key went to.
+func provenStopped(e Env, id, seat, uuid string, gen int, turn string, before hookLine) (proven, over bool) {
 	t, lk, err := lockRun(e, id, seat, uuid)
 	if err != nil {
 		return false, errors.Is(err, ErrStopped)
@@ -167,7 +191,33 @@ func provenStopped(e Env, id, seat, uuid string, gen int, turn string) (proven, 
 		return false, true
 	}
 	now, err := TurnOf(e, id, seat)
-	return err == nil && now.ID == turn && now.State == harness.TurnInterrupted, false
+	if err != nil || now.ID != turn || now.State != harness.TurnInterrupted {
+		return false, false
+	}
+	t.endBusy(e, id, seat, gen, turn, before)
+	// A queued message may ring now.
+	store.WakeWatch(e.Home)
+	return true, false
+}
+
+// endBusy marks the hook line before as interrupted while it is settled, still stands and reads
+// busy, or waiting on input. The mark is taken back if another turn has begun by then. A turn that
+// begins later writes rw/busy again, which the mark does not cover.
+func (t *Task) endBusy(e Env, id, seat string, gen int, turn string, before hookLine) {
+	sd := t.SeatDir(seat)
+	data, at, err := sd.HookLine()
+	if err == nil && (!before.settled || !at.Equal(before.at) || !bytes.Equal(data, before.data)) {
+		return
+	}
+	if err == nil && harness.ParseBusy(data, gen) == harness.Working {
+		err = sd.MarkInterrupted(data, at)
+		if now, terr := TurnOf(e, id, seat); err == nil && (terr != nil || now.ID != turn || now.State != harness.TurnInterrupted) {
+			err = t.dir.Remove(sd.Interrupted())
+		}
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		e.warn(fmt.Sprintf("seat %s is stopped but may still read busy, so a queued message may wait: %v", t.tag(seat), err))
+	}
 }
 
 // recordOutcome appends ev to the journal of the run uuid of task id, live or stopped, and to no
@@ -194,30 +244,30 @@ func recordOutcome(e Env, id, uuid string, ev taskdir.Event) error {
 	return err
 }
 
-func pressInterrupt(e Env, id, seat, uuid string, gen int, turn string) error {
+func pressInterrupt(e Env, id, seat, uuid string, gen int, turn string) (before hookLine, _ error) {
 	// The flock keeps a restart or stop out through the key, as Terminal.Type does.
 	t, lk, err := lockRun(e, id, seat, uuid)
 	if err != nil {
-		return err
+		return before, err
 	}
 	defer lk.Unlock()
 	s, err := t.seat(seat)
 	if err != nil {
-		return err
+		return before, err
 	}
 	tag := t.tag(seat)
 	if s.Gen != gen {
-		return &refusal.Refusal{Why: "seat " + tag + " restarted, so nothing was sent", Step: "reload the page", Cause: ErrRestarted}
+		return before, &refusal.Refusal{Why: "seat " + tag + " restarted, so nothing was sent", Step: "reload the page", Cause: ErrRestarted}
 	}
 	key, host, ident, err := t.interruptible(e, seat, s)
 	if err != nil {
-		return err
+		return before, err
 	}
 	// The hold keeps the watcher from ringing into the key.
 	mark := []byte(workbenchHold + " " + rand.Text() + "\n")
 	held, err := t.holdLocked(seat, true, mark)
 	if err != nil {
-		return err
+		return before, err
 	}
 	if held {
 		defer func() {
@@ -229,22 +279,25 @@ func pressInterrupt(e Env, id, seat, uuid string, gen int, turn string) error {
 	// Last, so the turn has the least time to change before the key.
 	now, err := TurnOf(e, id, seat)
 	if err != nil {
-		return err
+		return before, err
 	}
 	if turn == "" || now.ID != turn || now.State != harness.TurnRunning {
-		return &refusal.Refusal{Why: "the turn you saw of " + tag + " is not the one running, so nothing was sent", Step: "look at the conversation before stopping again"}
+		return before, &refusal.Refusal{Why: "the turn you saw of " + tag + " is not the one running, so nothing was sent", Step: "look at the conversation before stopping again"}
 	}
 	if err := t.uninterrupted(seat, gen, turn); err != nil {
-		return err
+		return before, err
 	}
 	// Written before the key, so a key is never sent twice, by a second request or a new serve.
 	if _, err := t.dir.AppendEvent(taskdir.Event{Kind: taskdir.EventSeatInterrupted, Seat: seat, Gen: gen, Turn: turn, Time: e.Sys.now(), Detail: "the workbench sent the harness's interrupt key"}); err != nil {
-		return fmt.Errorf("the journal of task %s cannot record the interrupt, so nothing was sent: %w", id, err)
+		return before, fmt.Errorf("the journal of task %s cannot record the interrupt, so nothing was sent: %w", id, err)
 	}
+	// A line that cannot be read now is one endBusy does not mark.
+	before.data, before.at, _ = t.SeatDir(seat).HookLine()
+	before.settled = time.Since(before.at) >= hookSettled
 	if err := host.Can().Type(t.addr(seat), ident, key); err != nil {
-		return fmt.Errorf("the interrupt key of seat %s may not have arrived: %w", tag, err)
+		return before, fmt.Errorf("the interrupt key of seat %s may not have arrived: %w", tag, err)
 	}
-	return nil
+	return before, nil
 }
 
 // SeatNames are the seats of the run uuid of task id a message from seat could name: each other

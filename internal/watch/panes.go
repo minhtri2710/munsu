@@ -130,9 +130,9 @@ func (w *watcher) inputDue(t *task.Task, s string, gen int) bool {
 	if err != nil || sn == nil || fi.ModTime().Equal(sn.peeked) {
 		return false
 	}
-	data, err := sd.ReadBusy()
+	data, at, err := sd.BusyLine()
 	// A line that may raise is read again each pass until a full poll covers it.
-	if err == nil && sn.raises(harness.ParseHookState(data, gen), fi.ModTime(), w.born) {
+	if err == nil && sn.raises(harness.ParseHookState(data, gen), at, w.born) {
 		return true
 	}
 	sn.peeked = fi.ModTime()
@@ -156,14 +156,10 @@ func sameRun(gen int, id proc.Ident, now int, nid proc.Ident) bool {
 	return gen == now && id.PID == nid.PID && id.SameStart(nid)
 }
 
-// hookState is seat s's hook state for generation gen as seen.hook weighs it, and the mtime it
-// was read at, stat before read.
+// hookState is seat s's hook state for generation gen as seen.hook weighs it, and the mtime of
+// the line it was read from.
 func (w *watcher) hookState(t *task.Task, s string, gen int, sn *seen) (harness.HookState, time.Time) {
-	var stamp time.Time
-	if fi, err := os.Lstat(w.seatDir(t, s).Busy()); err == nil {
-		stamp = fi.ModTime()
-	}
-	data, _ := w.seatDir(t, s).ReadBusy()
+	data, stamp, _ := w.seatDir(t, s).BusyLine()
 	return sn.hook(harness.ParseHookState(data, gen), stamp), stamp
 }
 
@@ -307,15 +303,11 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	}
 	w.kept(t, s, a, sn, rd)
 	screen := rd.Shown()
-	// Stat before read: a state read after a write since the flag is from after the flag too.
-	fi, ferr := os.Lstat(w.seatDir(t, s).Busy())
-	data, err := w.seatDir(t, s).ReadBusy()
-	if err := cmp.Or(err, ferr); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	// The line and its time are of one file: a state read after a write since the flag is from
+	// after the flag too.
+	data, stamp, err := w.seatDir(t, s).BusyLine()
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		w.once(t.ID, key{"busy", tag}, fmt.Sprintf("read the hook state of %s: %v; its screen alone tells its turns", tag, err))
-	}
-	var stamp time.Time
-	if fi != nil {
-		stamp = fi.ModTime()
 	}
 	hs := harness.ParseHookState(data, st.Gen)
 	open, _ := a.Attention(screen, harness.Window{Ended: hs.Ended})

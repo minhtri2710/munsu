@@ -96,6 +96,7 @@ type composerState struct {
 	Notes   []line       `json:"notes"`
 	Stop    composerFlag `json:"stop"`
 	Turn    composerTurn `json:"turn"`
+	Stale   bool         `json:"stale,omitempty"`
 }
 
 func composerJSON(w http.ResponseWriter, status int, v any) {
@@ -151,6 +152,10 @@ func (s *server) composerGet(w http.ResponseWriter, r *http.Request) {
 	v := composerState{UUID: c.UUID, Gen: c.Gen, Steer: composerFlag{OK: true}, Stop: composerFlag{OK: c.NoStop == nil}, Turn: composerTurn{c.Turn.ID, c.Turn.State}, Notes: append([]line{}, s.mailNotes(e, id+"/"+seat)...)}
 	if c.Headless {
 		v.Steer = composerFlag{Why: "a headless run takes no message mid-turn; it waits for the next run"}
+	}
+	if c.StaleBusy {
+		v.Stale = true
+		v.Notes = append(v.Notes, line{Text: "the turn was interrupted but the seat's hook still reads busy, so a queued message waits; send it with Steer", Warn: true})
 	}
 	if c.NoStop != nil {
 		v.Stop.Why = c.NoStop.Why

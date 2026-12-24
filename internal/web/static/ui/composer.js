@@ -186,6 +186,7 @@ export function Composer({ run, seat, visible, show }) {
   const label = landing ? "Send as steer" : "Send";
   const how = state?.failed ? state.failed.why
     : state && !current ? "The seat restarted: steer and stop wait until this box updates."
+    : current?.stale ? ""
     : running && current ? (landing ? "Steer rings the seat now, in the middle of its turn." : current.steer.ok ? "Queue rings the seat when its turn ends." : current.steer.why)
       + (current.stop.ok ? "" : " Stop is not available: " + current.stop.why + ".")
     : current?.turn.state === "unknown" && seat.state === "unknown" ? "munsu cannot tell whether a turn is running. Send queues the message; a turn is stopped in the terminal."

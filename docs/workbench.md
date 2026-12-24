@@ -345,7 +345,11 @@ sending again, as the message may have gone.
   ended or another runs. It says **Stopped** only when the harness's session file records the
   interrupt; else it says the key was sent and not proven. It sends one key a turn, also after a
   restart of serve: a second Esc into an idle agent can open a menu that takes the next
-  doorbell, so press any further key in the terminal. A turn can still end between munsu's last
+  doorbell, so press any further key in the terminal. claude runs no hook on an interrupt, so
+  once the stop is proven munsu reads the busy state its hook left as idle, until the hook writes
+  again, and a queued message is rung. It does not when the hook wrote in the last 2 seconds
+  before the key, since a next write could then carry the same time on a coarse file clock. An Esc you type in the terminal or in `munsu attach` leaves
+  the seat reading busy; the composer says so, and **Steer** still reaches it. A turn can still end between munsu's last
   check and the key. The task journal records `seat.interrupted`, with the generation and turn.
 - **Attachments** (button, paste or drop) are at most 10 MiB each, 10 a message, and 50 files and
   100 MiB a task. They are kept in the task's `attachments/` directory under names munsu makes,

@@ -128,6 +128,23 @@ func TestComposerStop(t *testing.T) {
 	r.host.noType = false
 	r.host.mu.Unlock()
 
+	// The hook reads busy and runs no hook on the interrupt.
+	sd := tk.SeatDir("soldier-1")
+	// hooked writes rw/busy as of age ago.
+	aged := func(line string, age time.Duration) {
+		t.Helper()
+		at := time.Now().Add(-age)
+		noErr(t, errors.Join(os.WriteFile(sd.Busy(), []byte(line), 0o600), os.Chtimes(sd.Busy(), at, at)))
+	}
+	hooked := func(line string) { t.Helper(); aged(line, time.Minute) }
+	reads := func() string {
+		t.Helper()
+		b, err := sd.ReadBusy()
+		noErr(t, err)
+		return strings.TrimSpace(string(b))
+	}
+	busy := "gen=" + strconv.Itoa(seat.Gen) + " state=busy"
+	hooked(busy + "\n")
 	// Proven: the harness records the interrupt once the key arrives.
 	done := make(chan struct{})
 	go func() {
@@ -142,16 +159,27 @@ func TestComposerStop(t *testing.T) {
 	if got := r.host.typedInto(tag); got != "\x1b" {
 		t.Fatalf("typed %q", got)
 	}
+	if raw, _, err := sd.HookLine(); err != nil || strings.TrimSpace(string(raw)) != busy || reads() != strings.Replace(busy, "busy", "idle", 1) {
+		t.Fatalf("after a proven stop: rw/busy %q %v, read %q", raw, err, reads())
+	}
 	// An ended turn takes no key; the next one, which records nothing, is sent and not proven.
 	if code, body := stop(tk.UUID, seat.Gen, "u1"); code != 409 {
 		t.Errorf("stop an interrupted turn: %d %s", code, body)
 	}
 	said(prompt("u2", "i1"))
+	// The next turn's hook writes the same line again, and it reads busy.
+	aged(busy+"\n", 0)
+	if got := reads(); got != busy {
+		t.Fatalf("a new turn reads %q", got)
+	}
 	if code, body := stop(tk.UUID, seat.Gen, "u2"); code != 200 || !strings.Contains(body, `"stopped":false`) || !strings.Contains(body, "does not show") {
 		t.Fatalf("unproven stop: %d %s", code, body)
 	}
 	if got := r.host.typedInto(tag); got != "\x1b\x1b" {
 		t.Fatalf("typed %q", got)
+	}
+	if got := reads(); got != busy {
+		t.Errorf("an unproven stop left %q", got)
 	}
 	// The unproven turn still reads running, and takes no second key: not from this serve, nor
 	// from another process over the same home.
@@ -168,8 +196,23 @@ func TestComposerStop(t *testing.T) {
 	if got := r.host.typedInto(tag); got != "\x1b\x1b" {
 		t.Fatalf("a refused repeat typed %q", got)
 	}
+	// A line written just before the key is not marked, as the next write could share its time;
+	// the page then says a queued message waits.
+	said(prompt("u2b", "u2"))
+	aged(busy+"\n", 0)
+	go func() {
+		testwait.Until(t, 10*time.Second, 10*time.Millisecond, func() bool { return r.host.typedInto(tag) == "\x1b\x1b\x1b" }, "the key")
+		said(`{"type":"user","uuid":"i2b","parentUuid":"u2b","message":{"content":"[Request interrupted by user]"}}`)
+	}()
+	if code, body := stop(tk.UUID, seat.Gen, "u2b"); code != 200 || !strings.Contains(body, `"stopped":true`) {
+		t.Fatalf("stop of a fresh line: %d %s", code, body)
+	}
+	if got := state(); reads() != busy || !strings.Contains(got, `"stale":true`) || !strings.Contains(got, "send it with Steer") {
+		t.Errorf("after it: read %q, state %s", reads(), got)
+	}
+	aged(busy+"\n", time.Minute)
 	// Two requests at once for the next turn send one key.
-	said(prompt("u3", "u2"))
+	said(prompt("u3", "i2b"))
 	codes := make(chan int, 2)
 	for range 2 {
 		go func() {
@@ -184,7 +227,7 @@ func TestComposerStop(t *testing.T) {
 	if a, b := <-codes, <-codes; a+b != 609 {
 		t.Errorf("two requests at once: %d %d", a, b)
 	}
-	if got := r.host.typedInto(tag); got != "\x1b\x1b\x1b" {
+	if got := r.host.typedInto(tag); got != "\x1b\x1b\x1b\x1b" {
 		t.Fatalf("two requests at once typed %q", got)
 	}
 	if _, err := os.Lstat(tk.SeatDir("soldier-1").Hold()); !errors.Is(err, fs.ErrNotExist) {
@@ -198,7 +241,7 @@ func TestComposerStop(t *testing.T) {
 			journal = append(journal, ev.Detail)
 		}
 	}
-	if len(journal) != 6 || !strings.Contains(journal[1], "shows the turn stopped") || !strings.Contains(journal[3], "did not show") {
+	if len(journal) != 8 || !strings.Contains(journal[1], "shows the turn stopped") || !strings.Contains(journal[3], "did not show") {
 		t.Errorf("journal: %q", journal)
 	}
 
@@ -224,9 +267,13 @@ func TestComposerStop(t *testing.T) {
 		}()
 		now, err := tk.SeatDir("soldier-1").Seat()
 		noErr(t, err)
+		hooked("gen=" + strconv.Itoa(now.Gen) + " state=busy\n")
 		proven, err := task.Interrupt(context.Background(), fresh, "st.t", "soldier-1", tk.UUID, now.Gen, turn)
 		noErr(t, err)
 		<-changed
+		if got := reads(); !strings.HasSuffix(got, "state=busy") {
+			t.Errorf("turn %s: a stop of another run or generation left %q", turn, got)
+		}
 		if proven {
 			t.Errorf("turn %s: a later run or generation proved the stop", turn)
 		}

@@ -1,12 +1,14 @@
 package taskdir
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
 	"math"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -99,10 +101,13 @@ func (d SeatDir) HeadlessErr() string { return d.at("headless.err") }
 // Body is files/<req>.md, the body of the seat's hand-in or verdict req.
 func (d SeatDir) Body(req string) string { return d.at("files", req+".md") }
 
-func (d SeatDir) Rung() string   { return d.at("rung") }
-func (d SeatDir) Busy() string   { return d.at("rw", "busy") }
-func (d SeatDir) Done() string   { return d.at("rw", "done") }
-func (d SeatDir) Status() string { return d.at("rw", "status") }
+func (d SeatDir) Rung() string { return d.at("rung") }
+
+// Interrupted is interrupted, the hook state line munsu's interrupt ended; see MarkInterrupted.
+func (d SeatDir) Interrupted() string { return d.at("interrupted") }
+func (d SeatDir) Busy() string        { return d.at("rw", "busy") }
+func (d SeatDir) Done() string        { return d.at("rw", "done") }
+func (d SeatDir) Status() string      { return d.at("rw", "status") }
 
 // AnsweredHandin is answered/handin, where the watcher keeps the seat's answered hand-ins.
 func (d SeatDir) AnsweredHandin() string { return d.at("answered", "handin") }
@@ -437,8 +442,63 @@ func (d SeatDir) Read() SeatState {
 // BusyCap is the most of rw/busy a read takes.
 const BusyCap = 256
 
-// ReadBusy reads the rw/busy in d, which a harness hook writes.
-func (d SeatDir) ReadBusy() ([]byte, error) { return d.task().readNoFollow(d.Busy(), BusyCap) }
+// ReadBusy reads the rw/busy in d, which a harness hook writes, as BusyLine does.
+func (d SeatDir) ReadBusy() ([]byte, error) {
+	data, _, err := d.BusyLine()
+	return data, err
+}
+
+// BusyLine is the hook state line of d and when the hook wrote it. A line MarkInterrupted marked
+// reads as idle until the hook writes again, as a harness may run no hook on an interrupt. With
+// no readable mark of exactly this line and time, it is rw/busy as it stands.
+func (d SeatDir) BusyLine() ([]byte, time.Time, error) {
+	data, at, err := d.HookLine()
+	if err != nil {
+		return data, at, err
+	}
+	if mark, merr := d.task().readNoFollow(d.Interrupted(), BusyCap+32); merr == nil && bytes.Equal(mark, interruptMark(data, at)) {
+		gen, _, _ := bytes.Cut(data, []byte(" "))
+		return append(slices.Clone(gen), " state=idle\n"...), at, nil
+	}
+	return data, at, nil
+}
+
+// HookLine is rw/busy as the hook wrote it, and when, both of the one file it opens. A file
+// written while it is read gives the zero time, which no mark matches.
+func (d SeatDir) HookLine() ([]byte, time.Time, error) {
+	f, err := d.task().openRegular(d.Busy())
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	defer f.Close()
+	before, err := f.Stat()
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	data, err := readBounded(f, d.Busy(), BusyCap)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	after, err := f.Stat()
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if !after.ModTime().Equal(before.ModTime()) {
+		return data, time.Time{}, nil
+	}
+	return data, before.ModTime(), nil
+}
+
+// MarkInterrupted records that the turn of the hook line data, written at, was interrupted. It
+// never writes rw/busy, which is the hook's: a later write there, of the same text too, has
+// another time and so is read as it stands.
+func (d SeatDir) MarkInterrupted(data []byte, at time.Time) error {
+	return d.task().WriteFile(d.Interrupted(), interruptMark(data, at), 0o600)
+}
+
+func interruptMark(data []byte, at time.Time) []byte {
+	return append(strconv.AppendInt(nil, at.UnixNano(), 10), append([]byte("\n"), data...)...)
+}
 
 const StatusCap = 200
 
