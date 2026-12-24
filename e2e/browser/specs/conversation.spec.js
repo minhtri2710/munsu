@@ -81,6 +81,54 @@ test("a conversation is followed, redacted and drawn as text", async ({ page, ri
   rig.munsu("stop", id, "--discard");
 });
 
+test("a dialog is answered in the terminal, which takes the focus", async ({ page, rig }, info) => {
+  const id = "ask." + info.project.name;
+  rig.munsu("start", id, "--project", "app", "-m", "need: NEED approve the tool call?");
+  await openHome(page, rig);
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
+  const answer = page.getByRole("button", { name: "Answer in the terminal" });
+  // The watcher looks for a dialog on a pass every 30 seconds.
+  await expect(answer).toBeVisible({ timeout: 120_000 });
+  // What waits at a dialog comes before what else waits, whatever its name.
+  if (info.project.name === "phone") {
+    const held = "a.phone", chips = page.getByRole("group", { name: "Waiting on you" }).getByRole("button");
+    rig.munsu("start", held, "--project", "app", "-m", "Wait.");
+    rig.munsu("hold", held + "/soldier-1");
+    await page.goto(rig.base + "/");
+    await expect(chips.filter({ hasText: held })).toBeVisible();
+    await expect(chips.first()).toContainText(id);
+    rig.munsu("stop", held, "--discard");
+    await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
+  }
+  await answer.click();
+  await expect(page.locator("[data-term-screen]")).toBeFocused();
+  rig.munsu("stop", id, "--discard");
+});
+
+test("a question is acked beside its reply", async ({ page, rig }, info) => {
+  const id = "ack." + info.project.name;
+  const unacked = () => rig.task(id).unacked;
+  rig.munsu("start", id, "--project", "app", "-m", "soldier: munsu send lead 'Which index?'");
+  await expect.poll(unacked).toBe(1);
+  await openHome(page, rig);
+  // Only mail waits, so the way to what waits is the task's inbox.
+  if (info.project.name === "phone") {
+    await page.getByRole("group", { name: "Waiting on you" }).getByRole("button", { name: id }).click();
+    await expect(page).toHaveURL(rig.base + "/tasks/" + id + "/inbox");
+    await expect(page.getByRole("button", { name: "Ack", exact: true })).toBeInViewport();
+  }
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
+  const card = page.locator(".card").filter({ hasText: "Which index?" });
+  const ack = card.getByRole("button", { name: "Ack" });
+  await expect(ack).toBeVisible();
+  await checkView(page, info, "conversation-ack");
+  await ack.click();
+  await expect(ack).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Reply" })).toBeFocused();
+  expect(unacked()).toBe(0);
+  rig.munsu("stop", id, "--discard");
+});
+
 // What an answer marks up becomes elements; what it does not close, and anything that looks like
 // markup or a script, stays as typed.
 test("an answer's marks become elements and hostile text stays text", async ({ page, rig }, info) => {

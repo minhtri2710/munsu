@@ -23,7 +23,17 @@ test("a home without a project says what to do next", async ({ page, rig }, info
     await expect(side).toContainText("munsu init");
     await checkView(page, info, "empty-home");
     await page.getByRole("button", { name: "New task" }).click();
-    await expect(page.getByRole("dialog", { name: "New task" }).getByLabel("Project")).toBeVisible();
+    // With no project there is nothing to fill in; once there is one, the form says first that no
+    // watcher runs, which serve would refuse the start for, and still lets it be pressed.
+    const dialog = page.getByRole("dialog", { name: "New task" });
+    await expect(dialog).toContainText("munsu init");
+    await expect(dialog.getByRole("textbox")).toHaveCount(0);
+    await checkView(page, info, "new-task-no-project");
+    fs.writeFileSync(path.join(mh, "config.yaml"), `projects: {app: {path: ${rig.repo}}}\n`, { mode: 0o600 });
+    await expect(dialog.getByLabel("Project")).toHaveValue("app");
+    await expect(dialog).toContainText("watcher is stopped");
+    await expect(dialog.getByRole("button", { name: "Start" })).toBeEnabled();
+    await checkView(page, info, "new-task-no-watcher");
     await page.keyboard.press("Escape");
     await openPage(page, info, "Settings");
     await expect(page.getByRole("button", { name: "Manage paired devices" })).toBeVisible();

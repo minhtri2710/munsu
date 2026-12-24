@@ -1,8 +1,8 @@
 // The workspace's actions: menus of a seat, a task and a pane, and the dialogs they open.
 import { html, api, seatURL, onSignedOut, useState, useEffect, useMemo, useRef, useLayoutEffect } from "./lib.js";
-import { Icon, Btn, Mark, Outcome, ask, openDialog, toast } from "./kit.js";
+import { Icon, Btn, Empty, Mark, Outcome, ask, openDialog, toast } from "./kit.js";
 import { isPinned, togglePin } from "./pins.js";
-import { ws, is, PAGES, active, change, closeTabs, focus, go, liveRun, moveTab, nameOf, open, reopen, canAddColumn, showChanges, split, taskURL, toNewPane } from "./shell-state.js";
+import { ws, is, PAGES, active, arrive, change, closeTabs, focus, go, liveRun, moveTab, nameOf, open, reopen, canAddColumn, showChanges, split, taskURL, toNewPane } from "./shell-state.js";
 import { MAX_PANES, focused, leaves, parse } from "./layout.js";
 
 const enc = encodeURIComponent;
@@ -102,6 +102,9 @@ function Stop({ run, close }) {
 const unsent = new Map();
 onSignedOut(() => unsent.clear());
 
+// NoProject is what a new home shows: a task needs a project, which only a terminal adds.
+export const NoProject = () => html`<${Empty} title="No project yet"><p>In a terminal, run <code>munsu init</code> inside a git repository. It shows here at once.</p><//>`;
+
 export function newTask(project = "") {
   openDialog("New task", (close) => html`<${Start} project=${project} close=${close} />`);
 }
@@ -134,7 +137,10 @@ function Start({ project, close }) {
   };
   const plain = { autocomplete: "off", autocapitalize: "off", spellcheck: false };
   const field = (name) => ({ name, value: draft[name] || "", onInput: keep });
+  const { state, step } = ws.tree?.watcher || {};
+  if (ws.tree && !ws.tree.error && !projects.length) return html`<${NoProject} />`;
   return html`<form class="form" onSubmit=${submit}>
+    ${step && html`<p class="need wide" role="status"><${Icon} name="alert" /><span>The home's watcher is ${state}, so munsu opens no seat pane; ${step}</span></p>`}
     <label>Task id<input ...${field("id")} required maxlength="40" placeholder="fix.login" ...${plain} /></label>
     <label>Project${projects.length ? html`<select name="project" required value=${chosen} onChange=${keep}>
       ${projects.length > 1 && html`<option value="">Choose a project</option>`}${projects.map((p) => html`<option value=${p}>${p}</option>`)}</select>` : html`<input ...${field("project")} required ...${plain} />`}</label>
@@ -155,7 +161,7 @@ export function help() {
 
 export function more() {
   openDialog("More", (close) => html`<div class="list">${["/", "/search", "/reviews", "/agents", "/schedules", "/activity", "/cost", "/devices", "/settings"].map((p) => html`
-    <button type="button" class="nav" onClick=${() => { close(); open(p); }}><${Icon} name=${PAGES[p][1]} /><span>${PAGES[p][0]}</span></button>`)}</div>`);
+    <button type="button" class="nav" onClick=${() => { close(); open(p); arrive(); }}><${Icon} name=${PAGES[p][1]} /><span>${PAGES[p][0]}</span></button>`)}</div>`);
 }
 
 // switcher lists the open tabs and the agents of the task on screen, for a phone's title.
@@ -164,7 +170,7 @@ export function switcher(titles, run) {
   const paths = [...tabs.map((t) => [t.path, titles(t)]), ...(run?.seats || []).map((s) => [seatURL(run.id, s.name, "chat", run.live ? "" : run.uuid), nameOf(run) + " / " + s.name])];
   const seen = new Set();
   openDialog("Switch to", (close) => html`<div class="list">${paths.filter(([, t]) => !seen.has(t) && seen.add(t)).map(([p, t]) => html`
-    <button type="button" class="nav" aria-current=${p === at.path ? "page" : null} onClick=${() => { close(); open(p); }}><span>${t}</span></button>`)}</div>`);
+    <button type="button" class="nav" aria-current=${p === at.path ? "page" : null} onClick=${() => { close(); open(p); arrive(); }}><span>${t}</span></button>`)}</div>`);
 }
 
 // score is how well text matches every word of query, its letters in order; -1 for no match.
@@ -209,6 +215,7 @@ function Palette({ close, pane }) {
     close();
     if (pane) focus(pane.id);
     e[4]();
+    arrive();
   };
   const keys = (e) => {
     const to = { ArrowDown: (at + 1) % shown.length, ArrowUp: (at + shown.length - 1) % shown.length }[e.key];

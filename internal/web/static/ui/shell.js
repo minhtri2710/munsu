@@ -10,7 +10,7 @@ import { Changes, Diff } from "./changes.js";
 import { Page } from "./page.js";
 import { Side, Hub, waiting } from "./shell-tree.js";
 import { help, more, newTask, palette, paneItems, seatItems, switcher, taskItems, KEYS } from "./shell-dialogs.js";
-import { ws, media, is, unpinTabs, roomFor, columnsQuery, canAddColumn, idOf, nameOf, active, change, closeTabs, firstOf, focus, go, iconOf, liveRun, moved, moveTab, open, select, split, start, taskURL, titleOf, toHub } from "./shell-state.js";
+import { ws, media, is, unpinTabs, roomFor, columnsQuery, canAddColumn, idOf, nameOf, active, change, closeTabs, firstOf, focus, go, iconOf, liveRun, moved, moveTab, open, select, split, start, taskURL, titleOf, toHub, toTab } from "./shell-state.js";
 import * as L from "./layout.js";
 
 // Guard keeps a fault of one part from the rest of the workspace.
@@ -194,15 +194,6 @@ function Panes({ phone, wide }) {
     })}</div></main>`;
 }
 
-// toTab gives the focus to what the focused pane's tab is for: its message box, its terminal, else
-// the tab itself.
-function toTab() {
-  const body = document.getElementById("body-" + active().id);
-  if (!body) return;
-  body.tabIndex = -1;
-  (body.querySelector(".composer textarea") || body.querySelector("[data-term-screen]") || body).focus();
-}
-
 // useShown is the run the top bar and the changes panel are of: the active tab's.
 function useShown() {
   const tab = active(), x = L.parse(tab.path), { run } = useRun(x.task || "", x.uuid || "");
@@ -293,11 +284,19 @@ function Shell() {
   useEffect(unpinTabs, [ws.tree]);
   const phone = useMedia(media.phone), wide = useMedia(media.split), dock = useMedia(media.dock), at = useShown();
   const panel = ws.panel.open && at.run && !(phone && ws.hub);
-  useEffect(() => { document.title = (phone && ws.hub ? "Tasks" : at.title) + " · munsu"; });
+  // How many tasks wait on the Human, said when it rises and not at load.
+  const need = ws.tree && !ws.tree.error ? waiting().length : null, before = useRef(null), [said, say] = useState("");
+  useEffect(() => {
+    if (need === null) return;
+    say(before.current !== null && need > before.current ? need + (need === 1 ? " task needs you" : " tasks need you") : "");
+    before.current = need;
+  }, [need]);
+  useEffect(() => { document.title = (need ? "(" + need + ") " : "") + (phone && ws.hub ? "Tasks" : at.title) + " · munsu"; });
   // A window that stops being a phone has no hub to show.
   useEffect(() => { if (!phone && ws.hub) change(() => { ws.hub = false; }); }, [phone]);
   const top = !["page", "task"].includes(at.x.kind) || at.x.kind === "task" || !["/", "/inbox", "/workflows"].includes(at.x.page);
-  return html`<div class=${"frame" + (panel && dock ? " panel" : "") + (ws.side ? "" : " no-side")} data-screen=${phone && ws.hub ? "hub" : "tab"}>
+  // The status leads the frame: after it, it would make the page a pixel too tall and so scroll.
+  return html`<p class="sr" role="status">${said}</p><div class=${"frame" + (panel && dock ? " panel" : "") + (ws.side ? "" : " no-side")} data-screen=${phone && ws.hub ? "hub" : "tab"}>
     <div class="lead">${!phone && html`<button type="button" class="skip" onClick=${toTab}>Skip to the open tab</button>`}
     ${phone ? ws.hub && html`<${Hub} />` : ws.side && html`<${Side} />`}
     ${!(phone && ws.hub) && html`<${Top} phone=${phone} at=${at} />`}</div>

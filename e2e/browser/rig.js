@@ -166,6 +166,30 @@ export class Rig {
   waitFor(what, ms, ok) {
     return waitFor(what, ms, ok);
   }
+
+  // start runs munsu args in the background as name, recorded for the teardown.
+  start(name, args) {
+    const log = fs.openSync(path.join(this.root, name + ".log"), "a", 0o600);
+    const c = spawn(path.join(this.bin, "munsu"), args, { env: this.env, cwd: this.munsuHome, detached: true, stdio: ["ignore", log, log] });
+    fs.closeSync(log);
+    this.groups.push({ name, pid: c.pid });
+    fs.writeFileSync(path.join(this.root, "rig.json"), JSON.stringify(this, null, 2));
+    c.unref();
+  }
+
+  async startServe() {
+    this.start("serve", ["serve", "--listen", `127.0.0.1:${this.port}`]);
+    await waitFor("munsu serve answering", 15000, async () => (await fetch(this.base + "/")).status === 200);
+  }
+
+  // restartServe ends munsu serve and starts it again on the same port.
+  async restartServe() {
+    const { pid } = this.groups.findLast((g) => g.name === "serve");
+    if (!ours(pid, this.bin)) throw new Error("munsu serve is not running");
+    process.kill(-pid, "SIGTERM");
+    await waitFor("end of munsu serve", 10000, () => !alive(pid));
+    await this.startServe();
+  }
 }
 
 // setup builds the rig and returns it with its teardown; a failure part way ends what it started.
@@ -215,40 +239,27 @@ projects:
     );
     fs.writeFileSync(path.join(mh, "layouts", "webloop.yaml"), layoutYAML, { mode: 0o600 });
     fs.copyFileSync(path.join(testdata, "fake.yaml"), path.join(mh, "harnesses", "fake.yaml"));
-    state.token = crypto.randomBytes(32).toString("hex");
-    fs.writeFileSync(path.join(mh, "secrets", "api-token"), state.token + "\n", { mode: 0o600 });
-    save();
+    rig.token = crypto.randomBytes(32).toString("hex");
+    fs.writeFileSync(path.join(mh, "secrets", "api-token"), rig.token + "\n", { mode: 0o600 });
     rig.munsu("harness", "verify", "fake", "--project", "app");
 
-    const start = (name, args) => {
-      const log = fs.openSync(path.join(root, name + ".log"), "a", 0o600);
-      const c = spawn(path.join(state.bin, "munsu"), args, { env: rig.env, cwd: mh, detached: true, stdio: ["ignore", log, log] });
-      fs.closeSync(log);
-      state.groups.push({ name, pid: c.pid });
-      save();
-      c.unref();
-      return c;
-    };
-    start("watch", ["watch"]);
+    rig.start("watch", ["watch"]);
     await waitFor("a ready watcher", 30000, () => {
       const b = fs.readFileSync(path.join(mh, "watch.beat"), "utf8");
       const m = /^ready:\s*(\S+)/m.exec(b);
       return m && !m[1].startsWith("0001");
     });
 
-    state.port = await freePort();
-    state.base = `http://127.0.0.1:${state.port}`;
-    save();
-    start("serve", ["serve", "--listen", `127.0.0.1:${state.port}`]);
-    await waitFor("munsu serve answering", 15000, async () => (await fetch(state.base + "/")).status === 200);
+    rig.port = await freePort();
+    rig.base = `http://127.0.0.1:${rig.port}`;
+    await rig.startServe();
     // A second serve with --lan, on loopback too, serves the pairing views over HTTPS with its
     // self-signed certificate; its log holds the pairing link it prints.
-    state.lanPort = await freePort();
-    state.lanBase = `https://127.0.0.1:${state.lanPort}`;
-    save();
-    start("serve-lan", ["serve", "--lan", "--lan-host", "127.0.0.1", "--listen", `127.0.0.1:${state.lanPort}`]);
+    rig.lanPort = await freePort();
+    rig.lanBase = `https://127.0.0.1:${rig.lanPort}`;
+    rig.start("serve-lan", ["serve", "--lan", "--lan-host", "127.0.0.1", "--listen", `127.0.0.1:${rig.lanPort}`]);
     await waitFor("munsu serve --lan listening", 15000, () => /listening on https:/.test(fs.readFileSync(path.join(root, "serve-lan.log"), "utf8")));
-    return { rig: new Rig(state), stateFile, teardown: () => teardown(stateFile) };
+    return { rig, stateFile, teardown: () => teardown(stateFile) };
   } catch (e) {
     const tail = ["watch", "serve", "serve-lan"].map((n) => {
       try {

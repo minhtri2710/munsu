@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -63,8 +64,9 @@ func emptyTree(why string) treeView {
 
 type treeWatcher struct {
 	State string `json:"state"`
-	Note  string `json:"note,omitempty"`
-	Step  string `json:"step,omitempty"`
+	// Note is what waits for the watcher while a task is live, Step the way to a ready one.
+	Note string `json:"note,omitempty"`
+	Step string `json:"step,omitempty"`
 }
 
 type treeRun struct {
@@ -83,7 +85,9 @@ type treeRun struct {
 	State   string `json:"state"`
 	Sha     string `json:"sha"`
 	// Needs is what of the run waits on the Human, each in one line.
-	Needs    []string       `json:"needs"`
+	Needs []string `json:"needs"`
+	// Mail counts the unacked messages to the lead, which are one of Needs.
+	Mail     int            `json:"mail"`
 	Notes    []string       `json:"notes"`
 	Seats    []treeSeat     `json:"seats"`
 	Observed []treeObserved `json:"observed"`
@@ -125,6 +129,44 @@ type treeCache struct {
 	mu   sync.Mutex
 	at   time.Time
 	data json.RawMessage
+	mail mailLines
+}
+
+// mailLines is the newest unacked message to the lead of each live run, by the run's uuid, so a
+// message is read once and not at every read of the tree.
+type mailLines struct {
+	mu   sync.Mutex
+	runs map[string]mailLine
+}
+
+type mailLine struct{ name, text string }
+
+// of is t's newest message in the inbox's words, "" when it does not read.
+func (l *mailLines) of(t snapshot.Task) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if m := l.runs[t.UUID]; m.name == t.Newest {
+		return m.text
+	}
+	m, err := t.Run.PeekLead(t.Newest)
+	if err != nil {
+		return ""
+	}
+	if l.runs == nil {
+		l.runs = map[string]mailLine{}
+	}
+	text := strings.TrimPrefix(msgRows([]task.Message{m}, true)[0].Summary(), t.ID+"/")
+	l.runs[t.UUID] = mailLine{t.Newest, text}
+	return text
+}
+
+// keep drops the runs that are not among live.
+func (l *mailLines) keep(live []treeRun) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	maps.DeleteFunc(l.runs, func(uuid string, _ mailLine) bool {
+		return !slices.ContainsFunc(live, func(r treeRun) bool { return r.UUID == uuid && r.Mail > 0 })
+	})
 }
 
 // treeJSON is the tree, read again when the last read is older than age.
@@ -178,7 +220,10 @@ func (s *server) readTree() treeView {
 		return emptyTree("the tasks cannot be read; see the munsu serve logs")
 	}
 	out := emptyTree("")
-	out.Watcher, out.Projects, out.More = treeWatcher{v.Watcher, v.WatcherNote, v.WatcherStep}, append(out.Projects, v.Projects...), v.ArchiveMore > 0
+	out.Watcher, out.Projects, out.More = treeWatcher{State: v.Watcher, Note: v.WatcherNote}, append(out.Projects, v.Projects...), v.ArchiveMore > 0
+	if v.Watcher != beat.WatcherReady {
+		out.Watcher.Step = watcherStep
+	}
 	if v.Skipped > 0 {
 		out.Notes = append(out.Notes, task.Count(v.Skipped, "task dir")+" cannot be read; munsu doctor names the step")
 	}
@@ -232,6 +277,7 @@ func (s *server) runsOf(e task.Env, cards []card, runs []formula.Listed, runsErr
 		}
 		out = append(out, r)
 	}
+	s.tree.mail.keep(out)
 	return out, awaiting, note
 }
 
@@ -287,7 +333,7 @@ func (s *server) treeRunOf(c card, reports func(harness string) bool) treeRun {
 		}
 		return r
 	}
-	r.Parent, r.Needs = c.run.Parent, s.runNeeds(*c.run)
+	r.Parent, r.Mail, r.Needs = c.run.Parent, c.run.Unacked, s.runNeeds(*c.run)
 	if c.Lane == laneChanges && c.Blocked == "" {
 		// The failed round leads: a row and a card show the first alone.
 		r.Needs = append([]string{c.State}, r.Needs...)
@@ -329,7 +375,18 @@ func (s *server) runNeeds(t snapshot.Task) []string {
 		out = append(out, "every seat reads dead at once")
 	}
 	if t.Unacked > 0 {
-		out = append(out, task.Count(t.Unacked, "message")+" to you, not acked")
+		n, newest := task.Count(t.Unacked, "message")+" to you", ""
+		if t.Newest != "" {
+			newest = s.tree.mail.of(t)
+		}
+		switch {
+		case newest == "":
+			out = append(out, n+", not acked")
+		case t.Unacked == 1:
+			out = append(out, newest)
+		default:
+			out = append(out, n+", the newest from "+newest)
+		}
 	}
 	if t.InboxError != "" {
 		out = append(out, "your inbox of it cannot be read")
@@ -372,10 +429,15 @@ func treeSeatOf(t snapshot.Task, sv snapshot.Seat, reports func(harness string) 
 		out.Headless, out.Model, out.Effort = ro.Headless, ro.Model, ro.Effort
 	}
 	out.State, out.Label = turnState(sv, out.Headless, reports)
-	if v := verdictOf(t, sv.Name); v != "" && out.State != seatWaiting && out.State != seatRunning {
-		out.State, out.Label = seatBad, "verdict: "+v
-		if v == string(taskdir.VerdictPass) {
+	if v, dismissed := verdictOf(t, sv.Name); v != "" && out.State != seatWaiting && out.State != seatRunning {
+		out.Label = "verdict: " + string(v)
+		switch {
+		case dismissed:
+			out.Label += ", dismissed"
+		case v == taskdir.VerdictPass:
 			out.State = seatDone
+		default:
+			out.State = seatBad
 		}
 	}
 	return out
@@ -417,15 +479,16 @@ func turnState(sv snapshot.Seat, headless bool, reports func(harness string) boo
 	return seatUnknown, "alive, turn state unknown"
 }
 
-// verdictOf is the verdict reader seat gave in t's latest round, "" for none.
-func verdictOf(t snapshot.Task, seat string) string {
+// verdictOf is the verdict reader seat gave in t's latest round, "" for none, and whether the lead
+// dismissed it.
+func verdictOf(t snapshot.Task, seat string) (v taskdir.Verdict, dismissed bool) {
 	if len(t.Rounds) == 0 {
-		return ""
+		return "", false
 	}
 	rs := t.Rounds[len(t.Rounds)-1].Reasons
 	i := slices.IndexFunc(rs, func(r snapshot.Reason) bool { return r.Seat == seat })
 	if i < 0 || rs[i].Verdict == "" || rs[i].Verdict == taskdir.VerdictAbsent {
-		return ""
+		return "", false
 	}
-	return string(rs[i].Verdict)
+	return rs[i].Verdict, rs[i].Dismissed != ""
 }

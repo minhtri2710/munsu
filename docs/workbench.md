@@ -89,7 +89,8 @@ one run of a task id.
 the agent that started it, and each project's newest stopped runs folded at its end. Filter it by text,
 or show **All**, **Needs you**, **In progress** or **Done**, each with its count. A row's menu holds,
 releases, restarts, reviews, stops and pins; pins stay in that browser. A home with no project says
-how to add one.
+how to add one. A task with mail to you shows the newest message's sender and first line. On a phone,
+**Waiting on you** lists the tasks that wait, those with a waiting seat first.
 
 **An agent's state** is what munsu's records prove. Running and idle need a harness that reports both
 the start and the end of a turn; codex reports only the end, so its live seats read **unknown**, as does
@@ -111,13 +112,15 @@ other pages, and a tab fills the screen.
 
 **New task** is `munsu start <id> --project P -m BRIEF [--layout L] [--harness H]`: the project is
 chosen from `config.yaml`'s projects. Like the CLI, it refuses with `409` while the home's watcher is
-not ready. A task the queue holds shows in the tree as queued.
+not ready, which the dialog says at its top; with no project it shows only the `munsu init` step. A task the queue holds shows in the tree as queued.
 
 **Live updates.** A window holds one event stream, which carries the tree, read again every 2 seconds
 and sent when it changed, and the conversations, terminals and journals on screen. serve allows 12 live
 views a window, 8 windows for this machine, 8 for each paired device and 64 in all, and a view over that says so in its place.
-A page refreshes only while its tab is on screen. When its device is unpaired, or serve
-restarts, the window drops what it shows and its unsent drafts, then loads again.
+A page refreshes only while its tab is on screen. When serve restarts, the window keeps its page and
+unsent drafts and its live views come back; a terminal that takes keys waits for **Reopen terminal**.
+When its device is unpaired, or a serve of another home or a build with other assets answers, the
+window drops what it shows and its unsent drafts, then loads again.
 
 ### Workflows
 
@@ -334,7 +337,8 @@ input is delivered.
 
 `/inbox` lists the lead's mail across live tasks, and `/tasks/{id}/inbox` that of one task, as
 `munsu inbox --peek`: viewing acks nothing, and the section refreshes every 5 seconds and on journal
-events. **Ack** acks one message, and **Ack all shown** the ones listed (`munsu inbox --ack`). The
+events. **Ack** acks one message, here or beside **Reply** in the agent's conversation, and **Ack all
+shown** the ones listed (`munsu inbox --ack`). The
 seat inbox (`/tasks/{id}/seats/{seat}/inbox`) is read-only: the workbench never acks a seat's mail.
 The send form is `munsu send <to> TEXT [--steer]` with the same routing and 256 KiB cap;
 **Check route** is its `--dry-run`. The result notes a dead seat, a hold, and a watcher that is not
