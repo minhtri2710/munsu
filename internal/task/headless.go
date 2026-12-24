@@ -49,6 +49,24 @@ func (e Env) PaneHost(t *Task, need bool) (pane.Host, error) {
 	return e.Host(t.Host)
 }
 
+// Once is e for one read-only snapshot, whose seats' states share one listing of a host's panes.
+// Nothing that acts on a pane takes it.
+func (e Env) Once() Env {
+	open, hosts := e.Host, map[string]pane.Host{}
+	e.Host = func(name string) (pane.Host, error) {
+		if h, ok := hosts[name]; ok {
+			return h, nil
+		}
+		h, err := open(name)
+		if err == nil {
+			h = pane.Once(h)
+			hosts[name] = h
+		}
+		return h, err
+	}
+	return e
+}
+
 // leadHost is the host start and resume adopt t's lead from and spawn seats in. A task whose
 // roles all run headless asks for none, and its lead is inbox-only. Otherwise it is t's host,
 // which need, whether the seats the caller spawns run in a pane, requires; a task whose only

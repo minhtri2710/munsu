@@ -398,6 +398,7 @@ type In struct {
 }
 
 func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
+	e = e.Once()
 	s := Snapshot{Tasks: []Task{}}
 	var b beat.Beat
 	s.Watcher, b = beat.Readiness(e.Home, proc.Probe, time.Now())

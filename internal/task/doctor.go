@@ -31,6 +31,7 @@ type Finding struct {
 // Pane hosts are only read, and not at all from a seat, whose tmux cannot reach munsu's pane
 // server.
 func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []string, error) {
+	e = e.Once()
 	ts, bad, err := Scan(e)
 	if err != nil {
 		return nil, nil, err

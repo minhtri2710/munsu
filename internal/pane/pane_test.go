@@ -428,15 +428,47 @@ func TestHostStates(t *testing.T) {
 		if got := h.Alive(r.tag, live); got != r.want {
 			t.Errorf("%s: Alive = %v, want %v", r.name, got, r.want)
 		}
+		if got := Once(h).Alive(r.tag, live); got != r.want {
+			t.Errorf("%s: Alive once = %v, want %v", r.name, got, r.want)
+		}
 		gone := r.want == proc.Dead
-		if _, err := h.PanePID(r.tag, live); err == nil || errors.Is(err, ErrGone) != gone {
-			t.Errorf("%s: PanePID err = %v, want gone %v", r.name, err, gone)
+		for _, h := range []Host{h, Once(h)} {
+			if _, err := h.PanePID(r.tag, live); err == nil || errors.Is(err, ErrGone) != gone {
+				t.Errorf("%s: %T PanePID err = %v, want gone %v", r.name, h, err, gone)
+			}
 		}
 		if err := h.Kill(r.tag, live); (err == nil) != gone || slices.ContainsFunc(f.calls, func(c []string) bool {
 			return slices.Contains(c, "close") || slices.Contains(c, "kill-pane")
 		}) {
 			t.Errorf("%s: Kill err = %v after calls %q, want nil %v and no close", r.name, err, f.calls, gone)
 		}
+	}
+}
+
+// TestOnce: the live seats of one snapshot take one listing; a seat the listing lacks, holds dead
+// or holds under another pid is read again, and a call that acts on a pane never uses it.
+func TestOnce(t *testing.T) {
+	list := "%1 0 11 a/s\n%2 0 12 b/s\n%3 1  c/s\n%4 0 14 d/s\n%5 0 99 d/s\n%6 0 10 \n"
+	f := &fake{reply: func(a []string) (string, error) { return list, nil }}
+	h := Once(&tmux{deps: deps{run: f.run, probe: func(pid int) (proc.Ident, error) { return proc.Ident{PID: pid, Start: start, Program: "claude"}, nil }}, bin: tmuxBin, sock: seatSock})
+	alive := func(tag string, pid int, want proc.State, calls int) {
+		t.Helper()
+		if got := h.Alive(SeatAddr(tag), proc.Ident{PID: pid, Start: start, Program: "claude"}); got != want || len(f.calls) != calls {
+			t.Errorf("%s pid %d: %v after %d calls, want %v after %d", tag, pid, got, len(f.calls), want, calls)
+		}
+	}
+	alive("a/s", 11, proc.Alive, 1)
+	alive("b/s", 12, proc.Alive, 1)
+	if pid, err := h.PanePID(SeatAddr("stopped/s"), proc.Ident{}); !errors.Is(err, ErrGone) || len(f.calls) != 1 {
+		t.Errorf("a stopped seat's pane: pid %d, %v after %d calls, want gone after 1", pid, err, len(f.calls))
+	}
+	alive("c/s", 13, proc.Dead, 2)
+	alive("d/s", 99, proc.Dead, 3)
+	list = "%1 0 21 a/s\n%7 0 17 new/s\n"
+	alive("new/s", 17, proc.Alive, 4)
+	alive("a/s", 21, proc.Alive, 5)
+	if err := h.Kill(SeatAddr("b/s"), proc.Ident{PID: 12, Start: start, Program: "claude"}); err != nil || len(f.calls) != 6 {
+		t.Errorf("kill of a pane gone since the listing: %v after %d calls, want nil after its own listing", err, len(f.calls))
 	}
 }
 
