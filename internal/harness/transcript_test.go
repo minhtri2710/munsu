@@ -179,3 +179,50 @@ func TestTranscriptFormats(t *testing.T) {
 		}
 	}
 }
+
+// TestTranscriptLinks: a link of another type, at any entry that can hold the branch together,
+// is counted and cuts the page there, never read as the branch's first entry.
+func TestTranscriptLinks(t *testing.T) {
+	claude := []string{rcUser, rcAtt, rcCall, rcRes, rcSys, rcDone}
+	pi := []string{rpHead, rpSys, rpModel, rpUser, rpCall, rpRes, rpUsage, rpDone}
+	for _, tc := range []struct {
+		name, store string
+		lines       []string
+		line        int
+		old, new    string
+		blocks      int
+		unread      int
+		cut         bool
+		state       string
+	}{
+		{"claude null parent is the first entry", "claude", claude, 0, "", "", 5, 0, false, TurnEnded},
+		{"claude no parent is the first entry", "claude", claude, 0, `"parentUuid":null,`, "", 5, 0, false, TurnEnded},
+		{"claude parent of a shown entry", "claude", claude, 5, `"parentUuid":"y1"`, `"parentUuid":7`, 1, 1, true, TurnEnded},
+		{"claude logical parent", "claude", claude, 0, `"parentUuid":null`, `"parentUuid":null,"logicalParentUuid":{}`, 5, 1, true, TurnEnded},
+		{"claude parent of an attachment", "claude", claude, 1, `"parentUuid":"u1"`, `"parentUuid":{}`, 4, 1, true, TurnEnded},
+		{"claude parent of a system entry", "claude", claude, 4, `"parentUuid":"r1"`, `"parentUuid":[]`, 1, 1, true, TurnEnded},
+		{"claude uuid of an attachment", "claude", claude, 1, `"uuid":"t1"`, `"uuid":7`, 4, 1, true, TurnEnded},
+		{"claude uuid of a system entry", "claude", claude, 4, `"uuid":"y1"`, `"uuid":{}`, 1, 1, true, TurnEnded},
+		{"claude a turn behind the break", "claude", claude[:4], 2, `"parentUuid":"t1"`, `"parentUuid":7`, 3, 1, true, TurnUnknown},
+		{"claude no uuid at all is no entry", "claude", append([]string{`{"type":"mode","mode":"normal"}`}, claude...), 0, "", "", 5, 0, false, TurnEnded},
+		{"pi null parent is the first entry", "pi", pi, 1, "", "", 4, 0, false, TurnEnded},
+		{"pi parent of a message", "pi", pi, 7, `"parentId":"00000006"`, `"parentId":7`, 1, 1, true, TurnEnded},
+		{"pi parent of a usage entry", "pi", pi, 6, `"parentId":"00000005"`, `"parentId":{}`, 1, 1, true, TurnEnded},
+		{"pi id of a usage entry", "pi", pi, 6, `"id":"00000006"`, `"id":6`, 1, 1, true, TurnEnded},
+		{"pi parent of a model change", "pi", pi, 2, `"parentId":"00000001"`, `"parentId":true`, 4, 1, true, TurnEnded},
+		{"pi id of a model change", "pi", pi, 2, `"id":"00000002"`, `"id":[]`, 4, 1, true, TurnEnded},
+	} {
+		lines := slices.Clone(tc.lines)
+		if tc.old != "" {
+			lines[tc.line] = strings.Replace(lines[tc.line], tc.old, tc.new, 1)
+		}
+		tr := stores[tc.store].Follow(session(t, lines...))
+		p, err := tr.Page("", 100)
+		noErr(t, err)
+		state, _, err := tr.LastTurn()
+		noErr(t, err)
+		if len(p.Blocks) != tc.blocks || p.Unread != tc.unread || p.Cut != tc.cut || state != tc.state {
+			t.Errorf("%s: %d blocks, unread %d, cut %v, %s; want %d %d %v %s", tc.name, len(p.Blocks), p.Unread, p.Cut, state, tc.blocks, tc.unread, tc.cut, tc.state)
+		}
+	}
+}

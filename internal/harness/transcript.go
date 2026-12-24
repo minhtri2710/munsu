@@ -196,7 +196,14 @@ type sessionEntry struct {
 	Content                                              []contentBlock
 	// bad is an entry of a type this reader shows that it cannot read whole.
 	bad bool
+	// oddLink is an id or a parent link of another type, on any entry; broken is one that leaves
+	// the entry's parent unknown.
+	oddLink, broken bool
 }
+
+// unknownParent is the parent of an entry whose link does not read: no entry has this id, so a
+// branch that reaches it is cut there and is not taken to start there.
+const unknownParent = "\x00"
 
 type contentBlock struct {
 	Type, Text, Thinking, ID, Name string
@@ -298,9 +305,11 @@ func entryOf(claude bool, line []byte) sessionEntry {
 	if claude {
 		l.ID, l.Subtype = f.text("uuid"), f.text("subtype")
 		// claude starts a compacted branch with no parent, and names the entry it follows.
-		if l.ParentID = f.text("parentUuid"); l.ParentID == "" {
+		if l.ParentID = f.text("parentUuid"); l.ParentID == "" && !f.odd("parentUuid") {
 			l.ParentID = f.text("logicalParentUuid")
 		}
+		l.broken = f.odd("parentUuid") || l.ParentID == "" && f.odd("logicalParentUuid")
+		l.oddLink = l.broken || f.odd("uuid") || f.odd("logicalParentUuid")
 		l.IsSidechain, l.IsMeta, l.IsCompactSummary = f.flag("isSidechain"), f.flag("isMeta"), f.flag("isCompactSummary")
 		l.APIError, l.StopReason = f.flag("isApiErrorMessage"), m.text("stop_reason")
 		if l.Type == "user" || l.Type == "assistant" {
@@ -313,6 +322,8 @@ func entryOf(claude bool, line []byte) sessionEntry {
 		return l
 	}
 	l.ID, l.ParentID, l.Version = f.text("id"), f.text("parentId"), string(f["version"])
+	l.broken = f.odd("parentId")
+	l.oddLink = l.broken || f.odd("id")
 	switch l.Type {
 	case "compaction":
 		var ok bool
@@ -360,6 +371,10 @@ func (t *Transcript) index(line []byte, at span) error {
 	if t.claude && l.IsSidechain || !t.claude && l.Type == "session" {
 		return nil
 	}
+	// Any entry may hold the branch together, so one whose link does not read is counted.
+	if l.oddLink {
+		t.bad[at.off] = true
+	}
 	if l.ID == "" {
 		if t.shownType(&l) {
 			t.bad[at.off], t.lost = true, at.off
@@ -370,6 +385,9 @@ func (t *Transcript) index(line []byte, at span) error {
 		t.bad[at.off] = true
 	}
 	n := node{span: at, at: l.Timestamp, parent: l.ParentID, bad: l.bad}
+	if l.broken {
+		n.parent = unknownParent
+	}
 	if t.claude {
 		for _, b := range l.Content {
 			if b.Type == "tool_result" {
