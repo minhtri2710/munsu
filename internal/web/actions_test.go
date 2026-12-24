@@ -561,7 +561,12 @@ func TestTaskActions(t *testing.T) {
 		{"board lists the stopped run by its uuid and no live card", func() { noErr(t, os.Remove(r.h.Queue())) }, func() call { return call{"GET", "/", nil, nil} }, 200,
 			[]string{"id=\"archive\"", "data-archived=\"fix.login\"", "href=\"/tasks/fix.login?uuid={run}\"", "stopped with munsu stop", "active tasks</dt><dd>0<"},
 			[]string{"data-task=\"fix.login\""}},
-		{"a stopped run opened by its uuid stays on that run", nil, func() call { return call{"GET", "/tasks/fix.login?uuid=" + run, nil, nil} }, 200,
+		{"a run that stops during the read is listed once, as live", func() {
+			dirs, err := filepath.Glob(r.h.Done("fix.login.*"))
+			noErr(t, err)
+			noErr(t, exec.Command("cp", "-Rp", dirs[0], r.h.Tasks("fix.login")).Run())
+		}, home, 200, []string{"data-task=\"fix.login\""}, []string{"data-archived=\"fix.login\""}},
+		{"a stopped run opened by its uuid stays on that run", func() { noErr(t, os.RemoveAll(r.h.Tasks("fix.login"))) }, func() call { return call{"GET", "/tasks/fix.login?uuid=" + run, nil, nil} }, 200,
 			[]string{"pill-stopped", "read-only", "hx-get=\"/tasks/fix.login?uuid={run}\"", "href=\"/tasks/fix.login/handin/" + r.sha + "?uuid={run}\""},
 			[]string{"/stop/preview", "/review\"", "action=\"/send\""}},
 		{"a stopped run's seat page is read-only", nil, func() call { return call{"GET", "/tasks/fix.login/seats/soldier-1?uuid=" + run, nil, nil} }, 200,

@@ -432,6 +432,10 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 			v.ArchiveMore = off + archivePage
 		}
 		for _, a := range page {
+			// The live tasks were read first, so a run that stopped since is in both.
+			if a.UUID != "" && slices.ContainsFunc(cards, func(c card) bool { return c.UUID == a.UUID }) {
+				continue
+			}
 			row := archivedRow{ID: a.ID, UUID: a.UUID, Project: a.Project, Layout: a.Layout, At: a.At.Format(time.RFC3339), Shown: when(a.At), Why: a.Why}
 			if a.Err != nil {
 				row.Unreadable = oneLine(a.Err.Error())
