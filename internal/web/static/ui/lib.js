@@ -1,0 +1,214 @@
+// What every module of the workspace shares: Preact with htm, requests to serve, and the window's
+// one event stream. A browser opens about six connections to one HTTP/1.1 origin, so no other
+// module opens an EventSource: the tree and every live view come over this one, as channels.
+import { html, render, createContext, useState, useReducer, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useContext } from "../vendor/htm/standalone.module.js";
+export { html, render, createContext, useState, useReducer, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useContext };
+
+const gone = new Set();
+
+// onSignedOut calls f once when serve no longer admits this window, before it leaves for /login.
+export function onSignedOut(f) {
+  gone.add(f);
+  return () => gone.delete(f);
+}
+
+let left = false;
+export function signedOut() {
+  if (left) return;
+  left = true;
+  for (const f of gone) {
+    try { f(); } catch (e) { console.warn(e); }
+  }
+  location.assign("/login");
+}
+
+// api asks serve for path and never throws: it resolves to { ok, status, data }, data being the
+// parsed JSON, or { kind, title, why, step } made here when none came. form is an object posted as
+// a form, json one posted as JSON, body anything else; any of them makes the request a POST.
+export async function api(path, { method, form, json, body, headers, signal } = {}) {
+  const init = { method: method || (form || json || body ? "POST" : "GET"), headers: { Accept: "application/json", ...headers }, credentials: "same-origin", signal };
+  if (form) init.body = new URLSearchParams(Object.entries(form).filter(([, v]) => v !== undefined && v !== null && v !== false).map(([k, v]) => [k, v === true ? "1" : String(v)]));
+  else if (json) {
+    init.body = JSON.stringify(json);
+    init.headers["Content-Type"] = "application/json";
+  } else if (body) init.body = body;
+  let res;
+  try {
+    res = await fetch(path, init);
+  } catch (e) {
+    const aborted = e.name === "AbortError";
+    return { ok: false, status: 0, aborted, data: { kind: "error", title: "munsu serve did not answer", why: aborted ? "the request was stopped" : "the connection failed", step: "check that munsu serve runs, then try again" } };
+  }
+  if (res.status === 401) signedOut();
+  let data = null;
+  try {
+    if (res.status !== 204) data = await res.json();
+  } catch {
+    data = { kind: "error", title: "No readable answer", why: "munsu serve answered " + res.status + " with no data", step: "see the munsu serve logs" };
+    return { ok: false, status: res.status, data };
+  }
+  return { ok: res.ok, status: res.status, data };
+}
+
+// The stream. channels are what the window shows now, by key; over is set once one ended, and it
+// is then not asked for again.
+const channels = new Map();
+const watchers = new Set();
+const feed = { state: "connecting", tree: null, end: null };
+let source = null, conn = "", rev = 0, keys = 0, dirty = false, posting = false, retry = 0, timer = 0;
+
+function changed(patch) {
+  Object.assign(feed, patch);
+  for (const f of watchers) f();
+}
+
+function each(state) {
+  for (const c of channels.values()) if (!c.over && c.state !== state) {
+    c.state = state;
+    c.say(state);
+  }
+}
+
+function drop(state) {
+  if (source) source.close();
+  source = null;
+  conn = "";
+  changed({ state });
+  each(state);
+}
+
+function later() {
+  clearTimeout(timer);
+  timer = setTimeout(connect, Math.min(15000, 500 * 2 ** retry++));
+}
+
+function connect() {
+  if (source || left || feed.end || !navigator.onLine) return;
+  const es = source = new EventSource("/ui/events");
+  es.addEventListener("conn", (m) => {
+    conn = JSON.parse(m.data).conn;
+    rev = retry = 0;
+    changed({ state: "live" });
+    post();
+  });
+  es.addEventListener("tree", (m) => changed({ tree: JSON.parse(m.data) }));
+  es.addEventListener("ch", (m) => {
+    const { key, event, data } = JSON.parse(m.data);
+    const c = channels.get(key);
+    if (!c || c.over) return;
+    c.over = event === "end" || event === "refused";
+    c.state = c.over ? "ended" : "live";
+    c.say(c.state);
+    c.on.current[event]?.(data);
+  });
+  es.addEventListener("end", (m) => {
+    const why = JSON.parse(m.data);
+    if (why.signedOut) return signedOut();
+    changed({ end: why });
+    drop("ended");
+  });
+  // The browser would reconnect to the same stream by itself; this one opens a new one instead,
+  // after asking whether the sign-in still holds, which a failed event stream does not say.
+  es.addEventListener("error", async () => {
+    if (source !== es) return;
+    drop("waiting");
+    if ((await api("/ui/tree")).status !== 401) later();
+  });
+}
+
+async function post() {
+  dirty = true;
+  if (posting || !conn) return;
+  posting = true;
+  await null;
+  while (dirty && conn) {
+    dirty = false;
+    const to = conn;
+    const list = [...channels].filter(([, c]) => !c.over).map(([key, c]) => ({ key, ...c.params }));
+    const res = await api("/ui/events/" + to, { json: { rev: ++rev, channels: list } });
+    if (res.status === 0 && conn === to) {
+      dirty = true;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+  posting = false;
+}
+
+export function startStream() {
+  window.addEventListener("offline", () => drop("waiting"));
+  window.addEventListener("online", connect);
+  window.addEventListener("pagehide", () => drop("waiting"));
+  window.addEventListener("pageshow", connect);
+  connect();
+}
+
+// useFeed is the stream itself: { state, tree, end }, tree null until the first one came.
+export function useFeed() {
+  const [, again] = useReducer((n) => n + 1, 0);
+  useEffect(() => {
+    watchers.add(again);
+    again();
+    return () => watchers.delete(again);
+  }, []);
+  return feed;
+}
+
+// useChannel shows a live view while params is set and closes it when params is null, changes or
+// the component goes. params is { kind, task, seat, uuid, gen }, and any other field, such as a
+// try count, only makes it another channel. on maps an event to its handler; "refused" and "end"
+// take { why, step } and are the last, after which the view drops what it shows. It returns
+// connecting, live, waiting (the connection is lost: the channel opens again from the start) or
+// ended.
+export function useChannel(params, on) {
+  const [state, say] = useState("connecting");
+  const handlers = useRef(on);
+  handlers.current = on;
+  const what = params && JSON.stringify(params);
+  useEffect(() => {
+    if (!what) return;
+    const key = String(++keys);
+    channels.set(key, { params: JSON.parse(what), on: handlers, say, state: "connecting", over: false });
+    say("connecting");
+    post();
+    return () => {
+      channels.delete(key);
+      post();
+    };
+  }, [what]);
+  return state;
+}
+
+// store is one feature's own state in this browser, under munsu.<name>. It keeps nothing when the
+// browser refuses storage.
+export const store = {
+  get(name, or) {
+    try { return JSON.parse(localStorage.getItem("munsu." + name)) ?? or; } catch { return or; }
+  },
+  set(name, value) {
+    try { localStorage.setItem("munsu." + name, JSON.stringify(value)); } catch { /* not kept */ }
+  },
+};
+
+// seatURL is the path of a seat's tab: view is chat, terminal or "" for its details.
+export function seatURL(task, seat, view = "chat", uuid = "") {
+  return "/tasks/" + encodeURIComponent(task) + "/seats/" + encodeURIComponent(seat) + (view && "/" + view) + (uuid && "?uuid=" + encodeURIComponent(uuid));
+}
+
+export function handinURL(task, sha, { uuid = "", file = "" } = {}) {
+  const q = new URLSearchParams();
+  if (uuid) q.set("uuid", uuid);
+  if (file) q.set("file", file);
+  return "/tasks/" + encodeURIComponent(task) + "/handin/" + encodeURIComponent(sha) + (q.size ? "?" + q : "");
+}
+
+// useMedia follows a media query.
+export function useMedia(query) {
+  const [hit, set] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const q = matchMedia(query), f = () => set(q.matches);
+    f();
+    q.addEventListener("change", f);
+    return () => q.removeEventListener("change", f);
+  }, [query]);
+  return hit;
+}

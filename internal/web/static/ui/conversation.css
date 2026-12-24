@@ -1,0 +1,17 @@
+/* A seat's conversation. */
+.body.log > .column { min-height: 100%; justify-content: flex-end; font-size: 15px; line-height: 24.75px; }
+.msg { overflow-wrap: anywhere; }
+.msg.you { align-self: flex-end; max-width: 82%; padding: 9px 16px; border-radius: 22px; background: var(--card); border: 1px solid var(--line); box-shadow: inset 0 1px 0 var(--hi); }
+.msg small { display: block; font-size: 11px; color: var(--text-3); line-height: 18px; }
+.work { font-size: 13px; line-height: 20px; }
+.work > summary { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 12px 0 8px; border-radius: 99px; color: var(--text-2); cursor: pointer; list-style: none; }
+.work > div { margin: 4px 0 0 15px; padding-left: 10px; border-left: 1px solid var(--line-2); }
+.work details summary, .check summary { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 6px; border-radius: 8px; cursor: pointer; list-style: none; color: var(--text-2); }
+summary::-webkit-details-marker { display: none; }
+summary:hover { background: var(--hover); }
+summary > .i-chev { width: 12px; color: var(--text-3); }
+details[open] > summary > .i-chev { transform: rotate(90deg); }
+summary code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.verb { font-weight: 500; }
+details pre { margin: 4px 0 8px; padding: 10px 12px; border-radius: 12px; background: var(--canvas); border: 1px solid var(--line); overflow-x: auto; line-height: 18px; color: var(--text-2); }
+

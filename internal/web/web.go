@@ -74,22 +74,37 @@ type server struct {
 	// searches holds a slot for each search serve reads for.
 	searches chan struct{}
 	uploads  uploads
+	hub      hub
+	tree     treeCache
+	// channels are the live views a workspace window can open, by kind.
+	channels map[string]opener
 }
 
 // New returns the workbench handler. It refuses a Config missing any field.
 func New(c Config) (http.Handler, error) {
+	_, h, err := newServer(c)
+	return h, err
+}
+
+func newServer(c Config) (*server, http.Handler, error) {
 	if c.Home.Root == "" || c.Load == nil || c.Auth == nil || c.Log == nil {
-		return nil, errors.New("web: Config needs Home, Load, Auth and Log")
+		return nil, nil, errors.New("web: Config needs Home, Load, Auth and Log")
 	}
 	if l := c.LAN; l != nil && (l.Devices == nil || l.Pairing == nil || l.URL == "") {
-		return nil, errors.New("web: LAN needs Devices, Pairing and URL")
+		return nil, nil, errors.New("web: LAN needs Devices, Pairing and URL")
 	}
 	if o := c.Open; o != nil && (o.Codes == nil || o.Token == nil) {
-		return nil, errors.New("web: Open needs Codes and Token")
+		return nil, nil, errors.New("web: Open needs Codes and Token")
 	}
-	s := &server{cfg: c, sessions: newSessions(c.Auth), loginFails: newFailLimiter(), terms: newTerms(), searches: make(chan struct{}, searchSlots), poll: cmp.Or(c.TermPoll, termPoll), idle: cmp.Or(c.TermIdle, termIdle)}
+	s := &server{cfg: c, sessions: newSessions(c.Auth), loginFails: newFailLimiter(), terms: newTerms(), searches: make(chan struct{}, searchSlots), poll: cmp.Or(c.TermPoll, termPoll), idle: cmp.Or(c.TermIdle, termIdle),
+		hub: hub{conns: map[string]*conn{}}, channels: map[string]opener{}}
 	private := http.NewServeMux()
 	private.HandleFunc("GET /{$}", s.tasks)
+	private.HandleFunc("GET /ui/tree", s.treePage)
+	private.HandleFunc("GET /ui/events", s.events)
+	private.HandleFunc("POST /ui/events/{conn}", s.setChannels)
+	// Until the shell takes over every page, the workspace opens here at ?at=<tab path>.
+	private.HandleFunc("GET /ui/shell", func(w http.ResponseWriter, r *http.Request) { s.workspace(w, r, "Workspace") })
 	private.HandleFunc("GET /reviews", s.reviews)
 	private.HandleFunc("GET /agents", s.agents)
 	private.HandleFunc("POST /tasks", s.start)
@@ -165,7 +180,7 @@ func New(c Config) (http.Handler, error) {
 		mux.HandleFunc("POST /pair", s.pair)
 	}
 	mux.Handle("/", s.authed(private))
-	return secure(http.NewCrossOriginProtection().Handler(mux)), nil
+	return s, secure(http.NewCrossOriginProtection().Handler(mux)), nil
 }
 
 const csp = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " +
@@ -216,6 +231,12 @@ func secure(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		next.ServeHTTP(w, r)
 	})
+}
+
+// workspace is the page every tab's URL answers to a browser: the workspace, which opens the tab
+// from its own address.
+func (s *server) workspace(w http.ResponseWriter, r *http.Request, title string) {
+	s.render(w, r, http.StatusOK, workspacePage(title))
 }
 
 func (s *server) render(w http.ResponseWriter, r *http.Request, status int, c templ.Component) {

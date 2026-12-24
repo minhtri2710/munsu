@@ -1,0 +1,7 @@
+/* A seat's terminal. */
+.term { margin: 0 8px 8px; padding: 14px; border-radius: 12px; background: var(--canvas); border: 1px solid var(--line); line-height: 19px; white-space: pre-wrap; }
+.keys { display: grid; gap: 6px; padding: 0 8px 8px; }
+.keys input { height: 34px; padding: 0 14px; border: 1px solid var(--line); border-radius: 99px; background: var(--field); font-family: var(--mono); font-size: 12.5px; min-width: 0; }
+.keybar { display: flex; gap: 4px; flex-wrap: wrap; }
+.keybar .btn { flex: 1; min-width: 44px; padding: 0 6px; font-family: var(--mono); font-size: 12px; }
+
