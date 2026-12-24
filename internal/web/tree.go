@@ -29,6 +29,7 @@ const (
 	seatIdle     = "idle"
 	seatWaiting  = "waiting"
 	seatDone     = "done"
+	seatBad      = "bad"
 	seatStarting = "starting"
 	seatExited   = "exited"
 	seatEnded    = "ended"
@@ -372,7 +373,10 @@ func treeSeatOf(t snapshot.Task, sv snapshot.Seat, reports func(harness string) 
 	}
 	out.State, out.Label = turnState(sv, out.Headless, reports)
 	if v := verdictOf(t, sv.Name); v != "" && out.State != seatWaiting && out.State != seatRunning {
-		out.State, out.Label = seatDone, "verdict: "+v
+		out.State, out.Label = seatBad, "verdict: "+v
+		if v == string(taskdir.VerdictPass) {
+			out.State = seatDone
+		}
 	}
 	return out
 }

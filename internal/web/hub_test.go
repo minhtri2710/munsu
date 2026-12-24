@@ -316,6 +316,18 @@ func TestTurnState(t *testing.T) {
 	if verdictOf(reader, "r") != "FAIL" || verdictOf(reader, "gone") != "" || verdictOf(reader, "w") != "" {
 		t.Error("a seat's verdict is its own, and an absent reader gave none")
 	}
+	// Only a PASS reads as done: any other verdict is shown as bad, under the same label.
+	for _, c := range []struct {
+		verdict taskdir.Verdict
+		want    string
+	}{{taskdir.VerdictPass, seatDone}, {taskdir.VerdictFail, seatBad}, {taskdir.VerdictBlocked, seatBad}} {
+		reader.Rounds[0].Reasons[0].Verdict = c.verdict
+		sv := alive(snapshot.TurnDone)
+		sv.Name = "r"
+		if got := treeSeatOf(reader, sv, func(string) bool { return true }); got.State != c.want || got.Label != "verdict: "+string(c.verdict) {
+			t.Errorf("%s: %s %q", c.verdict, got.State, got.Label)
+		}
+	}
 }
 
 // TestRelay: a followed journal says it is open before its first event, passes each event on whole
