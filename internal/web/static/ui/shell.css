@@ -1,0 +1,51 @@
+/* The workspace's frame: the tree, the top bar, the panes, the changes panel and the phone's bar. */
+#app { height: 100dvh; }
+.frame { display: grid; height: 100%; grid-template: "side top top" 44px "side panes panel" minmax(0, 1fr) / 296px minmax(0, 1fr) 0; }
+.frame.panel { grid-template-columns: 296px minmax(0, 1fr) 324px; }
+#side { grid-area: side; display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; min-height: 0; min-width: 0; }
+#top { grid-area: top; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 2px; min-width: 0; }
+#panes { grid-area: panes; display: flex; min-width: 0; min-height: 0; padding: 0 10px 10px 0; }
+#panel { grid-area: panel; min-height: 0; overflow-y: auto; padding: 0 10px 10px 0; display: flex; flex-direction: column; gap: 8px; }
+#panel > * { flex: none; }
+#bar { display: none; }
+
+/* ---------- panes and splits ---------- */
+.split { display: flex; flex: 1 1 0; min-width: 0; min-height: 0; }
+.split.col { flex-direction: column; }
+.sep { flex: none; display: grid; place-items: center; width: 8px; cursor: col-resize; touch-action: none; border-radius: 99px; }
+.sep::after { content: ""; width: 3px; height: 36px; border-radius: 99px; }
+.col > .sep { width: auto; height: 8px; cursor: row-resize; }
+.col > .sep::after { width: 36px; height: 3px; }
+.sep:hover::after, .sep:focus-visible::after { background: var(--accent); }
+.pane { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; min-height: 0; background: var(--stage); border: 1px solid var(--line); border-radius: 18px; box-shadow: inset 0 1px 0 var(--hi), var(--soft); overflow: hidden; }
+.split > .pane, #panes > .pane { container-type: size; }
+@container (max-width: 300px) { .tabs .split-btn { display: none; } }
+.pane.focused { border-color: var(--line-2); box-shadow: 0 0 0 1px var(--line-2), var(--shadow); }
+.pane.drop { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--stage)); }
+.tabs { display: flex; align-items: center; gap: 4px; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+.tablist { display: flex; flex: 1; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.tab { display: flex; align-items: center; min-width: 96px; max-width: 230px; flex: 0 1 auto; border-radius: 99px; color: var(--text-2); border: 1px solid transparent; padding-right: 2px; cursor: grab; }
+.tab:hover { background: var(--hover); }
+.tab.on { background: var(--card); border-color: var(--line); color: var(--strong); box-shadow: inset 0 1px 0 var(--hi), var(--soft); }
+.tab [role=tab] { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; height: 28px; padding: 0 4px 0 10px; border-radius: 99px; font-size: 13px; font-weight: 500; }
+.tab [role=tab] > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab .mark { width: 18px; height: 18px; border-radius: 6px; }
+.tab .badge { right: -5px; bottom: -4px; width: 11px; height: 11px; }
+.tab .badge svg { width: 11px; height: 11px; }
+.tab .mark > .i { width: 10px; height: 10px; }
+.tab .ib { width: 22px; height: 22px; }
+.tab .ib .i { width: 12px; }
+
+
+/* attention banner */
+.attention { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin: 0 8px 4px; padding: 6px 8px 6px 14px; border-radius: 16px; background: var(--card); border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--line)); box-shadow: var(--soft); font-size: 12.5px; }
+.attention > p { flex: 1; min-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attention .dot { display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 99px; background: var(--warn); }
+
+/* A phone shows one screen at a time. */
+@media (max-width: 759px) {
+  .frame, .frame.panel { grid-template: "side" auto "panes" minmax(0, 1fr) / minmax(0, 1fr); }
+  #panel { display: none; }
+  #panes { padding: 0; }
+  .pane { border: 0; border-radius: 0; box-shadow: none; }
+}

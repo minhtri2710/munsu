@@ -265,12 +265,42 @@ type Seat struct {
 	NextUnreadable string `json:"next_unreadable,omitempty"`
 	// Usage is what a headless seat's runs spent, as taskdir.Seat.Spent reads it.
 	Usage *taskdir.Usage `json:"usage,omitempty"`
+	// Gen is the seat's generation, and Turn what its harness last reported of it: one of the Turn
+	// constants, "" for nothing.
+	Gen  int    `json:"-"`
+	Turn string `json:"-"`
 	// Busy: the seat is alive and its hook state reads busy.
 	Busy bool `json:"-"`
 	// Revives: DeadStep brings the seat back, so a message to it is read.
 	Revives     bool          `json:"-"`
 	Quiet       time.Duration `json:"-"`
 	SilentAfter time.Duration `json:"-"`
+}
+
+// What a harness reports of a seat's turn. TurnDone is a turn that ended: a harness that reports
+// no turn's start leaves it through the next one.
+const (
+	TurnBusy   = "busy"
+	TurnInput  = "input"
+	TurnIdle   = "idle"
+	TurnDone   = "done"
+	TurnFailed = "failed"
+)
+
+func turnOf(h harness.HookState) string {
+	switch {
+	case h.Input:
+		return TurnInput
+	case h.Failed:
+		return TurnFailed
+	case h.Ended:
+		return TurnDone
+	case h.Busy == harness.Working:
+		return TurnBusy
+	case h.Busy == harness.Idle:
+		return TurnIdle
+	}
+	return ""
 }
 
 // Observed is an observed entry: a pane munsu did not launch, its state task.ObsLive while the
@@ -730,6 +760,7 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		st := ss.Seat
 		sv.Attention, sv.Tree, sv.Branch = st.Attention, esc.Strip(st.Tree.Path), esc.Strip(st.Branch)
 		sv.Hold, sv.Held = ss.Hold, ss.Held
+		sv.Gen, sv.Turn = st.Gen, turnOf(harness.ParseHookState(ss.Busy, st.Gen))
 		if !in.Compact || !earlier(sv.Name, len(rs)) {
 			body, berr := task.LatestBody(sd)
 			sv.Next = task.NextLines(body)

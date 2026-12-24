@@ -53,6 +53,35 @@ templ head(title string, term bool) {
 	</head>
 }
 
+// workspacePage is the workspace: one document for every tab's URL, drawn by ui/shell.js. Its
+// modules are named up front so they load at once rather than import by import.
+templ workspacePage(title string) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"/>
+			<meta name="color-scheme" content="dark light"/>
+			<title>{ title } · munsu</title>
+			<link rel="manifest" href={ assetURL("app.webmanifest") }/>
+			<link rel="apple-touch-icon" href={ assetURL("icon-192.png") }/>
+			<link rel="icon" href={ assetURL("favicon.svg") } type="image/svg+xml"/>
+			for _, name := range uiAssets(".css") {
+				<link rel="stylesheet" href={ assetURL(name) }/>
+			}
+			<link rel="modulepreload" href={ assetURL("vendor/htm/standalone.module.js") }/>
+			for _, name := range uiAssets(".js") {
+				<link rel="modulepreload" href={ assetURL(name) }/>
+			}
+			<script type="module" src={ assetURL("ui/shell.js") }></script>
+		</head>
+		<body>
+			<div id="app"></div>
+			<noscript>The munsu workspace needs JavaScript.</noscript>
+		</body>
+	</html>
+}
+
 templ brand() {
 	<a class="brand" href="/">
 		<span class="brand-mark" aria-hidden="true">m</span>
