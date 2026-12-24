@@ -77,6 +77,7 @@ Every top-level entry of the home, as `store.Home` names it. You write some of t
 | `watch.wake` | any command the watcher must act on |
 | `api-receipts.yaml` | serve |
 | `api.lock` | serve |
+| `conversations.yaml` | the workbench, when its conversation setting changes |
 | `devices.yaml` | serve --lan and device revoke |
 | `devices.lock` | serve --lan and device revoke |
 | `tls/` | serve --lan |

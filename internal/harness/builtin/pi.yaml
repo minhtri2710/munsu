@@ -21,6 +21,8 @@ effort: [--thinking, "{effort}"]
 efforts: [off, minimal, low, medium, high, xhigh, max]
 models_cmd: [pi, --list-models]
 prompt_arg: [--, "{prompt}"]
+# Esc, the harness's own key to interrupt a turn.
+interrupt: "\e"
 composer:
   border: "─"
   herdr_empty: ["─", "", "─"]

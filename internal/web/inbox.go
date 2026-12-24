@@ -277,7 +277,7 @@ func (s *server) send(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	why, err := task.Send(e, to, []byte(text), dry, steer)
+	why, err := s.sendFrom(r, e, to, []byte(text), dry, steer)
 	if err != nil {
 		status, o := s.msgClassify(r, title, err)
 		o.Warnings = ws.all()
@@ -290,16 +290,23 @@ func (s *server) send(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	o := outcome{Kind: kindDone, Title: "Sent to " + to, Lines: []line{{Subject: "route", Text: why}}}
-	if n := e.DeadNote(to); n != "" {
-		o.Lines = append(o.Lines, line{Text: n, Warn: true})
-	} else if n := e.HoldNote(to); n != "" {
-		o.Lines = append(o.Lines, line{Text: n})
-	}
-	if state, _ := beat.Readiness(e.Home, proc.Probe, time.Now()); state != beat.WatcherReady {
-		o.Lines = append(o.Lines, line{Text: fmt.Sprintf("the home's watcher is %s, so the message waits for it; %s", state, watcherStep), Warn: true})
-	}
+	o.Lines = append(o.Lines, s.mailNotes(e, to)...)
 	o.Warnings = ws.all()
 	s.respond(w, r, http.StatusOK, title, back, o)
+}
+
+// mailNotes are what becomes of a message to to while that seat is dead or on hold, or while no
+// watcher rings it.
+func (s *server) mailNotes(e task.Env, to string) (out []line) {
+	if n := e.DeadNote(to); n != "" {
+		out = append(out, line{Text: n, Warn: true})
+	} else if n := e.HoldNote(to); n != "" {
+		out = append(out, line{Text: n})
+	}
+	if state, _ := beat.Readiness(e.Home, proc.Probe, time.Now()); state != beat.WatcherReady {
+		out = append(out, line{Text: fmt.Sprintf("the home's watcher is %s, so the message waits for it; %s", state, watcherStep), Warn: true})
+	}
+	return out
 }
 
 // inboxEnv is env for the inbox reads, whose refresh keeps the inbox section when config.yaml
@@ -330,7 +337,7 @@ func (s *server) inboxFail(w http.ResponseWriter, r *http.Request, e task.Env, v
 	s.inboxShow(w, r, v, back, status, o)
 }
 
-// inboxShow renders o, why the inbox v could not be read: as a page, or for htmx in the inbox
+// inboxShow renders o, why the inbox v could not be read: as a page, or for a refresh in the inbox
 // section, which keeps refreshing, so a passing fault clears, unless v ended.
 func (s *server) inboxShow(w http.ResponseWriter, r *http.Request, v inboxView, back string, status int, o outcome) {
 	if r.Header.Get("HX-Request") == "" {

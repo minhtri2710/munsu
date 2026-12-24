@@ -108,15 +108,15 @@ func TestWorkbench(t *testing.T) {
 		{"agents without auth goes to sign-in", client(t), call{"GET", "/agents?project=app", map[string]string{"Sec-Fetch-Mode": "navigate"}, nil}, 303, nil, [2]string{"Location", "/login"}},
 		{"wrong bearer is 401", client(t), call{"GET", "/", map[string]string{"Authorization": "Bearer wrong"}, nil}, 401, []string{"bearer"}, [2]string{"WWW-Authenticate", "Bearer"}},
 		{"valid bearer lists tasks", client(t), call{"GET", "/", map[string]string{"Authorization": "Bearer " + token}, nil}, 200,
-			[]string{`data-task="fix.login"`, "pill-live", ">live<", "solo", "1 task dir does", `href="/static/`}, [2]string{"Content-Security-Policy", "default-src 'self'"}},
-		{"worker is public and revalidated", client(t), call{"GET", "/sw.js", nil, nil}, 200, []string{assetURL("app.js")}, [2]string{"Cache-Control", "no-cache"}},
+			[]string{"active tasks</dt><dd>1<", "1 task dir does", `href="/static/`}, [2]string{"Content-Security-Policy", "default-src 'self'"}},
+		{"worker is public and revalidated", client(t), call{"GET", "/sw.js", nil, nil}, 200, []string{assetURL("ui/shell.js")}, [2]string{"Cache-Control", "no-cache"}},
 		{"sign-in page is public", client(t), call{"GET", "/login", nil, nil}, 200, []string{`name="token"`}, [2]string{}},
 		{"wrong token is refused", browser, call{"POST", "/login", same, url.Values{"token": {"wrong-token"}}}, 401, []string{"not valid"}, [2]string{}},
 		{"cross-origin sign-in is refused", browser, call{"POST", "/login", cross, url.Values{"token": {token}}}, 403, nil, [2]string{}},
 		{"same-origin sign-in opens a session", browser, call{"POST", "/login", same, url.Values{"token": {token}}}, 303, nil, [2]string{"Location", "/"}},
-		{"session lists tasks", browser, call{"GET", "/", map[string]string{"Sec-Fetch-Mode": "navigate"}, nil}, 200, []string{`data-task="fix.login"`, ">live<"}, [2]string{}},
+		{"session opens the workspace", browser, call{"GET", "/", map[string]string{"Sec-Fetch-Mode": "navigate"}, nil}, 200, []string{`<div id="app">`, assetURL("ui/shell.js")}, [2]string{}},
 		{"cross-origin sign-out is refused", browser, call{"POST", "/logout", cross, nil}, 403, nil, [2]string{}},
-		{"session survives the refused sign-out", browser, call{"GET", "/", map[string]string{"HX-Request": "true"}, nil}, 200, []string{"fix.login"}, [2]string{}},
+		{"session survives the refused sign-out", browser, call{"GET", "/ui/tree", nil, nil}, 200, []string{"fix.login"}, [2]string{}},
 		{"same-origin sign-out ends the session", browser, call{"POST", "/logout", same, nil}, 303, nil, [2]string{"Location", "/login"}},
 		{"ended session is 401", browser, call{"GET", "/", map[string]string{"HX-Request": "true"}, nil}, 401, nil, [2]string{}},
 		{"task page reads the task while config.yaml does not load", client(t), call{"GET", "/tasks/fix.login", map[string]string{"Authorization": "Bearer " + token}, nil}, 200,
@@ -125,6 +125,7 @@ func TestWorkbench(t *testing.T) {
 			[]string{"config.yaml does not load", "Next step", "munsu doctor"}, [2]string{}},
 		{"an id no task can have is 404", client(t), call{"POST", "/tasks/BAD..id/review", map[string]string{"Authorization": "Bearer " + token}, nil}, 404,
 			[]string{"Nothing here"}, [2]string{}},
+		{"an unknown page opened by a browser is the workspace, as 404", client(t), call{"GET", "/nowhere", map[string]string{"Authorization": "Bearer " + token, "Sec-Fetch-Mode": "navigate"}, nil}, 404, []string{`<div id="app">`}, [2]string{}},
 		{"unknown page needs auth", client(t), call{"GET", "/nowhere", map[string]string{"Authorization": "Bearer " + token}, nil}, 404, []string{"Nothing here"}, [2]string{}},
 	} {
 		res, body := do(t, c.c, srv.URL, c.in)
@@ -200,11 +201,11 @@ func TestWorkbench(t *testing.T) {
 	}
 
 	// A content-addressed asset is cached for a year; another hash for the same path is not served.
-	res, body := do(t, client(t), srv.URL, call{"GET", assetURL("vendor/htmx/htmx.min.js"), nil, nil})
-	if res.StatusCode != 200 || !strings.Contains(res.Header.Get("Cache-Control"), "immutable") || !strings.Contains(body, "htmx") {
+	res, body := do(t, client(t), srv.URL, call{"GET", assetURL("vendor/htm/standalone.module.js"), nil, nil})
+	if res.StatusCode != 200 || !strings.Contains(res.Header.Get("Cache-Control"), "immutable") || !strings.Contains(body, "useState") {
 		t.Errorf("asset: %d %v", res.StatusCode, res.Header)
 	}
-	if res, _ := do(t, client(t), srv.URL, call{"GET", "/static/0000000000000000/vendor/htmx/htmx.min.js", nil, nil}); res.StatusCode != 404 {
+	if res, _ := do(t, client(t), srv.URL, call{"GET", "/static/0000000000000000/vendor/htm/standalone.module.js", nil, nil}); res.StatusCode != 404 {
 		t.Errorf("asset at a stale hash: %d, want 404", res.StatusCode)
 	}
 

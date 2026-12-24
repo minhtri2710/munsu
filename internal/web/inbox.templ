@@ -4,20 +4,7 @@ import "strconv"
 
 // inboxPage is an inbox and the send form; the inbox section refreshes by itself.
 templ inboxPage(v inboxView) {
-	@shell(v.Title, "inbox") {
-		<p class="crumb">
-			if v.Task != "" {
-				<a href="/">Tasks</a> / <a href={ templ.SafeURL("/tasks/" + v.Task) }>{ v.Task }</a> / <span>
-					if v.Seat != "" {
-						{ v.Seat } inbox
-					} else {
-						lead inbox
-					}
-				</span>
-			} else {
-				<span>Lead inbox of every live task</span>
-			}
-		</p>
+	@shell(v.Title) {
 		if v.Seat != "" {
 			<p class="notice" role="note">Read-only: this is { v.Task + "/" + v.Seat }'s inbox as the seat reads it. The workbench never acks a seat's message, since an ack would take it from the seat.</p>
 		}
@@ -31,7 +18,7 @@ templ inboxPage(v inboxView) {
 
 // inboxSection is the inbox list, which refreshes every few seconds and after an action, and
 // keeps refreshing after a read that failed, shown in its place, until the task is gone; then
-// data-ended tells app.js to drop the page's live-only forms.
+// data-ended tells ui/page.js to drop the page's live-only forms.
 templ inboxSection(v inboxView) {
 	if v.Ended {
 		<section id="inbox" class="panel inbox" aria-labelledby="inbox-h" data-ended>
@@ -122,7 +109,7 @@ templ inboxBody(v inboxView) {
 templ sendForm(to string, seats []string) {
 	<section class="panel" aria-labelledby="send-h">
 		<h2 id="send-h">Send a message</h2>
-		<form class="form send" method="post" action="/send" hx-post="/send" hx-target="#send-outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+		<form class="form send-form" method="post" action="/send" hx-post="/send" hx-target="#send-outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
 			<label class="wide">
 				<span>To <span class="muted">(id/seat, id/lead, or a seat name one live task has)</span></span>
 				<input name="to" value={ to } required list="send-to" autocomplete="off" autocapitalize="off" spellcheck="false"/>

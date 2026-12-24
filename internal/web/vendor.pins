@@ -1,8 +1,6 @@
 # Vendored browser assets under static/vendor/, fetched once with npm pack --ignore-scripts.
 # Columns: SHA-256 of the file, path below static/, npm package@version, SHA-256 of the tarball.
 # TestVendorPins fails if an embedded vendored file differs from its pin or has none.
-d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717  vendor/htmx/htmx.min.js       htmx.org@2.0.11          165a2655073e9e6e55e307a7c74e8ebcdb76afb7701f9c16cfd106a13add408e
-d3d2456f76414f2456104660ebd65aff1c04cd7966b942bdabd63f3cdb316a38  vendor/htmx/LICENSE           htmx.org@2.0.11          165a2655073e9e6e55e307a7c74e8ebcdb76afb7701f9c16cfd106a13add408e
 14903579ff54664cd72f8e8699e6961a6272c21863ec1c3b118cdc8af5d4a972  vendor/xterm/xterm.js         @xterm/xterm@6.0.0       908e66e04af6c8dc6b00dd3b54de088e2e81e5ed866284fd6c2fb3c2d1c7a3f6
 854a7c0fb70e8b1a083c16797ab827299fb18744f5ad34f227b48337e33293c6  vendor/xterm/xterm.css        @xterm/xterm@6.0.0       908e66e04af6c8dc6b00dd3b54de088e2e81e5ed866284fd6c2fb3c2d1c7a3f6
 b569f629d00f2626a8100df2a1798210535621e42164dfd426a6fe5aac7b0ccd  vendor/xterm/LICENSE          @xterm/xterm@6.0.0       908e66e04af6c8dc6b00dd3b54de088e2e81e5ed866284fd6c2fb3c2d1c7a3f6
