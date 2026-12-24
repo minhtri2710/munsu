@@ -50,6 +50,12 @@ type treeView struct {
 	More bool `json:"more"`
 }
 
+// emptyTree is a tree of nothing. Its lists, and a run's, are never null, which the browser would
+// have to tell from empty.
+func emptyTree(why string) treeView {
+	return treeView{Error: why, Notes: []string{}, Projects: []string{}, Runs: []treeRun{}, Stopped: []treeStopped{}}
+}
+
 type treeWatcher struct {
 	State string `json:"state"`
 	Note  string `json:"note,omitempty"`
@@ -121,7 +127,7 @@ func (s *server) treeJSON(age time.Duration) json.RawMessage {
 		b, err := json.Marshal(s.readTree())
 		if err != nil {
 			s.cfg.Log.Printf("web: tree: %v", err)
-			b = json.RawMessage(`{"error":"the tree cannot be read; see the munsu serve logs"}`)
+			b, _ = json.Marshal(emptyTree("the tree cannot be read; see the munsu serve logs"))
 		}
 		s.tree.data, s.tree.at = b, time.Now()
 	}
@@ -161,9 +167,10 @@ func (s *server) readTree() treeView {
 	v, err := s.board(e, cfgErr, filters{}, true, 0)
 	if err != nil {
 		s.cfg.Log.Printf("web: read the board for the tree: %v", err)
-		return treeView{Error: "the tasks cannot be read; see the munsu serve logs"}
+		return emptyTree("the tasks cannot be read; see the munsu serve logs")
 	}
-	out := treeView{Watcher: treeWatcher{v.Watcher, v.WatcherNote, v.WatcherStep}, Notes: []string{}, Projects: v.Projects, Runs: []treeRun{}, Stopped: []treeStopped{}, More: v.ArchiveMore > 0}
+	out := emptyTree("")
+	out.Watcher, out.Projects, out.More = treeWatcher{v.Watcher, v.WatcherNote, v.WatcherStep}, append(out.Projects, v.Projects...), v.ArchiveMore > 0
 	if v.Skipped > 0 {
 		out.Notes = append(out.Notes, task.Count(v.Skipped, "task dir")+" cannot be read; munsu doctor names the step")
 	}

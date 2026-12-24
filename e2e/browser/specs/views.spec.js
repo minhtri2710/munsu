@@ -85,8 +85,8 @@ test.describe("search", () => {
       await expect(hit).toContainText(word + " <b>bold</b>");
       await checkView(page, info, "search-hit");
       await hit.getByRole("link", { name: id }).click();
-      // The live run needs no uuid in its address.
-      await expect(page).toHaveURL(rig.base + "/tasks/" + id);
+      // The hit names its run; the address drops it once the tree knows that run is the live one.
+      await expect(page).toHaveURL(new RegExp(`/tasks/${id}(\\?uuid=[0-9a-f-]+)?$`));
       await expect(page.getByRole("heading", { level: 1 })).toContainText(id);
     } finally {
       rig.munsu("stop", id);
@@ -122,7 +122,7 @@ test.describe("other views", () => {
     await tab(page).getByLabel("Status").selectOption("delivered");
     await tab(page).getByRole("button", { name: "Apply" }).click();
     await expect(page).toHaveURL(/\/agents\?(.*&)?lane=delivered(&|$)/);
-    await expect(page.locator("#agents")).toHaveAttribute("hx-get", "/agents?lane=delivered");
+    await expect(page.locator("[id$=__agents]")).toHaveAttribute("hx-get", "/agents?lane=delivered");
     await expect(tab(page).locator(".shown-of")).toContainText(/Seats of live runs: 0($| of \d+, filtered)/);
     await checkView(page, info, "agents-filtered");
     await openPage(page, info, "Reviews");
@@ -186,7 +186,7 @@ test.describe("other views", () => {
     await filters.getByLabel("Task", { exact: true }).fill("no.such.task");
     await filters.getByLabel("Window").selectOption("24h");
     await filters.getByRole("button", { name: "Apply" }).click();
-    await expect(page.locator("#groups-h + [data-none]")).toBeVisible();
+    await expect(page.locator("[id$=__groups-h] + [data-none]")).toBeVisible();
     await checkView(page, info, "cost-none");
 
     // The missing page answers 404, the one console error this test expects.

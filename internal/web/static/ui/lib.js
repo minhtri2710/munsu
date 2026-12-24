@@ -40,6 +40,14 @@ function check(who) {
   return false;
 }
 
+// admitted is whether an answer of status, marked with principal who, is for this window's sign-in.
+// When it is not, the window drops what it holds and leaves, and the answer must not be used.
+export function admitted(status, who) {
+  if (status !== 401) return check(who);
+  signedOut();
+  return false;
+}
+
 // request is fetch for this window: it never throws, and res is null when no answer came or when
 // the answer says this window's sign-in is over, which it then leaves for.
 export async function request(path, init = {}) {
@@ -49,11 +57,7 @@ export async function request(path, init = {}) {
   } catch (e) {
     return { res: null, aborted: e.name === "AbortError" };
   }
-  if (res.status === 401) {
-    signedOut();
-    return { res: null, aborted: true, status: 401 };
-  }
-  return check(res.headers.get("X-Munsu-Principal")) ? { res } : { res: null, aborted: true };
+  return admitted(res.status, res.headers.get("X-Munsu-Principal")) ? { res } : { res: null, aborted: true, status: res.status };
 }
 
 // api asks serve for path and never throws: it resolves to { ok, status, data }, data being the

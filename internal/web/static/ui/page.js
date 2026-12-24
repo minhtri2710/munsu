@@ -1,54 +1,94 @@
-// A page's own content, which serve renders, as a tab shows it. Its hx- attributes say what a form
-// or a refresh asks for and where the answer goes; every lookup stays inside this tab, so the same
-// page may be open twice. Markup is parsed apart from the page, where no script of it runs.
-import { html, request, useChannel, useState, useEffect, useLayoutEffect, useMemo, useRef } from "./lib.js";
+// A page's own content, which serve renders, as a tab shows it. htmx sends its forms and refreshes
+// and swaps the answers in; this module loads the page, gives the tab its own ids, opens links as
+// tabs, follows journals and keeps the workflow editor's draft.
+import { html, admitted, request, useChannel, useState, useEffect, useLayoutEffect, useMemo, useRef } from "./lib.js";
 import { Outcome, Btn } from "./kit.js";
 
+const { htmx } = window;
 const HEAD = { Accept: "text/html", "X-Requested-With": "munsu" };
 const bare = (path) => path.split("#")[0];
-const parsed = (text) => new DOMParser().parseFromString(text, "text/html");
-const typed = (el) => !!el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
+
+// htmx acts on an answer's headers before any event of its own reaches a listener here when the
+// asking element is gone, so the sign-in is checked on the request itself, as its headers arrive.
+document.addEventListener("htmx:beforeRequest", (e) => {
+  const { xhr, elt } = e.detail;
+  xhr.addEventListener("readystatechange", () => {
+    if (xhr.readyState === 2 && !admitted(xhr.status, xhr.getResponseHeader("X-Munsu-Principal"))) xhr.onload = null;
+  });
+  // htmx fires an answer's HX-Trigger on the asking element. From one that a refresh replaced
+  // meanwhile it reaches no list, which would keep the state from before the action.
+  xhr.addEventListener("load", () => {
+    if (xhr.onload && !elt.isConnected && xhr.getResponseHeader("HX-Trigger") === "journal") journal();
+  });
+});
+
+// journal has the pages on screen refresh what a journal's event may have changed, soon and once.
+let soon = 0;
+function journal() {
+  clearTimeout(soon);
+  soon = setTimeout(() => htmx.trigger(document.body, "journal"), 400);
+}
+
+const REFS = new Set(["for", "form", "list", "headers", "aria-labelledby", "aria-describedby", "aria-controls", "aria-owns", "aria-details", "aria-errormessage", "aria-activedescendant", "aria-flowto"]);
+const SELECTORS = new Set(["hx-target", "hx-select", "hx-select-oob", "hx-disabled-elt", "hx-include", "hx-indicator", "hx-sync"]);
+
+// owned gives every id under root the prefix of one tab, and with it all that names an id: pages
+// share ids, and htmx, a label, a field's list and a link look them up in the whole document. All
+// of serve's markup passes here before the document or htmx sees it. A posted name or value is
+// never touched.
+function owned(root, prefix) {
+  for (const el of root.querySelectorAll("*")) for (const { name, value } of [...el.attributes]) {
+    let to = value;
+    if (name === "id") to = prefix + value;
+    else if (REFS.has(name)) to = value.split(/\s+/).filter(Boolean).map((id) => prefix + id).join(" ");
+    else if (SELECTORS.has(name)) to = value.replace(/#(?=[A-Za-z])/g, "#" + prefix);
+    else if (name === "href" && /^#./.test(value)) to = "#" + prefix + value.slice(1);
+    else if (value.startsWith("url(#")) to = "url(#" + prefix + value.slice(5);
+    if (to !== value) el.setAttribute(name, to);
+  }
+  return root;
+}
+
+const parsed = (text, prefix) => owned(new DOMParser().parseFromString(text, "text/html").body, prefix);
+
+// asked is whether a person sent a request. A poll, a load and a refresh by this module carry no
+// event, and a journal's is its own.
+const asked = (detail) => ["submit", "click"].includes(detail.requestConfig.triggeringEvent?.type);
+
+let made = 0;
 
 class Content {
   constructor(box) {
     this.box = box;
+    this.prefix = "t" + ++made + "__";
     this.on = {};
     this.path = "";
     this.stop = new AbortController();
-    this.due = new WeakMap();
-    this.busy = new WeakSet();
-    this.fired = new WeakSet();
     this.turn = 0;
     this.sig = null;
+    this.visible = false;
+    // held is the focus each request on its way gives back, by its xhr: a refresh may be answered
+    // before what a person sent.
+    this.held = new WeakMap();
   }
 
-  // at is the element of selector sel as el names it: "this", "next .x", "#id" or any other.
-  at(el, sel) {
-    if (!sel || sel === "this") return el;
-    if (sel.startsWith("next ")) return [...this.box.querySelectorAll(sel.slice(5))].find((x) => el.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING);
-    return this.box.querySelector(sel);
-  }
+  own(id) { return id && this.prefix + id; }
+  part(id) { return this.box.querySelector("#" + this.own(id)); }
 
   async load(path) {
     const turn = ++this.turn;
     this.path = path;
     const { res, aborted } = await request(bare(path), { headers: HEAD, signal: this.stop.signal });
     if (turn !== this.turn || aborted) return;
-    if (!res) return this.on.failed();
-    await this.whole(res, turn);
-  }
-
-  // whole shows a page res carries in place of this one.
-  async whole(res, turn) {
-    const text = await res.text();
+    const main = res && parsed(await res.text(), this.prefix).querySelector("main");
     if (turn !== this.turn || this.stop.signal.aborted) return;
-    const main = parsed(text).querySelector("main");
     if (!main) return this.on.failed();
     this.sig = null;
     this.box.replaceChildren(...main.childNodes);
     this.on.shown(main.dataset.page || "");
+    htmx.process(this.box);
     this.settle();
-    this.jump(this.path.split("#")[1]);
+    this.jump(this.own(this.path.split("#")[1]));
   }
 
   jump(id) {
@@ -59,84 +99,75 @@ class Content {
     to.focus({ preventScroll: true });
   }
 
-  // send asks for url as el says and swaps the answer in. user is whether a person asked; a
-  // refresh of their own does nothing over text being composed, and says nothing when it fails.
-  async send(el, method, url, body, user) {
-    if (this.busy.has(el)) return;
-    this.busy.add(el);
-    const active = document.activeElement;
-    const off = user ? this.off(el) : [];
-    const { res, aborted } = await request(url, { method, body, headers: { ...HEAD, "HX-Request": "true" }, signal: this.stop.signal });
-    const text = res && (res.headers.get("Content-Type") || "").startsWith("text/html") ? await res.text() : null;
-    this.busy.delete(el);
-    for (const x of off) x.disabled = false;
-    if (user && active?.isConnected && document.activeElement === document.body) active.focus({ preventScroll: true });
-    if (aborted || this.stop.signal.aborted || !user && (!el.isConnected || this.composing)) return;
-    const head = (k) => res?.headers.get(k);
-    const target = this.at(el.isConnected ? el : null, head("HX-Retarget") || el.getAttribute("hx-target") || (el.isConnected ? "this" : "none"));
-    if (text === null) {
-      if (user) this.unanswered(el, target);
+  // show says whether the tab is on screen: one that is not asks for no refresh, and one that comes
+  // back asks for all of its own at once.
+  show(visible) {
+    const back = visible && !this.visible;
+    this.visible = visible;
+    if (back) for (const el of this.box.querySelectorAll("[hx-get][hx-trigger*='every '], [hx-get][hx-trigger*=journal], [hx-get][hx-trigger=load]")) htmx.ajax("GET", el.getAttribute("hx-get"), { source: el });
+  }
+
+  asks(e) {
+    const a = document.activeElement;
+    if (!asked(e.detail)) {
+      if (!this.visible || document.hidden) e.preventDefault();
       return;
     }
-    if (!target) return;
-    const doc = parsed(text), sel = el.getAttribute("hx-select");
-    const how = head("HX-Reswap") || el.getAttribute("hx-swap") || "innerHTML";
-    this.swap(target, sel ? [...doc.querySelectorAll(sel)] : [...doc.body.childNodes], how.startsWith("outerHTML"));
-    if (head("HX-Replace-Url")) {
-      this.path = head("HX-Replace-Url");
-      this.on.moved(this.path);
+    // What a request disables loses the focus, so an answer to a person gives it back.
+    if (this.box.contains(a)) this.held.set(e.detail.xhr, { el: a, caret: a.selectionStart != null ? [a.selectionStart, a.selectionEnd] : null });
+  }
+
+  // swaps readies an answer. htmx leaves a refusal out; serve's say why and what next, so they show
+  // as an answer does.
+  swaps(e) {
+    const d = e.detail, { xhr, target } = d;
+    if (!(xhr.getResponseHeader("Content-Type") || "").startsWith("text/html")) return;
+    if (this.composing && !asked(d)) {
+      d.shouldSwap = false;
+      return;
     }
+    if (xhr.status >= 400) {
+      d.shouldSwap = true;
+      d.isError = false;
+    }
+    const body = parsed(d.serverResponse, this.prefix);
+    // A parser drops the first newline of these, and htmx parses this text again.
+    for (const el of body.querySelectorAll("textarea, pre")) if (el.textContent[0] === "\n") el.prepend("\n");
+    d.serverResponse = body.innerHTML;
+    const box = target.querySelector("[data-diagram]"), a = document.activeElement;
+    this.scrolled = box && [box.scrollLeft, box.scrollTop];
+    if (target.contains(a) && !a.id && !this.held.has(xhr)) this.held.set(xhr, { el: a });
+    const to = xhr.getResponseHeader("HX-Replace-Url");
+    if (to) {
+      this.path = to;
+      this.on.moved(to);
+    }
+  }
+
+  swapped(e) {
+    const box = this.box.querySelector("[data-diagram]"), slot = e.detail.target, held = this.held.get(e.detail.xhr);
+    if (box && this.scrolled) [box.scrollLeft, box.scrollTop] = this.scrolled;
+    this.scrolled = null;
     this.settle();
-    if (user) this.said(target.isConnected ? target : this.box);
-    if (head("HX-Trigger") === "journal") this.journal();
-  }
-
-  off(el) {
-    const what = el.getAttribute("hx-disabled-elt");
-    const all = !what ? [] : what.startsWith("find ") ? [...el.querySelectorAll(what.slice(5))] : [this.at(el, what)];
-    const now = all.filter((x) => x && !x.disabled);
-    for (const x of now) x.disabled = true;
-    return now;
-  }
-
-  unanswered(el, target) {
-    const slot = this.box.querySelector("#editor-outcome") || (target !== el && target) || el.querySelector(".outcome-slot");
-    if (!slot) return;
-    const p = document.createElement("p");
-    p.className = "note warn";
-    p.textContent = "munsu serve did not take that; what you typed is still here. Try again.";
-    slot.replaceChildren(p);
-    this.said(slot);
-  }
-
-  said(target) {
-    const slot = [target, ...target.querySelectorAll(".outcome-slot")].find((x) => /(^|-)outcome$/.test(x.id) && x.firstElementChild);
-    slot?.firstElementChild.scrollIntoView({ block: "nearest" });
-  }
-
-  // swap keeps what a person has in hand: a form marked hx-preserve, the focus and its caret, and
-  // where a diagram was scrolled.
-  swap(target, nodes, outer) {
-    const active = target.contains(document.activeElement) ? document.activeElement : null;
-    const caret = active && typed(active) && active.selectionStart != null ? [active.selectionStart, active.selectionEnd] : null;
-    const box = target.querySelector("[data-diagram]"), was = box && [box.scrollLeft, box.scrollTop];
-    const frag = document.createDocumentFragment();
-    frag.append(...nodes);
-    for (const el of frag.querySelectorAll("[hx-preserve][id]")) {
-      const old = target.querySelector("#" + CSS.escape(el.id));
-      if (old) el.replaceWith(old);
+    if (held && document.activeElement === document.body) {
+      const { el, caret } = held;
+      const same = el.isConnected ? el : el.id ? this.box.querySelector("#" + CSS.escape(el.id))
+        : [...this.box.querySelectorAll(el.tagName)].find((x) => x.getAttribute("href") === el.getAttribute("href") && x.name === el.name && x.textContent === el.textContent);
+      same?.focus({ preventScroll: true });
+      if (same && caret && same.setSelectionRange) try { same.setSelectionRange(...caret); } catch { /* not a text field */ }
     }
-    const first = frag.firstElementChild;
-    if (outer) target.replaceWith(frag);
-    else target.replaceChildren(frag);
-    const now = outer ? first : target;
-    const drawn = was && now?.querySelector("[data-diagram]");
-    if (drawn) [drawn.scrollLeft, drawn.scrollTop] = was;
-    if (!active || !now || document.activeElement === active) return;
-    const same = active.isConnected ? active : active.id ? now.querySelector("#" + CSS.escape(active.id))
-      : [...now.querySelectorAll(active.tagName)].find((x) => x.getAttribute("href") === active.getAttribute("href") && x.name === active.name && x.textContent === active.textContent);
-    same?.focus({ preventScroll: true });
-    if (same && caret && same.setSelectionRange) try { same.setSelectionRange(...caret); } catch { /* not a text field */ }
+    const said = [slot, this.part("editor-outcome")].find((x) => x && /(__|-)outcome$/.test(x.id) && x.firstElementChild);
+    if (said && asked(e.detail)) said.firstElementChild.scrollIntoView({ block: "nearest" });
+  }
+
+  // unanswered says that serve took nothing, for what a person sent.
+  unanswered(e) {
+    const { elt } = e.detail;
+    if (!asked(e.detail)) return;
+    const slot = this.part("editor-outcome") || (e.detail.target !== elt && e.detail.target);
+    if (!slot) return;
+    slot.replaceChildren(cell("p", "note warn", "munsu serve did not take that; what you typed is still here. Try again."));
+    slot.firstElementChild.scrollIntoView({ block: "nearest" });
   }
 
   // settle runs after each change. data-sig changes with the state a page's outcomes answer to, so
@@ -145,61 +176,22 @@ class Content {
     const signed = this.box.querySelector("[data-sig]"), now = signed?.dataset.sig;
     if (signed && this.sig !== null && now !== this.sig) this.box.querySelectorAll(".outcome-slot [data-stale]").forEach((x) => x.remove());
     if (signed) this.sig = now;
-    const task = this.box.querySelector("#task-state");
-    if (task && !("live" in task.dataset) || this.box.querySelector("#inbox[data-ended]")) this.box.querySelectorAll("[data-live-only]").forEach((x) => x.remove());
-    for (const el of this.box.querySelectorAll("[hx-trigger=load]")) if (!this.fired.has(el)) {
-      this.fired.add(el);
-      this.send(el, "GET", el.getAttribute("hx-get"));
-    }
+    const task = this.part("task-state"), inbox = this.part("inbox");
+    if (task && !("live" in task.dataset) || inbox && "ended" in inbox.dataset) this.box.querySelectorAll("[data-live-only]").forEach((x) => x.remove());
     this.on.settled();
   }
 
-  // tick sends each refresh that is due; journal sends those an event asks for, soon.
-  tick() {
-    for (const el of this.box.querySelectorAll("[hx-trigger*='every ']")) {
-      const every = 1000 * /every (\d+)s/.exec(el.getAttribute("hx-trigger"))[1], at = this.due.get(el);
-      if (at === undefined || Date.now() < at) {
-        if (at === undefined) this.due.set(el, Date.now() + every);
-        continue;
-      }
-      this.due.set(el, Date.now() + every);
-      this.send(el, "GET", el.getAttribute("hx-get"));
-    }
-  }
-
-  journal() {
-    clearTimeout(this.soon);
-    this.soon = setTimeout(() => {
-      for (const el of this.box.querySelectorAll("[hx-trigger*=journal]")) this.send(el, "GET", el.getAttribute("hx-get"));
-    }, 400);
-  }
-
+  // A page's filters change the tab's address; every other form is htmx's.
   submit(e) {
-    const form = e.target, action = form.getAttribute("action") || "";
+    const form = e.target;
+    if (form.method !== "get") return;
     e.preventDefault();
-    const body = new URLSearchParams(new FormData(form, e.submitter));
-    if ((form.getAttribute("method") || "get").toLowerCase() === "get") {
-      for (const [k, v] of [...body]) if (!v) body.delete(k, v);
-      return this.on.go(action + (body.size ? "?" + body : ""));
-    }
-    if (form.hasAttribute("hx-post")) return this.send(form, "POST", form.getAttribute("hx-post"), body, true);
-    return this.post(form, action, body);
-  }
-
-  async post(form, action, body) {
-    if (this.busy.has(form)) return;
-    this.busy.add(form);
-    const turn = ++this.turn;
-    const { res, aborted } = await request(action, { method: "POST", body, headers: HEAD, signal: this.stop.signal });
-    this.busy.delete(form);
-    if (res) await this.whole(res, turn);
-    else if (!aborted) this.on.failed();
+    const q = new URLSearchParams([...new FormData(form, e.submitter)].filter(([, v]) => v));
+    this.on.go(form.getAttribute("action") + (q.size ? "?" + q : ""));
   }
 
   click(e) {
     if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey) return;
-    const b = e.target.closest("button[hx-get]");
-    if (b) return this.send(b, "GET", b.getAttribute("hx-get"), null, true);
     const a = e.target.closest("a[href]"), href = a?.getAttribute("href");
     if (!a || a.target || !/^[/#](?!\/)/.test(href)) return;
     e.preventDefault();
@@ -210,8 +202,8 @@ class Content {
 
   // The workflow editor's draft lives only in the page.
   touched(e) {
-    const form = e.target.closest("#editor");
-    if (!form || e.target.id === "new-var") return;
+    const form = this.part("editor");
+    if (!form?.contains(e.target) || e.target.name === "newvar") return;
     form.setAttribute("data-dirty", "");
     const note = form.querySelector("[data-unsaved]");
     if (note) note.hidden = false;
@@ -259,12 +251,12 @@ export function Page({ path, visible, beat, open, go, moved, onTitle, onDirty })
 
   useLayoutEffect(() => {
     const made = content.current = new Content(box.current);
-    const el = box.current, bind = { submit: (e) => made.submit(e), click: (e) => made.click(e), input: (e) => made.touched(e), change: (e) => made.touched(e),
+    const el = box.current, bind = { "htmx:beforeRequest": (e) => made.asks(e), "htmx:beforeSwap": (e) => made.swaps(e), "htmx:afterSettle": (e) => made.swapped(e),
+      "htmx:sendError": (e) => made.unanswered(e), "htmx:responseError": (e) => made.unanswered(e), submit: (e) => made.submit(e), click: (e) => made.click(e), input: (e) => made.touched(e), change: (e) => made.touched(e),
       compositionstart: () => { made.composing = true; }, compositionend: () => { made.composing = false; } };
     for (const [k, f] of Object.entries(bind)) el.addEventListener(k, f);
     return () => {
       made.stop.abort();
-      clearTimeout(made.soon);
       onDirty(false);
     };
   }, []);
@@ -280,19 +272,14 @@ export function Page({ path, visible, beat, open, go, moved, onTitle, onDirty })
   useEffect(() => {
     if (tries === 0 && c().path && bare(c().path) === bare(path)) {
       c().path = path;
-      c().jump(path.split("#")[1]);
+      c().jump(c().own(path.split("#")[1]));
       return;
     }
     if (state === "failed") setState("loading");
     c().load(path);
   }, [path, tries]);
-  useEffect(() => {
-    if (!visible) return;
-    c().tick();
-    const timer = setInterval(() => document.hidden || c().tick(), 1000);
-    return () => clearInterval(timer);
-  }, [visible]);
-  useEffect(() => { if (visible) c().journal(); }, [visible, beat]);
+  useLayoutEffect(() => c().show(visible), [visible]);
+  useEffect(() => { if (visible) journal(); }, [beat]);
 
   // The journal is replayed from the last event shown each time it is followed again.
   const follow = useMemo(() => visible && log && { kind: log.kind, task: log.task, uuid: log.uuid, query: log.kind === "journal" ? "after=" + log.last : log.query }, [visible, log]);
@@ -309,7 +296,7 @@ export function Page({ path, visible, beat, open, go, moved, onTitle, onDirty })
         if (ev.seq <= log.last) return;
         log.last = ev.seq;
         list.append(row(ev));
-        c().journal();
+        journal();
         return;
       }
       const key = ev.uuid + ":" + ev.seq;

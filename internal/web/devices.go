@@ -89,6 +89,8 @@ func (s *server) revoke(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		status, o := s.internal(r, title, err)
 		s.respond(w, r, status, title, back, o)
+	case r.Header.Get("HX-Request") != "":
+		s.respond(w, r, http.StatusOK, title, back, outcome{Kind: kindDone, Title: "Device revoked"})
 	default:
 		http.Redirect(w, r, "/devices", http.StatusSeeOther)
 	}

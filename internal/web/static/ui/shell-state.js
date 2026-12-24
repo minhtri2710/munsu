@@ -14,7 +14,8 @@ export const ws = {
   // hub is whether a phone shows the task list rather than a tab.
   hub: false,
   side: store.get("side", true),
-  panel: { open: false, task: "", uuid: "", sha: "" },
+  // asked counts the hand-in addresses a person opened: the same one again is a new request.
+  panel: { open: false, task: "", uuid: "", sha: "", asked: 0 },
   filter: "all",
   query: "",
   project: "",
@@ -89,7 +90,7 @@ export function open(path, where, step = true) {
   const x = L.parse(path), l = ws.layout;
   if (x.kind === "handin") {
     const y = L.parse(active().path);
-    ws.panel = { open: true, task: x.task, uuid: x.uuid, sha: x.sha };
+    ws.panel = { open: true, task: x.task, uuid: x.uuid, sha: x.sha, asked: ws.panel.asked + 1 };
     if (ws.hub || y.task !== x.task || y.uuid !== x.uuid) return open(taskURL(x.task, x.uuid), where, step);
     return change();
   }

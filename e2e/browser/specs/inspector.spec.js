@@ -24,9 +24,9 @@ test("inspect a seat, hold it, refuse a stale action, restart it", async ({ page
   await page.locator('[data-seat="soldier-1"]').getByRole("link", { name: "Inspect" }).click();
   // A live run needs no uuid in its address; the page still refreshes on the run it shows.
   await expect(page).toHaveURL(rig.base + `/tasks/${id}/seats/soldier-1`);
-  await expect(page.locator("#seat-state")).toHaveAttribute("hx-get", new RegExp("uuid=" + inspect().uuid));
-  const state = page.locator("#seat-state");
-  const outcome = tab(page).locator("#outcome");
+  await expect(page.locator("[id$=__seat-state]")).toHaveAttribute("hx-get", new RegExp("uuid=" + inspect().uuid));
+  const state = page.locator("[id$=__seat-state]");
+  const outcome = tab(page).locator("[id$=__outcome]");
   await expect(state).toHaveAttribute("data-gen", "1");
   await expect(page.locator('[data-session="1"]')).toContainText("pane · write");
   await expect(page.locator('[data-session="1"]')).toContainText("unknown");
@@ -49,8 +49,8 @@ test("inspect a seat, hold it, refuse a stale action, restart it", async ({ page
   const restart = tab(page).locator("form").filter({ has: page.getByRole("button", { name: "Restart" }) });
   await restart.getByText("end generation 1").click();
   await restart.getByText("start a new conversation").click();
-  await page.evaluate(() => { document.getElementById("seat-state").dataset.seen = "1"; });
-  await expect(page.locator("#seat-state:not([data-seen])")).toBeVisible({ timeout: 30_000 });
+  await page.evaluate(() => { document.querySelector("[id$=__seat-state]").dataset.seen = "1"; });
+  await expect(page.locator("[id$=__seat-state]:not([data-seen])")).toBeVisible({ timeout: 30_000 });
   await expect(restart.locator('[name="confirm"]')).toBeChecked();
   allowed.push(/status of 409 .*\/restart\)$/);
   await restart.evaluate((f) => { f.querySelector('[name="gen"]').value = "7"; });

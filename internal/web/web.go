@@ -1,4 +1,4 @@
-// Package web serves munsu's browser workbench: server-rendered templ pages, the workspace's modules and xterm.js
+// Package web serves munsu's browser workbench: server-rendered templ pages, htmx, the workspace's modules and xterm.js
 // assets embedded in the binary, and browser sign-in on top of the host's token check. It knows
 // nothing of the CLI or of serve's listener, so any host can mount the handler New returns.
 package web

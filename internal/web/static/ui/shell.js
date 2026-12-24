@@ -198,7 +198,7 @@ function useShown() {
 
 const toggleChanges = (run) => change(() => {
   const mine = ws.panel.task === run.id && (!ws.panel.uuid || ws.panel.uuid === run.uuid);
-  ws.panel = { open: !ws.panel.open, task: run.id, uuid: run.uuid, sha: mine ? ws.panel.sha : "" };
+  ws.panel = { ...ws.panel, open: !ws.panel.open, task: run.id, uuid: run.uuid, sha: mine ? ws.panel.sha : "" };
 });
 
 function Top({ phone, at }) {
@@ -230,7 +230,7 @@ function Panel({ run, dock, phone }) {
     return () => { if (from?.isConnected) from.focus(); };
   }, [dock]);
   const mine = ws.panel.task === run.id && (!ws.panel.uuid || ws.panel.uuid === run.uuid);
-  const body = html`<${Guard}><${Changes} run=${run} sha=${mine && ws.panel.sha || run.sha} visible open=${open} close=${close} narrow=${!dock} /><//>`;
+  const body = html`<${Guard}><${Changes} run=${run} sha=${mine && ws.panel.sha || run.sha} asked=${ws.panel.asked} visible open=${open} close=${close} narrow=${!dock} /><//>`;
   if (dock) return html`<aside id="panel" aria-label="Changes and review">${body}</aside>`;
   return html`<dialog id="sheet" ref=${ref} aria-label="Changes and review" onCancel=${(e) => { e.preventDefault(); close(); }} onClick=${(e) => { if (e.target === ref.current) close(); }}><div class="sheet-body">
     <div class="sheet-head">${phone && html`<span class="grab" aria-hidden="true"></span>`}<${IconBtn} icon="close" label="Close changes" onClick=${close} /></div>${body}</div></dialog>`;

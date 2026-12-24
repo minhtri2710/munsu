@@ -142,8 +142,8 @@ function Tree() {
 
 function Status() {
   const { state } = useFeed(), w = ws.tree?.watcher;
-  const text = state === "waiting" ? "reconnecting" : state === "ended" ? "not live" : w ? "watcher " + w.state : "connecting";
-  const tone = state === "live" && w ? { ready: "ok", starting: "run", stopped: "bad" }[w.state] || "warn" : "quiet";
+  const text = state === "waiting" ? "reconnecting" : state === "ended" ? "not live" : w?.state ? "watcher " + w.state : ws.tree ? "watcher unknown" : "connecting";
+  const tone = state === "live" && w?.state ? { ready: "ok", starting: "run", stopped: "bad" }[w.state] || "warn" : "quiet";
   return html`<p class="watcher" role="status" title=${[w?.note, w?.step].filter(Boolean).join("; ")}><span class=${"led " + tone}></span>${text}</p>`;
 }
 
@@ -155,7 +155,11 @@ function Notes() {
 const Brand = () => html`<button type="button" class="brand" aria-label="munsu overview" onClick=${() => open("/")}>
   <svg viewBox="0 0 32 32" class="brand-mark" aria-hidden="true"><rect width="32" height="32" rx="9" class="bm-bg" /><path d="M8 23V11M8 14.5c1-3.5 8-4.5 8 1V23M16 15.5c1-4.5 8-5.5 8 1V23" class="bm-m" /></svg>munsu</button>`;
 
-const Body = ({ children }) => !ws.tree ? html`<p class="muted tree-wait" role="status">Reading the tasks…</p>` : ws.tree.error ? html`<${Outcome} data=${{ kind: "error", title: ws.tree.error, step: "munsu doctor names what is wrong" }} />` : children;
+// NoProject is what a new home shows: a task needs a project, which only a terminal adds.
+const NoProject = () => html`<${Empty} title="No project yet"><p>In a terminal, run <code>munsu init</code> inside a git repository. It shows here at once.</p><//>`;
+const bare = () => !ws.tree.projects.length && !ws.tree.runs.length && !ws.tree.stopped.length;
+
+const Body = ({ children }) => !ws.tree ? html`<p class="muted tree-wait" role="status">Reading the tasks…</p>` : ws.tree.error ? html`<${Outcome} data=${{ kind: "error", title: ws.tree.error, step: "munsu doctor names what is wrong" }} />` : bare() ? html`<${NoProject} />` : children;
 
 export function Side() {
   const at = active().path.split(/[?#]/)[0], cur = (p) => (at === p ? "page" : null);

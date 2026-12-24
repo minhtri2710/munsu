@@ -23,7 +23,7 @@ templ devicesPage(v devicesView) {
 			if v.Error != "" {
 				<p class="error" role="alert">{ v.Error }</p>
 			}
-			<section id="devices" class="panel" aria-labelledby="devices-h" hx-get="/devices" hx-select="#devices" hx-swap="outerHTML" hx-trigger="every 5s">
+			<section id="devices" class="panel" aria-labelledby="devices-h" hx-get="/devices" hx-select="#devices" hx-swap="outerHTML" hx-trigger="every 5s, journal from:body">
 				<h2 id="devices-h">Paired devices</h2>
 				if len(v.List) == 0 && v.Error == "" {
 					<p class="muted">No device is paired.</p>
@@ -34,7 +34,7 @@ templ devicesPage(v devicesView) {
 							<div class="task-main">
 								<strong>{ d.Name }</strong>
 								<span class="muted">{ d.ID }</span>
-								<form class="msg-ack" method="post" action={ templ.SafeURL("/devices/" + url.PathEscape(d.ID) + "/revoke") }>
+								<form class="msg-ack" method="post" action={ templ.SafeURL("/devices/" + url.PathEscape(d.ID) + "/revoke") } hx-post={ "/devices/" + url.PathEscape(d.ID) + "/revoke" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
 									<button type="submit" class="danger">Revoke</button>
 								</form>
 							</div>

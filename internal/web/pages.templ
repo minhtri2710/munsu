@@ -39,6 +39,7 @@ templ workspacePage(principal string) {
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"/>
 			<meta name="color-scheme" content="dark light"/>
+			<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"historyEnabled":false,"historyCacheSize":0,"attributesToSettle":["class","width","height"]}'/>
 			<meta name="munsu-principal" content={ principal }/>
 			<meta name="theme-color" content="#121419"/>
 			<title>munsu</title>
@@ -52,6 +53,7 @@ templ workspacePage(principal string) {
 			for _, name := range uiAssets(".js") {
 				<link rel="modulepreload" href={ assetURL(name) }/>
 			}
+			<script src={ assetURL("vendor/htmx/htmx.min.js") } defer></script>
 			<script type="module" src={ assetURL("ui/shell.js") }></script>
 		</head>
 		<body>

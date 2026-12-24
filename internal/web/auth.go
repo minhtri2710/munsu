@@ -283,7 +283,7 @@ func (s *server) open(w http.ResponseWriter, r *http.Request) {
 	// A redirect from a file:// launcher stays cross-site and loses the Strict cookie.
 	// Start the board navigation from a document on the listener's own origin instead.
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(`<!doctype html><meta http-equiv="refresh" content="0;url=/"><title>munsu</title><a href="/">Open the workbench</a>`))
+	_, _ = w.Write([]byte(`<!doctype html><meta http-equiv="refresh" content="0;url=/"><title>munsu</title><link rel="icon" href="` + assetURL("favicon.svg") + `" type="image/svg+xml"><a href="/">Open the workbench</a>`))
 }
 
 const (

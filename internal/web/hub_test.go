@@ -11,11 +11,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -313,6 +315,38 @@ func TestTurnState(t *testing.T) {
 	reader := snapshot.Task{Rounds: []snapshot.Round{{N: 1, Reasons: []snapshot.Reason{{Seat: "r", Verdict: taskdir.VerdictFail}, {Seat: "gone", Verdict: taskdir.VerdictAbsent}}}}}
 	if verdictOf(reader, "r") != "FAIL" || verdictOf(reader, "gone") != "" || verdictOf(reader, "w") != "" {
 		t.Error("a seat's verdict is its own, and an absent reader gave none")
+	}
+}
+
+// TestEmptyTree: a home with no project and one whose tasks cannot be read both give every list of
+// the tree, so the browser never meets null.
+func TestEmptyTree(t *testing.T) {
+	h := store.Home{Root: t.TempDir()}
+	handler, err := New(Config{Home: h, Load: func() (task.Env, error) { return task.Env{Home: h, Sys: task.OS(), Config: &config.Config{}}, nil },
+		Auth: func(k string) bool { return k == token }, Log: log.New(io.Discard, "", 0)})
+	noErr(t, err)
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	for _, c := range []struct {
+		name   string
+		before func()
+		failed bool
+	}{
+		{"no project", func() {}, false},
+		{"tasks that cannot be read", func() { noErr(t, os.WriteFile(h.Tasks(), nil, 0o600)) }, true},
+	} {
+		c.before()
+		res, body := do(t, client(t), srv.URL, call{"GET", "/ui/tree", map[string]string{"Authorization": "Bearer " + token}, nil})
+		var v map[string]any
+		noErr(t, json.Unmarshal([]byte(body), &v))
+		for _, k := range []string{"notes", "projects", "runs", "stopped"} {
+			if _, ok := v[k].([]any); !ok {
+				t.Errorf("%s: %s is %v, want a list", c.name, k, v[k])
+			}
+		}
+		if _, failed := v["error"]; res.StatusCode != 200 || failed != c.failed {
+			t.Errorf("%s: %d %s", c.name, res.StatusCode, body)
+		}
 	}
 }
 

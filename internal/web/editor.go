@@ -135,7 +135,7 @@ func (s *server) editor(w http.ResponseWriter, r *http.Request, status int, v ed
 func (s *server) postWorkflow(w http.ResponseWriter, r *http.Request) {
 	// An answer that is not the editor goes beside it, so the draft on screen stays.
 	if r.Header.Get("HX-Request") != "" {
-		w.Header().Set("HX-Retarget", "#editor-outcome")
+		w.Header().Set("HX-Retarget", "find .outcome-slot")
 		w.Header().Set("HX-Reswap", "innerHTML")
 	}
 	const back = "/workflows"

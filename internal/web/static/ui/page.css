@@ -98,7 +98,7 @@
   .msg-ack { margin-left: auto; }
   .msg-text { margin: 0; font: 12.5px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
   .pill-notice { background: color-mix(in srgb, var(--run) 13%, transparent); color: var(--run); }
-  #send-outcome:not(:empty) { margin-top: 4px; }
+  [id$=send-outcome]:not(:empty) { margin-top: 4px; }
   .form-actions { gap: 8px; flex-wrap: wrap; }
   .form label.check { flex-direction: row; align-items: center; }
   .form .check input { width: 18px; height: 18px; min-height: 0; padding: 0; flex: none; }
@@ -128,7 +128,7 @@
   @container (min-width: 900px) {
     .jump { display: none; }
   }
-  #task-state, #seats, #rounds, #inbox, #send, #journal { scroll-margin-top: 64px; }
+  [id$=task-state], [id$=seats], [id$=rounds], [id$=inbox], [id$=send], [id$=journal] { scroll-margin-top: 64px; }
   .board { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
   .board > .notice { margin: 0; }
   .attention { border-left: 3px solid var(--warn); }
@@ -171,9 +171,9 @@
   .dg-box.dg-live { border-color: var(--ok); border-width: 2px; }
   .dg-box.dg-live .dg-sub { color: var(--ok); }
   .dg-box.dg-stopped { border-style: dashed; border-color: var(--text-3); }
-  #editor-fields { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
-  #editor-fields > .outcome-slot:empty { display: none; }
-  #editor-fields > .outcome-slot:not(:empty) { margin-top: 0; }
+  [id$=editor-fields] { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+  [id$=editor-fields] > .outcome-slot:empty { display: none; }
+  [id$=editor-fields] > .outcome-slot:not(:empty) { margin-top: 0; }
   .needs { border: 1px solid var(--line); border-radius: 8px; margin: 0; padding: 8px 10px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
   .needs legend { padding: 0 4px; font-size: 12.5px; color: var(--text-2); overflow-wrap: anywhere; max-width: 100%; }
   .needs .check { flex-direction: row; align-items: center; overflow-wrap: anywhere; }
