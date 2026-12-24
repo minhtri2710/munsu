@@ -335,11 +335,20 @@ func (s *server) review(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	title, back := "Review "+id, "/tasks/"+id
+	if !s.form(w, r, title, back) {
+		return
+	}
 	ws := &warnings{}
 	e, ok := s.env(w, r, title, back, ws)
 	if !ok || !s.ready(w, r, e.Home, title, back) {
 		return
 	}
+	uuid := field(r, "uuid")
+	if uuid == "" {
+		s.respond(w, r, http.StatusBadRequest, title, back, bad("a review names the run of the task it is for", "open a review round from the task page"))
+		return
+	}
+	e.Run = uuid
 	n, sup, err := task.Review(context.WithoutCancel(r.Context()), e, id, "")
 	if err != nil && n == 0 {
 		status, o := s.classify(r, title, err)
@@ -350,7 +359,7 @@ func (s *server) review(w http.ResponseWriter, r *http.Request) {
 		s.respond(w, r, status, title, back, o)
 		return
 	}
-	o := outcome{Kind: kindDone, Title: fmt.Sprintf("Round %d opened", n), Warnings: ws.all()}
+	o := outcome{Kind: kindDone, Title: fmt.Sprintf("Round %d opened%s", n, openedOn(e, id, uuid, n)), Warnings: ws.all()}
 	if sup.N > 0 {
 		o.Lines = append(o.Lines, line{Text: fmt.Sprintf("round %d ended %s, superseded by round %d", sup.N, sup.Outcome, n)})
 	}
@@ -363,6 +372,24 @@ func (s *server) review(w http.ResponseWriter, r *http.Request) {
 	s.respond(w, r, status, title, back, o)
 }
 
+// openedOn names the commit round n of run uuid opened on, "" when its rounds do not read.
+func openedOn(e task.Env, id, uuid string, n int) string {
+	t, err := task.LoadAs(e, id, uuid)
+	if err != nil {
+		return ""
+	}
+	rs, err := t.Dir().Rounds()
+	if err != nil {
+		return ""
+	}
+	for _, r := range rs {
+		if r.N == n {
+			return " on " + short(r.Sha)
+		}
+	}
+	return ""
+}
+
 // dismiss is munsu dismiss <id>/<reader> --sha SHA [--finding F] -m REASON.
 func (s *server) dismiss(w http.ResponseWriter, r *http.Request) {
 	id, ok := s.taskID(w, r)
@@ -373,9 +400,9 @@ func (s *server) dismiss(w http.ResponseWriter, r *http.Request) {
 	if !s.form(w, r, title, back) {
 		return
 	}
-	seat, sha := field(r, "seat"), field(r, "sha")
-	if seat == "" || strings.Contains(seat, "/") || sha == "" {
-		s.respond(w, r, http.StatusBadRequest, title, back, bad("a dismissal names the reader and the sha its round reviewed", "dismiss from the reader's FAIL on the task page"))
+	uuid, seat, sha := field(r, "uuid"), field(r, "seat"), field(r, "sha")
+	if uuid == "" || seat == "" || strings.Contains(seat, "/") || sha == "" {
+		s.respond(w, r, http.StatusBadRequest, title, back, bad("a dismissal names the run, the reader and the sha its round reviewed", "dismiss from the reader's FAIL on the task page"))
 		return
 	}
 	ws := &warnings{}
@@ -388,6 +415,7 @@ func (s *server) dismiss(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, title, back, err, ws)
 		return
 	}
+	e.Run = uuid
 	d, err := task.DismissFinding(e, id, seat, sha, field(r, "finding"), r.PostForm.Get("reason"))
 	if err != nil {
 		status, o := s.classify(r, title, err)

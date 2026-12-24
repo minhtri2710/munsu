@@ -425,8 +425,12 @@ func TestTaskActions(t *testing.T) {
 			[]string{"data-agent=\"fix.login/soldier-1\"", "hx-get=\"/agents?harness=fake&amp;lane=running\""}, []string{"No seat matches"}},
 		{"agents filters out another project", nil, func() call { return call{"GET", "/agents?project=web", hx, nil} }, 200,
 			[]string{"No seat matches these filters"}, []string{"data-agent="}},
-		{"review before a hand-in is refused", nil, func() call { return call{"POST", "/tasks/fix.login/review", hx, nil} }, 409,
+		{"review before a hand-in is refused", nil, func() call { return call{"POST", "/tasks/fix.login/review", hx, url.Values{"uuid": {uuid()}}} }, 409,
 			[]string{">Why<", "handed nothing in", ">Next step<", "open a review round from it", "Or in a terminal", "munsu review fix.login"}, []string{">Back<"}},
+		{"review that names no run is 400", nil, func() call { return call{"POST", "/tasks/fix.login/review", hx, nil} }, 400,
+			[]string{"names the run"}, []string{"Round 1 opened"}},
+		{"review of another run is refused", nil, func() call { return call{"POST", "/tasks/fix.login/review", hx, url.Values{"uuid": {task.NewUUID()}}} }, 409,
+			[]string{"not the live run"}, []string{"Round 1 opened"}},
 		{"board shows a hand-in the watcher holds as checking", func() {
 			noErr(t, os.MkdirAll(filepath.Dir(pending()), 0o700))
 			noErr(t, os.WriteFile(pending(), []byte("sha: "+r.sha+"\n"), 0o600))
@@ -436,7 +440,7 @@ func TestTaskActions(t *testing.T) {
 			e := task.Env{Home: r.h, Sys: task.OS()}
 			noErr(t, live().TakeHandin(e, r.sha))
 		}, board, 200, []string{in("review"), "is unreviewed", "\"needs\":[\"hand-in "}, nil},
-		{"review of a hand-in opens a round", nil, func() call { return call{"POST", "/tasks/fix.login/review", hx, nil} }, 200, []string{"Round 1 opened"}, nil},
+		{"review of a hand-in opens a round", nil, func() call { return call{"POST", "/tasks/fix.login/review", hx, url.Values{"uuid": {uuid()}}} }, 200, []string{"Round 1 opened on " + short(r.sha)}, nil},
 		{"board shows an open round as in review", nil, board, 200, []string{in("review"), "round 1 is open"}, nil},
 		{"reviews shows the open round's exact sha and its pending reader", nil, reviews, 200,
 			[]string{"data-review=\"fix.login\" data-in=\"review\"", "href=\"/tasks/fix.login/handin/" + r.sha + "?uuid={run}\"", "1 open", "1 pending", "data-gate=\"none\"", "Runs with a hand-in: 1<"}, nil},
@@ -451,11 +455,14 @@ func TestTaskActions(t *testing.T) {
 		}, func() call { return call{"GET", "/tasks/fix.login", map[string]string{"HX-Request": "true"}, nil} }, 200,
 			[]string{"id=\"task-state\"", "data-live", "data-round=\"1\"", "FAIL", "data-reader=\"" + reader + "\"", "id=\"" + domID("dismiss", r.sha, reader) + "\"", short(r.sha), "Round 1 failed", "dismiss it"},
 			[]string{"<!doctype html>", "data-events="}},
+		{"dismiss of another run is refused", nil, func() call {
+			return call{"POST", "/tasks/fix.login/dismiss", hx, url.Values{"seat": {reader}, "uuid": {task.NewUUID()}, "sha": {r.sha}, "reason": {"the retry is intended"}}}
+		}, 409, []string{"not the live run"}, []string{"FAIL dismissed"}},
 		{"dismiss on another sha is refused", nil, func() call {
-			return call{"POST", "/tasks/fix.login/dismiss", hx, url.Values{"seat": {reader}, "sha": {zero}, "reason": {"the retry is intended"}}}
+			return call{"POST", "/tasks/fix.login/dismiss", hx, url.Values{"seat": {reader}, "uuid": {uuid()}, "sha": {zero}, "reason": {"the retry is intended"}}}
 		}, 409, []string{">Why<", "not " + zero, ">Next step<", "offers a Dismiss form", "Or in a terminal", "dismiss on the sha it reviewed"}, nil},
 		{"dismiss on the round's sha passes it", nil, func() call {
-			return call{"POST", "/tasks/fix.login/dismiss", hx, url.Values{"seat": {reader}, "sha": {r.sha}, "reason": {"the retry is intended"}}}
+			return call{"POST", "/tasks/fix.login/dismiss", hx, url.Values{"seat": {reader}, "uuid": {uuid()}, "sha": {r.sha}, "reason": {"the retry is intended"}}}
 		}, 200, []string{"FAIL dismissed", "round 1 passed on " + r.sha}, nil},
 		{"page shows the dismissal and offers no second one", nil, func() call { return call{"GET", "/tasks/fix.login", nil, nil} }, 200,
 			[]string{"PASS", "dismissed: the retry is intended", "Round 1 passed"}, []string{"id=\"dismiss__"}},
