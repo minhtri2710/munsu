@@ -164,7 +164,7 @@ export function toTab() {
 }
 // arrive is toTab once what was chosen is drawn, unless that was a dialog.
 export const arrive = () => requestAnimationFrame(() => { if (!document.querySelector("dialog[open]")) toTab(); });
-onLostFocus(arrive);
+onLostFocus(() => requestAnimationFrame(() => { if (document.activeElement === document.body) arrive(); }));
 export function toHub() {
   ws.hub = true;
   visit();

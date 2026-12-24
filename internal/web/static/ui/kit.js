@@ -191,17 +191,28 @@ function Menu({ menu }) {
   </div>`;
 }
 
+// modal opens dialog el and returns what ends it: the focus goes back once, to what had it, unless
+// something else took it since.
+function modal(el) {
+  const from = document.activeElement;
+  el.showModal();
+  return () => {
+    const at = document.activeElement, ours = at === document.body || el.contains(at);
+    // The rest of the page takes no focus while it is open. close() gives the focus back itself, but
+    // in Chrome without the caret, so a text field that has the focus takes no keys.
+    el.remove();
+    if (!ours) return;
+    if (from?.isConnected && from !== document.body) from.focus();
+    else over.lost();
+  };
+}
+
 function Dialog({ d }) {
   const ref = useRef(null);
   useLayoutEffect(() => {
-    const el = ref.current, from = document.activeElement;
-    el.showModal();
+    const el = ref.current, end = modal(el);
     (el.querySelector("[data-autofocus]") || el.querySelector("input, textarea, select, .list button"))?.focus();
-    return () => {
-      el.close(); // while it is open the rest of the page takes no focus
-      if (from?.isConnected && from !== document.body) from.focus();
-      else over.lost();
-    };
+    return end;
   }, []);
   return html`<dialog ref=${ref} class=${d.cls} aria-label=${d.title} onCancel=${(e) => { e.preventDefault(); d.close(); }}
     onClick=${(e) => { if (e.target === ref.current) d.close(); }}>
