@@ -1,7 +1,7 @@
 // A seat's conversation, read from its harness's session file by serve, with munsu's mail,
 // hand-ins and verdicts. Every text arrives redacted and is drawn as text, never as markup.
 import { html, useState, useEffect, useLayoutEffect, useRef, api, useChannel, handinURL, onSignedOut } from "./lib.js";
-import { Icon, Btn, Chip, Empty, toast } from "./kit.js";
+import { Icon, Btn, Chip, Empty, JumpLatest, toast } from "./kit.js";
 import * as changes from "./changes.js";
 import { Markdown } from "./markdown.js";
 
@@ -243,7 +243,7 @@ export function Conversation({ run, seat, visible, open, show }) {
           : html`<${Said} item=${r.item} name=${seat.name} folds=${place.folds} />`}</div>`;
       })}
       ${state === "waiting" && html`<p class="muted" role="status">The connection is lost; this may be out of date.</p>`}
-      ${fresh && html`<button type="button" class="btn sm jump" onClick=${() => { box.current.scrollTop = box.current.scrollHeight; }}>Jump to latest</button>`}`;
+      ${fresh && html`<${JumpLatest} onClick=${() => { box.current.scrollTop = box.current.scrollHeight; }} />`}`;
   }
   return html`<div class="body log" ref=${box} tabindex="0" aria-label=${"Conversation of " + run.id + "/" + seat.name}
     onScroll=${note}>
