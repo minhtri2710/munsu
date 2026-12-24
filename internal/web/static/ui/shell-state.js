@@ -165,7 +165,7 @@ const leaving = () => ask({ title: "Leave unsaved changes?", text: "The workflow
 // go changes the address of one tab; moved says that its content changed it already.
 export async function go(tab, path) {
   if (ws.dirty.has(tab.id) && !(await leaving())) return;
-  tab.path = path;
+  [tab.path, tab.was] = [path];
   if (tab === active()) visit();
   change();
 }

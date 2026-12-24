@@ -91,6 +91,7 @@ test("each tab's forms act on its own task and answer in it", async ({ page, rig
   await expect(here.locator("[id$=__task-state]")).toHaveAttribute("data-live", "", { timeout: 20_000 });
   // The live row comes in above the stopped ones, so it is waited for before one of them is clicked.
   await expect(row(page, b)).toBeVisible({ timeout: 20_000 });
+  await expect(row(page, b, "soldier-1")).toBeVisible({ timeout: 20_000 });
   await page.getByRole("treeitem", { name: "stopped tasks of app" }).click();
   await page.getByRole("treeitem", { name: new RegExp("^tabs\\.b, stopped") }).first().click();
   await expect(page).toHaveURL(/\/tasks\/tabs\.b\?uuid=/);
