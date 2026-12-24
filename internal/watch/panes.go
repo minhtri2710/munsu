@@ -62,7 +62,9 @@ func (w *watcher) panes() {
 		gc := map[string][]string{}
 		for _, t := range live {
 			for _, s := range w.seatsOf(t.ID) {
-				w.busyWhile(pollKey(t, s), func() { w.poll(t, s, true) })
+				if !w.busyWhile(pollKey(t, s), func() { w.poll(t, s, true) }) {
+					w.owed[seatTag(t, s)] = true
+				}
 			}
 			w.tick(t)
 			p := w.e.Config.Projects[t.Project]
@@ -103,18 +105,19 @@ func (w *watcher) panes() {
 }
 
 // young queues, on every 1s pass, a poll of a seat spawned less than 30s ago, so the lead gets
-// an exit within 30s at once, and a full one of a seat whose needs_input flag its screen may
-// clear, so the flag clears ScreenClear after its dialog leaves the screen.
+// an exit within 30s at once, and a full one of a seat a pane pass owes one, and of a seat whose
+// needs_input flag its screen may clear, so the flag clears ScreenClear after its dialog leaves
+// the screen.
 func (w *watcher) young(t *task.Task, s string, ps *pass) {
 	if t.Headless(s) {
 		return
 	}
-	r := w.readSeat(ps, t, s)
+	r, owed := w.readSeat(ps, t, s), w.owed[seatTag(t, s)]
 	if errors.Is(r.err, fs.ErrNotExist) && r.st.Role != "" && !r.st.Retired && r.st.Launch != nil && r.st.Launch.Gen == r.st.Gen {
-		w.job(hostJob(t.Host), pollKey(t, s), func() { w.poll(t, s, false) })
+		w.job(hostJob(t.Host), pollKey(t, s), func() { w.poll(t, s, owed) })
 		return
 	}
-	full := harness.ClearsWithScreen(r.st.Attention) && r.st.AttentionHash != "" || r.err == nil && r.st.Attention == "" && w.inputDue(t, s, r.st.Gen)
+	full := owed || harness.ClearsWithScreen(r.st.Attention) && r.st.AttentionHash != "" || r.err == nil && r.st.Attention == "" && w.inputDue(t, s, r.st.Gen)
 	if r.err == nil && (full || w.sys.now().Sub(r.id.Start) < quick) {
 		w.job(hostJob(t.Host), pollKey(t, s), func() { w.poll(t, s, full) })
 	}
@@ -238,6 +241,9 @@ func (w *watcher) poll(k *task.Task, s string, full bool) {
 // A read of another generation or process than the seat's now, or none, decides nothing. It
 // reports a pane to close. The caller holds the flock.
 func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill bool) {
+	if full {
+		delete(w.owed, seatTag(t, s))
+	}
 	st, id, err := w.seatDir(t, s).ReadSeat()
 	if errors.Is(err, fs.ErrNotExist) && st.Role != "" && !st.Retired {
 		uncertain, changed := t.CheckLaunch(w.e, s, st, err)

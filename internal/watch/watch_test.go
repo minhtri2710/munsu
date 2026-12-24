@@ -415,7 +415,14 @@ func newFixture(t testing.TB) *fixture {
 	f.sys.now, f.sys.sleep, f.sys.log = func() time.Time { f.cmu.Lock(); defer f.cmu.Unlock(); return f.clock }, func(time.Duration) {}, log.New(os.Stderr, "", log.LstdFlags)
 	f.w = newWatcher(context.Background(), f.e, f.sys)
 	f.w.log = func(s string) { f.logs = append(f.logs, s) }
-	t.Cleanup(func() { f.w.jobs.Wait() })
+	// As run does once it returns, so a headless run that ends later wakes no watcher in a home
+	// that is being removed.
+	t.Cleanup(func() {
+		f.w.jobs.Wait()
+		f.w.emu.Lock()
+		defer f.w.emu.Unlock()
+		f.w.runEnded = true
+	})
 	return f
 }
 

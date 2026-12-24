@@ -92,10 +92,11 @@ type watcher struct {
 	viewExist bool
 	memo      *memo
 	jobs      *pool
-	busy      map[key]bool   // what each queued or running job acts on
-	starting  map[string]int // in-flight headless-start jobs per task ID
-	paned     time.Time      // when the running pane pass started
-	born      time.Time      // when this watcher was made
+	busy      map[key]bool    // what each queued or running job acts on
+	owed      map[string]bool // each seat, by tag, a pane pass owes a full poll, as another poll of it ran
+	starting  map[string]int  // in-flight headless-start jobs per task ID
+	paned     time.Time       // when the running pane pass started
+	born      time.Time       // when this watcher was made
 	gcAt      map[string]time.Time
 	active    bool // set during a pass when any task/seat has live work, open round, or queued mail
 	// recovered is each task id's uuid whose crash-recovery step ran; blocked, when the pass first
@@ -125,7 +126,7 @@ type watcher struct {
 func newWatcher(ctx context.Context, e task.Env, s *sys) *watcher {
 	w := &watcher{ctx: ctx, e: e, sys: s, log: func(line string) { s.log.Print(line) }, logged: map[key]string{}, bells: map[string]*bell{},
 		undel: map[string]time.Time{}, backs: map[string]*backoff{}, budgetWaits: map[string]*task.BudgetWait{}, seen: map[string]*seen{}, leads: map[[2]string]leadQuiet{}, sent: map[string][]time.Time{}, shown: map[string]string{}, needs: map[string]string{},
-		jobs: &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}, busy: map[key]bool{}, starting: map[string]int{}, gcAt: map[string]time.Time{}, recovered: map[string]string{}, blocked: map[string]time.Time{}, uuids: map[string]string{},
+		jobs: &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}, busy: map[key]bool{}, owed: map[string]bool{}, starting: map[string]int{}, gcAt: map[string]time.Time{}, recovered: map[string]string{}, blocked: map[string]time.Time{}, uuids: map[string]string{},
 		taskSnap: map[string]memoTask{}, seatSnap: map[string]seatCache{}, refused: map[string]string{}, memo: newMemo(), born: s.now()}
 	w.e.Refused = func(t *task.Task, r task.Routed) { w.refuse(t, r, false) }
 	return w
@@ -231,13 +232,15 @@ func (w *watcher) must(queue string, f func()) {
 	})
 }
 
-func (w *watcher) busyWhile(what key, f func()) {
+// busyWhile runs f as what's one job, or reports false when another job acts on what.
+func (w *watcher) busyWhile(what key, f func()) bool {
 	if w.busy[what] {
-		return
+		return false
 	}
 	w.busy[what] = true
 	defer delete(w.busy, what)
 	f()
+	return true
 }
 
 // off runs f, a hook, git or a seat action, without mu, so passes and other jobs go on while it
@@ -631,6 +634,7 @@ func (w *watcher) tasks() (ts []*task.Task, ok bool) {
 	maps.DeleteFunc(w.refused, func(_, id string) bool { return id != "" && !live[id] })
 	w.rmu.Unlock()
 	maps.DeleteFunc(w.seen, func(k string, _ *seen) bool { return gone(k) })
+	maps.DeleteFunc(w.owed, func(k string, _ bool) bool { return gone(k) })
 	maps.DeleteFunc(w.undel, func(k string, _ time.Time) bool { return gone(k) })
 	maps.DeleteFunc(w.sent, func(k string, _ []time.Time) bool { return gone(k) })
 	maps.DeleteFunc(w.recovered, func(k, _ string) bool { return gone(k) })
