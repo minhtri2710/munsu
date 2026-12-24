@@ -39,6 +39,9 @@ import (
 
 var update = flag.Bool("update", false, "rewrite golden files")
 
+// Text views show local time, so a fixed zone keeps what they print the same on every machine.
+func init() { time.Local = time.FixedZone("", 7*3600) }
+
 // atStart is a runner made before any test's signal.Notify, so it reads the signals the test
 // binary inherited ignored.
 var atStart = plugin.NewRunner()
@@ -134,6 +137,8 @@ func newRig(t testing.TB, tty bool) *rig {
 		p, err := os.FindProcess(os.Getpid())
 		return p, nil, err
 	}
+	// The machine's own agent and shell are not the fixture's.
+	r.a.sys.Ancestry = func() ([]string, error) { return nil, nil }
 	r.a.bgReady = 30 * time.Second
 	return r
 }
@@ -565,6 +570,7 @@ func TestRefusals(t *testing.T) {
 		"restart with no ready watcher":                        {"started a background watcher for this home", "logging to $HOME/.munsu/watch.log", "munsu service install"},
 		"restart whose background watcher is ready in time":    {"started a background watcher for this home"},
 		"start with no watcher and no service":                 {"started a background watcher for this home", "new1"},
+		"start --dry-run with no watcher and no service":       {"without --dry-run munsu starts one in the background", `"state": "valid"`},
 	}
 	for _, c := range []struct {
 		name, host, seat string
@@ -643,9 +649,12 @@ func TestRefusals(t *testing.T) {
 			startable(t, r)
 			r.a.host = func(string, store.Home) (pane.Host, error) { return spawnHost{h: r.h}, nil }
 		}},
-		// TestStartEmptyBrief's "-m text" row is its nearest valid row: a dry run with a ready
-		// watcher.
-		{"start --dry-run with no ready watcher", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x", "--dry-run"}, notReady, noWatcher},
+		{"start --dry-run with no ready watcher of a registered service", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x", "--dry-run"}, "restart its service with munsu service restart", registeredStopped},
+		{"start --dry-run with no watcher and no service", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x", "--dry-run"}, "", func(t *testing.T, r *rig) {
+			noWatcher(t, r)
+			noErr(t, os.RemoveAll(r.h.Tasks("fix.login")))
+			startable(t, r)
+		}},
 		{"start with a ready watcher", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x"}, "", func(t *testing.T, r *rig) {
 			// fix.login's direct writer would hold the new task's primary.
 			noErr(t, os.RemoveAll(r.h.Tasks("fix.login")))
@@ -933,7 +942,9 @@ func TestStopChildrenFlag(t *testing.T) {
 		if dry := strings.Contains(c.args, "--dry-run"); dry != slices.Contains(names, "lone") {
 			t.Errorf("%s: tasks %v after the stop", c.args, names)
 		}
-		if next := strings.Contains(r.err.String(), "Next: munsu ls"); next != (c.tty && !strings.Contains(c.args, "--dry-run")) {
+		// One stopped task has its record to read; several leave only the list.
+		step := map[bool]string{true: "Next: munsu ls\n", false: "Next: munsu ls lone\n"}[strings.Contains(c.args, "--children stop")]
+		if next := strings.HasSuffix(r.err.String(), step); next != (c.tty && !strings.Contains(c.args, "--dry-run")) || !next && strings.Contains(r.err.String(), "Next:") {
 			t.Errorf("%s, tty %v: Next line %v in %q", c.args, c.tty, next, r.err.String())
 		}
 		if k, err := os.ReadFile(taskdir.Dir(r.h.Tasks("kid2")).TaskYAML()); strings.Contains(c.args, "--dry-run") && !strings.Contains(string(k), "lone/soldier-1") {
@@ -1283,7 +1294,7 @@ func (r *rig) plugin(t *testing.T) {
 }
 
 func TestStartDefaultProject(t *testing.T) {
-	const outside, twice, clash = "is not inside any project; run munsu init there or pass --project", "projects web, web2", "is not recorded, and project $dir already records /src/$dir; record it under another name with munsu init --project NAME"
+	const outside, twice, clash = "is not inside any project; cd to a git repository and run munsu init there, or pass --project", "projects web, web2", "is not recorded, and project $dir already records /src/$dir; record it under another name with munsu init --project NAME"
 	for _, c := range []struct {
 		name string
 		// recorded: none, the cwd's repository as web, or twice, as web and web2, apart from the

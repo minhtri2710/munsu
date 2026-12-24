@@ -506,7 +506,9 @@ func (s *Service) Status(h store.Home, environ []string) (Status, error) {
 		}
 	case st.State == "unregistered":
 		st.Next = Step{Verb: Install}.String()
-	case st.State == "registered" || st.State == "failed" || !st.Current:
+	// Every shell has its own PATH, and install would only write this one's over it, so a ready
+	// watcher whose registration differs in nothing else needs no step.
+	case st.State == "registered" || st.State == "failed" || !st.Current && !slices.Equal(st.Differs, []Diff{{Key: "PATH"}}):
 		st.Next = Step{Verb: Reinstall}.String()
 		if drops {
 			pairs := make([]string, len(st.Differs))

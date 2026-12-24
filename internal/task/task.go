@@ -75,8 +75,8 @@ type Sys struct {
 	// now and sleep are the clock every wait reads and paces itself by.
 	now   func() time.Time
 	sleep func(time.Duration)
-	// ancestry lists the caller's ancestor commands, nearest first.
-	ancestry func() ([]string, error)
+	// Ancestry lists the caller's ancestor commands, nearest first.
+	Ancestry func() ([]string, error)
 	// identWait and identTick bound and pace a spawn's wait for its ident, hangupWait how long
 	// closed seats' groups get to exit on the hangup, cwdWait and cwdTick how long killed seats get
 	// to leave their trees, and verifyWait and verifyTick a verify's checks.
@@ -119,7 +119,7 @@ const (
 )
 
 func OS() *Sys {
-	return &Sys{probe: proc.Probe, procs: proc.Procs, execve: proc.Exec, kill: syscall.Kill, pgid: syscall.Getpgid, loadAvg: proc.LoadAvg, ancestry: proc.Ancestry,
+	return &Sys{probe: proc.Probe, procs: proc.Procs, execve: proc.Exec, kill: syscall.Kill, pgid: syscall.Getpgid, loadAvg: proc.LoadAvg, Ancestry: proc.Ancestry,
 		now: time.Now, sleep: time.Sleep,
 		identWait: 10 * time.Second, identTick: 50 * time.Millisecond, hangupWait: 3 * time.Second, cwdWait: 5 * time.Second, cwdTick: 100 * time.Millisecond, verifyWait: 3 * time.Minute, verifyTick: 500 * time.Millisecond, adoptGap: harness.ScreenClear, rewindWait: time.Minute,
 		hook: func(point) {}}

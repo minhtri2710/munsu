@@ -118,17 +118,21 @@ func (a *app) scheduleTable(entries []schedule.Entry) string {
 	r := a.r()
 	rows := make([][]string, 0, len(entries))
 	for _, e := range entries {
-		next := e.Next.Format(time.RFC3339)
+		next := ui.Time(e.Next)
 		switch {
 		case e.Error != "":
 			next = "invalid: " + esc.Line(e.Error) + "; " + a.scheduleFix(e)
 		case e.Paused:
 			next = "paused"
 		}
+		last := "never"
+		if !e.LastFire.IsZero() {
+			last = ui.Time(e.LastFire)
+		}
 		// Each stored text is one escaped line; next is built of such lines.
 		cell := esc.Line
 		rows = append(rows, []string{ui.Bold(cell(e.Name)), cell(e.Cron), cell(e.Project), strconv.FormatBool(e.Paused), next,
-			e.LastFire.Format(time.RFC3339), cell(e.LastTask), cell(e.LastError)})
+			last, cell(e.LastTask), cell(e.LastError)})
 	}
 	return strings.Join([]string{r.Header("schedule ls", task.Count(len(entries), "schedule")), "",
 		r.Table([]string{"NAME", "CRON", "PROJECT", "PAUSED", "NEXT FIRE", "LAST FIRE", "LAST TASK", "LAST ERROR"}, rows)}, "\n")

@@ -10,6 +10,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 )
@@ -87,7 +88,7 @@ decides; a seat never does.`,
 					return err
 				}
 				a.emit(p, func(w io.Writer) {
-					fmt.Fprintf(w, "Requested: %s %s on %s at %s, revision %d, until %s\n", ask.Step, p.Outcome, p.Task, p.Sha, p.Revision, p.Expires.Local().Format(time.RFC3339))
+					fmt.Fprintf(w, "Requested: %s %s on %s at %s, revision %d, until %s\n", ask.Step, p.Outcome, p.Task, p.Sha, p.Revision, ui.Time(p.Expires))
 					fmt.Fprintf(w, "Confirm with: munsu formula confirm %s %s --request %s\n", ask.Run, ask.Step, p.ID)
 				})
 				return nil

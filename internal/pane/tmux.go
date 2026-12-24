@@ -102,7 +102,17 @@ func (t *tmux) list(a Addr) (tpane, error) {
 	if err != nil {
 		return tpane{}, err
 	}
-	out, err := t.tm(srv, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{"+opt+"}")
+	out, err := t.listing(srv, opt)
+	return find(srv, val, out, err)
+}
+
+// listing is every pane of server srv, each with its value of opt.
+func (t *tmux) listing(srv []string, opt string) ([]byte, error) {
+	return t.tm(srv, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{"+opt+"}")
+}
+
+// find is the pane tagged val in out, a listing of the panes of server srv that ended with err.
+func find(srv []string, val string, out []byte, err error) (tpane, error) {
 	if e, ok := errors.AsType[*tmuxError](err); ok && e.noServer {
 		return tpane{}, ErrGone
 	}
@@ -123,6 +133,40 @@ func (t *tmux) list(a Addr) (tpane, error) {
 		}
 	}
 	return tpane{}, ErrGone
+}
+
+// once is a tmux host whose Alive and PanePID read one listing of the seat panes, taken when one is
+// first asked. Alive answers from it only for a pane found there live with the seat's pid: any other
+// answer, as for a seat spawned since, is read again, so states are the same as t's.
+type once struct {
+	*tmux
+	list func() ([]byte, error)
+}
+
+// Once is h for one read-only snapshot, which drops it when it is built. What acts on a pane asks
+// h itself, and Kill and the other calls do here too.
+func Once(h Host) Host {
+	t, ok := h.(*tmux)
+	if !ok {
+		return h
+	}
+	return once{t, sync.OnceValues(func() ([]byte, error) { return t.listing(t.seats(), "@munsu_seat") })}
+}
+
+func (o once) Alive(a Addr, id proc.Ident) proc.State {
+	if pid, err := o.PanePID(a, id); err == nil && pid != 0 && pid == id.PID {
+		return proc.Running(id, o.probe)
+	}
+	return o.tmux.Alive(a, id)
+}
+
+func (o once) PanePID(a Addr, id proc.Ident) (int, error) {
+	if a.lead || a.foreign || a.id == "" {
+		return o.tmux.PanePID(a, id)
+	}
+	out, err := o.list()
+	p, err := find(nil, a.id, out, err)
+	return p.pid, err
 }
 
 // errMoved is a pane id that no longer holds the address it was resolved for.

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"time"
 
 	"github.com/minhtri2710/munsu/internal/device"
 	"github.com/minhtri2710/munsu/internal/esc"
@@ -36,7 +35,7 @@ func (a *app) deviceCmd() *cobra.Command {
 				}
 				for _, d := range ds {
 					fmt.Fprintf(w, "%s %s %s\n", ui.Bold(d.ID), esc.OneLine(d.Name),
-						ui.Dim("paired "+d.Created.Local().Format(time.DateTime)+", last seen "+d.LastSeen.Local().Format(time.DateTime)))
+						ui.Dim("paired "+ui.Time(d.Created)+", last seen "+ui.Time(d.LastSeen)))
 				}
 			})
 			return nil

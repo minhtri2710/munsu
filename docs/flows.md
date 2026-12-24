@@ -9,7 +9,7 @@ On a terminal, a lead's successful lifecycle command ends with one `Next:` line 
 | `review`, `restart <id>/<seat>` | `munsu inbox <id> --wait --timeout 5m` |
 | `check --task <id>` that passes | `munsu review <id>` |
 | `check` with no error | `munsu doctor` |
-| `stop <id>` | `munsu ls`; `munsu ls <id>` after `--seat`; the stop again while a stop apply is pending |
+| `stop <id>` | `munsu ls <id>`; `munsu ls` when child tasks stopped with it; the stop again while a stop apply is pending |
 
 No `Next:` line prints with `--json` or off a terminal, on a dry run or a failure, or in a seat, whose brief and doorbell give its next step: a seat's `done` and its requests are answered in its inbox.
 

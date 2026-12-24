@@ -592,7 +592,7 @@ func TestLifecycle(t *testing.T) {
 				{"the caller has the same servers", nil, nil, "", nil, nil, nil, false, false},
 				{"the caller lacks REX_SERVER", nil, del("REX_SERVER"), "", nil, []Diff{{"REX_SERVER", rex, ""}}, []string{"REX_SERVER=" + rex}, false, false},
 				{"the caller lacks both servers", nil, del("REX_SERVER", "HERDR_SOCKET_PATH"), "", nil, []Diff{{"HERDR_SOCKET_PATH", herdr, ""}, {"REX_SERVER", rex, ""}}, []string{"HERDR_SOCKET_PATH=" + herdr, "REX_SERVER=" + rex}, false, false},
-				{"the caller's PATH differs", nil, set("PATH=/opt/other"), "", nil, []Diff{{Key: "PATH"}}, nil, true, false},
+				{"the caller's PATH differs", nil, set("PATH=/opt/other"), "", nil, []Diff{{Key: "PATH"}}, nil, false, false},
 				{"the caller's PATH differs and it lacks REX_SERVER", nil, func(env []string) []string { return del("REX_SERVER")(set("PATH=/opt/other")(env)) }, "", nil, []Diff{{Key: "PATH"}, {"REX_SERVER", rex, ""}}, nil, true, false},
 				{"the caller changes REX_SERVER", nil, set("REX_SERVER=" + rex2), "", nil, []Diff{{"REX_SERVER", rex, rex2}}, nil, true, false},
 				{"the caller adds REX_SERVER", del("REX_SERVER"), nil, "", nil, []Diff{{"REX_SERVER", "", rex}}, nil, true, false},
@@ -629,7 +629,8 @@ func TestLifecycle(t *testing.T) {
 				}
 				st, err := s.Status(h, ce)
 				bare := st.Next == install || strings.HasPrefix(st.Next, install+";")
-				if err != nil || st.State != state || st.Current != (len(c.want) == 0) || !slices.Equal(st.Differs, c.want) || bare != c.install || (st.Next == "") != (len(c.want) == 0 && !c.stopped) || c.stopped && !c.install && !strings.HasPrefix(st.Next, "munsu service restart") {
+				quiet := !c.stopped && (len(c.want) == 0 || slices.Equal(c.want, []Diff{{Key: "PATH"}}))
+				if err != nil || st.State != state || st.Current != (len(c.want) == 0) || !slices.Equal(st.Differs, c.want) || bare != c.install || (st.Next == "") != quiet || c.stopped && !c.install && !strings.HasPrefix(st.Next, "munsu service restart") {
 					t.Errorf("%s: %+v %v", c.name, st, err)
 				}
 				for _, tok := range c.next {

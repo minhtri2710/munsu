@@ -513,6 +513,10 @@ func (a *app) pick(choices []string) (string, error) {
 		defer a.draw.Unlock()
 		fmt.Fprint(a.out, "\r\x1b[K")
 	}
+	if len(choices) == 1 {
+		fmt.Fprintf(a.err, "munsu: roles that set no harness run %s, the only one with a live pass\n", esc.Strip(choices[0]))
+		return choices[0], nil
+	}
 	var h string
 	err := a.form(huh.NewSelect[string]().Title("Harness for the roles that set none").Options(huh.NewOptions(choices...)...).Value(&h))
 	return h, err
@@ -559,7 +563,7 @@ func (a *app) request(req any) error {
 }
 
 // ready refuses unless the home's watcher is ready. With no watcher running and no service
-// registered, a lead's call first starts one in the background, as a dry run never does.
+// registered, a lead's call first starts one in the background; a dry run only says so.
 func (a *app) ready() error { return a.readyOr(true) }
 
 func (a *app) readyOr(launch bool) error {
@@ -567,8 +571,12 @@ func (a *app) readyOr(launch bool) error {
 	if w == beat.WatcherReady {
 		return nil
 	}
-	if launch && a.e.Seat == "" && a.launchWatch != nil && w == beat.WatcherStopped && !a.registered() {
-		return a.background()
+	if a.e.Seat == "" && a.launchWatch != nil && w == beat.WatcherStopped && !a.registered() {
+		if launch {
+			return a.background()
+		}
+		fmt.Fprintln(a.err, "munsu: no watcher runs this home; without --dry-run munsu starts one in the background")
+		return nil
 	}
 	return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, a.serviceStep(w, b).Clause())
 }
@@ -1380,10 +1388,10 @@ munsu stop fix.login --discard --children stop`,
 			case o.DryRun:
 			case len(r.Pending) > 0:
 				a.next(o.Typed(as[0]))
-			case o.Seat != "":
-				a.next("munsu ls " + as[0])
-			default:
+			case len(r.Stopped) > 0:
 				a.next("munsu ls")
+			default:
+				a.next("munsu ls " + as[0])
 			}
 			return nil
 		}}

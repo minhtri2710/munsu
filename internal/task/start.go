@@ -40,7 +40,8 @@ type StartOpts struct {
 	// refusal of a new task; a seat's request has none, and its refusal reaches the seat
 	// without the step.
 	Again string
-	// Pick asks the Human to choose one of choices; nil when there is no terminal.
+	// Pick asks the Human to choose one of choices, or takes the only one; nil when there is no
+	// terminal.
 	Pick   func(choices []string) (string, error)
 	DryRun bool
 	After  []string
@@ -64,7 +65,7 @@ func (o StartOpts) queueUUID() string {
 // repo is no project's.
 func noProject(e Env, name string) error {
 	if name == "" {
-		return &refusal.Refusal{Why: fmt.Sprintf("cwd %s is not inside any project", e.Cwd), Step: "run munsu init there or pass --project"}
+		return &refusal.Refusal{Why: fmt.Sprintf("cwd %s is not inside any project", e.Cwd), Step: "cd to a git repository and run munsu init there, or pass --project"}
 	}
 	return &refusal.Refusal{Why: fmt.Sprintf("no project %q in config.yaml", name), Step: "pass --project with a project munsu init recorded"}
 }
@@ -1195,7 +1196,7 @@ func leadHarness(e Env, o StartOpts, command string) (string, string, error) {
 			adapters = append(adapters, a)
 		}
 	}
-	cmds, err := e.Sys.ancestry()
+	cmds, err := e.Sys.Ancestry()
 	if err != nil {
 		return "", "", err
 	}

@@ -76,7 +76,7 @@ func TestRunLogsWarnings(t *testing.T) {
 			}
 			for _, l := range strings.Split(string(logs), "\n") {
 				if stamp, rest, ok := strings.Cut(strings.TrimLeft(l, "x"), " warning: "); ok && strings.Contains(rest, "it passed at another version") {
-					if at, err := time.ParseInLocation("2006/01/02 15:04:05", stamp, time.UTC); err != nil || time.Since(at).Abs() > time.Minute {
+					if at, err := time.ParseInLocation("2006/01/02 15:04:05", stamp, time.Local); err != nil || time.Since(at).Abs() > time.Minute {
 						t.Fatalf("stamp %q: %v", stamp, err)
 					}
 					return

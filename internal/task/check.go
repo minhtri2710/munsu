@@ -26,19 +26,23 @@ func CheckFiles(e Env) (errs, warns []string) {
 	return checkFiles(e, c, err, nil)
 }
 
-// NoLeadHarness warns, for each project, of each role of its own layout that sets no harness
-// when the harness that role would run here has a version_cmd not on PATH, which a
-// start refuses; each names the step that refusal gives. It runs no harness, but reads the
-// process table, so only munsu check and munsu doctor ask it.
+// NoLeadHarness warns of what a start refuses for roles that set no harness: for each project's
+// own layout, that the harness they would run here cannot run them or has no live pass; and once,
+// for the home, that no harness has one. Each is the refusal start gives. It reads the process
+// table and runs version_cmds, so only munsu check, munsu doctor and munsu init ask it.
 func NoLeadHarness(e Env, c *config.Config) []string {
 	var warns []string
-	hdir := e.Home.Harnesses()
+	e.Config, e.Warn = c, nil
+	f := &facts{e: e}
 	for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
 		l, err := layout.Load(c.Layout(p), e.Home.Layouts())
 		if err != nil {
 			continue
 		}
-		l = l.Apply(c, p)
+		// checkFiles names what is wrong in the layout itself.
+		if l = l.Apply(c, p); l.Validate(f) != nil {
+			continue
+		}
 		var bare []string
 		for _, rn := range slices.Sorted(maps.Keys(l.Roles)) {
 			if len(l.Roles[rn].Harness) == 0 {
@@ -48,18 +52,28 @@ func NoLeadHarness(e Env, c *config.Config) []string {
 		if len(bare) == 0 {
 			continue
 		}
-		h, from, err := leadHarness(e, StartOpts{}, "munsu start")
+		// An answer no harness gives is the same for every project. Which of several a person
+		// would pick is not known, so those are not checked further.
+		several := false
+		h, from, err := leadHarness(e, StartOpts{Project: p, Pick: func(c []string) (string, error) { several = len(c) > 1; return c[0], nil }}, "munsu start")
 		if err != nil {
+			return append(warns, err.Error())
+		}
+		if several {
 			continue
 		}
-		a, err := harness.Load(h, hdir)
-		if err != nil {
-			continue
+		fell := map[string]string{}
+		for _, rn := range bare {
+			r := l.Roles[rn]
+			r.Harness = config.Names{h}
+			l.Roles[rn], fell[rn] = r, from
 		}
-		if err := a.Installed(); err != nil {
-			for _, rn := range bare {
-				warns = append(warns, fmt.Sprintf("project %s: role %s has no harness, so it runs %s (from %s): %s: %v; set harness: on the role in layout %s, or pass --harness H", p, rn, h, from, strings.Join(a.VersionCmd, " "), err, l.Name))
-			}
+		if err = l.Validate(f); err == nil {
+			maps.DeleteFunc(l.Roles, func(rn string, _ layout.Role) bool { return fell[rn] == "" })
+			err = (&Task{Project: p, Layout: l}).verify(e, fell, false)
+		}
+		if err != nil {
+			warns = append(warns, "project "+p+": "+err.Error())
 		}
 	}
 	return warns

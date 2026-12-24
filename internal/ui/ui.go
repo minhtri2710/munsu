@@ -276,6 +276,19 @@ func Bar(percent, w int) string {
 	return p.ViewAs(float64(min(100, max(0, percent))) / 100)
 }
 
+// Time is t as every text view and page shows it: local time with its offset. JSON and records
+// stay in UTC.
+func Time(t time.Time) string { return t.Local().Format("2006-01-02 15:04:05 -07:00") }
+
+// Stamp is Time of an RFC 3339 text, which any other text stays as it is.
+func Stamp(s string) string {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return s
+	}
+	return Time(t)
+}
+
 func Dur(d time.Duration) string {
 	s := d.String()
 	if strings.HasSuffix(s, "m0s") {

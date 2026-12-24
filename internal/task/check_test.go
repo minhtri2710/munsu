@@ -194,15 +194,28 @@ func TestCheckLeadHarness(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, version string
-		warn          []string
+		// human: no agent runs munsu; unverified: no harness has a live pass.
+		human, unverified bool
+		warn              []string
 	}{
-		{"version_cmd not on PATH", "[munsu-no-such-bin, --version]", []string{"role soldier", "runs fake", "munsu-no-such-bin", "layout open", "--harness"}},
-		{"version_cmd on PATH", `[echo, "1.0"]`, nil},
+		{"version_cmd not on PATH", "[munsu-no-such-bin, --version]", false, false, []string{"role soldier", "runs fake", "munsu-no-such-bin", "layout open", "--harness"}},
+		{"version_cmd on PATH, a live pass", `[echo, "1.0"]`, false, false, nil},
+		{"version_cmd on PATH, no live pass", `[echo, "1.0"]`, false, true, []string{"project p: role soldier: fake has no live pass", "munsu harness verify fake --layout open --project p"}},
+		{"outside an agent, no harness installed", "[munsu-no-such-bin, --version]", true, true, []string{"no harness is installed", "munsu harness verify"}},
+		{"outside an agent, no live pass", `[echo, "1.0"]`, true, true, []string{"no installed harness has a live pass", "munsu harness verify fake --project p"}},
+		{"outside an agent, a live pass", `[echo, "1.0"]`, true, false, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			f.e.Sys.ancestry = func() ([]string, error) { return []string{"fakeagent --session s"}, nil }
+			f.e.Sys.Ancestry = func() ([]string, error) { return []string{"fakeagent --session s"}, nil }
+			if tc.human {
+				f.noOtherHarness()
+				f.e.Sys.Ancestry = func() ([]string, error) { return nil, nil }
+			}
+			if tc.unverified {
+				noErr(t, os.WriteFile(f.e.Home.Verified(), nil, 0o600))
+			}
 			os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(strings.Replace(fakeHarness, `[echo, "1.0"]`, tc.version, 1)), 0o600)
 			noErr(t, os.WriteFile(f.e.Home.Layouts("open.yaml"), []byte(strings.NewReplacer("name: duo", "name: open", "soldier:  {harness: fake, ", "soldier:  {").Replace(duo)), 0o600))
 			if _, err := config.Update(f.e.Home, func(c *config.Config) error {

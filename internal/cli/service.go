@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"time"
 
 	"github.com/minhtri2710/munsu/internal/service"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -78,7 +77,7 @@ munsu service status --json`, RunE: func(*cobra.Command, []string) error {
 					rows = append(rows, [2]string{"differs", service.Names(st.Differs)})
 				}
 				if st.PID != 0 {
-					rows = append(rows, [2]string{"pid", strconv.Itoa(st.PID)}, [2]string{"beat", st.Beat.UTC().Format(time.RFC3339)})
+					rows = append(rows, [2]string{"pid", strconv.Itoa(st.PID)}, [2]string{"beat", ui.Time(st.Beat)})
 				}
 				fmt.Fprintln(w, ui.KV(a.r().W, rows))
 				if st.Next != "" {

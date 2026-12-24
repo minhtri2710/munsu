@@ -68,7 +68,7 @@ func (a *app) offerCmd() *cobra.Command {
 			o := a.homeOffer(project, lay, harn)
 			a.emit(o, func(w io.Writer) {
 				reasons, notes := o.judge(wanted{})
-				fmt.Fprintln(w, ui.Bold("offer for "+project), ui.Dim("at "+o.At.Format(time.RFC3339)+", advisory"))
+				fmt.Fprintln(w, ui.Bold("offer for "+project), ui.Dim("at "+ui.Time(o.At)+", advisory"))
 				fmt.Fprintln(w, " "+verdictLine(reasons, notes))
 			})
 			return nil

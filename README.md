@@ -128,8 +128,8 @@ If the watcher stops, `send` and `done` still queue, and what they queue waits f
 | Group | Commands |
 | --- | --- |
 | Tasks | `start`, `fork`, `spawn` (add a seat), `ls`, `search`, `queue`, `formula`, `machine`, `dispatch`, `offer`, `dashboard`, `stop` |
-| Seats | `attach`, `view`, `send`, `inbox`, `exchange`, `hold`, `release`, `restart`, `rewind`, `status` |
-| Review | `done`, `review`, `dismiss`, `delivery` |
+| Seats | `attach`, `view`, `inspect`, `discover`, `observe`, `adopt`, `send`, `inbox`, `exchange`, `hold`, `release`, `restart`, `rewind`, `status` |
+| Review | `done`, `review`, `evidence`, `dismiss`, `delivery` |
 | Admin | `init`, `config`, `layout`, `harness`, `plugin`, `schedule`, `service`, `watch`, `serve`, `device`, `mcp`, `check`, `doctor`, `gc`, `skill`, `completion` |
 
 Plugin commands run as `munsu <name> <id>`; `munsu plugin list` names them.

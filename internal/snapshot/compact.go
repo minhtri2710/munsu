@@ -6,7 +6,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -215,7 +214,7 @@ func renderTask(w io.Writer, t CompactTask) {
 		if r := t.Round; r != nil {
 			rl := []string{fmt.Sprintf("  round %d of %d", r.N, t.Rounds), r.Sha, string(r.Outcome)}
 			if r.Due != nil {
-				rl = append(rl, "due "+r.Due.Format(time.RFC3339))
+				rl = append(rl, "due "+ui.Time(*r.Due))
 			}
 			for _, rs := range r.Reasons {
 				dis := ""

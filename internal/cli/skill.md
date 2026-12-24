@@ -51,7 +51,7 @@ Each section is a topic `munsu skill <topic>` prints, its name in lower case.
 
 ## Setup
 
-`munsu init` writes `~/.munsu/config.yaml` and registers the project. Then `munsu service install` registers the home's watcher with the real user's launchd or systemd `--user`, whatever `HOME` is, and waits until it is ready. No task starts, spawns or restarts a seat until a watcher is ready: with none running and no service registered, a lead's `munsu start` (not `--dry-run`), `review`, `restart`, `spawn` or `schedule run` starts `munsu watch` in the background, waits for it, and prints its pid, which `kill PID` ends; a registered service that is not running is never raced, and those commands name `munsu service restart`. Where no user manager should run it (CI, a container, a sandbox `HOME`), run `munsu watch` in the foreground instead. The watcher's log is `~/.munsu/watch.log` under the service or in the background and stderr under `munsu watch`, its times in UTC. The home must be on a local POSIX filesystem, for its locks, hard links and change detection; with an attribute cache (NFS, SMB, sshfs, a VM bind mount) the watcher can see mail, requests, hand-ins and seat changes late. `munsu service status` shows `registered` (the
+`munsu init` writes `~/.munsu/config.yaml` and registers the project. Then `munsu service install` registers the home's watcher with the real user's launchd or systemd `--user`, whatever `HOME` is, and waits until it is ready. No task starts, spawns or restarts a seat until a watcher is ready: with none running and no service registered, a lead's `munsu start` (`--dry-run` only says it would), `review`, `restart`, `spawn` or `schedule run` starts `munsu watch` in the background, waits for it, and prints its pid, which `kill PID` ends; a registered service that is not running is never raced, and those commands name `munsu service restart`. Where no user manager should run it (CI, a container, a sandbox `HOME`), run `munsu watch` in the foreground instead. The watcher's log is `~/.munsu/watch.log` under the service or in the background and stderr under `munsu watch`, its times local. The home must be on a local POSIX filesystem, for its locks, hard links and change detection; with an attribute cache (NFS, SMB, sshfs, a VM bind mount) the watcher can see mail, requests, hand-ins and seat changes late. `munsu service status` shows `registered` (the
 registration file exists), `loaded` (the user manager has it), `current` (the file matches
 `install`) and `restart_needed`: after you install a new munsu binary, it
 stays true until `munsu service restart` moves the watcher to it. With `--project`, `--host`,
@@ -66,7 +66,8 @@ not ready while a task is live; `munsu service status` says why. A watcher is st
 last beat is over {{.StaleSecs}}s old. Every command names the same step: `munsu service restart` for a
 watcher beside the home's registration file, since restart keeps that registration as it is,
 except that `munsu service status` names `munsu service install`, with what differs, for one
-that is not stale whose registration differs in more than a dropped server; for a stale one
+that is not stale whose registration differs in more than a dropped server (a ready one that
+differs in `PATH` alone needs no step); for a stale one
 with none, as a `munsu watch` you run yourself is, ending its pid yourself
 with `kill -CONT N && kill N`, since it holds the lock the service's watcher waits on and
 munsu signals no watcher; then, or for any other with none, `munsu service install`. A home

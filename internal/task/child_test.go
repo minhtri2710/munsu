@@ -967,7 +967,7 @@ func TestChildLeadHarness(t *testing.T) {
 			v, err := os.ReadFile(f.e.Home.Verified())
 			noErr(t, err)
 			noErr(t, os.WriteFile(f.e.Home.Verified(), []byte(string(v)+strings.NewReplacer("harness: fake,", "harness: fake2,", argsKey(fakeHarness, "", ""), argsKey(fake2, "", "")).Replace(strings.TrimPrefix(string(v), "rows:\n"))), 0o600))
-			f.e.Sys.ancestry = func() ([]string, error) { return []string{"fake2agent"}, nil }
+			f.e.Sys.Ancestry = func() ([]string, error) { return []string{"fake2agent"}, nil }
 			f.boss("children: {layouts: [duo]}\n")
 			f.leadless()
 			if _, err := Child(context.Background(), f.e, "boss/captain-1", StartOpts{ID: "kid", Brief: "child work", Layout: "duo", Harness: tc.flag}); err != nil {

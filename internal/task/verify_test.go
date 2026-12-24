@@ -858,8 +858,10 @@ func TestNewRepo(t *testing.T) {
 func TestNeeds(t *testing.T) {
 	t.Parallel()
 	need := func(provider string, args ...string) Need {
-		return Need{"p", harness.Key{Provider: provider, Args: argsKey(fakeHarness, "", "", args...)}}
+		return Need{"p", harness.Key{Provider: provider, Args: argsKey(fakeHarness, "", "", args...)}, true, true}
 	}
+	open := need("git-worktree")
+	open.Named = false
 	noiso := strings.NewReplacer("name: fake", "name: noiso", "isolate: {argv: [--isolate]}\n", "").Replace(fakeHarness)
 	for _, tc := range []struct {
 		name, layout string
@@ -867,10 +869,10 @@ func TestNeeds(t *testing.T) {
 		want         []Need
 	}{
 		{"roles list the harness", duo, false, []Need{need("git-worktree")}},
-		{"roles list no harness", strings.ReplaceAll(duo, "harness: fake, ", ""), false, []Need{need("git-worktree")}},
+		{"roles list no harness", strings.ReplaceAll(duo, "harness: fake, ", ""), false, []Need{open}},
 		{"roles list another harness", strings.ReplaceAll(duo, "harness: fake,", "harness: other,"), false, nil},
 		{"role args", strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, args: [--x]", 1), false, []Need{need("git-worktree", "--x"), need("git-worktree")}},
-		{"a reader with no harness skips one that cannot isolate", strings.ReplaceAll(duo, "harness: fake, ", ""), true, []Need{{"p", harness.Key{Provider: "git-worktree", Args: argsKey(noiso, "", "")}}}},
+		{"a reader with no harness skips one that cannot isolate", strings.ReplaceAll(duo, "harness: fake, ", ""), true, []Need{{"p", harness.Key{Provider: "git-worktree", Args: argsKey(noiso, "", "")}, false, false}}},
 		{"a headless writer with no harness skips one that cannot isolate", strings.Replace(strings.ReplaceAll(duo, "harness: fake, ", ""), "hand_in: true,", "hand_in: true, headless: true,", 1), true, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

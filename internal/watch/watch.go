@@ -293,7 +293,7 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 		return Held, err
 	}
 	defer store.Unflock(lk)
-	s.log.SetFlags(log.LstdFlags | log.LUTC)
+	s.log.SetFlags(log.LstdFlags)
 	for waited := false; ; s.sleep(filePoll) {
 		err := exclusive(ctx, lk, s.sleep)
 		if err == nil {
