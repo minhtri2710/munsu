@@ -235,4 +235,24 @@ func TestHandInCards(t *testing.T) {
 	if len(reader) != 1 || strings.Contains(reader[0].Summary, "abc123") || !strings.Contains(reader[0].Summary, "[redacted]") {
 		t.Errorf("reader: %+v", reader)
 	}
+
+	// A round 2 reader whose directory is a link, out of the task or to another seat, gives no
+	// card and leaves the others.
+	noErr(t, tk.Dir().AppendRounds(taskdir.Round{N: 2, Sha: sha, Outcome: taskdir.RoundOpen}))
+	linked := string(tk.SeatDir(tk.Readers(2)[0]))
+	outside := t.TempDir()
+	noErr(t, os.WriteFile(filepath.Join(outside, filepath.Base(d.Verdict())), []byte("PASS q9\n"), 0o600))
+	for name, target := range map[string]string{"out of the task": outside, "to another seat": string(d)} {
+		noErr(t, os.RemoveAll(linked))
+		if target != outside {
+			target, err = filepath.Rel(filepath.Dir(linked), target)
+			noErr(t, err)
+		}
+		noErr(t, os.Symlink(target, linked))
+		cards, err := HandInCards(f.e, "t1", tk.UUID, tk.HandinSeat())
+		noErr(t, err)
+		if len(cards) != 2 || cards[1].Seat != readers[0] {
+			t.Errorf("a reader directory linked %s: %+v", name, cards)
+		}
+	}
 }

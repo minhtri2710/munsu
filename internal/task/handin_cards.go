@@ -1,9 +1,8 @@
 package task
 
 import (
-	"errors"
-	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,27 +54,55 @@ func HandInCards(e Env, id, uuid, seat string) ([]HandInCard, error) {
 	if err != nil {
 		return nil, err
 	}
+	rt, err := t.dir.Root()
+	if err != nil {
+		return nil, err
+	}
+	defer rt.Close()
 	for _, rd := range rs {
 		for _, reader := range t.Readers(rd.N) {
 			if !writer && reader != seat {
 				continue
 			}
 			d := t.SeatDir(reader)
-			fi, err := os.Lstat(d.Verdict())
-			if errors.Is(err, fs.ErrNotExist) {
+			// A verdict reached through a link is another seat's, or none of the task's: no card.
+			at, ok := verdictTime(rt, string(t.dir), d.Verdict())
+			if !ok {
 				continue
-			} else if err != nil {
-				return nil, err
 			}
 			var gaps []string
 			rev := t.reviewEvidence(rd, reader, &gaps)
-			c := HandInCard{ID: "verdict:" + reader, At: fi.ModTime().UTC(), Type: "verdict", Sha: rd.Sha, Round: rd.N, Seat: reader,
+			c := HandInCard{ID: "verdict:" + reader, At: at, Type: "verdict", Sha: rd.Sha, Round: rd.N, Seat: reader,
 				Verdict: rev.Verdict, Dismissed: rev.Dismissed, Summary: t.verdictSummary(reader)}
 			cards = append(cards, c)
 		}
 	}
 	slices.SortStableFunc(cards, func(a, b HandInCard) int { return a.At.Compare(b.At) })
 	return cards, nil
+}
+
+// verdictTime is when the verdict file p of task dir was written. ok is false unless p is a
+// regular file reached from dir through real directories only.
+func verdictTime(rt *os.Root, dir, p string) (time.Time, bool) {
+	rel, err := filepath.Rel(dir, p)
+	if err != nil {
+		return time.Time{}, false
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	for i := range parts {
+		fi, err := rt.Lstat(filepath.Join(parts[:i+1]...))
+		switch {
+		case err != nil:
+			return time.Time{}, false
+		case i < len(parts)-1:
+			if !fi.IsDir() {
+				return time.Time{}, false
+			}
+		case fi.Mode().IsRegular():
+			return fi.ModTime().UTC(), true
+		}
+	}
+	return time.Time{}, false
 }
 
 // verdictSummary is the body of reader seat's verdict, or why it gave none.
