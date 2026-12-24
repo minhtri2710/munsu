@@ -23,7 +23,9 @@ const (
 	// hubWrite is how long one write may take before a reader that stalled is dropped.
 	hubWrite     = 10 * time.Second
 	hubKeepAlive = 15 * time.Second
-	hubBody      = 32 << 10
+	// hubClose is how long a channel waits for the window's last view of its seat to clean up.
+	hubClose = 5 * time.Second
+	hubBody  = 32 << 10
 )
 
 // channel is one live view of a window: Key is the window's name for it, Kind the opener that
@@ -63,6 +65,8 @@ type conn struct {
 	p   who
 	ctx context.Context
 	out chan frame
+	// wait is hubClose, but in a test.
+	wait time.Duration
 
 	mu      sync.Mutex
 	rev     int
@@ -104,7 +108,7 @@ func (h *hub) add(ctx context.Context, p who) (*conn, *notice) {
 	if mine >= hubWindows || len(h.conns) >= hubConns {
 		return nil, &notice{Why: fmt.Sprintf("%d workspace windows are already live", max(mine, 1)), Step: "close one, then reload this window"}
 	}
-	c := &conn{id: rand.Text(), p: p, ctx: ctx, out: make(chan frame), open: map[string]*running{}, closing: map[*running]bool{}}
+	c := &conn{id: rand.Text(), p: p, ctx: ctx, out: make(chan frame), wait: hubClose, open: map[string]*running{}, closing: map[*running]bool{}}
 	h.conns[c.id] = c
 	return c, nil
 }
@@ -206,9 +210,14 @@ func (c *conn) serve(r *running, after []*running, open opener) {
 		close(r.done)
 		c.mu.Unlock()
 	}()
+	late := time.NewTimer(c.wait)
+	defer late.Stop()
 	for _, old := range after {
 		select {
 		case <-old.done:
+		case <-late.C:
+			c.push(r.ctx, r, "refused", notice{Why: "the last view of this seat has not closed yet", Step: "open it again in a moment"})
+			return
 		case <-r.ctx.Done():
 			return
 		}
@@ -284,10 +293,11 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 		write("end", ended{notice: *no})
 		return
 	}
-	defer s.hub.drop(c)
+	// A view that is slow to clean up holds its own goroutine here, not the window's place.
 	defer c.end()
+	defer s.hub.drop(c)
 	defer cancel()
-	if !write("conn", map[string]string{"conn": c.id}) {
+	if !write("conn", map[string]string{"conn": c.id, "principal": s.marker(p)}) {
 		return
 	}
 	c.wg.Go(func() { s.guard("tree", func() { s.follow(ctx, c) }) })
