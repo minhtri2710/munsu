@@ -117,7 +117,11 @@ func sessionCookie(r *http.Request) string {
 func cookieID(r *http.Request) string { return cookie(r, sessionCookie(r)) }
 
 // who is the principal authed admitted: a bearer, a sign-in session or a paired device.
-type who struct{ session, device, bearer string }
+type who struct {
+	session, device, bearer string
+	// loopback is a request from a loopback address.
+	loopback bool
+}
 
 type whoKey struct{}
 
@@ -161,7 +165,10 @@ func (s *server) local(r *http.Request) bool {
 // sign-in, and anything else (htmx, fetch, a POST) gets 401.
 func (s *server) authed(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		admit := func(p who) { next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), whoKey{}, p))) }
+		admit := func(p who) {
+			p.loopback = device.Loopback(r.RemoteAddr)
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), whoKey{}, p)))
+		}
 		local := s.local(r)
 		if values := r.Header.Values("Authorization"); len(values) > 0 {
 			scheme, token, _ := strings.Cut(values[0], " ")

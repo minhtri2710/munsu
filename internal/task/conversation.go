@@ -66,8 +66,15 @@ type ConversationCard struct {
 	Type string    `json:"type"`
 	From string    `json:"from,omitempty"`
 	To   string    `json:"to,omitempty"`
-	Text string    `json:"text"`
+	Text string    `json:"text,omitempty"`
 	Cut  bool      `json:"cut,omitempty"`
+	// The rest are a HandInCard's.
+	Sha       string          `json:"sha,omitempty"`
+	Round     int             `json:"round,omitempty"`
+	Seat      string          `json:"seat,omitempty"`
+	Verdict   taskdir.Verdict `json:"verdict,omitempty"`
+	Dismissed bool            `json:"dismissed,omitempty"`
+	Summary   string          `json:"summary,omitempty"`
 }
 
 // NoConversation is why a seat shows none, and whether its terminal is there to read instead.
@@ -215,7 +222,7 @@ func (c *Transcripts) Page(e Env, id, name, uuid, before string) (ConversationPa
 			p.Items = append([]ConversationItem{{ID: "cut", Type: harness.BlockCompaction, Text: "Earlier entries are past what munsu reads."}}, p.Items...)
 		}
 	}
-	if p.Cards, err = src.mail(since, until); err != nil {
+	if p.Cards, err = src.cards(e, since, until); err != nil {
 		return ConversationPage{}, err
 	}
 	return p, nil
@@ -233,12 +240,20 @@ func (c *Transcripts) Stamp(e Env, id, name, uuid string) (string, error) {
 	if src.none != nil {
 		fmt.Fprint(&b, " ", src.none.Why)
 	}
-	paths := []string{src.path}
 	boxes, err := src.boxes()
 	if err != nil {
 		return "", err
 	}
-	for _, p := range append(paths, boxes...) {
+	seats, err := src.t.dir.SeatNames()
+	if err != nil {
+		return "", err
+	}
+	// The journal, the rounds and the verdicts are what hand-in cards are read from.
+	paths := append(boxes, src.path, src.t.dir.Events(), src.t.dir.Round())
+	for _, s := range seats {
+		paths = append(paths, src.t.SeatDir(s).Verdict())
+	}
+	for _, p := range paths {
 		if fi, err := os.Lstat(p); err == nil {
 			fmt.Fprint(&b, " ", fi.Size(), " ", fi.ModTime().UnixNano())
 		}
@@ -260,6 +275,27 @@ func (c *conversationSource) boxes() ([]string, error) {
 	for _, s := range seats {
 		out = append(out, c.t.SeatDir(s).Inbox())
 	}
+	return out, nil
+}
+
+// cards are the mail, hand-ins and verdicts of the seat from since on and, with until set,
+// before it, oldest first.
+func (c *conversationSource) cards(e Env, since, until time.Time) ([]ConversationCard, error) {
+	out, err := c.mail(since, until)
+	if err != nil {
+		return nil, err
+	}
+	handins, err := HandInCards(e, c.t.ID, c.t.UUID, c.seat)
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range handins {
+		if !h.At.Before(since) && (until.IsZero() || h.At.Before(until)) {
+			out = append(out, ConversationCard{ID: h.ID, At: h.At, Type: h.Type, Sha: h.Sha, Round: h.Round, Seat: h.Seat,
+				Verdict: h.Verdict, Dismissed: h.Dismissed, Summary: h.Summary})
+		}
+	}
+	slices.SortStableFunc(out, func(a, b ConversationCard) int { return a.At.Compare(b.At) })
 	return out, nil
 }
 

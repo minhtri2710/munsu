@@ -21,6 +21,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/api"
 	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/device"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -260,6 +261,9 @@ func newRig(t *testing.T, c Config) *actionRig {
 		}
 		return task.Env{Home: h, Config: c, Plugins: plugin.Open(h, c, os.Environ(), plugin.NewRunner()), Environ: os.Environ(), Sys: task.OS(),
 			Host: func(string) (pane.Host, error) { return host, nil }}, nil
+	}
+	if c.LAN != nil {
+		c.LAN.Devices = device.NewStore(h)
 	}
 	logs := &strings.Builder{}
 	lg := log.New(logs, "", 0)

@@ -34,6 +34,7 @@ Representative paths are shown below; not every host, seat or task creates every
   rex.yaml                       # Rex session ownership record
   verified.yaml                  # harness verification results
   api-receipts.yaml              # munsu serve's Idempotency-Key receipts, 24 hours, newest 512
+  conversations.yaml             # whether paired devices read conversations in the workbench
   devices.yaml                   # devices paired with munsu serve --lan: id, name, times, token SHA-256
   devices.lock
   tls/                           # munsu serve --lan's self-signed cert.pem and key.pem

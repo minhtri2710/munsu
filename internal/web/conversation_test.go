@@ -1,0 +1,108 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
+)
+
+// TestConversationAccess: who reads a conversation and who changes that, by principal, address
+// and setting. No task exists here, so a reader that passes the policy gets 404.
+func TestConversationAccess(t *testing.T) {
+	l := newLAN(t)
+	phone := []*http.Cookie{l.pair("phone")}
+	session := []*http.Cookie{cookieNamed(l.do(lanReq{method: "POST", path: "/login", from: loopPeer, form: url.Values{"token": {token}}}), sessionCookiePrefix+"0")}
+	bearer := map[string]string{"Authorization": "Bearer " + token}
+	const page, access = "/tasks/t1/seats/soldier-1/conversation", "/ui/conversation/access"
+	get := func(path, from string, c []*http.Cookie) lanReq {
+		return lanReq{method: "GET", path: path, from: from, cookies: c}
+	}
+	set := func(from, v string, c []*http.Cookie) lanReq {
+		return lanReq{method: "POST", path: access, from: from, cookies: c, form: url.Values{"paired_devices": {v}}}
+	}
+	file := l.home.ConversationAccess()
+	for _, c := range []struct {
+		name   string
+		before func()
+		in     lanReq
+		code   int
+		want   string
+	}{
+		{"loopback session reads", nil, get(page, loopPeer, session), 404, ""},
+		{"loopback bearer reads", nil, lanReq{method: "GET", path: page, from: loopPeer, header: bearer}, 404, ""},
+		{"device from the LAN is refused", nil, get(page, lanPeer, phone), 403, "paired devices"},
+		{"device from loopback is still a device", nil, get(page, loopPeer, phone), 403, "paired devices"},
+		{"device sees it may not change", nil, get(access, loopPeer, phone), 200, `{"paired_devices":false,"may_change":false}`},
+		{"loopback sees it may", nil, get(access, loopPeer, session), 200, `{"paired_devices":false,"may_change":true}`},
+		{"device turns it on", nil, set(loopPeer, "1", phone), 403, "loopback"},
+		{"cross-origin turn on", nil, lanReq{method: "POST", path: access, from: loopPeer, cookies: session, header: map[string]string{"Origin": "https://evil.example"}, form: url.Values{"paired_devices": {"1"}}}, 403, ""},
+		{"no value", nil, set(loopPeer, "yes", session), 400, "1 or 0"},
+		{"loopback turns it on", nil, set(loopPeer, "1", session), 200, `"paired_devices":true`},
+		{"device now reads", nil, get(page, lanPeer, phone), 404, ""},
+		{"nobody signed in still does not", nil, lanReq{method: "GET", path: page, from: lanPeer, header: map[string]string{"HX-Request": "true"}}, 401, ""},
+		{"a setting that does not read is off", func() { noErr(t, os.WriteFile(file, []byte("paired_devices: maybe\n"), 0o600)) }, get(page, lanPeer, phone), 403, "paired devices"},
+		{"turned off", nil, set(loopPeer, "0", session), 200, `"paired_devices":false`},
+		{"device refused again", nil, get(page, lanPeer, phone), 403, ""},
+	} {
+		if c.before != nil {
+			c.before()
+		}
+		if w := l.do(c.in); w.Code != c.code || !strings.Contains(w.Body.String(), c.want) {
+			t.Errorf("%s: %d %s, want %d holding %q", c.name, w.Code, w.Body, c.code, c.want)
+		}
+	}
+}
+
+// TestConversationChange: what a follower is sent after a page it was shown.
+func TestConversationChange(t *testing.T) {
+	item := func(id, text string) task.ConversationItem { return task.ConversationItem{ID: id, Text: text} }
+	was := task.ConversationPage{Session: "s", Last: "a", Items: []task.ConversationItem{item("a.0", "x")}}
+	with := func(f func(*task.ConversationPage)) task.ConversationPage {
+		p := was
+		f(&p)
+		return p
+	}
+	for _, c := range []struct {
+		name  string
+		now   task.ConversationPage
+		event string
+		items int
+	}{
+		{"nothing new", was, "", 0},
+		{"an entry added", with(func(p *task.ConversationPage) { p.Items = []task.ConversationItem{item("a.0", "x"), item("b.0", "y")} }), "items", 1},
+		{"a tool finished", with(func(p *task.ConversationPage) { p.Items = []task.ConversationItem{item("a.0", "done")} }), "items", 1},
+		{"a rewind", with(func(p *task.ConversationPage) { p.Items = []task.ConversationItem{item("b.0", "y")} }), "page", 1},
+		{"a fork or restart", with(func(p *task.ConversationPage) { p.Session = "t" }), "page", 1},
+		{"the file gone", with(func(p *task.ConversationPage) { p.Unavailable = &task.NoConversation{Why: "gone"} }), "page", 1},
+	} {
+		event, data := conversationChange(was, c.now, false)
+		n := 0
+		switch d := data.(type) {
+		case conversationItems:
+			n = len(d.Items)
+		case task.ConversationPage:
+			n = len(d.Items)
+		}
+		if event != c.event || n != c.items {
+			t.Errorf("%s: %q %d, want %q %d", c.name, event, n, c.event, c.items)
+		}
+	}
+
+	// A follower of a task that is not there is told once and returns.
+	s := &server{cfg: Config{Home: store.Home{Root: t.TempDir()}}, poll: time.Millisecond}
+	var got []string
+	s.followConversation(context.Background(), "t1", "soldier-1", "", func(event string, _ any) bool {
+		got = append(got, event)
+		return true
+	})
+	if len(got) != 1 || got[0] != "end" {
+		t.Errorf("events %q", got)
+	}
+}
