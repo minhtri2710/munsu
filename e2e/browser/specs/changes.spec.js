@@ -9,7 +9,7 @@ const formulaYAML = `name: wfchanges
 steps:
   - id: build
     layout: webloop
-    brief: "soldier: printf 'one\\\\ntwo\\\\n' > notes.txt && printf 'a\\\\0b' > blob.bin && echo more >> README && git add -A && git commit -qm wf && munsu done -m wf && echo draft > draft.txt"
+    brief: "soldier: printf 'one\\\\n<i>two</i>\\\\n' > notes.txt && printf 'a\\\\0b' > blob.bin && echo more >> README && git add -A && git commit -qm wf && munsu done -m wf && echo draft > draft.txt"
   - {id: go, kind: approval, of: build}
 `;
 
@@ -23,57 +23,69 @@ test("the changes panel shows a hand-in and decides it", async ({ page, rig }, i
   const [{ task: id }, { sha }] = status().steps;
 
   await signIn(page, rig);
-  const file = encodeURIComponent("/tasks/" + id + "/handin/" + sha + "?file=notes.txt");
-  if (phone) {
-    await page.goto(rig.base + "/ui/shell?at=" + file);
-  } else {
-    await page.goto(rig.base + "/ui/shell");
-    await page.getByRole("button", { name: id + " / soldier-1" }).click();
-    const panel = page.locator("#panel");
-    await expect(panel.getByRole("button", { name: /notes\.txt/ })).toContainText("+2");
-    await expect(panel.getByRole("button", { name: /blob\.bin/ })).toContainText("binary");
-    await expect(panel).toContainText("1 uncommitted file. They are not part of this hand-in.");
-    await expect(panel).not.toContainText("draft.txt");
-    // A file at the top has no directory line.
-    await expect(panel.getByRole("button", { name: /README/ }).locator("small")).toHaveText("");
-    await expect(panel.locator(".p-head .chip")).toBeInViewport({ ratio: 1 });
-    await checkView(page, info, "changes-panel");
-    await page.emulateMedia({ colorScheme: "light" });
-    await checkView(page, info, "changes-panel-light");
-    await page.emulateMedia({ colorScheme: "dark" });
+  // A hand-in's URL, as the task page links it, opens the task with the panel at it: at the
+  // side, or in a sheet.
+  const handin = rig.base + "/tasks/" + id + "/handin/" + sha;
+  const panel = page.locator(phone ? "#sheet" : "#panel");
+  await page.goto(rig.base + "/tasks/" + id);
+  await page.getByRole("link", { name: /^Latest hand-in/ }).click();
+  await expect(panel.getByRole("button", { name: /notes\.txt/ })).toBeVisible();
+  await page.goto(handin);
+  await expect(panel.getByRole("button", { name: /notes\.txt/ })).toContainText("+2");
+  await expect(panel.getByRole("button", { name: /blob\.bin/ })).toContainText("binary");
+  await expect(panel).toContainText("1 uncommitted file. They are not part of this hand-in.");
+  await expect(panel).not.toContainText("draft.txt");
+  // A file at the top has no directory line.
+  await expect(panel.getByRole("button", { name: /README/ }).locator("small")).toHaveText("");
+  await expect(panel.locator(".p-head .chip")).toBeInViewport({ ratio: 1 });
+  await checkView(page, info, "changes-panel");
+  await page.emulateMedia({ colorScheme: "light" });
+  await checkView(page, info, "changes-panel-light");
+  await page.emulateMedia({ colorScheme: "dark" });
 
-    await panel.getByRole("button", { name: "Review", exact: true }).click();
-    await panel.locator("summary").filter({ hasText: "readme" }).click();
-    await expect(panel.locator("pre")).toContainText("readme ok");
-    await checkView(page, info, "changes-review");
+  await panel.getByRole("button", { name: "Review", exact: true }).click();
+  await panel.locator("summary").filter({ hasText: "readme" }).click();
+  await expect(panel.locator("pre")).toContainText("readme ok");
+  await expect(panel.getByRole("region", { name: "Required checks" }).locator(".chip")).toHaveText("passed");
+  await checkView(page, info, "changes-review");
 
-    await panel.getByRole("button", { name: "Approve " + sha.slice(0, 7) }).click();
-    await page.getByRole("button", { name: "Confirm: Approve " + sha.slice(0, 7) }).click();
-    await expect(panel).toContainText("Approved go");
-    await expect(panel.getByRole("button", { name: /^Approve/ })).toHaveCount(0);
-    expect(status().steps[1].outcome).toBe("approved");
+  await panel.getByRole("button", { name: "Approve " + sha.slice(0, 7) }).click();
+  await page.getByRole("button", { name: "Confirm: Approve " + sha.slice(0, 7) }).click();
+  await expect(panel).toContainText("Approved go");
+  await expect(panel.getByRole("button", { name: /^Approve/ })).toHaveCount(0);
+  expect(status().steps[1].outcome).toBe("approved");
 
-    await panel.getByRole("button", { name: /^Open a review round/ }).click();
-    await expect(panel).toContainText("Round 1 opened");
+  await panel.getByRole("button", { name: /^Open a review round/ }).click();
+  await expect(panel).toContainText("Round 1 opened on " + sha.slice(0, 7));
 
-    await panel.getByRole("button", { name: "Changes" }).click();
-    // Why no decision is offered shows where Approve would be, not only under Review.
-    const record = path.join(rig.munsuHome, "formula-runs", run, "run.yaml");
-    const kept = fs.readFileSync(record);
-    fs.writeFileSync(record, "not: [a run");
-    await expect(panel).toContainText("so no decision is offered here");
-    fs.writeFileSync(record, kept);
-    await expect(panel).not.toContainText("so no decision is offered here");
-    await panel.getByRole("button", { name: /notes\.txt/ }).click();
-  }
+  await panel.getByRole("button", { name: /^Changes/ }).click();
+  // Why no decision is offered shows where Approve would be, not only under Review.
+  const record = path.join(rig.munsuHome, "formula-runs", run, "run.yaml");
+  const kept = fs.readFileSync(record);
+  fs.writeFileSync(record, "not: [a run");
+  await expect(panel).toContainText("so no decision is offered here");
+  fs.writeFileSync(record, kept);
+  await expect(panel).not.toContainText("so no decision is offered here");
+  await panel.getByRole("button", { name: /notes\.txt/ }).click();
 
   const diff = page.getByLabel("Diff of notes.txt");
-  await expect(diff.locator(".ln.a")).toHaveText(["1+one", "2+two"]);
+  await expect(diff.locator(".ln.a")).toHaveText(["1+one", "2+<i>two</i>"]);
   await checkView(page, info, "changes-diff");
   await page.getByRole("button", { name: "Next file (j)" }).click();
   await expect(page.locator(".view-head code.path")).not.toHaveText("notes.txt");
   await page.keyboard.press("k");
   await expect(page.locator(".view-head code.path")).toHaveText("notes.txt");
 
-  for (const t of rig.json("ls").tasks || []) if (t.id === id) rig.munsu("stop", id, "--discard");
+  // The file's own URL opens its diff; a stopped run's opens by its uuid.
+  await page.goto(handin + "?file=notes.txt");
+  await expect(diff.locator(".ln.a")).toHaveText(["1+one", "2+<i>two</i>"]);
+  const { uuid } = await (await page.request.get(rig.base + "/tasks/" + id + "/changes")).json();
+  rig.munsu("stop", id, "--discard");
+  await page.goto(handin + "?uuid=" + uuid);
+  await expect(panel.getByRole("button", { name: /notes\.txt/ })).toContainText("+2");
+  await expect(panel).toContainText("stopped");
+  await expect(panel).not.toContainText("uncommitted");
+  await checkView(page, info, "changes-stopped");
+  await page.goto(handin + "?uuid=" + uuid + "&file=notes.txt");
+  await expect(diff.locator(".ln.a")).toHaveText(["1+one", "2+<i>two</i>"]);
 });

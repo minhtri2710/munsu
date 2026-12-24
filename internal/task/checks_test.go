@@ -247,19 +247,16 @@ func TestRequiredChecksGate(t *testing.T) {
 // the ones they started under; a stale result is refused with its cause and records nothing.
 func TestRequiredChecksOffFlock(t *testing.T) {
 	t.Parallel()
-	check := func(e Env, sha string) error { _, err := RunChecks(context.Background(), e, "t1", sha); return err }
-	review := func(e Env, _ string) error { _, _, err := Review(context.Background(), e, "t1", ""); return err }
-	// The run is read before the goroutine that reviews it starts.
-	var run string
-	reviewRun := func(e Env, _ string) error {
+	check := func(e Env, _, sha string) error { _, err := RunChecks(context.Background(), e, "t1", sha); return err }
+	review := func(e Env, _, _ string) error { _, _, err := Review(context.Background(), e, "t1", ""); return err }
+	reviewRun := func(e Env, run, _ string) error {
 		e.Run = run
-		_, _, err := Review(context.Background(), e, "t1", "")
-		return err
+		return review(e, "", "")
 	}
 	moved := func(tk *Task, sha string) error { return tk.dir.WriteHandedIn(sha) }
 	for _, tc := range []struct {
 		name string
-		run  func(e Env, sha string) error
+		run  func(e Env, run, sha string) error
 		// meanwhile runs under the task flock while the checks run.
 		meanwhile func(tk *Task, sha string) error
 		err       string
@@ -272,18 +269,19 @@ func TestRequiredChecksOffFlock(t *testing.T) {
 		{"review of a run: nothing moves while the checks run", reviewRun, func(*Task, string) error { return nil }, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			f.work(tk)
 			sha, err := tk.Tip(context.Background(), f.e, "soldier-1")
 			noErr(t, err)
-			run = tk.UUID
+			run := tk.UUID
 			dir := t.TempDir()
 			started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
 			f.e.Config.Projects["p"] = config.Project{Path: f.primary, RequiredChecks: []config.RequiredCheck{{Name: "wait",
 				Command: []string{"sh", "-c", "touch " + started + "; while [ ! -e " + release + " ]; do sleep 0.02; done"}, Timeout: time.Minute}}}
 			done := make(chan error, 1)
-			go func() { done <- tc.run(f.e, sha) }()
+			go func() { done <- tc.run(f.e, run, sha) }()
 			for _, err := os.Stat(started); err != nil; _, err = os.Stat(started) {
 				time.Sleep(10 * time.Millisecond)
 			}
