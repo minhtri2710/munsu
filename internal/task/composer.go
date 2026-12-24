@@ -335,14 +335,13 @@ func SeatFiles(ctx context.Context, e Env, id, seat, uuid, q string) (files []st
 	if tree, err = worktree.VerifyFast(ctx, e.Git("", env), p, tree.Path); err != nil {
 		return nil, false, refusal.Lead("seat "+t.tag(seat)+" tree failed adoption: ", err, "")
 	}
-	out, cut, err := e.Git(tree.Path, env).RunLimit(ctx, fileListMax, "--no-optional-locks", "ls-files", "-z", "--cached")
+	out, cut, err := e.Git(tree.Path, env).RunRaw(ctx, fileListMax, "--no-optional-locks", "ls-files", "-z", "--cached")
 	if err != nil {
 		return nil, false, err
 	}
+	// The last element is what follows the last NUL: nothing, or a path the cap cut.
 	all := strings.Split(out, "\x00")
-	if cut {
-		all = all[:len(all)-1]
-	}
+	all = all[:len(all)-1]
 	q = strings.ToLower(q)
 	for _, f := range all {
 		if !filepath.IsLocal(f) || !utf8.ValidString(f) || strings.ContainsFunc(f, unicode.IsControl) || !strings.Contains(strings.ToLower(f), q) {

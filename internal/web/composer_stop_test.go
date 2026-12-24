@@ -16,6 +16,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/testwait"
@@ -199,5 +200,59 @@ func TestComposerStop(t *testing.T) {
 	}
 	if len(journal) != 6 || !strings.Contains(journal[1], "shows the turn stopped") || !strings.Contains(journal[3], "did not show") {
 		t.Errorf("journal: %q", journal)
+	}
+
+	// While serve waits for the proof the seat restarts, or another run takes the id: neither's
+	// session proves the stop, and another run's journal gets no outcome.
+	during := func(turn, parent string, change func()) int {
+		t.Helper()
+		said(prompt(turn, parent))
+		before := r.host.typedInto(tag)
+		changed := make(chan struct{})
+		go func() {
+			defer close(changed)
+			testwait.Until(t, 10*time.Second, 10*time.Millisecond, func() bool { return r.host.typedInto(tag) != before }, "the key")
+			// Under the flock, which the press holds through the key.
+			lk, err := store.LockTasks(r.h, []string{"st.t"})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer lk.Unlock()
+			change()
+			said(`{"type":"user","uuid":"i-` + turn + `","parentUuid":"` + turn + `","message":{"content":"[Request interrupted by user]"}}`)
+		}()
+		now, err := tk.SeatDir("soldier-1").Seat()
+		noErr(t, err)
+		proven, err := task.Interrupt(context.Background(), fresh, "st.t", "soldier-1", tk.UUID, now.Gen, turn)
+		noErr(t, err)
+		<-changed
+		if proven {
+			t.Errorf("turn %s: a later run or generation proved the stop", turn)
+		}
+		evs, err := tk.Dir().ReadEvents(0)
+		noErr(t, err)
+		n := 0
+		for _, ev := range evs {
+			if ev.Turn == turn {
+				n++
+			}
+		}
+		return n
+	}
+	if n := during("u4", "u3", func() {
+		s, err := tk.SeatDir("soldier-1").Seat()
+		noErr(t, err)
+		s.Gen++
+		noErr(t, store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), s))
+	}); n != 2 {
+		t.Errorf("after a restart the run has %d events of the turn, want the key and its outcome", n)
+	}
+	if n := during("u5", "i-u4", func() {
+		b, err := os.ReadFile(tk.Dir().TaskYAML())
+		noErr(t, err)
+		noErr(t, store.WriteFile(tk.Dir().TaskYAML(), []byte(strings.Replace(string(b), tk.UUID, task.NewUUID(), 1)), 0o600))
+	}); n != 1 {
+		t.Errorf("another run under the id has %d events of the turn, want the key alone", n)
 	}
 }

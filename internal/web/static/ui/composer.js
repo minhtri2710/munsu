@@ -1,6 +1,6 @@
 // The message box under a conversation: send, queue or steer, attached files, @ names and the
 // stop of a running turn. It sends nothing again by itself.
-import { html, api, useEffect, useRef, useState, useFeed, useMedia } from "./lib.js";
+import { html, api, principal, useEffect, useRef, useState, useMedia } from "./lib.js";
 import { Icon, IconBtn, Mark, Chip, Outcome } from "./kit.js";
 import { readDraft, writeDraft } from "./drafts.js";
 
@@ -14,7 +14,6 @@ const AT = /(^|\s)@([^\s@]*)$/;
 export function Composer({ run, seat, visible, show }) {
   const tag = run.id + "/" + seat.name;
   const base = "/tasks/" + encodeURIComponent(run.id) + "/seats/" + encodeURIComponent(seat.name) + "/";
-  const principal = useFeed().principal || "";
   const coarse = useMedia("(pointer: coarse)");
   const [text, setText] = useState(() => readDraft(principal, run.uuid, seat.name));
   const [files, setFiles] = useState([]);
@@ -29,9 +28,6 @@ export function Composer({ run, seat, visible, show }) {
   const box = useRef(null), picker = useRef(null), alive = useRef(true), asked = useRef(0), ids = useRef(0);
 
   useEffect(() => () => { alive.current = false; }, []);
-  useEffect(() => {
-    if (principal) setText((now) => now || readDraft(principal, run.uuid, seat.name));
-  }, [principal]);
 
   // The turn and the notes change on their own, so they are read again while the box shows, and
   // sooner while a turn may be running.

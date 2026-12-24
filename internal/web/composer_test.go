@@ -206,6 +206,10 @@ func TestComposer(t *testing.T) {
 	}
 
 	// @: the files git tracks in the seat's own tree, and the task's other seats.
+	seated, err := tk.SeatDir("soldier-1").Seat()
+	noErr(t, err)
+	noErr(t, os.WriteFile(filepath.Join(seated.Tree.Path, " lead.txt"), nil, 0o600))
+	git(t, seated.Tree.Path, "add", " lead.txt")
 	files := func(run, q string) (int, string) {
 		t.Helper()
 		in, err := json.Marshal(map[string]string{"uuid": run, "q": q})
@@ -215,7 +219,7 @@ func TestComposer(t *testing.T) {
 	if code, body := files("0000", ""); code != 409 {
 		t.Errorf("files of another run: %d %s", code, body)
 	}
-	for q, want := range map[string]string{"read": `"files":["README"]`, "..": `"files":[]`, "/etc": `"files":[]`, "reviewer": `"seats":[]`} {
+	for q, want := range map[string]string{"read": `"files":["README"]`, "lead": `"files":[" lead.txt"]`, "..": `"files":[]`, "/etc": `"files":[]`, "reviewer": `"seats":[]`} {
 		if code, body := files(tk.UUID, q); code != 200 || !strings.Contains(body, want) {
 			t.Errorf("files %q: %d %s", q, code, body)
 		}
