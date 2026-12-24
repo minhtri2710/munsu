@@ -114,13 +114,20 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
   await expect(rows).toContainText("bottom-mark");
   const screen = page.locator("[data-term-screen]");
   await screen.evaluate((el) => { el.scrollTop = 0; });
+  const jump = page.getByRole("button", { name: "Jump to latest" });
+  // Scrolled up alone offers nothing; newer output below does.
+  await page.waitForTimeout(500);
+  await expect(jump).toHaveCount(0);
   rig.tmux("send-keys", "-t", rig.pane(seat), "-l", "--", "-later");
   await expect.poll(() => rig.capture(seat)).toContain("bottom-mark-later");
   await page.waitForTimeout(800);
   expect(await screen.evaluate((el) => el.scrollTop)).toBe(0);
   await expect(rows).not.toContainText("bottom-mark-later");
-  await screen.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await checkView(page, info, "workspace-terminal-behind");
+  await jump.click();
   await expect(rows).toContainText("bottom-mark-later");
+  await expect(jump).toHaveCount(0);
+  expect(await screen.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(4);
 
   // Ctrl C goes to the seat while text elsewhere on the page is selected, and copies the
   // terminal's own selection. The posts are answered here: a real ^C would end the seat.

@@ -2,7 +2,7 @@
 // is typed is posted to the view that channel names, in order, one batch at a time. A view's
 // keys never move to another: when a view goes, what it had not sent is discarded.
 import { html, useState, useRef, useEffect, api, useChannel } from "./lib.js";
-import { Btn, Chip, ask } from "./kit.js";
+import { Btn, Chip, JumpLatest, ask } from "./kit.js";
 import { screen, keyBytes } from "./terminal-screen.js";
 
 // BATCH is the most bytes one post types; serve refuses more.
@@ -70,6 +70,8 @@ export function Terminal({ run, seat, visible }) {
   const [attempt, setAttempt] = useState(0);
   // over is set once the seat runs no process: the screen is its last one, or none was kept.
   const [over, setOver] = useState(null);
+  // behind is set while newer output waits below a reader who scrolled up.
+  const [behind, setBehind] = useState(false);
   // stopped is why this view is over until it is reopened: lost, or ended.
   const [stopped, setStopped] = useState("");
   const box = useRef(), rows = useRef(), field = useRef(), draw = useRef();
@@ -87,8 +89,10 @@ export function Terminal({ run, seat, visible }) {
     if (!draw.current) return;
     if (now.frame && (!now.follow || selected())) {
       now.pending = frame;
+      setBehind(!now.follow);
       return;
     }
+    setBehind(false);
     now.pending = null;
     now.frame = frame;
     draw.current.draw(frame);
@@ -101,6 +105,13 @@ export function Terminal({ run, seat, visible }) {
     box.current.scrollTop = box.current.scrollHeight;
   };
   const catchUp = () => { if (now.pending && now.follow && !selected()) show(now.pending); };
+  const latest = () => {
+    getSelection().removeAllRanges();
+    now.follow = true;
+    catchUp();
+    box.current.scrollTop = box.current.scrollHeight;
+    box.current.focus({ preventScroll: true });
+  };
   const scrolled = () => {
     const el = box.current;
     now.follow = el.scrollHeight - el.scrollTop - el.clientHeight < 4;
@@ -144,6 +155,7 @@ export function Terminal({ run, seat, visible }) {
     last(f) {
       now.frame = now.pending = null;
       draw.current?.clear();
+      setBehind(false);
       show(f);
       setOver({ kept: f.lines.length > 0, why: f.why, step: f.step });
       setInfo((i) => i && { ...i, input: "" });
@@ -153,6 +165,7 @@ export function Terminal({ run, seat, visible }) {
     typing: ({ typing }) => setHold(typing),
     notice: (n) => setNote((old) => (old?.resume ? old : n)),
     refused(n) {
+      setBehind(false);
       now.frame = now.pending = null;
       draw.current?.clear();
       setInfo(null);
@@ -271,6 +284,7 @@ export function Terminal({ run, seat, visible }) {
       ${info?.headless && html`<span class="muted">run output</span>`}
     </div>
     ${over && html`<p class="term-over" role="status">${over.kept ? "Last screen munsu kept, not live." : "munsu kept no screen of this seat."} ${over.why}${over.step ? ". Next step: " + over.step : ""}</p>`}
+    <div class="term-frame">
     <div class="term" hidden=${over && !over.kept} ref=${box} tabindex="0" role="log" aria-live="off" aria-label=${"Terminal of " + tag} data-term-screen
       onScroll=${scrolled}
       onKeyDown=${(e) => { if (e.key === "Enter" && e.target === box.current && writable) { e.preventDefault(); field.current.focus(); } }}
@@ -282,6 +296,8 @@ export function Terminal({ run, seat, visible }) {
         oncompositionstart=${(e) => { now.composing = true; e.target.classList.add("composing"); }}
         oncompositionend=${(e) => { now.composing = false; e.target.classList.remove("composing"); commit(); }}
         onPaste=${(e) => { e.preventDefault(); if (typing) paste(e.clipboardData.getData("text/plain")); }}></textarea>`}
+    </div>
+    ${behind && html`<${JumpLatest} onClick=${latest} />`}
     </div>
     ${(note || info?.readOnly) && html`<div class="term-note" data-term-notice role="status">
       ${info?.readOnly && html`<p>Read-only. ${info.readOnly.why}. ${info.readOnly.step && "Next step: " + info.readOnly.step}</p>`}
