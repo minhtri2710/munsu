@@ -311,7 +311,8 @@ The workspace's Changes panel shows one hand-in of one run of a task, and everyt
 that one sha: the files with how each changed and their added and deleted line counts, the
 required checks, the review rounds and verdicts, and the evidence report. It opens on the latest
 hand-in and stays on the sha it shows. When a newer one comes in it says so and offers it, and
-earlier rounds' hand-ins can be picked from the list. A checks record written for another run or sha
+earlier rounds' hand-ins can be picked from the list. The checks chip is the review gate's state, green only when the gate has passed; the result and
+time of the last record follow it. A checks record written for another run or sha
 is shown with a note that the review gate does not count it, and each check shows the last 40 lines
 of its output. A sha that is not one of the run's hand-ins is refused with the real ones named.
 Under 1100 px wide the panel is a sheet.

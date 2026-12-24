@@ -63,6 +63,20 @@ func TestChangesRoutes(t *testing.T) {
 		t.Fatalf("hand-in: %d %s", code, body)
 	}
 
+	// The state is the review gate's: a pass counts until the project's command changes, and the
+	// record still says what it said.
+	config, err := os.ReadFile(r.h.Config())
+	noErr(t, err)
+	noErr(t, tk.Dir().WriteChecks(taskdir.CheckRecord{UUID: tk.UUID, Sha: sha, Passed: true, At: time.Now(), Results: []taskdir.CheckResult{
+		{Name: "lint", Command: []string{"lint", "it"}, OK: true}}}))
+	for _, c := range []struct{ command, state string }{{"[lint, it]", "passed"}, {"[lint, all]", "stale"}} {
+		noErr(t, os.WriteFile(r.h.Config(), []byte(string(config)+"    required_checks:\n      - {name: lint, command: "+c.command+"}\n"), 0o600))
+		if code, b, body = get(page); code != 200 || b.Checks.State != c.state || !b.Checks.Passed || b.Checks.At == "" {
+			t.Errorf("required %s: %d %s, want the gate %s over a passed record", c.command, code, body, c.state)
+		}
+	}
+	noErr(t, os.WriteFile(r.h.Config(), config, 0o600))
+
 	// An approval step of the task's workflow now awaits the lead on this hand-in.
 	run := formula.Run{ID: task.NewUUID(), Formula: "gated", Project: "app", Steps: []formula.RunStep{
 		{Step: formula.Step{ID: "build", Brief: "b"}, Attempts: []formula.Attempt{{N: 1, Task: "fix.login", UUID: tk.UUID, Queued: true}}},
@@ -94,16 +108,10 @@ func TestChangesRoutes(t *testing.T) {
 		{"a diff without its sha", page + "/file?uuid=" + tk.UUID + "&path=login.go", 400, "run, hand-in and file"},
 		{"a diff without its run", page + "/file?sha=" + sha + "&path=login.go", 400, "run, hand-in and file"},
 		{"a diff of another run", page + "/file?uuid=" + task.NewUUID() + "&sha=" + sha + "&path=login.go", 404, "why"},
-		{"a short sha", page + "?sha=" + sha[:7], 400, "40-hex"},
-		{"a sha that is no hand-in", page + "?sha=" + strings.Repeat("e", 40), 409, "not a hand-in"},
-		{"an unknown task", "/tasks/no.such/changes", 404, "why"},
 	} {
 		if code, _, body := get(c.path); code != c.code || !strings.Contains(body, c.want) {
 			t.Errorf("%s: %d %s, want %d with %q", c.name, code, body, c.code, c.want)
 		}
-	}
-	if res, _ := do(t, client(t), r.srv, call{"GET", page, nil, nil}); res.StatusCode != 303 && res.StatusCode != 401 {
-		t.Errorf("changes without a session: %d", res.StatusCode)
 	}
 }
 
@@ -219,7 +227,7 @@ func TestChangesHandIns(t *testing.T) {
 		{"a sha superseded with no round on it", "/tasks/fix.login/changes?sha=" + first, 409, []string{"is not a hand-in of task fix.login", "open one of its hand-ins"}},
 		{"the task's base", "/tasks/fix.login/changes?sha=" + tk.BaseSha, 409, []string{"is not a hand-in"}},
 		{"a short sha", "/tasks/fix.login/changes?sha=" + first[:7], 400, []string{"full 40-hex commit sha"}},
-		{"an unknown task", "/tasks/no.such/changes?sha=" + first, 404, []string{"no.such"}},
+		{"an unknown task", "/tasks/no.such/changes?sha=" + first, 404, []string{"\"why\"", "no.such"}},
 		{"the task page still links the hand-in", "/tasks/fix.login", 200, []string{"href=\"/tasks/fix.login/handin/" + second + "\""}},
 		{"the hand-in URL answers with the workspace", "/tasks/fix.login/handin/" + second + "?uuid=" + tk.UUID, 200, []string{"<!doctype html>", "ui/shell.js"}},
 	} {

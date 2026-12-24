@@ -160,8 +160,6 @@ function FileRow({ f, onOpen }) {
 
 function Review({ run, b, busy, act, pick }) {
   const c = b.checks, e = b.evidence;
-  // A record says what its checks did, also when the review gate asks for none or does not count it.
-  const result = c && (c.at ? (c.passed ? "passed" : "failed") : c.state);
   const dismiss = (round, v) => openDialog("Dismiss the FAIL of " + v.seat, (close) => html`<form class="form" onSubmit=${(ev) => {
     ev.preventDefault();
     const f = new FormData(ev.target);
@@ -177,10 +175,9 @@ function Review({ run, b, busy, act, pick }) {
   return html`
     ${b.next && html`<p class="p-card">${b.next}</p>`}
     ${c && html`<section class="p-card" aria-label="Required checks">
-      <div class="p-head"><b>Required checks</b><${Chip} tone=${result === "passed" ? "ok" : result === "failed" ? "bad" : "quiet"}>${CHECKS[result] || result}<//></div>
-      ${result !== c.state && html`<p class="muted">Review gate: ${CHECKS[c.state] || c.state}</p>`}
+      <div class="p-head"><b>Required checks</b><${Chip} tone=${c.state === "passed" ? "ok" : c.state === "failed" ? "bad" : "quiet"}>${CHECKS[c.state] || c.state}<//></div>
       ${c.note && html`<p class="warn">${c.note}</p>`}
-      ${c.at && html`<p class="muted">Recorded ${c.at}</p>`}
+      ${c.at && html`<p class="muted">Last recorded: ${c.passed ? "passed" : "failed"}, ${c.at}${c.state === "passed" || c.state === "failed" ? "" : "; not counted by the review gate"}</p>`}
       ${!c.results.length && !c.at && !c.note && html`<p class="muted">No checks recorded for this sha.</p>`}
       ${c.results.map((r) => html`<details class="check" key=${r.name}>
         <summary><span class=${r.ok ? "ok" : "bad"}><${Icon} name=${r.ok ? "check" : "close"} /></span><b>${r.name}</b><span class="muted">${r.ok ? "ok" : "failed"}, exit ${r.exit}</span></summary>

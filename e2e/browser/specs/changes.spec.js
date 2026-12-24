@@ -48,6 +48,17 @@ test("the changes panel shows a hand-in and decides it", async ({ page, rig }, i
   await expect(panel.locator("pre")).toContainText("readme ok");
   await expect(panel.getByRole("region", { name: "Required checks" }).locator(".chip")).toHaveText("passed");
   await checkView(page, info, "changes-review");
+  // A required command changed since the record: the chip says what the gate says, not the record.
+  const config = path.join(rig.munsuHome, "config.yaml");
+  const kept0 = fs.readFileSync(config, "utf8");
+  fs.writeFileSync(config, kept0.replace("readme ok", "readme still ok"));
+  const gate = panel.getByRole("region", { name: "Required checks" });
+  await expect(gate.locator(".chip")).toHaveText("out of date");
+  await expect(gate.locator(".chip")).not.toHaveClass(/\bok\b/);
+  await expect(gate).toContainText(/Last recorded: passed, .*; not counted by the review gate/);
+  fs.writeFileSync(config, kept0);
+  await expect(gate.locator(".chip")).toHaveText("passed");
+  await expect(gate.locator(".chip")).toHaveClass(/\bok\b/);
 
   await panel.getByRole("button", { name: "Approve " + sha.slice(0, 7) }).click();
   await page.getByRole("button", { name: "Confirm: Approve " + sha.slice(0, 7) }).click();
