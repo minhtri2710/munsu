@@ -206,7 +206,7 @@ templ reviewsPage(v boardView) {
 						<li class="row" data-review={ c.ID } data-in={ c.Lane }>
 							<div class="task-main">
 								<a class="task-id task-open" href={ templ.SafeURL("/tasks/" + url.PathEscape(c.ID)) }>{ c.ID }</a>
-								<span class={ "pill", "pill-" + c.Tone }>{ laneTitle(c.Lane) }</span>
+								<span class={ "pill", "pill-" + c.Tone }>{ c.title() }</span>
 								if c.Sha != "" {
 									<a class="link mono" title={ c.Sha } href={ templ.SafeURL(c.Handin()) }>{ short(c.Sha) }</a>
 								}
@@ -284,7 +284,7 @@ templ agentsPage(v boardView) {
 								if a.Seat.Harness != "" {
 									<div><dt>harness</dt><dd>{ a.Seat.Harness }</dd></div>
 								}
-								<div><dt>run</dt><dd>{ laneTitle(a.Card.Lane) }</dd></div>
+								<div><dt>run</dt><dd>{ a.Card.title() }</dd></div>
 								if a.Card.Sha != "" {
 									<div><dt>hand-in</dt><dd><a class="link mono" title={ a.Card.Sha } href={ templ.SafeURL(a.Card.Handin()) }>{ short(a.Card.Sha) }</a></dd></div>
 								}

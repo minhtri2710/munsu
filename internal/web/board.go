@@ -35,7 +35,7 @@ type laneDef struct{ Key, Title string }
 
 var lanes = []laneDef{
 	{laneQueued, "Queued or blocked"},
-	{laneRunning, "Running"},
+	{laneRunning, "In progress"},
 	{laneChecking, "Checking"},
 	{laneReview, "In review"},
 	{laneChanges, "Changes requested"},
@@ -654,6 +654,14 @@ func watcherTone(state string) string {
 func contains(ss []string, s string) bool { return slices.Contains(ss, s) }
 
 func cmpOr(s, or string) string { return cmp.Or(s, or) }
+
+// title is what c's lane is called for c: a hand-in no round opened on is not yet in review.
+func (c card) title() string {
+	if c.Lane == laneReview && c.run != nil && c.run.Unreviewed != "" {
+		return "Unreviewed"
+	}
+	return laneTitle(c.Lane)
+}
 
 // laneTitle is the title of lane key.
 func laneTitle(key string) string {

@@ -145,10 +145,10 @@ test("the changes panel moves only when a person asks", async ({ page, rig }, in
   await shown.selectOption(first);
   await expect(panel.getByRole("button", { name: /one\.txt/ })).toBeVisible();
   // Its failed round shows where the files are, and on the Review tab; the chip is the run's
-  // title, as the top bar says it: a newer hand-in awaits review.
+  // title, as the top bar says it: a newer hand-in no round opened on.
   await expect(panel).toContainText("Round 1 failed this hand-in.", { timeout: 60_000 });
   await expect(panel.getByRole("button", { name: /^Review/ }).first()).toContainText("FAIL");
-  await expect(panel.locator(".p-head .chip")).toHaveText("In review");
+  await expect(panel.locator(".p-head .chip")).toHaveText("Unreviewed");
   await checkView(page, info, "changes-failed");
   await panel.getByRole("button", { name: "Read the review" }).click();
   await expect(panel).toContainText("one is not enough");

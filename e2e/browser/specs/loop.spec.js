@@ -50,7 +50,7 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   await expect(page).toHaveURL(rig.base + "/tasks/" + id);
   if (info.project.name === "phone") await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(task(page, info, id)).toBeVisible({ timeout: 15_000 });
-  await expect(task(page, info, id)).toHaveAccessibleName(/, Running/);
+  await expect(task(page, info, id)).toHaveAccessibleName(/, In progress/);
   expect(await list.same(), "starting a task reloaded the page").toBe(true);
   await checkView(page, info, "tasks-list");
 

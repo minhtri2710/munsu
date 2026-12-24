@@ -454,13 +454,13 @@ func TestTaskActions(t *testing.T) {
 			noErr(t, os.MkdirAll(filepath.Dir(pending()), 0o700))
 			noErr(t, os.WriteFile(pending(), []byte("sha: "+r.sha+"\n"), 0o600))
 		}, board, 200, []string{in("checking"), "the watcher checks soldier-1"}, nil},
-		{"board shows a hand-in no round judged as in review", func() {
+		{"board shows a hand-in no round judged as unreviewed", func() {
 			noErr(t, os.Remove(pending()))
 			e := task.Env{Home: r.h, Sys: task.OS()}
 			noErr(t, live().TakeHandin(e, r.sha))
-		}, board, 200, []string{in("review"), "is unreviewed", "\"needs\":[\"hand-in "}, nil},
+		}, board, 200, []string{in("review"), "is unreviewed", "\"title\":\"Unreviewed\"", "\"needs\":[\"hand-in "}, nil},
 		{"review of a hand-in opens a round", nil, func() call { return call{"POST", "/tasks/fix.login/review", hx, url.Values{"uuid": {uuid()}}} }, 200, []string{"Round 1 opened on " + short(r.sha)}, nil},
-		{"board shows an open round as in review", nil, board, 200, []string{in("review"), "round 1 is open"}, nil},
+		{"board shows an open round as in review", nil, board, 200, []string{in("review"), "round 1 is open", "\"title\":\"In review\""}, nil},
 		{"reviews shows the open round's exact sha and its pending reader", nil, reviews, 200,
 			[]string{"data-review=\"fix.login\" data-in=\"review\"", "href=\"/tasks/fix.login/handin/" + r.sha + "?uuid={run}\"", "1 open", "1 pending", "data-gate=\"none\"", "Runs with a hand-in: 1<"}, nil},
 		{"agents links a seat to its run's latest hand-in", nil, agents, 200,

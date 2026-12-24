@@ -272,7 +272,7 @@ func turnReports(e task.Env) func(harness string) bool {
 
 // treeRunOf is the run or queued start of card c.
 func (s *server) treeRunOf(c card, reports func(harness string) bool) treeRun {
-	r := treeRun{ID: c.ID, UUID: c.UUID, Project: c.Project, Layout: c.Layout, Live: !c.Queued, Queued: c.QState, Lane: c.Lane, Title: laneTitle(c.Lane), Tone: c.Tone,
+	r := treeRun{ID: c.ID, UUID: c.UUID, Project: c.Project, Layout: c.Layout, Live: !c.Queued, Queued: c.QState, Lane: c.Lane, Title: c.title(), Tone: c.Tone,
 		State: c.State, Sha: c.Sha, Needs: []string{}, Notes: append(append([]string{}, c.Hints...), c.Warn...), Seats: []treeSeat{}, Observed: []treeObserved{}}
 	if c.run == nil {
 		if c.Queued && c.Tone != "quiet" {
@@ -350,8 +350,9 @@ func (s *server) runJSON(w http.ResponseWriter, r *http.Request) {
 	out := s.treeRunOf(liveCard(e, t), turnReports(e))
 	names := map[string]string{}
 	runs, _, err := formula.Runs(e, workflowsShown)
+	// Runs that do not read name nothing, and the run shows its id.
 	if err != nil {
-		s.cfg.Log.Printf("web: name run %s: %v", id, err)
+		runs = nil
 	}
 	for _, l := range runs {
 		if l.Err == nil {
