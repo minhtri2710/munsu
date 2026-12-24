@@ -83,6 +83,11 @@ type composerFlag struct {
 	Why string `json:"why,omitempty"`
 }
 
+type composerTurn struct {
+	ID    string `json:"id"`
+	State string `json:"state"`
+}
+
 type composerState struct {
 	UUID    string       `json:"uuid"`
 	Gen     int          `json:"gen"`
@@ -90,7 +95,7 @@ type composerState struct {
 	Blocked *composerWhy `json:"blocked"`
 	Notes   []line       `json:"notes"`
 	Stop    composerFlag `json:"stop"`
-	Turn    task.Turn    `json:"turn"`
+	Turn    composerTurn `json:"turn"`
 }
 
 func composerJSON(w http.ResponseWriter, status int, v any) {
@@ -143,7 +148,7 @@ func (s *server) composerGet(w http.ResponseWriter, r *http.Request) {
 		s.composerFail(w, r, "Read the composer", err)
 		return
 	}
-	v := composerState{UUID: c.UUID, Gen: c.Gen, Steer: composerFlag{OK: true}, Stop: composerFlag{OK: c.NoStop == nil}, Turn: c.Turn, Notes: append([]line{}, s.mailNotes(e, id+"/"+seat)...)}
+	v := composerState{UUID: c.UUID, Gen: c.Gen, Steer: composerFlag{OK: true}, Stop: composerFlag{OK: c.NoStop == nil}, Turn: composerTurn{c.Turn.ID, c.Turn.State}, Notes: append([]line{}, s.mailNotes(e, id+"/"+seat)...)}
 	if c.Headless {
 		v.Steer = composerFlag{Why: "a headless run takes no message mid-turn; it waits for the next run"}
 	}

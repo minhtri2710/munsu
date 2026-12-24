@@ -58,7 +58,7 @@ func ComposerOf(e Env, id, seat, uuid string) (Composer, error) {
 		return c, err
 	}
 	_, _, _, err = t.interruptible(e, seat, s)
-	if err == nil && c.Turn.State != TurnRunning {
+	if err == nil && c.Turn.State != harness.TurnRunning {
 		err = &refusal.Refusal{Why: "no turn of " + t.tag(seat) + " is known to be running", Step: "read its screen in the terminal"}
 	}
 	if err != nil && !errors.As(err, &c.NoStop) {
@@ -116,7 +116,7 @@ func Interrupt(ctx context.Context, e Env, id, seat, uuid string, gen int, turn 
 	proven := false
 	for end := time.Now().Add(stopProof); ; {
 		now, err := TurnOf(e, id, seat)
-		if proven = err == nil && now.ID == turn && now.State == TurnInterrupted; proven || time.Now().After(end) || ctx.Err() != nil {
+		if proven = err == nil && now.ID == turn && now.State == harness.TurnInterrupted; proven || time.Now().After(end) || ctx.Err() != nil {
 			break
 		}
 		select {
@@ -171,7 +171,7 @@ func pressInterrupt(e Env, id, seat, uuid string, gen int, turn string) (*Task, 
 	if err != nil {
 		return nil, err
 	}
-	if turn == "" || now.ID != turn || now.State != TurnRunning {
+	if turn == "" || now.ID != turn || now.State != harness.TurnRunning {
 		return nil, &refusal.Refusal{Why: "the turn you saw of " + tag + " is not the one running, so nothing was sent", Step: "look at the conversation before stopping again"}
 	}
 	if _, err := t.dir.AppendEvent(taskdir.Event{Kind: taskdir.EventSeatInterrupted, Seat: seat, Time: e.Sys.now(), Detail: "the workbench sent the harness's interrupt key"}); err != nil {
