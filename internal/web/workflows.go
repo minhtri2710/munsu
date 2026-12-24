@@ -45,12 +45,14 @@ type workflowView struct {
 // current attempt or revision, the task and hand-in it is on, why it waits and what runs next.
 type stepView struct {
 	ID, Kind, State, Outcome, Tone string
-	Needs, When, Of                string
-	Task, TaskHref                 string
-	Attempt, Revision              string
-	Sha, Handin                    string
-	Why, Retry, Repair             string
-	Warn                           bool
+	// Shown is State in words: an approval step with a decision open awaits you.
+	Shown              string
+	Needs, When, Of    string
+	Task, TaskHref     string
+	Attempt, Revision  string
+	Sha, Handin        string
+	Why, Retry, Repair string
+	Warn               bool
 }
 
 // decisionForm is an approval step awaiting the lead: it carries the run, step, attempt,
@@ -283,12 +285,14 @@ func workflowOf(run *formula.Run, note string) workflowView {
 		if s.Sha != "" && s.Task != "" {
 			sv.Handin = pinned("/tasks/"+url.PathEscape(s.Task)+"/handin/"+url.PathEscape(s.Sha), uuid)
 		}
-		v.Steps = append(v.Steps, sv)
+		sv.Shown = sv.State
 		if kind == formula.KindApproval && s.State == formula.StateRunning && s.Sha != "" && s.Task != "" {
+			sv.Shown = "awaiting you"
 			rev := len(s.Attempts)
 			v.Decisions = append(v.Decisions, decisionForm{UUID: uuid, Run: run.ID, Step: s.ID, Of: s.Of,
 				Task: s.Task, TaskHref: sv.TaskHref, Sha: s.Sha, Handin: sv.Handin, Revision: rev})
 		}
+		v.Steps = append(v.Steps, sv)
 	}
 	defs := make([]formula.Step, len(run.Steps))
 	for i, s := range run.Steps {
@@ -296,7 +300,7 @@ func workflowOf(run *formula.Run, note string) workflowView {
 	}
 	v.Diagram = diagramOf(defs, func(i int) (string, string) {
 		s := v.Steps[i]
-		return strings.TrimSpace(s.State + " " + s.Outcome), s.Tone
+		return strings.TrimSpace(s.Shown + " " + s.Outcome), s.Tone
 	})
 	return v
 }

@@ -101,7 +101,13 @@ templ workflowState(v workflowView) {
 		<div class="panel">
 			<div class="task-main">
 				<span class="task-id">{ cmpOr(v.Formula, v.ID) }</span>
-				<span class={ "pill", "pill-" + v.Tone } data-run-state={ v.State }>{ v.State }</span>
+				<span class={ "pill", "pill-" + v.Tone } data-run-state={ v.State }>
+					if len(v.Decisions) > 0 {
+						awaiting you
+					} else {
+						{ v.State }
+					}
+				</span>
 			</div>
 			<dl class="task-meta">
 				<div><dt>run</dt><dd class="mono">{ v.ID }</dd></div>
@@ -121,7 +127,7 @@ templ workflowState(v workflowView) {
 				<div class="decision" data-decision={ d.Step }>
 					<p>
 						<strong>{ d.Step }</strong> approves the hand-in of <a class="link mono" href={ templ.SafeURL(d.TaskHref) }>{ d.Task }</a>
-						at <a class="link mono" title={ d.Sha } href={ templ.SafeURL(d.Handin) }>{ short(d.Sha) }</a>, revision { strconv.Itoa(d.Revision) }.
+						at <a class="link mono" title={ d.Sha } href={ templ.SafeURL(d.Handin) }>{ short(d.Sha) }</a>
 					</p>
 					<p class="muted">Each asks you to confirm; a new hand-in, attempt or decision since refuses it.</p>
 					<div class="form-actions decision-actions">
@@ -155,7 +161,7 @@ templ workflowState(v workflowView) {
 							<span class="task-id">{ s.ID }</span>
 							<span class="muted">{ s.Kind }</span>
 							<span class={ "pill", "pill-" + s.Tone }>
-								{ s.State }
+								{ s.Shown }
 								if s.Outcome != "" {
 									{ " " + s.Outcome }
 								}

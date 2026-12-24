@@ -870,7 +870,9 @@ templ costPage(v costView) {
 								<span class="mono">{ g.Key }</span>
 							}
 							<span class="cost-num">{ usageCost(g.Usage) }</span>
-							<span class="journal-who">{ usageTokens(g.Usage) } · { task.Count(g.Usage.Runs, "run") }</span>
+							if g.Usage.Runs > 0 || g.Usage.Uncollected > 0 {
+								<span class="journal-who">{ usageTokens(g.Usage) } · { task.Count(g.Usage.Runs, "run") }</span>
+							}
 							if g.Unmetered > 0 {
 								<span class="journal-who">{ strconv.Itoa(g.Unmetered) } unmetered</span>
 							}
