@@ -149,7 +149,7 @@ function Status() {
 
 function Notes() {
   const { end } = useFeed(), notes = [...(end ? [end.why + "; " + end.step] : []), ...(ws.tree?.watcher?.note ? [ws.tree.watcher.note + "; " + ws.tree.watcher.step] : []), ...(ws.tree?.notes || [])].slice(0, 3);
-  return notes.length ? html`<ul class="side-notes">${notes.map((n) => html`<li>${n}</li>`)}</ul>` : null;
+  return notes.length ? html`<ul class="side-notes" tabindex="0" aria-label="Notes">${notes.map((n) => html`<li>${n}</li>`)}</ul>` : null;
 }
 
 const Brand = () => html`<button type="button" class="brand" aria-label="munsu overview" onClick=${() => open("/")}>

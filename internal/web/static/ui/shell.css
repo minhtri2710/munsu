@@ -26,6 +26,8 @@
 #side > .seg button { padding: 0 5px; min-height: 28px; }
 #side > .seg .n { font-size: 10.5px; color: var(--text-3); }
 #side > .seg button.hot { color: var(--warn); }
+/* A long note scrolls, so it never leaves the tree a single row. */
+.side-notes { flex: 0 1 auto; max-height: min(96px, 14vh); overflow-y: auto; }
 .tree { flex: 1; min-height: 60px; overflow-y: auto; margin: 0 -4px; padding: 2px 4px; }
 .tree .row { position: relative; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 6px; border-radius: 10px; cursor: pointer; font-size: 13.5px; line-height: 19px; user-select: none; }
 .tree .row:hover { background: var(--hover); }
