@@ -83,7 +83,9 @@ type treeRun struct {
 	State   string `json:"state"`
 	Sha     string `json:"sha"`
 	// Needs is what of the run waits on the Human, each in one line.
-	Needs    []string       `json:"needs"`
+	Needs []string `json:"needs"`
+	// Mail counts the unacked messages to the lead, which are one of Needs.
+	Mail     int            `json:"mail"`
 	Notes    []string       `json:"notes"`
 	Seats    []treeSeat     `json:"seats"`
 	Observed []treeObserved `json:"observed"`
@@ -287,7 +289,7 @@ func (s *server) treeRunOf(c card, reports func(harness string) bool) treeRun {
 		}
 		return r
 	}
-	r.Parent, r.Needs = c.run.Parent, s.runNeeds(*c.run)
+	r.Parent, r.Mail, r.Needs = c.run.Parent, c.run.Unacked, s.runNeeds(*c.run)
 	if c.Lane == laneChanges && c.Blocked == "" {
 		// The failed round leads: a row and a card show the first alone.
 		r.Needs = append([]string{c.State}, r.Needs...)

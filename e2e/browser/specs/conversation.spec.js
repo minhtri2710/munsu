@@ -101,6 +101,12 @@ test("a question is acked beside its reply", async ({ page, rig }, info) => {
   rig.munsu("start", id, "--project", "app", "-m", "soldier: munsu send lead 'Which index?'");
   await expect.poll(unacked).toBe(1);
   await openHome(page, rig);
+  // Only mail waits, so the way to what waits is the task's inbox.
+  if (info.project.name === "phone") {
+    await page.getByRole("group", { name: "Waiting on you" }).getByRole("button", { name: id }).click();
+    await expect(page).toHaveURL(rig.base + "/tasks/" + id + "/inbox");
+    await expect(page.getByRole("button", { name: "Ack", exact: true })).toBeInViewport();
+  }
   await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
   const card = page.locator(".card").filter({ hasText: "Which index?" });
   const ack = card.getByRole("button", { name: "Ack" });
