@@ -429,8 +429,12 @@ func (w *watcher) lapsed(t *task.Task, s, why string) bool {
 	return true
 }
 
-// overdue reports t's open round past review_timeout; a round file that cannot be read is not.
+// overdue reports t's open round past review_timeout; a round file that cannot be read, or that
+// is owed the machine's sleep, is not. The caller holds the flock.
 func (w *watcher) overdue(t *task.Task) bool {
+	if !w.payRound(t) {
+		return false
+	}
 	due, err := t.RoundDue()
 	return err == nil && !w.sys.now().Before(due)
 }

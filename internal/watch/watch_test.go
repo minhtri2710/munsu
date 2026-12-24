@@ -332,7 +332,8 @@ type fixture struct {
 	host    *fakeHost
 	primary string
 	clock   time.Time
-	cmu     sync.Mutex // guards clock while a Run's jobs read it
+	asleep  time.Duration // how much of clock's run the machine slept, or the clock was set by
+	cmu     sync.Mutex    // guards clock while a Run's jobs read it
 	logs    []string
 	w       *watcher
 	sys     *sys
@@ -417,6 +418,8 @@ func newFixture(t testing.TB) *fixture {
 	f.sys = realSys()
 	f.sys.useWaker = false
 	f.sys.now, f.sys.sleep, f.sys.log = func() time.Time { f.cmu.Lock(); defer f.cmu.Unlock(); return f.clock }, func(time.Duration) {}, log.New(os.Stderr, "", log.LstdFlags)
+	epoch := f.clock
+	f.sys.awake = func() time.Duration { f.cmu.Lock(); defer f.cmu.Unlock(); return f.clock.Sub(epoch) - f.asleep }
 	f.w = newWatcher(context.Background(), f.e, f.sys)
 	f.w.log = func(s string) { f.logs = append(f.logs, s) }
 	// As run does once it returns, so a headless run that ends later wakes no watcher in a home
@@ -463,6 +466,13 @@ func (f *fixture) advance(d time.Duration) {
 	f.cmu.Lock()
 	defer f.cmu.Unlock()
 	f.clock = f.clock.Add(d)
+}
+
+// sleep moves the wall clock alone, as a machine's sleep does and as setting it does.
+func (f *fixture) sleep(d time.Duration) {
+	f.cmu.Lock()
+	defer f.cmu.Unlock()
+	f.clock, f.asleep = f.clock.Add(d), f.asleep+d
 }
 
 // stopped moves task id's dir into tasks/.done in one rename, listed first, as munsu stop does.

@@ -147,7 +147,7 @@ func (t *Task) CheckLaunch(e Env, name string, st *taskdir.Seat, ierr error) (un
 func (t *Task) RunDue(id proc.Ident) time.Time { return id.Start.Add(t.Layout.Watch.ReviewTimeout) }
 
 // WriterEnd is why headless writer seat's ended run id, of generation gen, handed nothing in, as
-// the lead is told it at now; "" once the watcher took a munsu done of that run, opening a round
+// the lead is told it at now, less what the machine slept; "" once the watcher took a munsu done of that run, opening a round
 // or naming one's sha, whose answer or round tells the lead instead. An answer is the run's only
 // when it names gen: one of an earlier run is not, whenever it was written. err is why an answer
 // cannot be read, which decides nothing.

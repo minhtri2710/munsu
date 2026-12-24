@@ -48,6 +48,7 @@ var idleBackoff = [...]time.Duration{filePoll, 2 * time.Second, 5 * time.Second,
 
 type sys struct {
 	now, stamp       func() time.Time
+	awake            func() time.Duration // the monotonic clock, which stops while the machine sleeps
 	sleep            func(time.Duration)
 	useWaker         bool
 	tipWait, gitWait time.Duration
@@ -58,7 +59,8 @@ type sys struct {
 }
 
 func realSys() *sys {
-	return &sys{now: time.Now, stamp: time.Now, sleep: time.Sleep, useWaker: true, tipWait: tipWait, gitWait: gitWait, probe: proc.Probe, log: log.Default(), runner: plugin.CallerRunner()}
+	start := time.Now()
+	return &sys{now: time.Now, stamp: time.Now, awake: func() time.Duration { return time.Since(start) }, sleep: time.Sleep, useWaker: true, tipWait: tipWait, gitWait: gitWait, probe: proc.Probe, log: log.Default(), runner: plugin.CallerRunner()}
 }
 
 // watcher is one watcher run's memory: doorbell ladders, done backoffs, seat generations and
@@ -85,6 +87,10 @@ type watcher struct {
 	noted       string                  // watch.needs as last read or written
 	posted      time.Time               // the mtime of the last notice posted
 	unsent      []unsent                // each notice whose write failed, in order
+	naps        []nap                   // napped; wall and awake are both clocks as it last compared them
+	wall        time.Time
+	awake       time.Duration
+	paid        map[string]paidRound // each task's round payRound moved, by task id
 	// view is the config.yaml bytes w.e.Config and w.e.Plugins came from; viewed is false
 	// until the first pass reads them. viewStamp/viewExist memoize config.yaml's stat so idle
 	// passes skip opening and reading it when unchanged.
@@ -129,7 +135,8 @@ func newWatcher(ctx context.Context, e task.Env, s *sys) *watcher {
 	w := &watcher{ctx: ctx, e: e, sys: s, log: func(line string) { s.log.Print(line) }, logged: map[key]string{}, bells: map[string]*bell{},
 		undel: map[string]time.Time{}, backs: map[string]*backoff{}, budgetWaits: map[string]*task.BudgetWait{}, seen: map[string]*seen{}, leads: map[[2]string]leadQuiet{}, sent: map[string][]time.Time{}, shown: map[string]string{}, needs: map[string]string{},
 		jobs: &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}, busy: map[key]bool{}, owed: map[string]bool{}, starting: map[string]int{}, gcAt: map[string]time.Time{}, recovered: map[string]string{}, blocked: map[string]time.Time{}, uuids: map[string]string{},
-		taskSnap: map[string]memoTask{}, seatSnap: map[string]seatCache{}, refused: map[string]string{}, memo: newMemo(), born: s.now()}
+		taskSnap: map[string]memoTask{}, seatSnap: map[string]seatCache{}, refused: map[string]string{}, memo: newMemo(), born: s.now(),
+		wall: s.now().Round(0), awake: s.awake(), paid: map[string]paidRound{}}
 	w.e.Refused = func(t *task.Task, r task.Routed) { w.refuse(t, r, false) }
 	return w
 }
@@ -640,6 +647,7 @@ func (w *watcher) tasks() (ts []*task.Task, ok bool) {
 	maps.DeleteFunc(w.undel, func(k string, _ time.Time) bool { return gone(k) })
 	maps.DeleteFunc(w.sent, func(k string, _ []time.Time) bool { return gone(k) })
 	maps.DeleteFunc(w.recovered, func(k, _ string) bool { return gone(k) })
+	maps.DeleteFunc(w.paid, func(k string, _ paidRound) bool { return gone(k) })
 	maps.DeleteFunc(w.blocked, func(k string, _ time.Time) bool { return gone(k) })
 	maps.DeleteFunc(w.shown, func(k, _ string) bool { return gone(k) })
 	maps.DeleteFunc(w.bells, func(k string, _ *bell) bool { return gone(k) })

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -105,7 +106,13 @@ func (d Dir) AppendRounds(rs ...Round) error {
 	return d.WriteFile(d.Round(), data, 0o600)
 }
 
-// RoundOpened is when the latest round opened: the round file's mtime.
+// MoveRoundOpened sets RoundOpened to at.
+func (d Dir) MoveRoundOpened(at time.Time) error {
+	return d.do(func(rt *os.Root, r []string) error { return rt.Chtimes(r[0], at, at) }, d.Round())
+}
+
+// RoundOpened is when the latest round opened: the round file's mtime, which the watcher moves
+// on by the time the machine slept since.
 func (d Dir) RoundOpened() (time.Time, error) {
 	if d == "" {
 		return time.Time{}, fs.ErrNotExist

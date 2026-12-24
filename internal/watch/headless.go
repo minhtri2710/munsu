@@ -259,18 +259,24 @@ func (w *watcher) uncertainLaunch(t *task.Task, s string, st *taskdir.Seat, read
 	}
 }
 
+// ranTo is now less the time the machine slept since run id started, as far as this watcher saw.
+func (w *watcher) ranTo(id proc.Ident) time.Time {
+	return w.sys.now().Add(-slept(id.Start, w.napped()))
+}
+
 // linger ends run id, of generation gen, of headless writer s or final headless reader s once it
-// has run for review_timeout from its own start, whatever round opened since. It acquires the
-// task flock around the check and kill so it never races with a concurrent Restart or Collect; a
-// seat that moved on to another run since is left alone.
+// has run for review_timeout from its own start, not counting the machine's sleep, whatever round
+// opened since. It acquires the task flock around the check and kill so it never races with a
+// concurrent Restart or Collect; a seat that moved on to another run since is left alone.
 func (w *watcher) linger(t *task.Task, s string, gen int, id proc.Ident) {
-	if w.sys.now().Before(t.RunDue(id)) {
+	due := func(t *task.Task) bool { return !w.ranTo(id).Before(t.RunDue(id)) }
+	if !due(t) {
 		return
 	}
 	w.job(t.UUID, key{"linger", seatTag(t, s)}, func() {
 		w.locked(w.ctx, t, func(t *task.Task) {
 			st, now, err := w.seatDir(t, s).ReadSeat()
-			if err != nil || st.Gen != gen || !sameRun(gen, id, st.Gen, now) {
+			if err != nil || st.Gen != gen || !sameRun(gen, id, st.Gen, now) || !due(t) {
 				return
 			}
 			e := w.e
@@ -382,7 +388,7 @@ func (w *watcher) written(t *task.Task, s string, st *taskdir.Seat, id proc.Iden
 	if w.handins(t, s); w.pending(t, s) {
 		return
 	}
-	why, err := t.WriterEnd(s, st.Gen, id, w.sys.now())
+	why, err := t.WriterEnd(s, st.Gen, id, w.ranTo(id))
 	switch {
 	case err != nil:
 		w.once(t.ID, key{"answered", seatTag(t, s)}, fmt.Sprintf("%s: read its hand-in answers: %v", seatTag(t, s), err))
