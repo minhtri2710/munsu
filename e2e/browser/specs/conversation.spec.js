@@ -87,8 +87,8 @@ test("a dialog is answered in the terminal, which takes the focus", async ({ pag
   await openHome(page, rig);
   await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
   const answer = page.getByRole("button", { name: "Answer in the terminal" });
-  // The watcher looks for a dialog on a pass every 30 seconds.
-  await expect(answer).toBeVisible({ timeout: 120_000 });
+  // Every 30 seconds the watcher reads the screens for a dialog.
+  await expect(answer).toBeVisible({ timeout: 60_000 });
   // What waits at a dialog comes before what else waits, whatever its name.
   if (info.project.name === "phone") {
     const held = "a.phone", chips = page.getByRole("group", { name: "Waiting on you" }).getByRole("button");
