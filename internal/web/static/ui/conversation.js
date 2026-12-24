@@ -238,7 +238,7 @@ export function Conversation({ run, seat, visible, open, show }) {
       ${!page.unavailable && !page.items.length && !page.cards.length && html`<${Empty} title="Nothing said yet"><p>${run.live ? "It shows here once the agent takes its first turn." : "The task stopped before anything was said."}</p><//>`}
       ${rows(page.items, page.cards).map((r) => {
         const id = r.steps ? r.steps[0].id : r.card ? r.card.id : r.item.id;
-        return html`<div class="at" key=${id} data-at=${id}>${r.steps ? html`<${Steps} items=${r.steps} folds=${place.folds} waiting=${run.live && r.steps.at(-1) === page.items.at(-1)} />`
+        return html`<div class="entry" key=${id} data-at=${id}>${r.steps ? html`<${Steps} items=${r.steps} folds=${place.folds} waiting=${run.live && r.steps.at(-1) === page.items.at(-1)} />`
           : r.card ? html`<${Card} card=${r.card} run=${run} seat=${seat} open=${open} />`
           : html`<${Said} item=${r.item} name=${seat.name} folds=${place.folds} />`}</div>`;
       })}

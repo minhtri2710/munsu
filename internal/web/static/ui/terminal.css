@@ -3,7 +3,7 @@
 .term-view { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; gap: 6px; }
 .term-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 12px; }
 .term-frame { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.term-frame > .jump { position: absolute; right: 20px; bottom: 10px; }
+.term-frame > .jump-latest { position: absolute; right: 20px; bottom: 10px; }
 .term { position: relative; flex: 1; min-height: 120px; margin: 0 8px; padding: 8px 10px; overflow: auto; border-radius: 12px; background: #0d0f13; color: #e6e8ee; border: 1px solid var(--line); font: 13px/18px var(--mono); }
 .term-rows { display: inline-block; min-width: 100%; white-space: pre; font-variant-ligatures: none; }
 .term-rows > div { height: 18px; }

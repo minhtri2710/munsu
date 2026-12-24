@@ -75,7 +75,7 @@ export const IconBtn = ({ icon, label, class: cls = "", ...rest }) => html`<butt
 export const RUN_TONE = { live: "ok", bad: "bad", warn: "warn", notice: "run" };
 // JumpLatest goes back to the newest of a view a reader scrolled up in, once something new came
 // below. The caller places it.
-export const JumpLatest = ({ onClick }) => html`<${Btn} kind="sm jump" onClick=${onClick}><${Icon} name="down" />Jump to latest<//>`;
+export const JumpLatest = ({ onClick }) => html`<${Btn} kind="sm jump-latest" onClick=${onClick}><${Icon} name="down" />Jump to latest<//>`;
 export const Chip = ({ tone = "quiet", children }) => html`<span class=${"chip " + tone}>${children}</span>`;
 export const Empty = ({ title, children }) => html`<div class="empty"><p class="empty-title">${title}</p>${children}</div>`;
 
