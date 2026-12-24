@@ -165,6 +165,10 @@ class Content {
       same?.focus({ preventScroll: true });
       if (same && caret && same.setSelectionRange) try { same.setSelectionRange(...caret); } catch { /* not a text field */ }
     }
+    // A confirm a button brought in takes the focus, so the keys go on from it, but never from a
+    // field being typed in.
+    const confirm = asked(e.detail) && slot?.querySelector(".outcome form button");
+    if (confirm && !document.activeElement?.matches("input:not([type=submit]), textarea, select")) confirm.focus();
     const said = [slot, this.part("editor-outcome")].find((x) => x && /(__|-)outcome$/.test(x.id) && x.firstElementChild);
     if (said && asked(e.detail)) said.firstElementChild.scrollIntoView({ block: "nearest" });
   }

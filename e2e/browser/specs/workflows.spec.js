@@ -61,6 +61,7 @@ test("a workflow run awaits the lead, who approves it", async ({ page, rig, allo
   await expect(decision.locator('[name="revision"]').first()).toHaveValue("0", { timeout: 10_000 });
   await decision.getByRole("button", { name: /^Approve/ }).click();
   await expect(tab(page).locator("[id$=__outcome]")).toContainText("Approve go?");
+  await expect(tab(page).locator("[id$=__outcome]").getByRole("button", { name: /^Confirm: Approve/ })).toBeFocused();
   expect(status().steps[1].attempts ?? [], "a request decided").toHaveLength(0);
   await tab(page).locator("[id$=__outcome]").getByRole("button", { name: /^Confirm: Approve/ }).click();
   await expect(tab(page).locator("[id$=__outcome]")).toContainText("Approved go");
