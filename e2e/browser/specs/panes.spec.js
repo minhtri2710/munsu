@@ -139,8 +139,16 @@ test("the changes panel counts against the columns", async ({ page, rig }, info)
   await expect(page.getByRole("option", { name: "Split down" })).toBeVisible();
   await expect(page.getByRole("option", { name: "Split right" })).toHaveCount(0);
   await page.keyboard.press("Escape");
+  // What is asked beside opens as a tab of the pane on screen.
+  const other = "cols2." + info.project.name;
+  rig.munsu("start", other, "--project", "app", "-m", "Say hello.");
+  await page.getByRole("treeitem", { name: new RegExp("^" + other.replaceAll(".", "\\.") + ", ") }).click({ modifiers: ["Alt"] });
+  await expect(pane).toHaveCount(1);
+  await expect(pane.getByRole("tab", { name: other, selected: true })).toBeVisible();
+  await expect(page.locator(".tab-body:not([hidden])")).toHaveAttribute("aria-label", other);
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(pane).toHaveCount(2);
+  rig.munsu("stop", other, "--discard");
   rig.munsu("stop", id, "--discard");
 });
 

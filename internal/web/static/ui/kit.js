@@ -42,8 +42,8 @@ export const Icon = ({ name }) => html`<svg viewBox="0 0 16 16" class=${"i i-" +
 export function Name({ text }) {
   const at = text.lastIndexOf(" · ");
   if (at < 0) return text;
-  const tail = text.slice(at), seat = tail.indexOf(" / ");
-  return html`<span class="nm"><span>${text.slice(0, at)}</span><span class="step">${seat < 0 ? tail : tail.slice(0, seat)}</span>${seat >= 0 && html`<span>${tail.slice(seat)}</span>`}</span>`;
+  const tail = text.slice(at + 3), seat = tail.indexOf(" / ");
+  return html`<span class="nm"><span>${text.slice(0, at)}</span><span class="step"><span class="dot-sep"> · </span>${seat < 0 ? tail : tail.slice(0, seat)}</span>${seat >= 0 && html`<span>${tail.slice(seat)}</span>`}</span>`;
 }
 
 // A harness has its own drawn mark, and a state's badge differs in shape as well as in colour.

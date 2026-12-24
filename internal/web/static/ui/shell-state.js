@@ -184,7 +184,6 @@ export function reopen() {
 // split puts a new pane by pane with the tab that reads well beside its active one.
 export function split(pane, dir) {
   if (dir === "row" && !canAddColumn()) return;
-  if (dir === "row" && !canAddColumn()) return;
   const x = L.parse(pane.tabs[pane.active].path), run = x.task && liveRun(x.task, x.uuid);
   const want = [...(run?.seats || []).map((s) => "/tasks/" + enc(run.id) + "/seats/" + enc(s.name) + "/chat"), run && taskURL(run.id), "/", "/inbox", "/activity", "/workflows", "/cost"];
   const path = want.find((p) => p && !L.find(ws.layout, (t) => L.keyOf(t.path) === L.keyOf(p))) || "/search";
@@ -200,7 +199,6 @@ export function moveTab(from, i, to) {
   change();
 }
 export function toNewPane(from, i, dir) {
-  if (dir === "row" && !canAddColumn()) return;
   if (dir === "row" && !canAddColumn()) return;
   const made = L.addPane(ws.layout, from, dir);
   if (made) moveTab(from, i, made);

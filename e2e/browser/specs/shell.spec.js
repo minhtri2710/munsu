@@ -37,6 +37,9 @@ test("a named run shows its name, its step readable", async ({ page, rig }, info
     const [formula, after] = await Promise.all([at.locator(".nm > span").first().boundingBox(), step.boundingBox()]);
     expect(formula.width, "the formula is gone").toBeGreaterThan(30);
     expect(Math.abs(formula.y - after.y) < 2, "the step's line").toBe(!phone);
+    // The separator is read on both, and drawn only where the step shares the line.
+    await expect(step).toContainText("· review #2");
+    expect((await step.locator(".dot-sep").boundingBox()).width > 2, "a drawn separator").toBe(!phone);
   }
   if (!phone) await expect(where).toHaveAttribute("title", name + " (" + id + ")");
   rig.munsu("stop", id, "--discard");
