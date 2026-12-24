@@ -70,8 +70,6 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   // holds the seat, and the journal records the session.
   await soldier.getByRole("link", { name: "Terminal" }).click();
   await expect(page).toHaveURL(rig.base + `/tasks/${id}/seats/soldier-1/terminal`);
-  // Until the workspace reads its tab from the address, it takes it from ?at=.
-  await page.goto(rig.base + "/ui/shell?at=" + encodeURIComponent(`/tasks/${id}/seats/soldier-1/terminal`));
   await expect(page.locator(".term-rows")).toContainText("fake ready", { timeout: 30_000 });
   await page.locator("[data-term-screen]").click();
   const typed = "typed-in-" + info.project.name;

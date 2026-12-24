@@ -9,8 +9,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/beat"
+	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/snapshot"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
@@ -27,6 +30,7 @@ const (
 	seatStarting = "starting"
 	seatExited   = "exited"
 	seatEnded    = "ended"
+	seatStopped  = "stopped"
 	seatUnknown  = "unknown"
 )
 
@@ -39,6 +43,9 @@ type treeView struct {
 	Projects []string      `json:"projects"`
 	Runs     []treeRun     `json:"runs"`
 	Stopped  []treeStopped `json:"stopped"`
+	// Inbox counts the lead's unacked messages and Awaiting the workflow steps that await a decision.
+	Inbox    int `json:"inbox"`
+	Awaiting int `json:"awaiting"`
 	// More is whether stopped runs older than Stopped exist.
 	More bool `json:"more"`
 }
@@ -165,40 +172,33 @@ func (s *server) readTree() treeView {
 			out.Notes = append(out.Notes, n)
 		}
 	}
-	needs := map[string][]string{}
 	for _, n := range v.Attention {
-		if n.Task != "" {
-			needs[n.Task] = append(needs[n.Task], n.Line)
-		} else {
+		if n.Task == "" {
 			out.Notes = append(out.Notes, n.Line)
 		}
 	}
-	turns := map[string]bool{}
-	reports := func(h string) bool {
-		if _, ok := turns[h]; !ok {
-			turns[h] = task.ReportsTurns(e, h)
+	decide := map[string]string{}
+	if runs, _, err := formula.Runs(e, workflowsShown); err != nil {
+		out.Notes = append(out.Notes, "the workflow runs cannot be read, so a decision may wait unseen")
+	} else {
+		for _, l := range runs {
+			if l.Err != nil {
+				continue
+			}
+			for _, d := range workflowOf(l.Run, "").Decisions {
+				out.Awaiting++
+				decide[d.UUID] = "step " + d.Step + " of a workflow awaits your decision on " + short(d.Sha)
+			}
 		}
-		return turns[h]
 	}
+	reports := turnReports(e)
 	for _, c := range v.Cards {
-		r := treeRun{ID: c.ID, UUID: c.UUID, Project: c.Project, Layout: c.Layout, Live: !c.Queued, Queued: c.QState, Lane: c.Lane, Title: laneTitle(c.Lane), Tone: c.Tone,
-			State: c.State, Sha: c.Sha, Needs: append([]string{}, needs[c.ID]...), Notes: append([]string{}, c.Warn...), Seats: []treeSeat{}, Observed: []treeObserved{}}
-		if c.run != nil {
-			r.Parent = c.run.Parent
-			for _, sv := range c.run.Seats {
-				if sv.State != snapshot.SeatRetired {
-					r.Seats = append(r.Seats, treeSeatOf(*c.run, sv, reports))
-				}
-			}
-			names, _ := c.run.Run.ObservedNames()
-			for _, n := range names {
-				if o, err := c.run.Run.Observed(n); err == nil {
-					r.Observed = append(r.Observed, treeObserved{n, oneLine(o.Adapter)})
-				}
-			}
+		r := s.treeRunOf(c, reports)
+		if d := decide[c.UUID]; d != "" && c.UUID != "" {
+			r.Needs = append(r.Needs, d)
 		}
-		if c.Queued {
-			r.Notes = append(r.Notes, c.Hints...)
+		if c.run != nil {
+			out.Inbox += c.run.Unacked
 		}
 		out.Runs = append(out.Runs, r)
 	}
@@ -206,6 +206,101 @@ func (s *server) readTree() treeView {
 		out.Stopped = append(out.Stopped, treeStopped{a.ID, a.UUID, a.Project, a.At, a.Why, a.Unreadable})
 	}
 	return out
+}
+
+// turnReports remembers whether a harness reports a turn's start as well as its end.
+func turnReports(e task.Env) func(harness string) bool {
+	known := map[string]bool{}
+	return func(h string) bool {
+		if _, ok := known[h]; !ok {
+			known[h] = task.ReportsTurns(e, h)
+		}
+		return known[h]
+	}
+}
+
+// treeRunOf is the run or queued start of card c.
+func (s *server) treeRunOf(c card, reports func(harness string) bool) treeRun {
+	r := treeRun{ID: c.ID, UUID: c.UUID, Project: c.Project, Layout: c.Layout, Live: !c.Queued, Queued: c.QState, Lane: c.Lane, Title: laneTitle(c.Lane), Tone: c.Tone,
+		State: c.State, Sha: c.Sha, Needs: []string{}, Notes: append(append([]string{}, c.Hints...), c.Warn...), Seats: []treeSeat{}, Observed: []treeObserved{}}
+	if c.run == nil {
+		if c.Queued && c.Tone != "quiet" {
+			r.Needs = append(r.Needs, c.State)
+		}
+		return r
+	}
+	r.Parent, r.Needs = c.run.Parent, s.runNeeds(*c.run)
+	if c.Lane == laneChanges {
+		r.Needs = append(r.Needs, c.State)
+	}
+	for _, sv := range c.run.Seats {
+		if sv.State != snapshot.SeatRetired {
+			r.Seats = append(r.Seats, treeSeatOf(*c.run, sv, reports))
+		}
+	}
+	names, _ := c.run.Run.ObservedNames()
+	for _, n := range names {
+		if o, err := c.run.Run.Observed(n); err == nil {
+			r.Observed = append(r.Observed, treeObserved{n, oneLine(o.Adapter)})
+		}
+	}
+	return r
+}
+
+// runNeeds is what of live run t waits on the Human, as snapshot.Needs finds it, in the
+// workspace's words: the page has the step, so none names a command. A hold the workbench put on
+// while the lead types is no one's to take off.
+func (s *server) runNeeds(t snapshot.Task) []string {
+	out := []string{}
+	for _, sv := range t.Seats {
+		if sv.Attention != "" {
+			out = append(out, sv.Name+" needs you: "+strings.ReplaceAll(sv.Attention, "_", " "))
+		}
+		if sv.Hold && !s.terms.typing(t.ID, sv.Name) {
+			out = append(out, sv.Name+" is on hold")
+		}
+		if sv.Held > 0 {
+			out = append(out, sv.Name+" has "+task.Count(sv.Held, "message")+" held")
+		}
+		if sv.InboxError != "" {
+			out = append(out, "the inbox of "+sv.Name+" cannot be read")
+		}
+	}
+	if t.AllDeadNext != "" {
+		out = append(out, "every seat reads dead at once")
+	}
+	if t.Unacked > 0 {
+		out = append(out, task.Count(t.Unacked, "message")+" to you, not acked")
+	}
+	if t.InboxError != "" {
+		out = append(out, "your inbox of it cannot be read")
+	}
+	if t.Unreviewed != "" {
+		out = append(out, "hand-in "+short(t.Unreviewed)+" is unreviewed")
+	}
+	return out
+}
+
+// runJSON is one run as the tree shows a live one: a stopped run, or one the tree lost since.
+func (s *server) runJSON(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	e, _ := s.readEnv(r)
+	snap, err := snapshot.Build(e, snapshot.In{UUID: r.URL.Query().Get("uuid"), Compact: true, ServiceStep: func(string, beat.Beat) string { return watcherStep }}, id, "")
+	if err == nil && len(snap.Tasks) == 0 {
+		err = store.Missing(id)
+	}
+	if err != nil {
+		status, o := s.classify(r, "Task "+id, err)
+		writeJSON(w, status, o)
+		return
+	}
+	t := snap.Tasks[0]
+	out := s.treeRunOf(liveCard(e, t), turnReports(e))
+	if t.Stopped != nil {
+		out.Live, out.Lane, out.Title, out.Tone, out.Needs = false, "stopped", "Stopped", "quiet", []string{}
+		out.State = "stopped " + t.Stopped.At
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func treeSeatOf(t snapshot.Task, sv snapshot.Seat, reports func(harness string) bool) treeSeat {
@@ -230,6 +325,8 @@ func turnState(sv snapshot.Seat, headless bool, reports func(harness string) boo
 		return seatStarting, "starting"
 	case snapshot.SeatDead:
 		return seatExited, "process exited"
+	case snapshot.SeatStopped:
+		return seatStopped, "stopped with the task"
 	case snapshot.SeatEnded:
 		return seatEnded, "its round ended"
 	case snapshot.SeatUnreadable:

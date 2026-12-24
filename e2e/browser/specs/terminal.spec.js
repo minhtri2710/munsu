@@ -16,7 +16,7 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
       constructor(url) { super(url); window.workspaceStream = this; }
     };
   });
-  await page.goto(rig.base + "/ui/shell?at=" + encodeURIComponent("/tasks/" + id + "/seats/soldier-1/terminal"));
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/terminal");
   const status = page.locator("[data-term-status]");
   const rows = page.locator(".term-rows");
   const field = page.getByRole("textbox", { name: "Type into " + seat });
@@ -214,7 +214,7 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
       }
     };
   });
-  await readOnly.goto(rig.base + "/ui/shell?at=" + encodeURIComponent("/tasks/" + id + "/seats/soldier-1/terminal"));
+  await readOnly.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/terminal");
   await expect(readOnly.locator("[data-term-notice]")).toContainText("synthetic reason");
   await expect(readOnly.locator(".term-field, [data-term-key]")).toHaveCount(0);
   await readOnly.evaluate(() => window.workspaceStream.dispatchEvent(new Event("error")));
@@ -227,7 +227,7 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
 
 test("terminal frames draw colours, wide text and large screens", async ({ page, rig }, info) => {
   await signIn(page, rig);
-  await page.goto(rig.base + "/ui/shell");
+  await page.goto(rig.base + "/");
   const got = await page.evaluate(async () => {
     const url = document.querySelector('link[rel=modulepreload][href$="ui/terminal-screen.js"]').href;
     const { screen } = await import(url);

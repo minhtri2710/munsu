@@ -128,7 +128,7 @@ func (goneHost) Can() pane.Caps                         { return pane.Caps{} }
 
 // BenchmarkScale times the pages a workbench serves over 100 live tasks and 10,000 stopped
 // records, each with a 50-event journal, as a browser asks for them, and reports their p95 and
-// size: the board's refresh and its first load with the archive, the activity and cost pages,
+// size: the workspace's tree and its overview, both with the newest stopped runs, the activity and cost pages,
 // an older activity page, a search page that fills at once and one with no hit, and 50 followers that each reconnect from a cursor and read one tick.
 func BenchmarkScale(b *testing.B) {
 	h := scaleHome(b, 100, 10_000, 50)
@@ -159,8 +159,8 @@ func BenchmarkScale(b *testing.B) {
 		name, path string
 		hdr        map[string]string
 	}{
-		{"board-refresh", "/", map[string]string{"HX-Request": "true"}},
-		{"board-first-load", "/", nil},
+		{"tree", "/ui/tree", nil},
+		{"overview", "/", nil},
 		{"activity", "/activity", nil},
 		{"activity-older", "/activity?before=" + url.QueryEscape(page.Before), nil},
 		{"activity-api", "/v1/activity?limit=200", nil},

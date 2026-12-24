@@ -1,0 +1,201 @@
+package task
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/minhtri2710/munsu/internal/refusal"
+	"github.com/minhtri2710/munsu/internal/taskdir"
+)
+
+// TestChanges lists one hand-in's files by what git did to them and opens one file's diff with
+// its line numbers, a name git would read as a pattern taken literally. A path that is not one of
+// the listed files is refused beside the listed one that opens; uncommitted files are counted
+// apart from the hand-in.
+func TestChanges(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	tk := f.mustStart("t1")
+	s, err := tk.seat(tk.HandinSeat())
+	noErr(t, err)
+	tree := s.Tree.Path
+	write := func(name, body string) {
+		noErr(t, os.MkdirAll(filepath.Dir(filepath.Join(tree, name)), 0o700))
+		noErr(t, os.WriteFile(filepath.Join(tree, name), []byte(body), 0o600))
+	}
+	ctx := context.Background()
+
+	c, err := Changes(ctx, f.e, "t1", "", "")
+	noErr(t, err)
+	if c.Sha != "" || c.HandIn != nil || len(c.Files) != 0 || !c.Live {
+		t.Fatalf("no hand-in yet: %+v", c)
+	}
+
+	// The base holds the files the hand-in deletes and renames.
+	write("gone.txt", "bye\n")
+	write("becomes-dir", "was a file\n")
+	write("becomes-file/inner", "was inside\n")
+	write("old name.txt", "one\ntwo\nthree\nfour\n")
+	git(t, tree, "add", "-A")
+	git(t, tree, "commit", "-q", "-m", "base")
+	tk.BaseSha = git(t, tree, "rev-parse", "HEAD")
+	noErr(t, tk.save())
+	noErr(t, os.Remove(filepath.Join(tree, "gone.txt")))
+	noErr(t, os.Rename(filepath.Join(tree, "old name.txt"), filepath.Join(tree, "new name.txt")))
+	write("new name.txt", "one\ntwo\nthree\nfive\n")
+	noErr(t, os.Remove(filepath.Join(tree, "becomes-dir")))
+	write("becomes-dir/other", "unrelated addition\n")
+	noErr(t, os.RemoveAll(filepath.Join(tree, "becomes-file")))
+	write("becomes-file", "now a file\n")
+	write("bin.dat", "a\x00b")
+	write(":(glob)x", "magic\n")
+	write("*.txt", "star\n")
+	write("tab\there", "tab\n")
+	write("big.txt", strings.Repeat(strings.Repeat("0", 200)+"\n", HandInDiffCap/201+64))
+	write("many.txt", strings.Repeat("x\n", fileDiffLines+10))
+	write("long.txt", strings.Repeat("y", fileDiffLine+1)+"\n")
+	write("space.txt", "trailing \n\n  \n")
+	git(t, tree, "add", "-A")
+	git(t, tree, "commit", "-q", "-m", "change")
+	sha := git(t, tree, "rev-parse", "HEAD")
+	noErr(t, tk.TakeHandin(f.e, sha))
+	write("dirty.txt", "not committed\n")
+
+	c, err = Changes(ctx, f.e, "t1", "", "")
+	noErr(t, err)
+	if c.Sha != sha || c.Latest != sha || c.FilesCut != "" || len(c.Shas) != 1 {
+		t.Fatalf("latest hand-in: %+v", c)
+	}
+	got := map[string]ChangedFile{}
+	for _, cf := range c.Files {
+		got[cf.Path] = cf
+	}
+	for _, want := range []ChangedFile{
+		{Path: "gone.txt", Status: "deleted", Del: 1},
+		{Path: "new name.txt", Old: "old name.txt", Status: "renamed", Add: 1, Del: 1},
+		{Path: "bin.dat", Status: "added", Binary: true},
+		{Path: ":(glob)x", Status: "added", Add: 1},
+		{Path: "*.txt", Status: "added", Add: 1},
+		{Path: "tab\there", Status: "added", Add: 1},
+	} {
+		if got[want.Path] != want {
+			t.Errorf("file %q: %+v, want %+v", want.Path, got[want.Path], want)
+		}
+	}
+	if len(c.Uncommitted) != 1 || c.Uncommitted[0].Count != 1 || got["dirty.txt"].Path != "" {
+		t.Errorf("uncommitted: %+v", c.Uncommitted)
+	}
+
+	// The recorded tree is the seat's to rewrite: a link to another repository is not counted.
+	other := filepath.Join(t.TempDir(), "other")
+	noErr(t, os.MkdirAll(other, 0o700))
+	git(t, other, "init", "-q")
+	git(t, other, "commit", "-q", "--allow-empty", "-m", "other")
+	noErr(t, os.WriteFile(filepath.Join(other, "private"), nil, 0o600))
+	noErr(t, os.Rename(tree, tree+".kept"))
+	noErr(t, os.Symlink(other, tree))
+	swapped, err := Changes(ctx, f.e, "t1", "", "")
+	noErr(t, err)
+	if len(swapped.Uncommitted) != 1 || swapped.Uncommitted[0].Count != 0 || swapped.Uncommitted[0].Error == "" {
+		t.Errorf("a swapped tree: %+v", swapped.Uncommitted)
+	}
+	noErr(t, os.Remove(tree))
+	noErr(t, os.Rename(tree+".kept", tree))
+
+	diff := func(path string) FileDiff {
+		t.Helper()
+		d, err := ChangedFileDiff(ctx, f.e, "t1", tk.UUID, sha, path)
+		noErr(t, err)
+		return d
+	}
+	text := func(d FileDiff, k string) []string {
+		var out []string
+		for _, l := range d.Lines {
+			if l.K == k {
+				out = append(out, l.T)
+			}
+		}
+		return out
+	}
+	if d := diff("new name.txt"); d.Cut != "" || d.Lines[len(d.Lines)-1] != (DiffLine{K: "add", N: 4, T: "five"}) ||
+		d.Lines[len(d.Lines)-2] != (DiffLine{K: "del", O: 4, T: "four"}) {
+		t.Errorf("renamed file: %+v", d)
+	}
+	for path, want := range map[string]string{":(glob)x": "magic", "*.txt": "star", "tab\there": "tab"} {
+		if add := text(diff(path), "add"); len(add) != 1 || add[0] != want {
+			t.Errorf("diff of %q adds %q, want only %q", path, add, want)
+		}
+	}
+	for path, want := range map[string][2]string{
+		"becomes-dir":        {"", "was a file"},
+		"becomes-dir/other":  {"unrelated addition", ""},
+		"becomes-file":       {"now a file", ""},
+		"becomes-file/inner": {"", "was inside"},
+	} {
+		d := diff(path)
+		if add, del := strings.Join(text(d, "add"), "|"), strings.Join(text(d, "del"), "|"); add != want[0] || del != want[1] {
+			t.Errorf("diff of %q: adds %q, deletes %q, want %q", path, add, del, want)
+		}
+	}
+	if add := text(diff("space.txt"), "add"); len(add) != 3 || add[0] != "trailing " || add[2] != "  " {
+		t.Errorf("trailing whitespace: %q", add)
+	}
+	if d := diff("bin.dat"); !d.File.Binary || len(text(d, "add")) != 0 {
+		t.Errorf("binary file: %+v", d)
+	}
+	for path, want := range map[string]string{"big.txt": "of a diff over 512 KiB", "many.txt": "the first 5000 lines", "long.txt": "lines over 2000 bytes"} {
+		if d := diff(path); !strings.Contains(d.Cut, want) || len(d.Lines) > fileDiffLines {
+			t.Errorf("%s: cut %q, %d lines", path, d.Cut, len(d.Lines))
+		}
+	}
+
+	for _, c := range []struct{ name, path, uuid, sha, refused string }{
+		{"a pathspec that matches listed files", "*", tk.UUID, sha, "not a changed file"},
+		{"a parent path", "../new name.txt", tk.UUID, sha, "not a changed file"},
+		{"a rename's old name", "old name.txt", tk.UUID, sha, "not a changed file"},
+		{"an uncommitted file", "dirty.txt", tk.UUID, sha, "not a changed file"},
+		{"the base as a hand-in", "gone.txt", tk.UUID, tk.BaseSha, "is not a hand-in"},
+	} {
+		_, err := ChangedFileDiff(ctx, f.e, "t1", c.uuid, c.sha, c.path)
+		var r *refusal.Refusal
+		if !errors.As(err, &r) || !strings.Contains(err.Error(), c.refused) {
+			t.Errorf("%s: %v, want a refusal with %q", c.name, err, c.refused)
+		}
+	}
+	if _, err := ChangedFileDiff(ctx, f.e, "t1", NewUUID(), sha, "gone.txt"); err == nil {
+		t.Error("another run's uuid opened the diff")
+	}
+}
+
+// TestHandInCards gives the hand-in seat its hand-ins and every verdict, a reader its own, with
+// keys redacted.
+func TestHandInCards(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	tk := f.mustStart("t1")
+	sha := f.work(tk)
+	noErr(t, tk.TakeHandin(f.e, sha))
+	noErr(t, tk.Dir().AppendRounds(taskdir.Round{N: 1, Sha: sha, Outcome: taskdir.RoundOpen}))
+	readers := tk.Readers(1)
+	if len(readers) == 0 {
+		t.Fatal("the fixture layout has no reader")
+	}
+	d := tk.SeatDir(readers[0])
+	noErr(t, os.MkdirAll(filepath.Dir(d.Verdict()), 0o700))
+	noErr(t, d.WriteMark(taskdir.Absent("saw token=abc123def456")))
+	writer, err := HandInCards(f.e, "t1", tk.UUID, tk.HandinSeat())
+	noErr(t, err)
+	reader, err := HandInCards(f.e, "t1", tk.UUID, readers[0])
+	noErr(t, err)
+	if len(writer) != 2 || writer[0].Type != "handin" || writer[0].Sha != sha || writer[0].At.IsZero() ||
+		writer[1].Type != "verdict" || writer[1].Round != 1 || writer[1].Seat != readers[0] {
+		t.Errorf("hand-in seat: %+v", writer)
+	}
+	if len(reader) != 1 || strings.Contains(reader[0].Summary, "abc123") || !strings.Contains(reader[0].Summary, "[redacted]") {
+		t.Errorf("reader: %+v", reader)
+	}
+}

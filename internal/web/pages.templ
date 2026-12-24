@@ -8,48 +8,25 @@ import (
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
-type navItem struct {
-	Key, Label, Href string
-	// Desk keeps the item off a phone's tab bar, which holds five; the board links to it there.
-	Desk bool
-}
-
-// nav is the workbench's sections; one without an Href is not built yet and shows as such.
-var nav = []navItem{
-	{"tasks", "Tasks", "/", false},
-	{"reviews", "Reviews", "/reviews", false},
-	{"agents", "Agents", "/agents", false},
-	{"workflows", "Workflows", "/workflows", true},
-	{"schedules", "Schedules", "/schedules", true},
-	{"activity", "Activity", "/activity", true},
-	{"cost", "Cost", "/cost", true},
-	{"search", "Search", "/search", true},
-	{"inbox", "Inbox", "/inbox", false},
-	{"devices", "Devices", "/devices", false},
-}
-
 // head is every page's head.
 templ head(title string) {
 	<head>
 		<meta charset="utf-8"/>
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
 		<meta name="color-scheme" content="dark light"/>
-		<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"attributesToSettle":["class","width","height"]}'/>
 		<title>{ title } · munsu</title>
-		<meta name="theme-color" content="#121214"/>
+		<meta name="theme-color" content="#121419"/>
 		<link rel="manifest" href={ assetURL("app.webmanifest") }/>
 		<link rel="apple-touch-icon" href={ assetURL("icon-192.png") }/>
 		<link rel="icon" href={ assetURL("favicon.svg") } type="image/svg+xml"/>
-		<link rel="stylesheet" href={ assetURL("app.css") }/>
-		<script src={ assetURL("vendor/htmx/htmx.min.js") } defer></script>
-		<script src={ assetURL("app.js") } defer></script>
-		<script src={ assetURL("keys.js") } defer></script>
+		<link rel="stylesheet" href={ assetURL("ui/base.css") }/>
+		<link rel="stylesheet" href={ assetURL("ui/page.css") }/>
 	</head>
 }
 
 // workspacePage is the workspace: one document for every tab's URL, drawn by ui/shell.js. Its
 // modules are named up front so they load at once rather than import by import.
-templ workspacePage(title, principal string) {
+templ workspacePage(principal string) {
 	<!DOCTYPE html>
 	<html lang="en">
 		<head>
@@ -57,7 +34,8 @@ templ workspacePage(title, principal string) {
 			<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"/>
 			<meta name="color-scheme" content="dark light"/>
 			<meta name="munsu-principal" content={ principal }/>
-			<title>{ title } · munsu</title>
+			<meta name="theme-color" content="#121419"/>
+			<title>munsu</title>
 			<link rel="manifest" href={ assetURL("app.webmanifest") }/>
 			<link rel="apple-touch-icon" href={ assetURL("icon-192.png") }/>
 			<link rel="icon" href={ assetURL("favicon.svg") } type="image/svg+xml"/>
@@ -84,106 +62,84 @@ templ brand() {
 	</a>
 }
 
-templ shell(title, active string) {
-	@page(title, active) {
+templ shell(title string) {
+	@page(title) {
 		{ children... }
 	}
 }
 
-templ page(title, active string) {
+// page is one page's own content. The workspace puts its main in a tab; a form that was posted
+// without the workspace shows it as it is.
+templ page(title string) {
 	<!DOCTYPE html>
 	<html lang="en">
 		@head(title)
-		<body>
-			<div class="app">
-				<aside class="side">
-					@brand()
-					<nav class="nav" aria-label="Workbench">
-						for _, n := range nav {
-							if n.Href == "" {
-								<span class="nav-item" aria-disabled="true">
-									<span>{ n.Label }</span>
-									<span class="soon">soon</span>
-								</span>
-							} else if n.Key == active {
-								<a class={ "nav-item", templ.KV("desk-only", n.Desk) } href={ templ.SafeURL(n.Href) } aria-current="page">{ n.Label }</a>
-							} else {
-								<a class={ "nav-item", templ.KV("desk-only", n.Desk) } href={ templ.SafeURL(n.Href) }>{ n.Label }</a>
-							}
-						}
-					</nav>
-					<form class="signout" method="post" action="/logout">
-						<button type="submit" class="quiet">Sign out</button>
-					</form>
-				</aside>
-				<main class="stage">
-					<header class="topbar">
-						<h1>{ title }</h1>
-						<button type="button" class="quiet palette-open" data-palette-open aria-keyshortcuts="Control+K Meta+K">Go to <kbd>Ctrl K</kbd></button>
-					</header>
-					<div class="content">
-						{ children... }
-					</div>
-				</main>
-			</div>
-			@overlays()
+		<body class="page-body">
+			<main class="page" data-page={ title }>
+				{ children... }
+			</main>
 		</body>
 	</html>
 }
 
-// shortcuts are the workbench's keys, which keys.js handles and the help overlay lists.
-var shortcuts = [][2]string{
-	{"Ctrl K or ⌘ K", "go to a task, page or action"},
-	{"/", "filter the task list, or go to"},
-	{"g t", "tasks"},
-	{"g r", "reviews"},
-	{"g a", "agents"},
-	{"g w", "workflows"},
-	{"g e", "activity (events)"},
-	{"g c", "cost"},
-	{"g i", "inbox"},
-	{"g d", "devices"},
-	{"j / k", "next or previous file of a hand-in"},
-	{"?", "these keys"},
-	{"Esc", "close"},
-}
-
-// overlays are the go-to palette and the keys help, which keys.js opens; both stay closed
-// without it.
-templ overlays() {
-	<dialog id="palette" class="overlay palette" aria-label="Go to">
-		<input type="search" data-palette-q placeholder="Go to a task, page or action" aria-label="Go to" aria-controls="palette-list" autocomplete="off" autocapitalize="off" spellcheck="false"/>
-		<ul id="palette-list" class="palette-list" role="listbox" aria-label="Matches"></ul>
-		<p class="muted palette-foot">↑ ↓ pick · Enter go · Esc close</p>
-	</dialog>
-	<dialog id="keys-help" class="overlay" aria-labelledby="keys-h">
-		<h2 id="keys-h">Keyboard shortcuts</h2>
-		<dl class="keys">
-			for _, k := range shortcuts {
-				<div><dt><kbd>{ k[0] }</kbd></dt><dd>{ k[1] }</dd></div>
+// homePage is the overview: counts, the watcher, what waits on the Human and a page of stopped
+// runs. The live tasks themselves are the workspace's tree.
+templ homePage(v boardView) {
+	@shell("Overview") {
+		<section id="home" class="board" hx-get="/" hx-select="#home" hx-swap="outerHTML" hx-trigger="every 5s, journal from:body">
+			<dl class="stats" aria-label="Now">
+				<div><dt>active tasks</dt><dd>{ strconv.Itoa(v.Stats.Tasks) }</dd></div>
+				<div><dt>active seats</dt><dd>{ strconv.Itoa(v.Stats.Seats) }</dd></div>
+				<div class={ templ.KV("stat-warn", v.Stats.Needs > 0) }><dt>needs you</dt><dd>{ strconv.Itoa(v.Stats.Needs) }</dd></div>
+				<div><dt>queued</dt><dd>{ strconv.Itoa(v.Stats.Queued) }</dd></div>
+				<div><dt>live spend</dt><dd><a class="link" href="/cost" data-spent>{ v.Stats.Spent }</a></dd></div>
+				<div><dt>watcher</dt><dd><span class={ "pill", "pill-" + watcherTone(v.Watcher) } data-watcher={ v.Watcher }>{ v.Watcher }</span></dd></div>
+			</dl>
+			if v.WatcherNote != "" {
+				<p class="notice" role="status">{ v.WatcherNote }</p>
 			}
-		</dl>
-		<div class="form-actions">
-			<button type="button" class="quiet" data-close>Close</button>
-		</div>
-	</dialog>
-}
-
-// tasksPage is Mission Control: the start form, the board's filters, the board, which refreshes
-// itself, and a page of stopped runs, which does not.
-templ tasksPage(v boardView, projects []string) {
-	@shell("Tasks", "tasks") {
-		@startForm(projects, v.Stats.Tasks == 0 && v.Stats.Queued == 0 && !v.Filters.On())
-		<p class="links"><a class="link" href="/search">Search tasks</a><a class="link" href="/activity">Activity of every task</a><a class="link" href="/cost">Cost and budgets</a><a class="link" href="/workflows">Workflow runs</a><a class="link" href="/schedules">Schedules</a></p>
-		@boardFilters(v, "/")
-		<label class="filter" data-task-filter>
-			<span class="visually-hidden">Filter tasks</span>
-			<input id="task-filter" type="search" placeholder="Filter tasks  /" autocomplete="off" autocapitalize="off" spellcheck="false"/>
-		</label>
-		@taskSection(v)
-		if v.Paged {
-			@archiveSection(v)
-		}
+			if v.Skipped > 0 {
+				<p class="notice" role="status">
+					{ strconv.Itoa(v.Skipped) } task
+					if v.Skipped == 1 {
+						dir does
+					} else {
+						dirs do
+					}
+					not load, so the tree does not show it; <code>munsu doctor</code> names the step.
+				</p>
+			}
+			if v.QueueNote != "" {
+				<p class="notice">{ v.QueueNote }</p>
+			}
+			if len(v.Attention) > 0 {
+				<section class="panel attention-panel" aria-labelledby="attention-h">
+					<h2 id="attention-h">Needs you <span class="muted">{ strconv.Itoa(len(v.Attention)) }</span></h2>
+					<ul class="attention-list">
+						for _, n := range v.Attention {
+							<li data-need={ n.Task }>
+								if n.Task != "" {
+									<a class="link mono" href={ templ.SafeURL("/tasks/" + url.PathEscape(n.Task)) }>{ n.Task }</a>
+								}
+								<span>{ n.Line }</span>
+							</li>
+						}
+					</ul>
+				</section>
+			}
+			if v.Stats.Tasks == 0 && v.Stats.Queued == 0 {
+				<div class="empty">
+					<p class="empty-title">No live tasks</p>
+					<p>Start one with New task, or in a terminal with <code>munsu start &lt;id&gt; --project &lt;name&gt; -m "brief"</code>.</p>
+				</div>
+			} else if len(v.Attention) == 0 {
+				<div class="empty">
+					<p class="empty-title">Nothing waits on you</p>
+					<p>Agents that ask, fail or hand in show here.</p>
+				</div>
+			}
+		</section>
+		@archiveSection(v)
 	}
 }
 
@@ -213,7 +169,7 @@ templ boardFilters(v boardView, path string) {
 
 // shownOf is the count line of a filtered list: n, or n of all when filters hide some.
 templ shownOf(n, all int, what string) {
-	<p class="muted count" role="status">
+	<p class="muted shown-of" role="status">
 		if n == all {
 			{ what }: { strconv.Itoa(n) }
 		} else {
@@ -226,7 +182,7 @@ templ shownOf(n, all int, what string) {
 // its latest round and verdicts, its required checks on that sha and what blocks it. Acting on
 // one is on its task page, whose actions check the run again.
 templ reviewsPage(v boardView) {
-	@shell("Reviews", "reviews") {
+	@shell("Reviews") {
 		@boardFilters(v, "/reviews")
 		{{ rows, all := v.Reviews() }}
 		<section id="reviews" class="board" hx-get={ v.Filters.At("/reviews") } hx-select="#reviews" hx-swap="outerHTML" hx-trigger="every 5s, journal from:body">
@@ -282,7 +238,7 @@ templ reviewsPage(v boardView) {
 // agentsPage is every seat of the live runs: its task, role, harness, state, hold, unacked mail
 // and what of it needs the Human, with its terminal, inbox and its run's latest hand-in.
 templ agentsPage(v boardView) {
-	@shell("Agents", "agents") {
+	@shell("Agents") {
 		@boardFilters(v, "/agents")
 		{{ rows, all := v.Agents() }}
 		<section id="agents" class="board" hx-get={ v.Filters.At("/agents") } hx-select="#agents" hx-swap="outerHTML" hx-trigger="every 5s, journal from:body">
@@ -344,7 +300,7 @@ templ agentsPage(v boardView) {
 // new ones live and an older page does not. Events of different runs are in time order for
 // reading only: each run's own order is its seq.
 templ activityPageView(v activityView) {
-	@shell("Activity", "activity") {
+	@shell("Activity") {
 		<form class="board-filters" method="get" action="/activity" aria-label="Filters">
 			@pick("project", "Project", v.Filter.Project, v.Projects, "every project")
 			<label>
@@ -427,170 +383,6 @@ templ pick(name, label, value string, opts []string, all string) {
 	</label>
 }
 
-// startForm is munsu start <id> --project P -m BRIEF [--layout L] [--harness H]; it opens by
-// itself when no task is live, since starting one is then the only thing to do.
-templ startForm(projects []string, open bool) {
-	<details id="start" class="panel start" open?={ open }>
-		<summary>Start a task</summary>
-		<form class="form" method="post" action="/tasks" hx-post="/tasks" hx-target="#start-outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
-			<label>
-				<span>Task id</span>
-				<input name="id" required maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="fix.login"/>
-			</label>
-			<label>
-				<span>Project</span>
-				if len(projects) > 0 {
-					<select name="project" required>
-						for _, p := range projects {
-							<option value={ p }>{ p }</option>
-						}
-					</select>
-				} else {
-					<input name="project" required autocomplete="off" autocapitalize="off" spellcheck="false"/>
-				}
-			</label>
-			<label class="wide">
-				<span>Brief</span>
-				<textarea name="brief" required rows="4"></textarea>
-			</label>
-			<label>
-				<span>Layout <span class="muted">(optional)</span></span>
-				<input name="layout" autocomplete="off" autocapitalize="off" spellcheck="false"/>
-			</label>
-			<label>
-				<span>Harness <span class="muted">(optional)</span></span>
-				<input name="harness" autocomplete="off" autocapitalize="off" spellcheck="false"/>
-			</label>
-			<div class="wide form-actions">
-				<button type="submit" class="primary">Start</button>
-			</div>
-		</form>
-		<div id="start-outcome" aria-live="polite"></div>
-	</details>
-}
-
-// taskSection is the board: counts, the watcher, what needs the Human and the lanes. It
-// refreshes itself every few seconds with the page's filters; htmx swaps only this section.
-templ taskSection(v boardView) {
-	<section id="tasks" class="board" hx-get={ v.Filters.Query() } hx-select="#tasks" hx-swap="outerHTML" hx-trigger="every 5s, journal from:body">
-		<dl class="stats" aria-label="Now">
-			<div><dt>active tasks</dt><dd>{ strconv.Itoa(v.Stats.Tasks) }</dd></div>
-			<div><dt>active seats</dt><dd>{ strconv.Itoa(v.Stats.Seats) }</dd></div>
-			<div class={ templ.KV("stat-warn", v.Stats.Needs > 0) }><dt>needs you</dt><dd>{ strconv.Itoa(v.Stats.Needs) }</dd></div>
-			<div><dt>queued</dt><dd>{ strconv.Itoa(v.Stats.Queued) }</dd></div>
-			<div><dt>live spend</dt><dd><a class="link" href="/cost" data-spent>{ v.Stats.Spent }</a></dd></div>
-			<div><dt>watcher</dt><dd><span class={ "pill", "pill-" + watcherTone(v.Watcher) } data-watcher={ v.Watcher }>{ v.Watcher }</span></dd></div>
-		</dl>
-		if v.WatcherNote != "" {
-			<p class="notice" role="status">{ v.WatcherNote }</p>
-		}
-		if v.Skipped > 0 {
-			<p class="notice" role="status">
-				{ strconv.Itoa(v.Skipped) } task
-				if v.Skipped == 1 {
-					dir does
-				} else {
-					dirs do
-				}
-				not load, so no lane shows it; <code>munsu doctor</code> names the step.
-			</p>
-		}
-		if len(v.Attention) > 0 {
-			<section class="panel attention" aria-labelledby="attention-h">
-				<h2 id="attention-h">Needs you <span class="muted">{ strconv.Itoa(len(v.Attention)) }</span></h2>
-				<ul class="attention-list">
-					for _, n := range v.Attention {
-						<li data-need={ n.Task }>
-							if n.Task != "" {
-								<a class="link mono" href={ templ.SafeURL("/tasks/" + url.PathEscape(n.Task)) }>{ n.Task }</a>
-							}
-							<span>{ n.Line }</span>
-						</li>
-					}
-				</ul>
-			</section>
-		}
-		if v.QueueNote != "" {
-			<p class="notice">{ v.QueueNote }</p>
-		}
-		if v.Stats.Tasks == 0 && v.Stats.Queued == 0 && !v.Filters.On() {
-			<div class="empty">
-				<p class="empty-title">No live tasks</p>
-				<p>Start one with the form above, or in a terminal with <code>munsu start &lt;id&gt; --project &lt;name&gt; -m "brief"</code>.</p>
-			</div>
-		} else {
-			if v.Filters.On() && v.Total() == 0 {
-				<p class="muted filters-none">No task matches these filters. <a class="link" href="/">Clear them</a></p>
-			}
-			<div class="lanes">
-				for _, l := range v.Lanes {
-					if v.Filters.Lane == "" || v.Filters.Lane == l.Key {
-						<section class={ "lane", templ.KV("lane-empty", len(l.Cards) == 0) } data-lane={ l.Key } aria-labelledby={ "lane-" + l.Key }>
-							<h2 id={ "lane-" + l.Key }>{ l.Title } <span class="muted">{ strconv.Itoa(len(l.Cards)) }</span></h2>
-							if len(l.Cards) == 0 {
-								<p class="muted lane-none">{ l.Empty }</p>
-							} else {
-								<ul class="task-list">
-									for _, c := range l.Cards {
-										@cardItem(c)
-									}
-								</ul>
-							}
-						</section>
-					}
-				}
-			</div>
-		}
-	</section>
-}
-
-// cardItem is a live run, which opens its task page, or a queued start, which is no run yet
-// and has no page.
-templ cardItem(c card) {
-	if c.Queued {
-		<li class="task card" data-queued={ c.ID } data-in={ c.Lane }>
-			<div class="task-main">
-				<span class="task-id">{ c.ID }</span>
-				<span class={ "pill", "pill-" + c.Tone }>queued { c.QState }</span>
-			</div>
-			@cardBody(c)
-		</li>
-	} else {
-		<li class="task card" data-task={ c.ID } data-in={ c.Lane }>
-			<div class="task-main">
-				<a class="task-id task-open" href={ templ.SafeURL("/tasks/" + url.PathEscape(c.ID)) }>{ c.ID }</a>
-				<span class="pill pill-live"><span class="dot" aria-hidden="true"></span>live</span>
-			</div>
-			@cardBody(c)
-		</li>
-	}
-}
-
-templ cardBody(c card) {
-	if c.State != "" {
-		<p class={ "card-state", "tone-" + c.Tone }>{ c.State }</p>
-	}
-	<dl class="task-meta">
-		<div><dt>project</dt><dd>{ c.Project }</dd></div>
-		if c.Layout != "" {
-			<div><dt>layout</dt><dd>{ c.Layout }</dd></div>
-		}
-		if len(c.Harnesses) > 0 {
-			<div><dt>harness</dt><dd>{ joined(c.Harnesses) }</dd></div>
-		}
-	</dl>
-	if len(c.Hints) > 0 || len(c.Warn) > 0 {
-		<ul class="card-notes">
-			for _, h := range c.Hints {
-				<li class="note">{ h }</li>
-			}
-			for _, w := range c.Warn {
-				<li class="note warn">{ w }</li>
-			}
-		</ul>
-	}
-}
-
 // archiveSection is one page of stopped runs, newest first. Each opens its own record by uuid,
 // read-only; none takes an action.
 templ archiveSection(v boardView) {
@@ -669,13 +461,13 @@ templ loginPage(refused, lan bool) {
 					</form>
 				}
 			</main>
+			<script type="module" src={ assetURL("signin.js") }></script>
 		</body>
 	</html>
 }
 
 templ taskPage(v detailView) {
-	@shell("Task "+v.ID, "tasks") {
-		<p class="crumb"><a href="/">Tasks</a> / <span>{ v.ID }</span></p>
+	@shell("Task "+v.ID) {
 		<nav class="jump" aria-label="On this page">
 			<a href="#task-state">State</a>
 			<a href="#seats">Seats</a>
@@ -718,8 +510,8 @@ templ taskPage(v detailView) {
 // taskState is the part of the task page the journal, and a slow poll for what the journal does
 // not record (a seat's state), refresh: its state, seats, rounds and the actions a live task
 // takes. The forms the Human fills in are hx-preserve, so a refresh keeps what they typed; each
-// has an id from domID, which htmx can look up. data-sig changes with the task's state, which
-// app.js reads to clear outcomes it made stale; data-live is gone once the task stops.
+// has an id from domID, which a selector takes as it is. data-sig changes with the task's state, which
+// ui/page.js reads to clear outcomes it made stale; data-live is gone once the task stops.
 templ taskState(v detailView) {
 	<section id="task-state" class="task-state" hx-get={ v.Href() } hx-trigger={ stateTrigger(v.Live) } hx-swap="outerHTML" data-sig={ v.Sig() } data-live?={ v.Live }>
 		<div class="panel">
@@ -757,9 +549,10 @@ templ taskState(v detailView) {
 			if v.Live {
 				<div class="actions">
 					<form method="post" action={ templ.SafeURL("/tasks/" + v.ID + "/review") } hx-post={ "/tasks/" + v.ID + "/review" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+						<input type="hidden" name="uuid" value={ v.UUID }/>
 						<button type="submit" class="primary">Open a review round</button>
 					</form>
-					<form id="stop-preview" hx-preserve class="stop" method="post" action={ templ.SafeURL("/tasks/" + v.ID + "/stop/preview") } hx-post={ "/tasks/" + v.ID + "/stop/preview" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+					<form id="stop-preview" hx-preserve class="stop-form" method="post" action={ templ.SafeURL("/tasks/" + v.ID + "/stop/preview") } hx-post={ "/tasks/" + v.ID + "/stop/preview" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
 						<label class="check"><input type="checkbox" name="discard" value="1"/> <span>drop unmerged work</span></label>
 						<button type="submit" class="quiet">Preview stop</button>
 					</form>
@@ -778,6 +571,7 @@ templ taskState(v detailView) {
 								<span class="task-id">{ s.Name }</span>
 								<span class={ "pill", "pill-" + s.Tone }>{ s.State }</span>
 								<span class="seat-links">
+									<a class="link" href={ templ.SafeURL(pinned(seatPath(v.ID, s.Name)+"/chat", v.Pin)) }>Conversation</a>
 									<a class="link" href={ templ.SafeURL(pinned(seatPath(v.ID, s.Name), v.UUID)) }>Inspect</a>
 									if v.Live {
 										<a class="link" href={ templ.SafeURL(seatPath(v.ID, s.Name) + "/inbox") }>Inbox</a>
@@ -870,6 +664,7 @@ templ taskState(v detailView) {
 											}
 											if vd.Dismissable {
 												<form id={ domID("dismiss", rd.Sha, vd.Seat) } hx-preserve class="form dismiss" method="post" action={ templ.SafeURL("/tasks/" + v.ID + "/dismiss") } hx-post={ "/tasks/" + v.ID + "/dismiss" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+													<input type="hidden" name="uuid" value={ v.UUID }/>
 													<input type="hidden" name="seat" value={ vd.Seat }/>
 													<input type="hidden" name="sha" value={ rd.Sha }/>
 													<label class="wide">
@@ -958,19 +753,19 @@ templ outcomeBlock(o outcome) {
 }
 
 templ outcomePage(title string, o outcome) {
-	@shell(title, "tasks") {
+	@shell(title) {
 		@outcomeBlock(o)
 	}
 }
 
 templ errorPage(title, msg string) {
-	@shell(title, "") {
+	@shell(title) {
 		<p class="error" role="alert">{ msg }</p>
 	}
 }
 
 templ notFoundPage() {
-	@shell("Not found", "") {
+	@shell("Not found") {
 		<div class="empty">
 			<p class="empty-title">Nothing here</p>
 			<p><a class="link" href="/">Back to tasks</a></p>
@@ -981,7 +776,7 @@ templ notFoundPage() {
 // costPage is what headless runs spent, as munsu ls --spend counts one run: totals, groups and
 // each run with its budget. A pane seat is unmetered: its spend is unknown, never zero.
 templ costPage(v costView) {
-	@shell("Cost", "cost") {
+	@shell("Cost") {
 		{{ f := v.Report.Filter }}
 		<form class="board-filters" method="get" action="/cost" aria-label="Filters">
 			@pick("project", "Project", f.Project, v.Projects, "every project")

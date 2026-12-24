@@ -182,7 +182,7 @@ func TestVendorPins(t *testing.T) {
 	if seen != len(pins) {
 		t.Errorf("%d pins, %d embedded vendored files; drop the pins of files no longer vendored", len(pins), seen)
 	}
-	for _, want := range []string{"vendor/htm/standalone.module.js", "vendor/htmx/htmx.min.js"} {
+	for _, want := range []string{"vendor/htm/standalone.module.js"} {
 		if _, ok := assets().files[want]; !ok {
 			t.Errorf("%s is not embedded", want)
 		}

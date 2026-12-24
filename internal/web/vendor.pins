@@ -1,8 +1,6 @@
 # Vendored browser assets under static/vendor/, fetched once with npm pack --ignore-scripts.
 # Columns: SHA-256 of the file, path below static/, npm package@version, SHA-256 of the tarball.
 # TestVendorPins fails if an embedded vendored file differs from its pin or has none.
-d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717  vendor/htmx/htmx.min.js       htmx.org@2.0.11          165a2655073e9e6e55e307a7c74e8ebcdb76afb7701f9c16cfd106a13add408e
-d3d2456f76414f2456104660ebd65aff1c04cd7966b942bdabd63f3cdb316a38  vendor/htmx/LICENSE           htmx.org@2.0.11          165a2655073e9e6e55e307a7c74e8ebcdb76afb7701f9c16cfd106a13add408e
 # htm's standalone module holds htm, Preact 10 and its hooks in one file. Neither the file nor the
 # package names the Preact release inside, so it is not recorded. Preact's licence comes from its own package.
 72284e8e9079c87817145df1110f74e8a2aa040b2fc384922e18dfcb46fc1fd7  vendor/htm/standalone.module.js htm@3.1.1              2425b9bee11409177bcabc7f32e319926fc6690c1701c0b257c88bdff2d5ba90

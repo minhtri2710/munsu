@@ -27,6 +27,8 @@ type Sessions struct {
 	// CutsFile is a harness munsu rewinds by cutting a copy of the session file itself, which
 	// the next launch starts from. Any other harness writes the cut copy with its own command.
 	CutsFile bool
+	// claude is the session format a Transcript reads: claude's, else pi's.
+	claude bool
 	// entries reads a session file's tree and the id of its current leaf.
 	entries func(data []byte) (map[string]entry, string, error)
 	// Limit is what holds an adoption back, "" for nothing.
@@ -40,7 +42,7 @@ var ErrNoSessionFile = errors.New("no file holds that session")
 var sessionID = regexp.MustCompile(`^[0-9a-f][0-9a-f-]{7,63}$`)
 
 var stores = map[string]Sessions{
-	"claude": {Running: claudeRunning, File: claudeFile, entries: claudeEntries},
+	"claude": {claude: true, Running: claudeRunning, File: claudeFile, entries: claudeEntries},
 	"pi": {Running: func(string, proc.Ident) (string, error) {
 		return "", errors.New("pi keeps no record of the session a process runs")
 	}, File: piFile, CwdScoped: true, CutsFile: true, entries: piEntries, Limit: "munsu adopt needs the conversation named with --session, and only a seat in that conversation's own dir takes it over"},

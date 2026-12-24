@@ -10,9 +10,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-// tailLines is how many of a check's last recorded output lines the hand-in page shows.
-const tailLines = 40
-
 // diffLine is one line of a diff and its kind: add, del, hunk, meta or "" for context.
 type diffLine struct{ Kind, Text string }
 

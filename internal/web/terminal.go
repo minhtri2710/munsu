@@ -166,15 +166,6 @@ func (s *server) termPaths(w http.ResponseWriter, r *http.Request) (id, seat str
 	return id, seat, true
 }
 
-// terminal is a seat's terminal tab, which the workspace draws.
-func (s *server) terminal(w http.ResponseWriter, r *http.Request) {
-	id, seat, ok := s.termPaths(w, r)
-	if !ok {
-		return
-	}
-	s.workspace(w, r, "Seat "+id+"/"+seat)
-}
-
 // screen is one frame of a seat's screen as its channel sends it.
 type screen struct {
 	Lines []string `json:"lines"`

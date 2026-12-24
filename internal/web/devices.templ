@@ -4,7 +4,7 @@ import "net/url"
 
 // devicesPage lists the paired devices, each with its revoke, and the way to pair one more.
 templ devicesPage(v devicesView) {
-	@shell("Devices", "devices") {
+	@shell("Devices") {
 		if !v.On {
 			<div class="empty">
 				<p class="empty-title">LAN pairing is off</p>
@@ -51,8 +51,7 @@ templ devicesPage(v devicesView) {
 
 // mintPage shows a fresh pairing code as a QR code and as its link.
 templ mintPage(v mintView) {
-	@shell("Pair a device", "devices") {
-		<p class="crumb"><a href="/devices">Devices</a> / <span>Pair a device</span></p>
+	@shell("Pair a device") {
 		<section class="panel pair">
 			<p>Scan this with the device's camera, or open the link on it. It works once, until { v.Expires.Local().Format("15:04:05") }.</p>
 			<div class="qr">
@@ -81,6 +80,7 @@ templ pairPage(v pairView) {
 					<button type="submit" class="primary">Pair</button>
 				</form>
 			</main>
+			<script type="module" src={ assetURL("signin.js") }></script>
 		</body>
 	</html>
 }

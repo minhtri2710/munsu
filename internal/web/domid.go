@@ -7,7 +7,7 @@ import (
 
 // domID is an element id built from data, such as a seat, a sha or a file path: prefix, then
 // each part after "__", with every byte of a part outside [A-Za-z0-9-] written as _XX (its hex).
-// The id is a CSS identifier that "#"+id selects unescaped, as htmx's hx-preserve and hx-target
+// The id is a CSS identifier that "#"+id selects unescaped, as a page's hx-preserve and hx-target
 // do; a seat's or a task's dot would read there as a class. Escapes never hold "__", so two part
 // lists never give one id. prefix is a constant that opens with a letter.
 func domID(prefix string, parts ...string) string {

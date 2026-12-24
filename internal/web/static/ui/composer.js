@@ -1,6 +1,214 @@
-import { html } from "./lib.js";
+// The message box under a conversation: send, queue or steer, attached files, @ names and the
+// stop of a running turn. It sends nothing again by itself.
+import { html, api, principal, useEffect, useRef, useState, useMedia } from "./lib.js";
+import { Icon, IconBtn, Mark, Chip, Outcome } from "./kit.js";
+import { readDraft, writeDraft } from "./drafts.js";
+
+export { clearDrafts } from "./drafts.js";
+
+const MAX_BYTES = 10 << 20;
+const MAX_FILES = 10;
+const AT = /(^|\s)@([^\s@]*)$/;
 
 // Composer sends a seat a message: { run, seat, visible, open, show }.
-export function Composer({ run, seat }) {
-  return html`<p class="column muted">Message to ${run.id}/${seat.name}</p>`;
+export function Composer({ run, seat, visible, show }) {
+  const tag = run.id + "/" + seat.name;
+  const base = "/tasks/" + encodeURIComponent(run.id) + "/seats/" + encodeURIComponent(seat.name) + "/";
+  const coarse = useMedia("(pointer: coarse)");
+  const [text, setText] = useState(() => readDraft(principal, run.uuid, seat.name));
+  const [files, setFiles] = useState([]);
+  const [state, setState] = useState(null);
+  const [steer, setSteer] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState(null);
+  const [menu, setMenu] = useState(null);
+  const [over, setOver] = useState(false);
+  const [pressed, setPressed] = useState("");
+  const [again, setAgain] = useState(0);
+  const box = useRef(null), picker = useRef(null), alive = useRef(true), asked = useRef(0), ids = useRef(0);
+
+  useEffect(() => () => { alive.current = false; }, []);
+
+  // The turn and the notes change on their own, so they are read again while the box shows, and
+  // sooner while a turn may be running.
+  const lively = seat.state === "running" || state?.turn?.state === "running";
+  useEffect(() => {
+    if (!visible || !run.live) return;
+    let done = false, timer = 0;
+    const read = async () => {
+      if (!document.hidden) {
+        const res = await api(base + "composer?uuid=" + encodeURIComponent(run.uuid));
+        if (done) return;
+        setState(res.ok ? res.data : { failed: res.data });
+      }
+      timer = setTimeout(read, lively ? 2500 : 10000);
+    };
+    read();
+    return () => { done = true; clearTimeout(timer); };
+  }, [visible, run.live, run.uuid, seat.state, seat.hold, lively, again]);
+
+  const type = (value, caret) => {
+    setText(value);
+    writeDraft(principal, run.uuid, seat.name, value);
+    const at = AT.exec(value.slice(0, caret));
+    if (at) look(at[2], caret - at[2].length - 1, caret);
+    else close();
+  };
+
+  const close = () => { asked.current++; setMenu(null); };
+
+  const look = async (q, from, to) => {
+    const n = ++asked.current;
+    await new Promise((r) => setTimeout(r, 150));
+    if (n !== asked.current || !alive.current) return;
+    const res = await api(base + "files", { json: { uuid: run.uuid, q } });
+    if (n !== asked.current || !alive.current) return;
+    if (!res.ok) return setMenu({ items: [], note: res.data.why, at: 0, from, to });
+    const items = [
+      ...res.data.seats.map((s) => ({ name: s, kind: "agent" })),
+      ...res.data.files.map((f) => ({ name: f, kind: "file" })),
+    ];
+    const note = res.data.why || (res.data.cut ? "More match: type more of the name." : items.length ? "" : "No file or agent matches.");
+    setMenu({ items, note, at: 0, from, to });
+  };
+
+  const pick = (item) => {
+    const put = "@" + item.name + " ";
+    const next = text.slice(0, menu.from) + put + text.slice(menu.to);
+    const caret = menu.from + put.length;
+    close();
+    setText(next);
+    writeDraft(principal, run.uuid, seat.name, next);
+    requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(caret, caret); });
+  };
+
+  const attach = (list) => {
+    let room = MAX_FILES - files.length;
+    for (const file of list) {
+      const id = ++ids.current;
+      const why = room <= 0 ? "a message takes at most " + MAX_FILES + " files" : file.size > MAX_BYTES ? "it is over 10 MiB" : "";
+      if (why) {
+        setSaid({ kind: "refused", title: file.name + " was not attached", why });
+        continue;
+      }
+      room--;
+      setFiles((now) => [...now, { id, label: file.name, name: "" }]);
+      api(base + "attachments", { body: file, headers: { "Content-Type": "application/octet-stream", "X-Munsu-Name": encodeURIComponent(file.name), "X-Munsu-Run": run.uuid } }).then((res) => {
+        if (!alive.current) return;
+        if (res.ok) return setFiles((now) => now.map((f) => f.id === id ? { id, label: res.data.label, name: res.data.name } : f));
+        setFiles((now) => now.filter((f) => f.id !== id));
+        setSaid({ kind: "refused", title: file.name + " was not attached", why: res.data.why, step: res.data.step });
+      });
+    }
+  };
+
+  const uploading = files.some((f) => !f.name);
+  const running = state?.turn?.state === "running";
+  const landing = running && state?.steer?.ok && steer;
+
+  const send = async () => {
+    if (busy || uploading || (!text.trim() && !files.length)) return;
+    close();
+    setBusy(true);
+    setSaid(null);
+    const body = new URLSearchParams({ to: tag, uuid: run.uuid, text });
+    if (landing) body.set("steer", "1");
+    for (const f of files) body.append("attachment", f.name);
+    const sent = text;
+    const res = await api("/send", { body });
+    if (res.ok) writeDraft(principal, run.uuid, seat.name, "");
+    if (!alive.current) return;
+    setBusy(false);
+    if (res.ok) {
+      setText((now) => now === sent ? "" : now);
+      setFiles([]);
+      setAgain((n) => n + 1);
+    }
+    setSaid(res.status === 0 ? { ...res.data, hint: "The message may have gone: look at the conversation before sending it again." } : res.data);
+  };
+
+  // One key a turn: serve refuses a second, and the button stays off meanwhile.
+  const sent = state?.turn && pressed === state.turn.id;
+
+  const stop = async () => {
+    setPressed(state.turn.id);
+    setBusy(true);
+    setSaid(null);
+    const res = await api(base + "interrupt", { json: { uuid: run.uuid, gen: state.gen, turn: state.turn.id } });
+    if (!alive.current) return;
+    setBusy(false);
+    setAgain((n) => n + 1);
+    if (res.ok) setSaid(res.data.stopped ? { kind: "done", title: res.data.text } : { kind: "unproven", title: res.data.text, step: "Read its screen in the terminal." });
+    else setSaid(res.status === 0 ? { ...res.data, hint: "The key may have been sent: look at the conversation." } : { kind: "refused", title: "Not stopped", ...res.data });
+  };
+
+  const keys = (e) => {
+    if (e.isComposing) return;
+    if (menu) {
+      const n = menu.items.length;
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); return close(); }
+      if (n && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        e.preventDefault();
+        return setMenu({ ...menu, at: (menu.at + (e.key === "ArrowDown" ? 1 : n - 1)) % n });
+      }
+      if (n && (e.key === "Enter" || e.key === "Tab") && !e.shiftKey) { e.preventDefault(); return pick(menu.items[menu.at]); }
+    }
+    // A touch keyboard has no Shift+Enter, so there Enter breaks the line and the button sends.
+    if (e.key === "Enter" && !e.shiftKey && (!coarse || e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); }
+  };
+
+  const blocked = !run.live ? { why: "The task has stopped, so this conversation is read only.", step: "Start a new task to go on from here." } : state?.blocked;
+  if (blocked) {
+    return html`<div class="composer-wrap"><div class="column"><div class="blocked"><p>${blocked.why}</p><p class="muted">${blocked.step}</p></div></div></div>`;
+  }
+
+  const list = "composer-at-" + run.uuid + "-" + seat.name;
+  const label = landing ? "Send as steer" : "Send";
+  const how = state?.failed ? state.failed.why
+    : !running ? ""
+    : (landing ? "Steer rings the seat now, in the middle of its turn." : state.steer.ok ? "Queue rings the seat when its turn ends." : state.steer.why)
+      + (state.stop.ok ? "" : " Stop is not available: " + state.stop.why + ".");
+  const dragged = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+
+  return html`<div class="composer-wrap">
+    ${state?.notes?.length ? html`<div class="column"><div class="banner" role="status">${state.notes.map((n) => html`<p class=${n.warn ? "warn" : ""}>${n.text}</p>`)}</div></div>` : null}
+    <form class=${"composer column" + (over ? " over" : "")} onSubmit=${(e) => { e.preventDefault(); send(); }}
+      onDragOver=${(e) => { if (dragged(e)) { e.preventDefault(); setOver(true); } }}
+      onDragLeave=${(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(false); }}
+      onDrop=${(e) => { if (dragged(e)) { e.preventDefault(); setOver(false); attach(e.dataTransfer.files); } }}>
+      ${menu && html`<div class="at">
+        <ul id=${list} role="listbox" aria-label="Files and agents">
+          ${menu.items.map((it, i) => html`<li id=${list + "-" + i} role="option" aria-selected=${String(i === menu.at)}
+            ref=${i === menu.at ? (el) => el?.scrollIntoView({ block: "nearest" }) : null}
+            onPointerDown=${(e) => e.preventDefault()} onClick=${() => pick(it)}><${Icon} name=${it.kind === "file" ? "file" : "chat"} /><span>${it.name}</span><small>${it.kind}</small></li>`)}
+        </ul>
+        ${menu.note && html`<p class="muted" role="status">${menu.note}</p>`}
+      </div>`}
+      <div class="box">
+        ${files.length ? html`<ul class="files" aria-label="Attached files">${files.map((f) => html`<li key=${f.id}>
+          <${Icon} name="file" /><span>${f.label}</span>${f.name ? null : html`<small role="status">uploading</small>`}
+          <${IconBtn} icon="close" label=${"Remove " + f.label} disabled=${busy} onClick=${() => setFiles((now) => now.filter((x) => x.id !== f.id))} />
+        </li>`)}</ul>` : null}
+        <textarea ref=${box} rows="1" value=${text} aria-label=${"Message to " + tag}
+          aria-autocomplete="list" aria-controls=${menu ? list : null} aria-activedescendant=${menu?.items.length ? list + "-" + menu.at : null}
+          placeholder=${running ? (landing ? "Steer the running turn…" : "Add instructions, queued after this turn…") : "Reply, or give the next step…"}
+          onInput=${(e) => type(e.target.value, e.target.selectionStart)} onKeyDown=${keys} onBlur=${close}
+          onPaste=${(e) => { if (e.clipboardData.files.length) { e.preventDefault(); attach(e.clipboardData.files); } }}></textarea>
+        <div class="composer-row">
+          <input ref=${picker} type="file" multiple hidden onChange=${(e) => { attach(e.target.files); e.target.value = ""; }} />
+          <${IconBtn} icon="clip" label="Attach files" class="clip" onClick=${() => picker.current.click()} />
+          ${running && state.steer.ok ? html`<div class="seg" role="group" aria-label="When it lands">
+            <button type="button" aria-pressed=${String(!steer)} onClick=${() => setSteer(false)}>Queue</button>
+            <button type="button" aria-pressed=${String(steer)} onClick=${() => setSteer(true)}>Steer</button>
+          </div>` : null}
+          <span class="spacer"></span>
+          <span class="who"><${Mark} kind=${seat.harness} state=${seat.state} /><span>${seat.harness}</span><span class="model">${seat.model || "model unknown"}</span>${seat.effort ? html`<${Chip} tone="run">${seat.effort}<//>` : null}</span>
+          ${running ? html`<button type="button" class="stop" aria-label="Stop the turn" title=${state.stop.why || "Stop the turn"} disabled=${busy || sent || !state.stop.ok} onClick=${stop}><${Icon} name="stop" /></button>` : null}
+          <button type="submit" class="send" aria-label=${label} title=${label} disabled=${busy || uploading || (!text.trim() && !files.length)}><${Icon} name="send" /></button>
+        </div>
+      </div>
+      ${how ? html`<p class="how">${how}</p>` : null}
+    </form>
+    ${said ? html`<div class="column"><${Outcome} data=${said} />${said.kind !== "done" && show ? html`<p><button type="button" class="btn sm ghost" onClick=${() => show("terminal")}>Open the terminal</button></p>` : null}</div>` : null}
+  </div>`;
 }

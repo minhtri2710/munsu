@@ -1,0 +1,79 @@
+// The Changes panel and a file's diff at each viewport: a workflow's build step hands in a commit
+// and leaves a file uncommitted; the panel lists the change, opens a file's diff with its line
+// numbers, approves the awaiting step through its confirmation and opens a review round.
+import fs from "node:fs";
+import path from "node:path";
+import { test, expect, signIn, checkView } from "../fixtures.js";
+
+const formulaYAML = `name: wfchanges
+steps:
+  - id: build
+    layout: webloop
+    brief: "soldier: printf 'one\\\\ntwo\\\\n' > notes.txt && printf 'a\\\\0b' > blob.bin && echo more >> README && git add -A && git commit -qm wf && munsu done -m wf && echo draft > draft.txt"
+  - {id: go, kind: approval, of: build}
+`;
+
+test("the changes panel shows a hand-in and decides it", async ({ page, rig }, info) => {
+  const phone = info.project.name === "phone";
+  fs.mkdirSync(path.join(rig.munsuHome, "formulas"), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(rig.munsuHome, "formulas", "wfchanges.yaml"), formulaYAML, { mode: 0o600 });
+  const run = /[0-9a-f]{8}-[0-9a-f-]{27}|[0-9a-f]{32}/.exec(rig.munsu("formula", "run", "wfchanges", "--project", "app"))[0];
+  const status = () => rig.json("formula", "status", run);
+  await rig.waitFor("the build hand-in", 90_000, () => status().steps[1].sha);
+  const [{ task: id }, { sha }] = status().steps;
+
+  await signIn(page, rig);
+  const file = encodeURIComponent("/tasks/" + id + "/handin/" + sha + "?file=notes.txt");
+  if (phone) {
+    await page.goto(rig.base + "/ui/shell?at=" + file);
+  } else {
+    await page.goto(rig.base + "/ui/shell");
+    await page.getByRole("button", { name: id + " / soldier-1" }).click();
+    const panel = page.locator("#panel");
+    await expect(panel.getByRole("button", { name: /notes\.txt/ })).toContainText("+2");
+    await expect(panel.getByRole("button", { name: /blob\.bin/ })).toContainText("binary");
+    await expect(panel).toContainText("1 uncommitted file. They are not part of this hand-in.");
+    await expect(panel).not.toContainText("draft.txt");
+    // A file at the top has no directory line.
+    await expect(panel.getByRole("button", { name: /README/ }).locator("small")).toHaveText("");
+    await expect(panel.locator(".p-head .chip")).toBeInViewport({ ratio: 1 });
+    await checkView(page, info, "changes-panel");
+    await page.emulateMedia({ colorScheme: "light" });
+    await checkView(page, info, "changes-panel-light");
+    await page.emulateMedia({ colorScheme: "dark" });
+
+    await panel.getByRole("button", { name: "Review", exact: true }).click();
+    await panel.locator("summary").filter({ hasText: "readme" }).click();
+    await expect(panel.locator("pre")).toContainText("readme ok");
+    await checkView(page, info, "changes-review");
+
+    await panel.getByRole("button", { name: "Approve " + sha.slice(0, 7) }).click();
+    await page.getByRole("button", { name: "Confirm: Approve " + sha.slice(0, 7) }).click();
+    await expect(panel).toContainText("Approved go");
+    await expect(panel.getByRole("button", { name: /^Approve/ })).toHaveCount(0);
+    expect(status().steps[1].outcome).toBe("approved");
+
+    await panel.getByRole("button", { name: /^Open a review round/ }).click();
+    await expect(panel).toContainText("Round 1 opened");
+
+    await panel.getByRole("button", { name: "Changes" }).click();
+    // Why no decision is offered shows where Approve would be, not only under Review.
+    const record = path.join(rig.munsuHome, "formula-runs", run, "run.yaml");
+    const kept = fs.readFileSync(record);
+    fs.writeFileSync(record, "not: [a run");
+    await expect(panel).toContainText("so no decision is offered here");
+    fs.writeFileSync(record, kept);
+    await expect(panel).not.toContainText("so no decision is offered here");
+    await panel.getByRole("button", { name: /notes\.txt/ }).click();
+  }
+
+  const diff = page.getByLabel("Diff of notes.txt");
+  await expect(diff.locator(".ln.a")).toHaveText(["1+one", "2+two"]);
+  await checkView(page, info, "changes-diff");
+  await page.getByRole("button", { name: "Next file (j)" }).click();
+  await expect(page.locator(".view-head code.path")).not.toHaveText("notes.txt");
+  await page.keyboard.press("k");
+  await expect(page.locator(".view-head code.path")).toHaveText("notes.txt");
+
+  for (const t of rig.json("ls").tasks || []) if (t.id === id) rig.munsu("stop", id, "--discard");
+});
