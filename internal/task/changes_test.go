@@ -84,6 +84,22 @@ func TestChanges(t *testing.T) {
 		t.Errorf("uncommitted: %+v", c.Uncommitted)
 	}
 
+	// The recorded tree is the seat's to rewrite: a link to another repository is not counted.
+	other := filepath.Join(t.TempDir(), "other")
+	noErr(t, os.MkdirAll(other, 0o700))
+	git(t, other, "init", "-q")
+	git(t, other, "commit", "-q", "--allow-empty", "-m", "other")
+	noErr(t, os.WriteFile(filepath.Join(other, "private"), nil, 0o600))
+	noErr(t, os.Rename(tree, tree+".kept"))
+	noErr(t, os.Symlink(other, tree))
+	swapped, err := Changes(ctx, f.e, "t1", "", "")
+	noErr(t, err)
+	if len(swapped.Uncommitted) != 1 || swapped.Uncommitted[0].Count != 0 || swapped.Uncommitted[0].Error == "" {
+		t.Errorf("a swapped tree: %+v", swapped.Uncommitted)
+	}
+	noErr(t, os.Remove(tree))
+	noErr(t, os.Rename(tree+".kept", tree))
+
 	diff := func(path string) FileDiff {
 		t.Helper()
 		d, err := ChangedFileDiff(ctx, f.e, "t1", tk.UUID, sha, path)

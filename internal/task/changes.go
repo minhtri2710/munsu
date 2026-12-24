@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -261,12 +260,16 @@ func (t *Task) uncommitted(ctx context.Context, e Env) []Uncommitted {
 			continue
 		}
 		u := Uncommitted{Seat: name}
+		var tree string
 		if err == nil {
-			if _, serr := os.Lstat(s.Tree.Path); errors.Is(serr, fs.ErrNotExist) {
-				continue
-			}
+			tree, err = t.provenTree(ctx, e, name, s)
+		}
+		if err == nil && tree == "" {
+			continue
+		}
+		if err == nil {
 			var files []string
-			files, err = e.Git(s.Tree.Path, e.Config.Projects[t.Project].CacheEnv).Files(ctx, false)
+			files, err = e.Git(tree, e.Config.Projects[t.Project].CacheEnv).Files(ctx, false)
 			u.Count = len(files)
 		}
 		if err != nil {
