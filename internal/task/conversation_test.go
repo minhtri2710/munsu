@@ -248,6 +248,16 @@ func TestRedactVariants(t *testing.T) {
 					values["unclosed with "+first] = q + first + secret
 				}
 			}
+			// A shell word that holds the quote it is in: 'a'\\''b', "a"\\""b".
+			if q == "'" || q == `"` {
+				quoteIn := q + `\` + q + q
+				values["holds its quote"] = q + "abc" + quoteIn + secret + q
+				values["holds its quote, then punctuation"] = q + "abc" + quoteIn + "." + secret + q
+				values["holds its quote, unclosed"] = q + "abc" + quoteIn + "." + secret
+				other := map[string]string{"'": `"`, `"`: "'"}[q]
+				values["quote of its kind in another"] = q + "abc" + q + other + q + other + q + secret + q
+				values["escaped quote, then bare"] = q + "abc" + q + `\` + q + secret
+			}
 			for how, value := range values {
 				text := prefix + value
 				closed := !strings.Contains(how, "unclosed")
@@ -268,6 +278,18 @@ func TestRedactVariants(t *testing.T) {
 				if out := shown(text + after); closed && !strings.HasSuffix(out, after) {
 					if failed++; failed <= 30 {
 						t.Errorf("next command: %q gives %q", text+after, out)
+					}
+				}
+			}
+		}
+	}
+	// The same inside a single-quoted argument, where the idiom leaves and rejoins it.
+	for _, prefix := range prefixes {
+		for _, text := range []string{"sh -c '" + prefix + `abc'\\''` + secret + "' -v", "sh -c '" + prefix + `'\''` + secret + `'\''` + "' -v"} {
+			for _, out := range []string{shown(text), redact(maskSpanning(text))} {
+				if strings.Contains(out, "secret") {
+					if failed++; failed <= 30 {
+						t.Errorf("enclosed: %q gives %q", text, out)
 					}
 				}
 			}
