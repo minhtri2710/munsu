@@ -1,0 +1,426 @@
+package task
+
+import (
+	"bytes"
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/minhtri2710/munsu/internal/esc"
+	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/refusal"
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
+)
+
+// The bounds of a conversation page: the entries it renders, the mail cards it carries, and the
+// bytes it keeps of each text.
+const (
+	conversationEntries = 100
+	conversationMail    = 100
+	saidMax             = 32 << 10
+	thoughtMax          = 8 << 10
+	toolMax             = 4 << 10
+	// redactSlack is read past a bound before redaction, so a credential the cut would split is
+	// still whole when it is matched.
+	redactSlack = 4 << 10
+	// transcriptsMax is the most session files a Transcripts keeps indexed.
+	transcriptsMax = 32
+)
+
+// ConversationItem is one thing of a conversation, stripped and redacted.
+type ConversationItem struct {
+	ID   string            `json:"id"`
+	At   time.Time         `json:"at,omitzero"`
+	Type string            `json:"type"`
+	Text string            `json:"text,omitempty"`
+	Cut  bool              `json:"cut,omitempty"`
+	Tool *ConversationTool `json:"tool,omitempty"`
+}
+
+// ConversationTool is a tool call and the start of its result.
+type ConversationTool struct {
+	Name   string `json:"name"`
+	Input  string `json:"input"`
+	Output string `json:"output"`
+	Done   bool   `json:"done"`
+	Failed bool   `json:"failed"`
+}
+
+// ConversationCard is something munsu records beside a conversation, stripped and redacted.
+type ConversationCard struct {
+	ID   string    `json:"id"`
+	At   time.Time `json:"at"`
+	Type string    `json:"type"`
+	From string    `json:"from,omitempty"`
+	To   string    `json:"to,omitempty"`
+	Text string    `json:"text"`
+	Cut  bool      `json:"cut,omitempty"`
+}
+
+// NoConversation is why a seat shows none, and whether its terminal is there to read instead.
+type NoConversation struct {
+	Why      string `json:"why"`
+	Step     string `json:"step"`
+	Terminal bool   `json:"terminal"`
+}
+
+// ConversationPage is a page of a seat's conversation, oldest first. Session names the
+// conversation file; Older is the cursor of the page before this one.
+type ConversationPage struct {
+	Session     string             `json:"session"`
+	Harness     string             `json:"harness"`
+	Items       []ConversationItem `json:"items"`
+	Older       string             `json:"older"`
+	Cards       []ConversationCard `json:"cards"`
+	Unavailable *NoConversation    `json:"unavailable,omitempty"`
+	// Last is the newest entry of the page, which a follow looks for in its next one.
+	Last string `json:"-"`
+}
+
+// Transcripts keeps the indexes of the session files read lately, so a follow reads only what a
+// file gained. The zero value is ready.
+type Transcripts struct {
+	mu    sync.Mutex
+	files map[string]*harness.Transcript
+}
+
+func (c *Transcripts) follow(ss harness.Sessions, path string) *harness.Transcript {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if t := c.files[path]; t != nil {
+		return t
+	}
+	if len(c.files) >= transcriptsMax || c.files == nil {
+		c.files = map[string]*harness.Transcript{}
+	}
+	t := ss.Follow(path)
+	c.files[path] = t
+	return t
+}
+
+// conversationSource is where the conversation of one seat of one run is, or why there is none.
+type conversationSource struct {
+	t             *Task
+	seat, harness string
+	session, path string
+	store         harness.Sessions
+	none          *NoConversation
+}
+
+// conversationOf finds seat name of the run uuid of task id, live or stopped; "" is the live run.
+func conversationOf(e Env, id, name, uuid string) (*conversationSource, error) {
+	if err := ValidateID(id); err != nil {
+		return nil, err
+	}
+	t, err := Load(e, id)
+	if uuid != "" && (err != nil || t.UUID != uuid) {
+		r, rerr := StoppedAs(e, id, uuid)
+		switch {
+		case rerr != nil:
+			return nil, rerr
+		case r == nil:
+			return nil, &refusal.Refusal{Why: "task " + id + " has no run " + uuid, Step: "read its runs with munsu ls " + id, Cause: store.Missing(id)}
+		}
+		t, err = r.Task, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	s, err := t.spawned(name)
+	if err != nil {
+		return nil, err
+	}
+	c := &conversationSource{t: t, seat: name, harness: s.Harness, session: s.Session}
+	terminal := !t.Headless(name)
+	none := func(why, step string) (*conversationSource, error) {
+		c.none = &NoConversation{Why: why, Step: step, Terminal: terminal}
+		return c, nil
+	}
+	a, err := harness.Load(s.Harness, e.Home.Harnesses())
+	if err != nil {
+		return none("the adapter of harness "+s.Harness+" does not load", "see why with munsu check")
+	}
+	ss, ok := harness.SessionsOf(a)
+	if !ok {
+		return none("munsu cannot read the conversations of "+a.Name, "read the seat's terminal instead")
+	}
+	const wait = "it shows here once the agent takes its first turn"
+	if s.Session == "" {
+		return none("this seat has no conversation yet", wait)
+	}
+	path, err := sessionFile(e, a, t.harnessSpawn(name, s).Cwd, s.Session)
+	if errors.Is(err, harness.ErrNoSessionFile) {
+		return none(a.Name+" holds no file of this seat's conversation", wait)
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.path, c.store = path, ss
+	return c, nil
+}
+
+// epoch names the conversation a page is of: it changes with the run and the session.
+func (c *conversationSource) epoch() string {
+	sum := sha256.Sum256([]byte(c.t.UUID + " " + c.session))
+	return hex.EncodeToString(sum[:8])
+}
+
+var errConversationMoved = &refusal.Refusal{Why: "the conversation moved on since that page was read", Step: "open the conversation again"}
+
+// Page is the page of seat name before cursor before, "" for the newest.
+func (c *Transcripts) Page(e Env, id, name, uuid, before string) (ConversationPage, error) {
+	src, err := conversationOf(e, id, name, uuid)
+	if err != nil {
+		return ConversationPage{}, err
+	}
+	p := ConversationPage{Session: src.epoch(), Harness: src.harness, Items: []ConversationItem{}, Cards: []ConversationCard{}, Unavailable: src.none}
+	var since, until time.Time
+	if src.none == nil {
+		at, ok := strings.CutPrefix(before, p.Session+":")
+		if before != "" && !ok {
+			return ConversationPage{}, errConversationMoved
+		}
+		w, err := c.follow(src.store, src.path).Page(at, conversationEntries)
+		switch {
+		case errors.Is(err, harness.ErrMoved):
+			return ConversationPage{}, errConversationMoved
+		case errors.Is(err, harness.ErrNoSessionFile):
+			p.Unavailable = &NoConversation{Why: "the conversation file is gone", Step: "open the conversation again", Terminal: !src.t.Headless(name)}
+		case err != nil:
+			return ConversationPage{}, err
+		}
+		for _, b := range w.Blocks {
+			p.Items = append(p.Items, itemOf(b))
+		}
+		p.Last, until = w.Last, w.Next
+		if w.Older != "" {
+			p.Older = p.Session + ":" + w.Older
+			if len(p.Items) > 0 {
+				since = p.Items[0].At
+			}
+		} else if w.Cut {
+			p.Items = append([]ConversationItem{{ID: "cut", Type: harness.BlockCompaction, Text: "Earlier entries are past what munsu reads."}}, p.Items...)
+		}
+	}
+		if p.Cards, err = src.mail(since, until); err != nil {
+		return ConversationPage{}, err
+	}
+	return p, nil
+}
+
+// Stamp changes whenever a page of seat name may: the conversation it is of, its file's size
+// and time, and the times of the mail boxes.
+func (c *Transcripts) Stamp(e Env, id, name, uuid string) (string, error) {
+	src, err := conversationOf(e, id, name, uuid)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	fmt.Fprint(&b, src.epoch())
+	if src.none != nil {
+		fmt.Fprint(&b, " ", src.none.Why)
+	}
+	paths := []string{src.path}
+	boxes, err := src.boxes()
+	if err != nil {
+		return "", err
+	}
+	for _, p := range append(paths, boxes...) {
+		if fi, err := os.Lstat(p); err == nil {
+			fmt.Fprint(&b, " ", fi.Size(), " ", fi.ModTime().UnixNano())
+		}
+	}
+	return b.String(), nil
+}
+
+// boxes are the dirs that hold the mail of the run: each seat's inbox, the lead's too, and the
+// outbox of the conversation's seat, where mail waits to be routed.
+func (c *conversationSource) boxes() ([]string, error) {
+	seats, err := c.t.dir.SeatNames()
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(seats, taskdir.Lead) {
+		seats = append(seats, taskdir.Lead)
+	}
+	out := []string{c.t.SeatDir(c.seat).Outbox()}
+	for _, s := range seats {
+		out = append(out, c.t.SeatDir(s).Inbox())
+	}
+	return out, nil
+}
+
+// mail is the newest mail to or from the seat from since on and, with until set, before it,
+// oldest first. It acks none.
+func (c *conversationSource) mail(since, until time.Time) ([]ConversationCard, error) {
+	boxes, err := c.boxes()
+	if err != nil {
+		return nil, err
+	}
+	tag := c.t.tag(c.seat)
+	type found struct {
+		path string
+		at   time.Time
+		head bool // the seat's own box, whose every message is its
+	}
+	var all []found
+	own := []string{boxes[0], c.t.SeatDir(c.seat).Inbox()}
+	for _, box := range boxes {
+		ents, err := taskdir.SendOrder(box)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range ents {
+			fi, err := d.Info()
+			if err == nil && fi.Mode().IsRegular() && !fi.ModTime().Before(since) && (until.IsZero() || fi.ModTime().Before(until)) {
+				all = append(all, found{filepath.Join(box, d.Name()), fi.ModTime(), slices.Contains(own, box)})
+			}
+		}
+	}
+	slices.SortStableFunc(all, func(a, b found) int { return b.at.Compare(a.at) })
+	cards := map[string]ConversationCard{}
+	for _, m := range all {
+		if len(cards) == conversationMail {
+			break
+		}
+		data, _, err := store.ReadPrefixNoFollow(m.path, toolMax+2*redactSlack)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		head, body, _ := taskdir.ParseHead(string(data))
+		from, to := head.From(), head.To()
+		if !m.head && from != tag && from != c.seat {
+			continue
+		}
+		card := ConversationCard{ID: "mail:" + filepath.Base(m.path), At: m.at.UTC(), Type: "mail", From: shown(from), To: shown(to)}
+		card.Text, card.Cut = bounded(body, toolMax)
+		cards[card.ID] = card
+	}
+	out := slices.SortedFunc(maps.Values(cards), func(a, b ConversationCard) int { return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.ID, b.ID)) })
+	if out == nil {
+		out = []ConversationCard{}
+	}
+	return out, nil
+}
+
+// shown is s as it may leave the host: stripped of control sequences and redacted.
+func shown(s string) string { return redact(esc.Strip(s)) }
+
+// bounded is the start of s, stripped and redacted, within max bytes, and whether it was cut.
+func bounded(s string, limit int) (string, bool) {
+	long := len(s) > limit+redactSlack
+	if long {
+		s = s[:limit+redactSlack]
+	}
+	s = shown(s)
+	n := limit
+	if long {
+		// The end of what was read may be half a credential, which redaction does not match.
+		n = min(n, len(s)-redactSlack/2)
+	}
+	if len(s) <= n {
+		return s, long
+	}
+	n = max(n, 0)
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n], true
+}
+
+func itemOf(b harness.Block) ConversationItem {
+	it := ConversationItem{ID: b.ID, At: b.At.UTC(), Type: b.Type}
+	if b.At.IsZero() {
+		it.At = time.Time{}
+	}
+	switch b.Type {
+	case harness.BlockTool:
+		t := &ConversationTool{Done: b.Done, Failed: b.Failed}
+		var cutIn, cutOut bool
+		t.Name, _ = bounded(b.Name, 200)
+		t.Input, cutIn = bounded(toolInput(b.Input), toolMax)
+		t.Output, cutOut = bounded(b.Output, toolMax)
+		it.Tool, it.Cut = t, cutIn || cutOut
+	case harness.BlockThinking:
+		it.Text, it.Cut = bounded(b.Text, thoughtMax)
+	default:
+		it.Text, it.Cut = bounded(b.Text, saidMax)
+	}
+	return it
+}
+
+// toolInput is a call's arguments as lines a person reads: every value decoded and named by its
+// path, so redaction matches it as it would on a screen, however deeply it was nested.
+func toolInput(raw json.RawMessage) string {
+	var v any
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if d.Decode(&v) != nil {
+		return string(raw)
+	}
+	var b strings.Builder
+	var walk func(path string, v any)
+	walk = func(path string, v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for _, k := range slices.Sorted(maps.Keys(v)) {
+				walk(strings.TrimPrefix(path+"."+k, "."), v[k])
+			}
+		case []any:
+			for i, x := range v {
+				walk(fmt.Sprintf("%s[%d]", path, i), x)
+			}
+		default:
+			if path != "" {
+				b.WriteString(path + ": ")
+			}
+			fmt.Fprintln(&b, v)
+		}
+	}
+	walk("", v)
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// Turn is the latest turn of a seat's conversation: its state as the session file records it,
+// and the id of the entry that opened it.
+type Turn struct {
+	ID    string
+	State string
+}
+
+// turnIndex is the index TurnOf keeps, so a poll of it reads only what a file gained.
+var turnIndex Transcripts
+
+// TurnOf reads the latest turn of seat name of live task id from its session file, taking no
+// flock. A seat with
+// no file munsu reads is harness.TurnUnknown, with no error.
+func TurnOf(e Env, id, name string) (Turn, error) {
+	src, err := conversationOf(e, id, name, "")
+	if err != nil || src.none != nil {
+		return Turn{State: harness.TurnUnknown}, err
+	}
+	state, at, err := turnIndex.follow(src.store, src.path).LastTurn()
+	if errors.Is(err, harness.ErrNoSessionFile) {
+		err = nil
+	}
+	return Turn{State: state, ID: at}, err
+}
