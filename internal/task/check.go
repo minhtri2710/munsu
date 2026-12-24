@@ -26,10 +26,11 @@ func CheckFiles(e Env) (errs, warns []string) {
 	return checkFiles(e, c, err, nil)
 }
 
-// NoLeadHarness warns, for each project, of each role of its own layout that sets no harness
-// when the harness that role would run here has a version_cmd not on PATH, which a
-// start refuses; each names the step that refusal gives. It runs no harness, but reads the
-// process table, so only munsu check and munsu doctor ask it.
+// NoLeadHarness warns of what a start refuses for roles that set no harness: for each project's
+// own layout, each such role whose harness here has a version_cmd not on PATH; and once, for the
+// home, that no harness has a live pass to run them. Each names the step that refusal gives. It
+// reads the process table and, outside any agent, runs the version_cmd of each adapter with a
+// live pass, or of every adapter when none answers, so only munsu check and munsu doctor ask it.
 func NoLeadHarness(e Env, c *config.Config) []string {
 	var warns []string
 	hdir := e.Home.Harnesses()
@@ -48,9 +49,10 @@ func NoLeadHarness(e Env, c *config.Config) []string {
 		if len(bare) == 0 {
 			continue
 		}
-		h, from, err := leadHarness(e, StartOpts{}, "munsu start")
+		// The answer is the same for every project. Any choice will do, so none is asked for.
+		h, from, err := leadHarness(e, StartOpts{Project: p, Pick: func(c []string) (string, error) { return c[0], nil }}, "munsu start")
 		if err != nil {
-			continue
+			return append(warns, err.Error())
 		}
 		a, err := harness.Load(h, hdir)
 		if err != nil {
