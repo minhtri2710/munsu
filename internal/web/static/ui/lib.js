@@ -41,10 +41,15 @@ function check(who) {
 
 // api asks serve for path and never throws: it resolves to { ok, status, data }, data being the
 // parsed JSON, or { kind, title, why, step } made here when none came. form is an object posted as
-// a form, json one posted as JSON, body anything else; any of them makes the request a POST.
+// a form, an array in it as a field for each value, json one posted as JSON, body anything else; any of them makes the request a POST.
 export async function api(path, { method, form, json, body, headers, signal } = {}) {
   const init = { method: method || (form || json || body ? "POST" : "GET"), headers: { Accept: "application/json", ...headers }, credentials: "same-origin", signal };
-  if (form) init.body = new URLSearchParams(Object.entries(form).filter(([, v]) => v !== undefined && v !== null && v !== false).map(([k, v]) => [k, v === true ? "1" : String(v)]));
+  if (form) {
+    init.body = new URLSearchParams();
+    for (const [k, vs] of Object.entries(form)) for (const v of [vs].flat()) {
+      if (v !== undefined && v !== null && v !== false) init.body.append(k, v === true ? "1" : v);
+    }
+  }
   else if (json) {
     init.body = JSON.stringify(json);
     init.headers["Content-Type"] = "application/json";
