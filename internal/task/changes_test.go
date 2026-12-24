@@ -37,6 +37,8 @@ func TestChanges(t *testing.T) {
 
 	// The base holds the files the hand-in deletes and renames.
 	write("gone.txt", "bye\n")
+	write("becomes-dir", "was a file\n")
+	write("becomes-file/inner", "was inside\n")
 	write("old name.txt", "one\ntwo\nthree\nfour\n")
 	git(t, tree, "add", "-A")
 	git(t, tree, "commit", "-q", "-m", "base")
@@ -45,6 +47,10 @@ func TestChanges(t *testing.T) {
 	noErr(t, os.Remove(filepath.Join(tree, "gone.txt")))
 	noErr(t, os.Rename(filepath.Join(tree, "old name.txt"), filepath.Join(tree, "new name.txt")))
 	write("new name.txt", "one\ntwo\nthree\nfive\n")
+	noErr(t, os.Remove(filepath.Join(tree, "becomes-dir")))
+	write("becomes-dir/other", "unrelated addition\n")
+	noErr(t, os.RemoveAll(filepath.Join(tree, "becomes-file")))
+	write("becomes-file", "now a file\n")
 	write("bin.dat", "a\x00b")
 	write(":(glob)x", "magic\n")
 	write("*.txt", "star\n")
@@ -122,6 +128,17 @@ func TestChanges(t *testing.T) {
 	for path, want := range map[string]string{":(glob)x": "magic", "*.txt": "star", "tab\there": "tab"} {
 		if add := text(diff(path), "add"); len(add) != 1 || add[0] != want {
 			t.Errorf("diff of %q adds %q, want only %q", path, add, want)
+		}
+	}
+	for path, want := range map[string][2]string{
+		"becomes-dir":        {"", "was a file"},
+		"becomes-dir/other":  {"unrelated addition", ""},
+		"becomes-file":       {"now a file", ""},
+		"becomes-file/inner": {"", "was inside"},
+	} {
+		d := diff(path)
+		if add, del := strings.Join(text(d, "add"), "|"), strings.Join(text(d, "del"), "|"); add != want[0] || del != want[1] {
+			t.Errorf("diff of %q: adds %q, deletes %q, want %q", path, add, del, want)
 		}
 	}
 	if add := text(diff("space.txt"), "add"); len(add) != 3 || add[0] != "trailing " || add[2] != "  " {
