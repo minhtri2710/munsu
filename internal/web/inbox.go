@@ -337,7 +337,7 @@ func (s *server) inboxFail(w http.ResponseWriter, r *http.Request, e task.Env, v
 	s.inboxShow(w, r, v, back, status, o)
 }
 
-// inboxShow renders o, why the inbox v could not be read: as a page, or for htmx in the inbox
+// inboxShow renders o, why the inbox v could not be read: as a page, or for a refresh in the inbox
 // section, which keeps refreshing, so a passing fault clears, unless v ended.
 func (s *server) inboxShow(w http.ResponseWriter, r *http.Request, v inboxView, back string, status int, o outcome) {
 	if r.Header.Get("HX-Request") == "" {

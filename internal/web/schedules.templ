@@ -3,7 +3,7 @@ package web
 import "github.com/minhtri2710/munsu/internal/schedule"
 
 templ schedulesPage(rows []scheduleRow, projects []string, spec schedule.Spec, problem *outcome) {
-	@shell("Schedules", "schedules") {
+	@shell("Schedules") {
 		<p class="note warn">A schedule starts agents and spends at each fire until paused or removed. A paired device can add one.</p>
 		<details class="panel start" open?={ len(rows)==0 || problem!=nil }>
 			<summary>Add a schedule</summary>

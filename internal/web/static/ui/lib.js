@@ -1,8 +1,8 @@
 // What every module of the workspace shares: Preact with htm, requests to serve, and the window's
 // one event stream. A browser opens about six connections to one HTTP/1.1 origin, so no other
 // module opens an EventSource: the tree and every live view come over this one, as channels.
-import { html, render, createContext, useState, useReducer, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useContext } from "../vendor/htm/standalone.module.js";
-export { html, render, createContext, useState, useReducer, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useContext };
+import { html, render, createContext, useState, useReducer, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useContext, useErrorBoundary } from "../vendor/htm/standalone.module.js";
+export { html, render, createContext, useState, useReducer, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useContext, useErrorBoundary };
 
 const gone = new Set();
 
@@ -39,11 +39,27 @@ function check(who) {
   return false;
 }
 
+// request is fetch for this window: it never throws, and res is null when no answer came or when
+// the answer says this window's sign-in is over, which it then leaves for.
+export async function request(path, init = {}) {
+  let res;
+  try {
+    res = await fetch(path, { credentials: "same-origin", ...init });
+  } catch (e) {
+    return { res: null, aborted: e.name === "AbortError" };
+  }
+  if (res.status === 401) {
+    signedOut();
+    return { res: null, aborted: true, status: 401 };
+  }
+  return check(res.headers.get("X-Munsu-Principal")) ? { res } : { res: null, aborted: true };
+}
+
 // api asks serve for path and never throws: it resolves to { ok, status, data }, data being the
 // parsed JSON, or { kind, title, why, step } made here when none came. form is an object posted as
 // a form, an array in it as a field for each value, json one posted as JSON, body anything else; any of them makes the request a POST.
 export async function api(path, { method, form, json, body, headers, signal } = {}) {
-  const init = { method: method || (form || json || body ? "POST" : "GET"), headers: { Accept: "application/json", ...headers }, credentials: "same-origin", signal };
+  const init = { method: method || (form || json || body ? "POST" : "GET"), headers: { Accept: "application/json", ...headers }, signal };
   if (form) {
     init.body = new URLSearchParams();
     for (const [k, vs] of Object.entries(form)) for (const v of [vs].flat()) {
@@ -54,15 +70,8 @@ export async function api(path, { method, form, json, body, headers, signal } = 
     init.body = JSON.stringify(json);
     init.headers["Content-Type"] = "application/json";
   } else if (body) init.body = body;
-  let res;
-  try {
-    res = await fetch(path, init);
-  } catch (e) {
-    const aborted = e.name === "AbortError";
-    return { ok: false, status: 0, aborted, data: { kind: "error", title: "munsu serve did not answer", why: aborted ? "the request was stopped" : "the connection failed", step: "check that munsu serve runs, then try again" } };
-  }
-  if (res.status === 401) signedOut();
-  if (!check(res.headers.get("X-Munsu-Principal"))) return { ok: false, status: 0, aborted: true, data: { kind: "error", title: "The sign-in changed", step: "this page reloads" } };
+  const { res, aborted, status = 0 } = await request(path, init);
+  if (!res) return { ok: false, status, aborted, data: { kind: "error", title: "munsu serve did not answer", why: aborted ? "the request was stopped" : "the connection failed", step: "check that munsu serve runs, then try again" } };
   let data = null;
   try {
     if (res.status !== 204) data = await res.json();

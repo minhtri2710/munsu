@@ -57,6 +57,8 @@ type stepView struct {
 // hand-in sha and revision formula.Request checks again, so a form left open while the run
 // moved is refused, never applied to what the lead did not see.
 type decisionForm struct {
+	// UUID is the run of Task that handed Sha in.
+	UUID                                       string
 	Run, Step, Of, Task, TaskHref, Sha, Handin string
 	Revision                                   int
 }
@@ -284,7 +286,7 @@ func workflowOf(run *formula.Run, note string) workflowView {
 		v.Steps = append(v.Steps, sv)
 		if kind == formula.KindApproval && s.State == formula.StateRunning && s.Sha != "" && s.Task != "" {
 			rev := len(s.Attempts)
-			v.Decisions = append(v.Decisions, decisionForm{Run: run.ID, Step: s.ID, Of: s.Of,
+			v.Decisions = append(v.Decisions, decisionForm{UUID: uuid, Run: run.ID, Step: s.ID, Of: s.Of,
 				Task: s.Task, TaskHref: sv.TaskHref, Sha: s.Sha, Handin: sv.Handin, Revision: rev})
 		}
 	}

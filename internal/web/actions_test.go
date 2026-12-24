@@ -320,10 +320,11 @@ func TestTaskActions(t *testing.T) {
 	uuid := func() string { return r.uuid(t) }
 	const reader = "reviewer-1.r1"
 	zero := strings.Repeat("0", 40)
-	board := func() call { return call{"GET", "/", map[string]string{"HX-Request": "true"}, nil} }
+	board := func() call { return call{"GET", "/ui/tree", nil, nil} }
+	home := func() call { return call{"GET", "/", nil, nil} }
 	reviews := func() call { return call{"GET", "/reviews", nil, nil} }
 	agents := func() call { return call{"GET", "/agents", nil, nil} }
-	in := func(lane string) string { return "data-task=\"fix.login\" data-in=\"" + lane + "\"" }
+	in := func(lane string) string { return "\"lane\":\"" + lane + "\"" }
 	// run is the uuid of the run the board rows read, kept for its record once it stops.
 	run := ""
 	live := func() *task.Task {
@@ -402,8 +403,9 @@ func TestTaskActions(t *testing.T) {
 		{"task page shows the seat", nil, func() call { return call{"GET", "/tasks/fix.login", nil, nil} }, 200,
 			[]string{"data-seat=\"soldier-1\"", "alive", "fake", "direct", "main", "No review round yet", "data-events=", "/review", "/stop/preview", "class=\"next\"", "No hand-in yet"}, nil},
 		{"board runs a task with no hand-in", func() { run = uuid() }, board, 200,
-			[]string{in("running"), "no hand-in yet", "1 of 1 seats alive", "active tasks</dt><dd>1<", "active seats</dt><dd>1<", "data-spent>none metered<", "data-watcher=\"ready\"", "data-lane=\"delivered\""},
-			[]string{"id=\"archive\""}},
+			[]string{"\"id\":\"fix.login\",\"uuid\":\"{run}\"", "\"live\":true", in("running"), "no hand-in yet", "1 of 1 seats alive", "\"name\":\"soldier-1\"", "\"harness\":\"fake\"", "\"state\":\"ready\"", "\"projects\":[\"app\""}, []string{in("queued")}},
+		{"overview counts the run and its spend", nil, home, 200,
+			[]string{"active tasks</dt><dd>1<", "active seats</dt><dd>1<", "data-spent>none metered<", "data-watcher=\"ready\""}, []string{"No live tasks"}},
 		{"activity lists the run's events by its uuid", nil, func() call { return call{"GET", "/activity?task=fix.login", nil, nil} }, 200,
 			[]string{"data-run=\"{run}\" data-seq=\"1\"", "task.started", "href=\"/tasks/fix.login?uuid={run}\"", "Newest events"}, []string{"data-activity=\"/activity/events"}},
 		{"activity refuses a kind no journal records", nil, func() call { return call{"GET", "/activity?kind=task.exploded", nil, nil} }, 400, []string{"not an event kind"}, nil},
@@ -411,7 +413,7 @@ func TestTaskActions(t *testing.T) {
 		{"cost counts the pane seat unmetered, not free", nil, func() call { return call{"GET", "/cost?by=seat", nil, nil} }, 200,
 			[]string{"data-group=\"fix.login/soldier-1\"", "data-unmetered>1<", "not metered", "data-total-cost>none metered<", "data-run=\"{run}\"", "data-budget=\"\"", "no cap"}, []string{"data-incomplete"}},
 		{"cost refuses a window it has not", nil, func() call { return call{"GET", "/cost?window=1y", nil, nil} }, 400, []string{"window"}, nil},
-		{"reviews lists no run without a hand-in", nil, reviews, 200, []string{"Nothing to review", "Runs with a hand-in: 0<", "href=\"/reviews\" aria-current=\"page\"", "hx-get=\"/reviews\""}, []string{"data-review="}},
+		{"reviews lists no run without a hand-in", nil, reviews, 200, []string{"Nothing to review", "Runs with a hand-in: 0<", "hx-get=\"/reviews\""}, []string{"data-review="}},
 		{"agents lists each seat with its terminal and inbox", nil, agents, 200,
 			[]string{"data-agent=\"fix.login/soldier-1\"", ">alive<", "href=\"/tasks/fix.login/seats/soldier-1/terminal\"", "href=\"/tasks/fix.login/seats/soldier-1/inbox\"", "fake", "Seats of live runs: 1<"},
 			[]string{"hand-in</dt>"}},
@@ -419,10 +421,10 @@ func TestTaskActions(t *testing.T) {
 			[]string{"Seats of live runs: 0 of 1, filtered", "No seat matches these filters", "hx-get=\"/agents?harness=other\""}, []string{"data-agent="}},
 		{"reviews refuses a lane it has none of", nil, func() call { return call{"GET", "/reviews?lane=merged", nil, nil} }, 400, []string{"is not a lane", "href=\"/reviews\""}, nil},
 		{"board refuses a lane it has none of", nil, func() call { return call{"GET", "/?lane=merged", hx, nil} }, 400, []string{"is not a lane"}, nil},
-		{"board filters to a lane and a harness", nil, func() call { return call{"GET", "/?lane=running&harness=fake", hx, nil} }, 200,
-			[]string{in("running"), "hx-get=\"/?harness=fake&amp;lane=running\""}, []string{"data-lane=\"review\""}},
-		{"board filters out another project", nil, func() call { return call{"GET", "/?project=web", hx, nil} }, 200,
-			[]string{"No task matches these filters", "data-lane=\"running\""}, []string{"data-task=\"fix.login\""}},
+		{"agents filters to a lane and a harness", nil, func() call { return call{"GET", "/agents?lane=running&harness=fake", hx, nil} }, 200,
+			[]string{"data-agent=\"fix.login/soldier-1\"", "hx-get=\"/agents?harness=fake&amp;lane=running\""}, []string{"No seat matches"}},
+		{"agents filters out another project", nil, func() call { return call{"GET", "/agents?project=web", hx, nil} }, 200,
+			[]string{"No seat matches these filters"}, []string{"data-agent="}},
 		{"review before a hand-in is refused", nil, func() call { return call{"POST", "/tasks/fix.login/review", hx, nil} }, 409,
 			[]string{">Why<", "handed nothing in", ">Next step<", "open a review round from it", "Or in a terminal", "munsu review fix.login"}, []string{">Back<"}},
 		{"board shows a hand-in the watcher holds as checking", func() {
@@ -433,7 +435,7 @@ func TestTaskActions(t *testing.T) {
 			noErr(t, os.Remove(pending()))
 			e := task.Env{Home: r.h, Sys: task.OS()}
 			noErr(t, live().TakeHandin(e, r.sha))
-		}, board, 200, []string{in("review"), "is unreviewed", "munsu review fix.login"}, nil},
+		}, board, 200, []string{in("review"), "is unreviewed", "\"needs\":[\"hand-in "}, nil},
 		{"review of a hand-in opens a round", nil, func() call { return call{"POST", "/tasks/fix.login/review", hx, nil} }, 200, []string{"Round 1 opened"}, nil},
 		{"board shows an open round as in review", nil, board, 200, []string{in("review"), "round 1 is open"}, nil},
 		{"reviews shows the open round's exact sha and its pending reader", nil, reviews, 200,
@@ -473,8 +475,8 @@ func TestTaskActions(t *testing.T) {
 			noErr(t, store.WriteYAML(r.h.Queue(), []map[string]any{
 				{"id": "next.one", "uuid": "u-q1", "brief": "b", "layout": "solo", "project": "app", "host": "tmux", "harness": "fake"},
 				{"id": "bad.one", "uuid": "u-q2", "brief": "b", "layout": "solo", "project": "app", "host": "tmux", "failure": "its seat did not spawn"}}))
-		}, board, 200, []string{in("ready"), "data-queued=\"next.one\" data-in=\"queued\"", "queued ready", "data-queued=\"bad.one\"", "queued failed", "its seat did not spawn", "queued</dt><dd>2<"},
-			[]string{"data-task=\"next.one\"", "href=\"/tasks/next.one\""}},
+		}, board, 200, []string{in("ready"), in("queued"), "\"id\":\"next.one\",\"uuid\":\"\"", "\"live\":false,\"queued\":\"ready\"", "\"id\":\"bad.one\"", "\"queued\":\"failed\"", "its seat did not spawn"}, nil},
+		{"overview counts the queued starts", nil, home, 200, []string{"queued</dt><dd>2<"}, nil},
 		{"task page links each seat's page on its run", nil, func() call { return call{"GET", "/tasks/fix.login", nil, nil} }, 200,
 			[]string{"href=\"/tasks/fix.login/seats/soldier-1?uuid={run}\""}, nil},
 		{"seat page shows its generation, policy and capabilities", nil, func() call { return call{"GET", "/tasks/fix.login/seats/soldier-1", nil, nil} }, 200,
@@ -540,6 +542,9 @@ func TestTaskActions(t *testing.T) {
 			[]string{"pill-stopped", "read-only", "data-round=\"1\"", "PASS"}, []string{"/stop/preview", "/review\"", "id=\"dismiss__", "class=\"next\"", "data-live", "action=\"/send\""}},
 		{"stopped task's inbox says so and takes no mail", nil, func() call { return call{"GET", "/tasks/fix.login/inbox", nil, nil} }, 409,
 			[]string{"fix.login stopped", "takes no more mail", "Or in a terminal", "lead mail is in"}, []string{"action=\"/send\"", "hx-trigger=\"every"}},
+		{"a stopped run reads as one, asking for nothing", nil, func() call { return call{"GET", "/ui/runs/fix.login?uuid=" + run, nil, nil} }, 200,
+			[]string{"\"live\":false", "\"lane\":\"stopped\"", "\"needs\":[]", "\"name\":\"soldier-1\"", "\"state\":\"stopped\""}, nil},
+		{"a run no record has is 404 in JSON", nil, func() call { return call{"GET", "/ui/runs/fix.login?uuid=not-a-run", nil, nil} }, 404, []string{"\"kind\":\"error\"", "No such task"}, nil},
 		{"unknown task is 404", nil, func() call { return call{"GET", "/tasks/no.such", nil, nil} }, 404, []string{"No such task"}, nil},
 	} {
 		if c.before != nil {

@@ -98,7 +98,7 @@ func (s *server) editWorkflow(w http.ResponseWriter, r *http.Request) {
 	s.editor(w, r, http.StatusOK, v)
 }
 
-// editor renders v, whole or, for htmx, the editor alone.
+// editor renders v, whole or, for the workspace's own request, the editor alone.
 func (s *server) editor(w http.ResponseWriter, r *http.Request, status int, v editorView) {
 	v.Draft = draftOf(v.Def)
 	v.Sel = max(0, min(v.Sel, len(v.Def.Steps)-1))

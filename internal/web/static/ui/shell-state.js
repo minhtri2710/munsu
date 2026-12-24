@@ -1,0 +1,210 @@
+// What the workspace shows, and the ways it changes: which tabs are open in which pane, what the
+// tree filters on and whether the changes panel is open. A tab is a page's address, so opening one
+// is going to its address, and the browser's back and forward go through them.
+import { store, handinURL } from "./lib.js";
+import { ask } from "./kit.js";
+import * as L from "./layout.js";
+
+export const media = { phone: "(max-width: 759px)", split: "(min-width: 900px)", dock: "(min-width: 1100px)" };
+export const is = (name) => matchMedia(media[name]).matches;
+
+export const ws = {
+  layout: L.restore(store.get("layout", null)),
+  tree: null,
+  // hub is whether a phone shows the task list rather than a tab.
+  hub: false,
+  side: store.get("side", true),
+  panel: { open: false, task: "", uuid: "", sha: "" },
+  filter: "all",
+  query: "",
+  project: "",
+  closed: new Set(store.get("closed", [])),
+  attention: 0,
+  // drawn are the tabs shown since the page loaded; the others are not built until they are.
+  drawn: new Set(),
+  dirty: new Set(),
+  shut: [],
+  draw: () => {},
+};
+
+export const PAGES = {
+  "/": ["Overview", "tasks"], "/inbox": ["Inbox", "inbox"], "/workflows": ["Workflows", "flow"], "/reviews": ["Reviews", "check"], "/agents": ["Agents", "chat"],
+  "/schedules": ["Schedules", "clock"], "/activity": ["Activity", "pulse"], "/cost": ["Cost", "cost"], "/search": ["Search", "search"], "/devices": ["Devices", "device"], "/settings": ["Settings", "gear"],
+};
+
+const enc = encodeURIComponent;
+export const taskURL = (id, uuid = "") => "/tasks/" + enc(id) + (uuid ? "?uuid=" + enc(uuid) : "");
+export const active = () => L.activeTab(ws.layout);
+export const liveRun = (task, uuid = "") => ws.tree?.runs?.find((r) => r.id === task && r.live && (!uuid || r.uuid === uuid));
+
+export function titleOf(tab) {
+  const x = L.parse(tab.path);
+  if (x.kind === "seat") return x.task + " / " + x.seat;
+  if (x.kind === "diff") return x.file.split("/").pop();
+  if (x.kind === "task") return x.task;
+  return PAGES[x.page]?.[0] || tab.title || x.seat || x.task || "Page";
+}
+export function iconOf(tab) {
+  const x = L.parse(tab.path);
+  return x.kind === "diff" ? "file" : x.kind === "task" ? "tasks" : PAGES[x.page]?.[1] || (x.page?.startsWith("/workflows") ? "flow" : "file");
+}
+
+// save keeps the layout in this browser, without what was searched for.
+function save() {
+  const kept = JSON.parse(JSON.stringify(ws.layout));
+  for (const p of L.leaves(kept.root)) for (const t of p.tabs) if (L.parse(t.path).page === "/search") t.path = "/search";
+  store.set("layout", kept);
+  store.set("side", ws.side);
+  store.set("closed", [...ws.closed].slice(-500));
+}
+
+export function change(f) {
+  f?.();
+  save();
+  ws.draw();
+}
+
+const here = () => location.pathname + location.search + location.hash;
+// visit makes the address the active tab's, as a new step of the history or in place of this one.
+export function visit(step = true) {
+  const to = ws.hub ? "/" : active().path, state = { hub: ws.hub };
+  if (to === here() && !!history.state?.hub === ws.hub) return;
+  history[step ? "pushState" : "replaceState"](state, "", to);
+}
+
+// unpinned is path without the run it names when that run is the live one, so that a link with a
+// run and one without open the same tab.
+function unpinned(path) {
+  const x = L.parse(path);
+  if (!x.uuid || !liveRun(x.task, x.uuid)) return path;
+  const url = new URL(path, location.origin);
+  url.searchParams.delete("uuid");
+  return url.pathname + url.search + url.hash;
+}
+
+// open shows path: in the tab that has it, else in a new one of the focused pane, or with
+// "beside" in a pane next to it. A hand-in's address opens its task with the changes panel at it.
+export function open(path, where, step = true) {
+  path = unpinned(path);
+  const x = L.parse(path), l = ws.layout;
+  if (x.kind === "handin") {
+    const y = L.parse(active().path);
+    ws.panel = { open: true, task: x.task, uuid: x.uuid, sha: x.sha };
+    if (ws.hub || y.task !== x.task || y.uuid !== x.uuid) return open(taskURL(x.task, x.uuid), where, step);
+    return change();
+  }
+  const from = L.focused(l), key = L.keyOf(path);
+  const at = L.find(l, (t) => L.keyOf(t.path) === key), hidden = at && at.pane === from && from.tabs[from.active] !== at.tab;
+  if (at) at.tab.path = path;
+  const tab = at?.tab || { id: l.next++, path, title: "" };
+  if (where === "beside" && is("split") && (!at || hidden)) {
+    const all = L.leaves(l.root), to = all[(all.indexOf(from) + 1) % all.length];
+    const pane = to === from ? L.addPane(l, from, "row") : to;
+    if (hidden) L.move(l, from, at.i, pane);
+    else L.put(l, pane, tab);
+  } else if (at) {
+    at.pane.active = at.i;
+    l.focus = at.pane.id;
+  } else L.put(l, from, tab);
+  ws.hub = false;
+  visit(step);
+  change();
+}
+
+export function select(pane, i) {
+  pane.active = i;
+  ws.layout.focus = pane.id;
+  visit();
+  change();
+}
+export function focus(id) {
+  if (ws.layout.focus === id) return;
+  ws.layout.focus = id;
+  visit(false);
+  change();
+}
+export function toHub() {
+  ws.hub = true;
+  visit();
+  change();
+}
+
+const leaving = () => ask({ title: "Leave unsaved changes?", text: "The workflow you are editing has changes that are not saved. They are lost when its tab goes.", ok: "Leave them", danger: true });
+
+// go changes the address of one tab; moved says that its content changed it already.
+export async function go(tab, path) {
+  if (ws.dirty.has(tab.id) && !(await leaving())) return;
+  tab.path = path;
+  if (tab === active()) visit();
+  change();
+}
+export function moved(tab, path) {
+  tab.path = path;
+  if (tab === active()) visit(false);
+  change();
+}
+
+export async function closeTabs(tabs) {
+  if (tabs.some((t) => ws.dirty.has(t.id)) && !(await leaving())) return;
+  for (const tab of tabs) {
+    const at = L.find(ws.layout, (t) => t === tab);
+    if (!at) continue;
+    ws.shut.push([tab.path, at.pane.id]);
+    L.drop(ws.layout, at.pane, at.i);
+    ws.drawn.delete(tab.id);
+  }
+  visit(false);
+  change();
+}
+export function reopen() {
+  const last = ws.shut.pop();
+  if (!last) return;
+  if (L.leaves(ws.layout.root).some((p) => p.id === last[1])) ws.layout.focus = last[1];
+  open(last[0]);
+}
+
+// split puts a new pane by pane with the tab that reads well beside its active one.
+export function split(pane, dir) {
+  const x = L.parse(pane.tabs[pane.active].path), run = x.task && liveRun(x.task, x.uuid);
+  const want = [...(run?.seats || []).map((s) => "/tasks/" + enc(run.id) + "/seats/" + enc(s.name) + "/chat"), run && taskURL(run.id), "/", "/inbox", "/activity", "/workflows", "/cost"];
+  const path = want.find((p) => p && !L.find(ws.layout, (t) => L.keyOf(t.path) === L.keyOf(p))) || "/search";
+  const made = L.addPane(ws.layout, pane, dir);
+  if (!made) return;
+  L.put(ws.layout, made, { id: ws.layout.next++, path, title: "" });
+  visit();
+  change();
+}
+export function moveTab(from, i, to) {
+  L.move(ws.layout, from, i, to);
+  visit(false);
+  change();
+}
+export function toNewPane(from, i, dir) {
+  const made = L.addPane(ws.layout, from, dir);
+  if (made) moveTab(from, i, made);
+}
+
+export function showChanges(run) {
+  open(handinURL(run.id, run.sha || "none", { uuid: run.uuid }));
+  if (!run.sha) change(() => { ws.panel.sha = ""; });
+}
+
+// firstOf is the tab to open for a run that waits: its waiting seat, else its task.
+export function firstOf(run) {
+  const seat = run.seats.find((s) => s.state === "waiting") || run.seats.find((s) => s.attention);
+  return seat ? "/tasks/" + enc(run.id) + "/seats/" + enc(seat.name) + "/chat" : taskURL(run.id);
+}
+
+// start opens the address the page was loaded at. "/" is the workspace as it was left, or on a
+// phone the task list.
+export function start() {
+  const path = here();
+  ws.hub = path === "/" && is("phone");
+  if (path !== "/") open(path, undefined, false);
+  visit(false);
+  window.addEventListener("popstate", (e) => {
+    if (e.state?.hub && is("phone")) change(() => { ws.hub = true; });
+    else open(here(), undefined, false);
+  });
+  window.addEventListener("beforeunload", (e) => { if (ws.dirty.size) e.preventDefault(); });
+}

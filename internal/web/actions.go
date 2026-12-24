@@ -161,7 +161,8 @@ func bad(why, step string) outcome {
 	return outcome{Kind: kindError, Title: "Check the form", Why: why, Step: step}
 }
 
-// respond renders o: JSON for a workspace component, the outcome fragment for htmx, else a whole page that links back. The
+// respond renders o: JSON for a workspace component, the outcome fragment for a
+// page's own request, else a whole page that links back. The
 // fragment shows in the page it would link back to, so it links only where o says to go next.
 func (s *server) respond(w http.ResponseWriter, r *http.Request, status int, title, back string, o outcome) {
 	if strings.Contains(r.Header.Get("Accept"), "application/json") {
