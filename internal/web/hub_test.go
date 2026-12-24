@@ -333,7 +333,9 @@ func TestRelay(t *testing.T) {
 				_, _ = io.WriteString(w, p)
 			}
 		}, `open event{"event":"a","data":{"seq":1}} event{"event":"b","data":{"seq":2}} end`},
-		{"a refusal", func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "event: a\ndata: {}\n\n", http.StatusNotFound) }, "refused"},
+		{"a refusal", func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "event: a\ndata: {}\n\n", http.StatusNotFound)
+		}, "refused"},
 	} {
 		f, no := relay(c.serve, activityPath)(t.Context(), who{}, channel{})
 		if no != nil {

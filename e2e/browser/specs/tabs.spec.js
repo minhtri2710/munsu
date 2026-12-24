@@ -89,6 +89,8 @@ test("each tab's forms act on its own task and answer in it", async ({ page, rig
   // One task's page twice: its stopped run beside the live run that took its id.
   rig.munsu("start", b, "--project", "app", "--layout", "webloop", "-m", "Wait.");
   await expect(here.locator("[id$=__task-state]")).toHaveAttribute("data-live", "", { timeout: 20_000 });
+  // The live row comes in above the stopped ones, so it is waited for before one of them is clicked.
+  await expect(row(page, b)).toBeVisible({ timeout: 20_000 });
   await page.getByRole("treeitem", { name: "stopped tasks of app" }).click();
   await page.getByRole("treeitem", { name: new RegExp("^tabs\\.b, stopped") }).first().click();
   await expect(page).toHaveURL(/\/tasks\/tabs\.b\?uuid=/);
@@ -172,6 +174,8 @@ test("a list refreshes after an action whose button a refresh replaced", async (
   test.setTimeout(60_000);
   await signIn(page, rig);
   await page.goto(rig.base + "/schedules");
+  const form = page.locator("summary").filter({ hasText: "Add a schedule" });
+  if (await form.evaluate((el) => !el.parentElement.open)) await form.click();
   await page.getByLabel("Name", { exact: true }).fill("late");
   await page.getByLabel("Cron").fill("0 9 1 jan *");
   await page.getByRole("combobox", { name: "Project", exact: true }).selectOption("app");
@@ -191,6 +195,33 @@ test("a list refreshes after an action whose button a refresh replaced", async (
   const again = page.waitForRequest((r) => r.method() === "GET" && new URL(r.url()).pathname === "/schedules", { timeout: 2_500 });
   await Promise.all([again, answer()]);
   await expect(tab(page).locator("[id$=__outcome]")).toContainText("Paused late");
+  await row.getByRole("button", { name: "Remove" }).click();
+  await page.getByRole("button", { name: "Confirm removal" }).click();
+  await expect(row).toHaveCount(0);
+});
+
+test("a form acts in its tab from the moment it is drawn", async ({ page, rig }) => {
+  test.setTimeout(60_000);
+  await signIn(page, rig);
+  await page.goto(rig.base + "/schedules");
+  const form = page.locator("summary").filter({ hasText: "Add a schedule" });
+  if (await form.evaluate((el) => !el.parentElement.open)) await form.click();
+  await page.getByLabel("Name", { exact: true }).fill("soon");
+  await page.getByLabel("Cron").fill("0 9 1 jan *");
+  await page.getByRole("combobox", { name: "Project", exact: true }).selectOption("app");
+  await page.getByLabel("Brief").fill("Wait.");
+  const kept = await mark(page);
+  // Clicks Pause in the same task as the swap that draws it, sooner than any person could.
+  await page.evaluate(() => new MutationObserver((_, seen) => {
+    const pause = [...document.querySelectorAll('[data-schedule="soon"] button')].find((b) => b.textContent === "Pause");
+    if (!pause) return;
+    seen.disconnect();
+    pause.click();
+  }).observe(document.body, { childList: true, subtree: true }));
+  await page.getByRole("button", { name: "Add schedule" }).click();
+  const row = page.locator('[data-schedule="soon"]');
+  await expect(row.locator(".pill")).toHaveText("paused", { timeout: 10_000 });
+  expect(await kept.same(), "the form was posted without htmx, which left the workspace").toBe(true);
   await row.getByRole("button", { name: "Remove" }).click();
   await page.getByRole("button", { name: "Confirm removal" }).click();
   await expect(row).toHaveCount(0);

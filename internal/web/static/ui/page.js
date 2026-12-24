@@ -16,9 +16,10 @@ document.addEventListener("htmx:beforeRequest", (e) => {
     if (xhr.readyState === 2 && !admitted(xhr.status, xhr.getResponseHeader("X-Munsu-Principal"))) xhr.onload = null;
   });
   // htmx fires an answer's HX-Trigger on the asking element. From one that a refresh replaced
-  // meanwhile it reaches no list, which would keep the state from before the action.
+  // meanwhile it reaches no list, which would keep the state from before the action: it goes to
+  // the lists at once, since the next click may be on one of them.
   xhr.addEventListener("load", () => {
-    if (xhr.onload && !elt.isConnected && xhr.getResponseHeader("HX-Trigger") === "journal") journal();
+    if (xhr.onload && !elt.isConnected && xhr.getResponseHeader("HX-Trigger") === "journal") htmx.trigger(document.body, "journal");
   });
 });
 

@@ -25,7 +25,8 @@ templ head(title string) {
 }
 
 // workspacePage is the workspace: one document for every tab's URL, drawn by ui/shell.js. Its
-// modules are named up front so they load at once rather than import by import.
+// modules are named up front so they load at once rather than import by import. htmx settles a swap
+// at once: it binds a new form only then, and a click before that would post it as a whole page.
 templ workspacePage(principal string) {
 	<!DOCTYPE html>
 	<html lang="en">
@@ -33,7 +34,7 @@ templ workspacePage(principal string) {
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"/>
 			<meta name="color-scheme" content="dark light"/>
-			<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"historyEnabled":false,"historyCacheSize":0,"attributesToSettle":["class","width","height"]}'/>
+			<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"historyEnabled":false,"historyCacheSize":0,"defaultSettleDelay":0,"attributesToSettle":["class","width","height"]}'/>
 			<meta name="munsu-principal" content={ principal }/>
 			<meta name="theme-color" content="#121419"/>
 			<title>munsu</title>
