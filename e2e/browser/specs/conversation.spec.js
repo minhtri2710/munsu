@@ -56,6 +56,7 @@ test("a conversation is followed, redacted and drawn as text", async ({ page, ri
   await log.getByText("2 steps").click();
   await log.getByText("Bash", { exact: true }).click();
   await expect(log.getByLabel("Input")).toContainText("[redacted]");
+  await expect(log.getByText("no result")).toHaveCount(0);
   await expect(log).not.toContainText("ghp_0123456789");
 
   fs.appendFileSync(file, line({ type: "assistant", uuid: "a2", parentUuid: "a9", timestamp: "2026-01-01T10:00:03Z",

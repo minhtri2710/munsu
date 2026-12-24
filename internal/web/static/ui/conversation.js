@@ -18,22 +18,26 @@ const Fold = ({ id, folds, children, ...rest }) => html`<details ...${rest} open
 
 const Cut = ({ on }) => on && html`<p class="muted">Cut here; the terminal or the session file has the rest.</p>`;
 
-function Step({ item, folds }) {
+// Without is the word of a call with no result: one more may come only while it is the last entry.
+const Without = ({ waiting }) => html`<${Chip} tone=${waiting ? "run" : "quiet"}>${waiting ? "no result yet" : "no result"}<//>`;
+
+function Step({ item, folds, waiting }) {
   if (item.type === "thinking") return html`<${Fold} id=${item.id} folds=${folds}><summary><${Icon} name="chev" /><span class="verb">Thinking</span></summary><pre class="wrap" tabindex="0">${item.text}</pre><${Cut} on=${item.cut} /><//>`;
   const t = item.tool;
   const target = (t.input || "").split("\n")[0].replace(/^[\w.[\]-]+: /, "");
   return html`<${Fold} id=${item.id} folds=${folds}><summary><${Icon} name="chev" /><span class="verb">${t.name}</span><code>${target}</code>
-    ${t.failed ? html`<${Chip} tone="bad">failed<//>` : !t.done && html`<${Chip} tone="run">no result yet<//>`}</summary>
+    ${t.failed ? html`<${Chip} tone="bad">failed<//>` : !t.done && html`<${Without} waiting=${waiting} />`}</summary>
     ${t.input && html`<pre class="wrap" tabindex="0" aria-label="Input">${t.input}</pre>`}
     ${t.output && html`<pre tabindex="0" aria-label="Result">${t.output}</pre>`}
     <${Cut} on=${item.cut} /><//>`;
 }
 
-function Steps({ items, folds }) {
+function Steps({ items, folds, waiting }) {
   const verbs = [...new Set(items.map((i) => i.tool ? i.tool.name : "thinking"))].join(", ");
   return html`<${Fold} class="work" id=${"steps " + items[0].id} folds=${folds}><summary><${Icon} name="chev" /><span>${items.length === 1 ? "1 step" : items.length + " steps"} · ${verbs}</span>
-    ${items.some((i) => i.tool?.failed) && html`<${Chip} tone="bad">failed<//>`}</summary>
-    <div>${items.map((i) => html`<${Step} key=${i.id} item=${i} folds=${folds} />`)}</div><//>`;
+    ${items.some((i) => i.tool?.failed) && html`<${Chip} tone="bad">failed<//>`}
+    ${items.some((i) => i.tool && !i.tool.done) && html`<${Without} waiting=${waiting} />`}</summary>
+    <div>${items.map((i) => html`<${Step} key=${i.id} item=${i} folds=${folds} waiting=${waiting} />`)}</div><//>`;
 }
 
 function Said({ item, name, folds }) {
@@ -233,7 +237,7 @@ export function Conversation({ run, seat, visible, open, show }) {
         : html`<p class="muted redacted">munsu redacts likely credentials here and can miss some.</p>`}
       ${rows(page.items, page.cards).map((r) => {
         const id = r.steps ? r.steps[0].id : r.card ? r.card.id : r.item.id;
-        return html`<div class="at" key=${id} data-at=${id}>${r.steps ? html`<${Steps} items=${r.steps} folds=${place.folds} />`
+        return html`<div class="at" key=${id} data-at=${id}>${r.steps ? html`<${Steps} items=${r.steps} folds=${place.folds} waiting=${run.live && r.steps.at(-1) === page.items.at(-1)} />`
           : r.card ? html`<${Card} card=${r.card} run=${run} seat=${seat} open=${open} />`
           : html`<${Said} item=${r.item} name=${seat.name} folds=${place.folds} />`}</div>`;
       })}
