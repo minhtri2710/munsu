@@ -220,8 +220,8 @@ export function Terminal({ run, seat, visible }) {
       box.current.scrollBy(0, (e.key === "PageUp" ? -0.9 : 0.9) * box.current.clientHeight);
       return;
     }
-    // Ctrl C over selected text copies it.
-    if (e.ctrlKey && e.key === "c" && !getSelection().isCollapsed) return;
+    // Ctrl C over text selected in this terminal copies it.
+    if (e.ctrlKey && e.key === "c" && selected()) return;
     const bytes = typing && keyBytes(e, mac);
     if (bytes === null || bytes === false) return;
     e.preventDefault();

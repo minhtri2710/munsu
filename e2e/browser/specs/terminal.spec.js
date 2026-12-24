@@ -106,6 +106,27 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
   await screen.evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await expect(rows).toContainText("bottom-mark-later");
 
+  // Ctrl C goes to the seat while text elsewhere on the page is selected, and copies the
+  // terminal's own selection.
+  const ctrlC = async (selector) => {
+    const from = posts.length;
+    await field.focus();
+    await page.evaluate((s) => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector(s));
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    }, selector);
+    expect(await page.evaluate(() => getSelection().isCollapsed)).toBe(false);
+    await expect(field).toBeFocused();
+    await page.keyboard.press("Control+c");
+    await page.waitForTimeout(300);
+    await page.evaluate(() => getSelection().removeAllRanges());
+    return posts.slice(from);
+  };
+  expect(await ctrlC(".term-rows > div:last-child")).toEqual([]);
+  expect(await ctrlC(".keys .muted")).toEqual(["\x03"]);
+
   // Selected text stays selected while the seat prints, so it can be copied.
   await field.evaluate((el) => el.blur());
   await page.locator(".term-rows > div", { hasText: "bottom-mark-later" }).selectText();

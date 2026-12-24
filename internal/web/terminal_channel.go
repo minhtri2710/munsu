@@ -59,8 +59,8 @@ func (s *server) openTerminal(_ context.Context, p who, c channel) (feed, *notic
 	if v == nil {
 		return feed{}, &notice{Why: "the previous seat generation still has an open view", Step: "open the seat's terminal again"}
 	}
-	// Every view of the seat reads and idles its shared terminal, which input types through.
-	tm = v.seat.tm
+	// What the view may do is what the seat allows now, not what it did when another view
+	// opened the seat's shared terminal.
 	first := termOpened{View: v.id, Headless: tm.Headless}
 	if tm.ReadOnly != nil {
 		n := s.termNotice(tag, tm.ReadOnly)
