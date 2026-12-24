@@ -7,9 +7,7 @@ test("the composer sends a message with a pasted-in file and an @ name", async (
   const id = "compose." + info.project.name;
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
   await signIn(page, rig);
-  await page.goto(rig.base + "/ui/shell");
-  await page.getByRole("button", { name: id + " / soldier-1" }).click();
-  const box = page.getByRole("textbox", { name: "Message to " + id + "/soldier-1" });
+  const box = await openChat(page, rig, id);
   const send = page.getByRole("button", { name: "Send", exact: true });
   await expect(send).toBeDisabled();
 
@@ -50,21 +48,19 @@ test("a draft outlives a reload and not the sign-in that typed it", async ({ pag
   const id = "draft." + info.project.name;
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
   await signIn(page, rig);
-  const open = async () => {
-    await page.goto(rig.base + "/ui/shell");
-    await page.getByRole("button", { name: id + " / soldier-1" }).click();
-    return page.getByRole("textbox", { name: "Message to " + id + "/soldier-1" });
-  };
-  let box = await open();
+  let box = await openChat(page, rig, id);
   await box.fill("half a thought");
   await page.reload();
-  box = await open();
   await expect(box).toHaveValue("half a thought");
   // Leave first: an open page that finds its sign-in gone goes to /login on its own.
   await page.goto("about:blank");
   await context.clearCookies();
-  await signIn(page, rig);
-  box = await open();
+  // Not signIn: the workspace brings back the saved tab, so the address is not "/" alone.
+  await page.goto(rig.base + "/login");
+  await page.getByLabel("API token").fill(rig.token);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByLabel("API token")).toHaveCount(0);
+  box = await openChat(page, rig, id);
   await expect(box).toHaveValue("");
   rig.munsu("stop", id, "--discard");
 });
@@ -83,8 +79,7 @@ test("a running turn offers queue or steer, and takes one stop", async ({ page, 
     keys.push(route.request().postDataJSON());
     return route.fulfill({ json: { stopped: false, text: "The interrupt key was sent, but the session file does not show that the turn stopped." } });
   });
-  await page.goto(rig.base + "/ui/shell");
-  await page.getByRole("button", { name: id + " / soldier-1" }).click();
+  await openChat(page, rig, id);
   await page.getByRole("button", { name: "Steer" }).click();
   await expect(page.getByRole("button", { name: "Send as steer" })).toBeVisible();
   const stop = page.getByRole("button", { name: "Stop the turn" });
@@ -96,13 +91,17 @@ test("a running turn offers queue or steer, and takes one stop", async ({ page, 
   rig.munsu("stop", id, "--discard");
 });
 
+// Opens the conversation of seat soldier-1 of task id and returns its message box.
+async function openChat(page, rig, id) {
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
+  return page.getByRole("textbox", { name: "Message to " + id + "/soldier-1" });
+}
+
 // Opens seat soldier-1 of a fresh task and returns its message box.
 async function composer(page, rig, id) {
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
   await signIn(page, rig);
-  await page.goto(rig.base + "/ui/shell");
-  await page.getByRole("button", { name: id + " / soldier-1" }).click();
-  return page.getByRole("textbox", { name: "Message to " + id + "/soldier-1" });
+  return openChat(page, rig, id);
 }
 
 test("a reply to a send clears only what was sent", async ({ page, rig }, info) => {
@@ -124,24 +123,31 @@ test("a reply to a send clears only what was sent", async ({ page, rig }, info) 
   await expect(page.getByRole("button", { name: "Remove first.txt" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Remove second.txt" })).toBeVisible();
   await page.reload();
-  await page.getByRole("button", { name: id + " / soldier-1" }).click();
   await expect(box).toHaveValue("the next thought");
   rig.munsu("stop", id, "--discard");
 });
 
 test("a send that answers after the box was left clears that text alone", async ({ page, rig }, info) => {
-  const id = "left." + info.project.name, other = "left2." + info.project.name;
+  const id = "left." + info.project.name;
   const held = [];
   await page.route("**/send", async (route) => { await new Promise((r) => held.push(r)); await route.continue(); });
-  rig.munsu("start", other, "--project", "app", "-m", "Say hello.");
   const box = await composer(page, rig, id);
-  const go = (task) => page.getByRole("button", { name: task + " / soldier-1" }).click();
   const send = page.getByRole("button", { name: "Send", exact: true });
+  // The terminal view of the tab takes the box down, and coming back builds it again.
+  const leaveAndReturn = async () => {
+    if (info.project.name === "phone") {
+      await page.getByRole("button", { name: "Agent actions" }).click();
+      await page.getByRole("menuitem", { name: "Show terminal" }).click();
+    } else {
+      await page.getByRole("button", { name: "Terminal", exact: true }).click();
+    }
+    await expect(box).toHaveCount(0);
+    await page.getByRole("button", { name: "Conversation", exact: true }).click();
+  };
   // Back on the box while the send is pending: what went leaves it once the answer comes.
   await box.fill("gone soon");
   await send.click();
-  await go(other);
-  await go(id);
+  await leaveAndReturn();
   await expect(box).toHaveValue("gone soon");
   await expect.poll(() => held.length).toBe(1);
   held[0]();
@@ -149,18 +155,15 @@ test("a send that answers after the box was left clears that text alone", async 
   // Typed anew after leaving: the late answer leaves it.
   await box.fill("sent");
   await send.click();
-  await go(other);
-  await go(id);
+  await leaveAndReturn();
   await box.fill("newer");
   await expect.poll(() => held.length).toBe(2);
   const answered = page.waitForResponse("**/send");
   held[1]();
   await (await answered).finished();
-  await go(other);
-  await go(id);
+  await leaveAndReturn();
   await expect(box).toHaveValue("newer");
   rig.munsu("stop", id, "--discard");
-  rig.munsu("stop", other, "--discard");
 });
 
 test("an answer about another generation steers and stops nothing", async ({ page, rig }, info) => {
