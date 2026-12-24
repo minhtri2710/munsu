@@ -75,8 +75,10 @@ type server struct {
 	searches chan struct{}
 	// talks indexes the session files whose conversations pages read.
 	talks task.Transcripts
-	hub   hub
-	tree  treeCache
+	// access is who else than loopback reads conversations.
+	access accessCache
+	hub    hub
+	tree   treeCache
 	// channels are the live views a workspace window can open, by kind.
 	channels map[string]opener
 }
@@ -99,6 +101,7 @@ func newServer(c Config) (*server, http.Handler, error) {
 	}
 	s := &server{cfg: c, sessions: newSessions(c.Auth), loginFails: newFailLimiter(), terms: newTerms(), searches: make(chan struct{}, searchSlots), poll: cmp.Or(c.TermPoll, termPoll), idle: cmp.Or(c.TermIdle, termIdle),
 		hub: hub{conns: map[string]*conn{}}, channels: map[string]opener{}}
+	s.channels["conversation"] = s.openConversation
 	private := http.NewServeMux()
 	private.HandleFunc("GET /{$}", s.tasks)
 	private.HandleFunc("GET /ui/tree", s.treePage)

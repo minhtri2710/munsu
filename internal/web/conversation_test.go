@@ -2,13 +2,19 @@ package web
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/device"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 )
@@ -57,6 +63,61 @@ func TestConversationAccess(t *testing.T) {
 		if w := l.do(c.in); w.Code != c.code || !strings.Contains(w.Body.String(), c.want) {
 			t.Errorf("%s: %d %s, want %d holding %q", c.name, w.Code, w.Body, c.code, c.want)
 		}
+	}
+}
+
+// TestConversationChannel: the workspace stream's conversation channel holds to the same policy
+// as the page, and an open one ends when the setting goes off or the device is revoked.
+func TestConversationChannel(t *testing.T) {
+	home := store.Home{Root: t.TempDir()}
+	devices := device.NewStore(home)
+	_, h, err := newServer(Config{Home: home, Load: func() (task.Env, error) { return task.Env{}, errors.New("unused") },
+		Auth: func(k string) bool { return k == token }, Log: log.New(io.Discard, "", 0), TermPoll: 10 * time.Millisecond,
+		LAN: &LAN{Devices: devices, Pairing: device.NewPairing(device.PairTTL), URL: lanURL}})
+	noErr(t, err)
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	paired, secret, err := devices.Add("phone")
+	noErr(t, err)
+	phone := map[string]string{"Cookie": deviceCookie + "=" + secret, "Origin": srv.URL, "Sec-Fetch-Site": "same-origin"}
+	allow := func(on bool) {
+		t.Helper()
+		noErr(t, store.WriteYAML(home.ConversationAccess(), conversationSetting{on}))
+	}
+	in, stop := window(t, client(t), srv.URL, phone)
+	defer stop()
+	conn := connOf(t, nextEvent(t, in, "conn"))
+	rev := 0
+	// open asks for one more conversation channel; no task exists, so one that opens ends.
+	open := func(key string) {
+		t.Helper()
+		rev++
+		b, _ := json.Marshal(map[string]any{"rev": rev, "channels": []channel{{Key: key, Kind: "conversation", Task: "t1", Seat: "soldier-1"}}})
+		req, _ := http.NewRequest("POST", srv.URL+"/ui/events/"+conn, strings.NewReader(string(b)))
+		for k, v := range phone {
+			req.Header.Set(k, v)
+		}
+		res, err := http.DefaultClient.Do(req)
+		noErr(t, err)
+		res.Body.Close()
+	}
+	open("off")
+	nextEvent(t, in, `"key":"off"`, "refused", "paired devices")
+	allow(true)
+	open("on")
+	nextEvent(t, in, `"key":"on"`, `"event":"end"`)
+	noErr(t, devices.Revoke(paired.ID))
+	nextEvent(t, in, "end", "signedOut")
+
+	// The feed itself asks again, for the hub to ask at each write.
+	s := &server{cfg: Config{Home: home, Log: log.New(io.Discard, "", 0)}}
+	f, no := s.openConversation(t.Context(), who{device: "d"}, channel{Task: "t1", Seat: "soldier-1"})
+	if no != nil || !f.allowed() {
+		t.Fatalf("allowed device: %v", no)
+	}
+	allow(false)
+	if f.allowed() {
+		t.Error("the feed stays open with the setting off")
 	}
 }
 

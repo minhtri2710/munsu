@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/refusal"
@@ -21,14 +22,40 @@ type conversationSetting struct {
 	PairedDevices bool `yaml:"paired_devices"`
 }
 
+// accessCache is the setting as last read, and the file it was read from. Every write of a
+// device's stream asks it, so the file is read again only once it changed.
+type accessCache struct {
+	mu   sync.Mutex
+	file os.FileInfo
+	on   bool
+}
+
 // pairedMayRead is the setting; a file that is not there is off, and so is one that does not read.
 func (s *server) pairedMayRead() bool {
-	var v conversationSetting
-	err := store.ReadYAML(s.cfg.Home.ConversationAccess(), 1<<10, &v)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		s.cfg.Log.Printf("web: %v", err)
+	c := &s.access
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	path := s.cfg.Home.ConversationAccess()
+	fi, err := os.Lstat(path)
+	if err != nil {
+		c.file = nil
+		if !errors.Is(err, fs.ErrNotExist) {
+			s.cfg.Log.Printf("web: %v", err)
+		}
+		return false
 	}
-	return err == nil && v.PairedDevices
+	// A save replaces the file, so another one, size or time is another setting.
+	if c.file != nil && os.SameFile(c.file, fi) && c.file.Size() == fi.Size() && c.file.ModTime().Equal(fi.ModTime()) {
+		return c.on
+	}
+	var v conversationSetting
+	if err := store.ReadYAML(path, 1<<10, &v); err != nil {
+		c.file = nil
+		s.cfg.Log.Printf("web: %v", err)
+		return false
+	}
+	c.file, c.on = fi, v.PairedDevices
+	return c.on
 }
 
 // conversationRefusal is the one policy of every surface that shows what an agent said or was
@@ -78,6 +105,24 @@ func (s *server) conversation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, page)
+}
+
+// openConversation is the "conversation" channel of a workspace window: the seat's conversation
+// for as long as the principal may read it, which is asked again at every write.
+func (s *server) openConversation(_ context.Context, p who, c channel) (feed, *notice) {
+	if n := s.conversationRefusal(p); n != nil {
+		return feed{}, n
+	}
+	if task.ValidateID(c.Task) != nil || c.Seat == "" || strings.ContainsAny(c.Seat, "/ ") {
+		return feed{}, &notice{"that is no seat", "choose an agent in the tree"}
+	}
+	return feed{
+		allowed: func() bool { return s.conversationRefusal(p) == nil },
+		lost:    notice{"paired devices no longer read conversations", "open the workbench on the machine that runs munsu"},
+		run: func(ctx context.Context, send func(string, any) bool) {
+			s.followConversation(ctx, c.Task, c.Seat, c.UUID, send)
+		},
+	}, nil
 }
 
 // followConversation sends the seat's conversation until ctx ends or send fails: "page", which

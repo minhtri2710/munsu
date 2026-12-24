@@ -201,7 +201,8 @@ Who reads a conversation:
 | Sign-in or API bearer | yes | refused |
 | Paired device | only while paired devices are allowed | only while paired devices are allowed |
 
-A paired device is one even when it connects from this machine. **Allow paired devices** is off
+A paired device is one even when it connects from this machine. The address is the one munsu
+serve sees, so behind a proxy or a tunnel on this machine every request is a loopback one. **Allow paired devices** is off
 by default, is changed only by a sign-in or bearer on a loopback address, and is kept in
 `~/.munsu/conversations.yaml`; a file munsu cannot read means off. An open conversation ends when
 the setting goes off, the device is revoked or the session ends. Where it is refused, a seat's
