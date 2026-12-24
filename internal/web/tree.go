@@ -372,10 +372,15 @@ func treeSeatOf(t snapshot.Task, sv snapshot.Seat, reports func(harness string) 
 		out.Headless, out.Model, out.Effort = ro.Headless, ro.Model, ro.Effort
 	}
 	out.State, out.Label = turnState(sv, out.Headless, reports)
-	if v := verdictOf(t, sv.Name); v != "" && out.State != seatWaiting && out.State != seatRunning {
-		out.State, out.Label = seatBad, "verdict: "+v
-		if v == string(taskdir.VerdictPass) {
+	if v, dismissed := verdictOf(t, sv.Name); v != "" && out.State != seatWaiting && out.State != seatRunning {
+		out.Label = "verdict: " + string(v)
+		switch {
+		case dismissed:
+			out.Label += ", dismissed"
+		case v == taskdir.VerdictPass:
 			out.State = seatDone
+		default:
+			out.State = seatBad
 		}
 	}
 	return out
@@ -417,15 +422,16 @@ func turnState(sv snapshot.Seat, headless bool, reports func(harness string) boo
 	return seatUnknown, "alive, turn state unknown"
 }
 
-// verdictOf is the verdict reader seat gave in t's latest round, "" for none.
-func verdictOf(t snapshot.Task, seat string) string {
+// verdictOf is the verdict reader seat gave in t's latest round, "" for none, and whether the lead
+// dismissed it.
+func verdictOf(t snapshot.Task, seat string) (v taskdir.Verdict, dismissed bool) {
 	if len(t.Rounds) == 0 {
-		return ""
+		return "", false
 	}
 	rs := t.Rounds[len(t.Rounds)-1].Reasons
 	i := slices.IndexFunc(rs, func(r snapshot.Reason) bool { return r.Seat == seat })
 	if i < 0 || rs[i].Verdict == "" || rs[i].Verdict == taskdir.VerdictAbsent {
-		return ""
+		return "", false
 	}
-	return string(rs[i].Verdict)
+	return rs[i].Verdict, rs[i].Dismissed != ""
 }

@@ -301,18 +301,29 @@ func TestTurnState(t *testing.T) {
 		}
 	}
 	reader := snapshot.Task{Rounds: []snapshot.Round{{N: 1, Reasons: []snapshot.Reason{{Seat: "r", Verdict: taskdir.VerdictFail}, {Seat: "gone", Verdict: taskdir.VerdictAbsent}}}}}
-	if verdictOf(reader, "r") != "FAIL" || verdictOf(reader, "gone") != "" || verdictOf(reader, "w") != "" {
+	if v, _ := verdictOf(reader, "r"); v != "FAIL" {
+		t.Errorf("a seat's verdict: %q", v)
+	}
+	gone, _ := verdictOf(reader, "gone")
+	if none, _ := verdictOf(reader, "w"); gone != "" || none != "" {
 		t.Error("a seat's verdict is its own, and an absent reader gave none")
 	}
-	// Only a PASS reads as done: any other verdict is shown as bad, under the same label.
+	// Only a PASS reads as done: any other verdict is shown as bad, under the same label, but a
+	// dismissed FAIL leaves the seat's own state.
 	for _, c := range []struct {
-		verdict taskdir.Verdict
-		want    string
-	}{{taskdir.VerdictPass, seatDone}, {taskdir.VerdictFail, seatBad}, {taskdir.VerdictBlocked, seatBad}} {
-		reader.Rounds[0].Reasons[0].Verdict = c.verdict
+		verdict         taskdir.Verdict
+		dismissed, want string
+		label           string
+	}{
+		{taskdir.VerdictPass, "", seatDone, "verdict: PASS"},
+		{taskdir.VerdictFail, "", seatBad, "verdict: FAIL"},
+		{taskdir.VerdictFail, "the router strips it", seatIdle, "verdict: FAIL, dismissed"},
+		{taskdir.VerdictBlocked, "", seatBad, "verdict: BLOCKED"},
+	} {
+		reader.Rounds[0].Reasons[0].Verdict, reader.Rounds[0].Reasons[0].Dismissed = c.verdict, c.dismissed
 		sv := alive(snapshot.TurnDone)
 		sv.Name = "r"
-		if got := treeSeatOf(reader, sv, func(string) bool { return true }); got.State != c.want || got.Label != "verdict: "+string(c.verdict) {
+		if got := treeSeatOf(reader, sv, func(string) bool { return true }); got.State != c.want || got.Label != c.label {
 			t.Errorf("%s: %s %q", c.verdict, got.State, got.Label)
 		}
 	}
