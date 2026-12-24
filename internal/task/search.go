@@ -706,6 +706,7 @@ type searchItem struct {
 // lines splits text from byte from on into lines of kind, those after its first ScreenFrame of
 // SearchConversation. base is the position of text's first byte.
 func lines(text string, from int, base int64, kind string, at time.Time) []searchLine {
+	text = maskSpanning(text)
 	frame := strings.Index(text, ScreenFrame)
 	var out []searchLine
 	for i := from; i < len(text); {
