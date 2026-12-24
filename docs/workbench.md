@@ -457,7 +457,8 @@ also ends the device's open event streams. An unknown id is refused with the ste
   addresses refuse every navigation. serve sends no CORS header.
 - **Old browsers.** One that sends no `Sec-Fetch-Site` (Safari before 16.4) has only its own
   same-origin policy, which keeps another site from reading serve's answers but not from sending a
-  `GET`.
+  `GET`, and with enough of them it can hold the workbench's streams busy, so that your own page gets
+  no live updates until that site's page closes.
 - **Page headers.** Every response carries `Cache-Control: no-store`, a `Content-Security-Policy`
   that allows scripts only from the page's own origin, `X-Frame-Options: DENY`,
   `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and
