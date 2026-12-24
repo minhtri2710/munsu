@@ -34,6 +34,13 @@ test("the composer sends a message with a pasted-in file and an @ name", async (
     await expect(send).toBeEnabled();
   }
 
+  // Each refused file is named, and the terminal is no help with one.
+  const big = (name) => ({ name, mimeType: "application/octet-stream", buffer: Buffer.alloc((10 << 20) + 1) });
+  await page.locator(".composer input[type=file]").setInputFiles([big("one.bin"), big("two.bin")]);
+  await expect(page.getByRole("alert")).toContainText("one.bin it is over 10 MiB");
+  await expect(page.getByRole("alert")).toContainText("two.bin it is over 10 MiB");
+  await expect(page.getByRole("button", { name: "Open the terminal" })).toHaveCount(0);
+
   // Long names are cut, not the row: each file and the send button stay on screen.
   const long = Array.from({ length: 6 }, (_, i) => ({ name: "Screenshot 2026-12-24 at 11.33.2" + i + " checkout page error state.png", mimeType: "image/png", buffer: Buffer.from("x") }));
   await page.locator(".composer input[type=file]").setInputFiles(long);

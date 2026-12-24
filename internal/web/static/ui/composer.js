@@ -101,13 +101,17 @@ export function Composer({ run, seat, visible, show }) {
     requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(caret, caret); });
   };
 
+  // Every file of one choice that was refused is named, not the last alone.
+  const refused = (name, why) => setSaid((now) => ({ kind: "refused", title: "Not attached", files: true, lines: [...(now?.files ? now.lines : []), { subject: name, text: why }] }));
+
   const attach = (list) => {
     let room = MAX_FILES - files.length;
+    setSaid(null);
     for (const file of list) {
       const id = ++ids.current;
       const why = room <= 0 ? "a message takes at most " + MAX_FILES + " files" : file.size > MAX_BYTES ? "it is over 10 MiB" : "";
       if (why) {
-        setSaid({ kind: "refused", title: file.name + " was not attached", why });
+        refused(file.name, why);
         continue;
       }
       room--;
@@ -116,7 +120,7 @@ export function Composer({ run, seat, visible, show }) {
         if (!alive.current) return;
         if (res.ok) return setFiles((now) => now.map((f) => f.id === id ? { id, label: res.data.label, name: res.data.name } : f));
         setFiles((now) => now.filter((f) => f.id !== id));
-        setSaid({ kind: "refused", title: file.name + " was not attached", why: res.data.why, step: res.data.step });
+        refused(file.name, [res.data.why, res.data.step].filter(Boolean).join("; "));
       });
     }
   };
@@ -241,6 +245,6 @@ export function Composer({ run, seat, visible, show }) {
       ${how ? html`<p class="how">${how}</p>` : null}
     </form>
     <p class=${sent && !state?.shows ? "column muted" : "sr"} role="status">${sent ? "Sent." : ""}</p>
-    ${said ? html`<div class="column"><${Outcome} data=${said} />${said.kind !== "done" && show ? html`<p><button type="button" class="btn sm ghost" onClick=${() => show("terminal")}>Open the terminal</button></p>` : null}</div>` : null}
+    ${said ? html`<div class="column"><${Outcome} data=${said} />${said.kind !== "done" && !said.files && show ? html`<p><button type="button" class="btn sm ghost" onClick=${() => show("terminal")}>Open the terminal</button></p>` : null}</div>` : null}
   </div>`;
 }
