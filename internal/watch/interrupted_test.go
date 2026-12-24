@@ -2,6 +2,7 @@ package watch
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -78,6 +79,13 @@ func TestRingInterrupted(t *testing.T) {
 		noErr(t, os.WriteFile(sd.Busy(), []byte("gen=1 state=busy\n"), 0o600))
 		data, at, err := sd.HookLine()
 		noErr(t, err)
+		// A line that changed while it was read has no time, and is not marked.
+		if err := sd.MarkInterrupted(data, time.Time{}); err == nil {
+			t.Error("a line of no time was marked")
+		}
+		if _, err := os.Lstat(sd.Interrupted()); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("a refused mark left a file: %v", err)
+		}
 		noErr(t, sd.MarkInterrupted(data, at))
 		got, err := sd.ReadBusy()
 		noErr(t, err)

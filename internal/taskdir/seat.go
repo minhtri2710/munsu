@@ -456,7 +456,7 @@ func (d SeatDir) BusyLine() ([]byte, time.Time, error) {
 	if err != nil {
 		return data, at, err
 	}
-	if mark, merr := d.task().readNoFollow(d.Interrupted(), BusyCap+32); merr == nil && bytes.Equal(mark, interruptMark(data, at)) {
+	if mark, merr := d.task().readNoFollow(d.Interrupted(), BusyCap+32); merr == nil && !at.IsZero() && bytes.Equal(mark, interruptMark(data, at)) {
 		gen, _, _ := bytes.Cut(data, []byte(" "))
 		return append(slices.Clone(gen), " state=idle\n"...), at, nil
 	}
@@ -491,8 +491,11 @@ func (d SeatDir) HookLine() ([]byte, time.Time, error) {
 
 // MarkInterrupted records that the turn of the hook line data, written at, was interrupted. It
 // never writes rw/busy, which is the hook's: a later write there, of the same text too, has
-// another time and so is read as it stands.
+// another time and so is read as it stands. It refuses the zero time, which names no one write.
 func (d SeatDir) MarkInterrupted(data []byte, at time.Time) error {
+	if at.IsZero() {
+		return fmt.Errorf("%s changed while it was read", d.Busy())
+	}
 	return d.task().WriteFile(d.Interrupted(), interruptMark(data, at), 0o600)
 }
 
