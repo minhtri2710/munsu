@@ -35,3 +35,9 @@ export async function toTasks(page) {
 // task and agent are the rows of the navigation.
 export const task = (page, info, id) => phone(info) ? side(page).getByRole("button", { name: new RegExp("^" + id.replaceAll(".", "\\.") + ", ") }) : side(page).getByRole("treeitem", { name: new RegExp("^" + id.replaceAll(".", "\\.") + ", ") });
 export const agent = (page, info, id, seat) => phone(info) ? side(page).getByRole("button", { name: id + "/" + seat + ", " }) : side(page).getByRole("treeitem", { name: seat + " of " + id + ", " });
+
+// openTask opens task id from the navigation, as a person goes back to it from one of its tabs.
+export async function openTask(page, info, id) {
+  if (phone(info) && !(await page.locator("[data-screen=hub]").count())) await toTasks(page);
+  await task(page, info, id).first().click();
+}

@@ -4,6 +4,7 @@
 // review round, dismiss its FAIL, then preview a --discard stop and stop.
 import fs from "node:fs";
 import { test, expect, signIn, mark, checkView } from "../fixtures.js";
+import { openPage, openTask, tab, task } from "../workspace.js";
 
 // The brief the fake harness runs: the soldier hands in on its first doorbell, once; the reader
 // fails the round.
@@ -20,7 +21,7 @@ function strays() {
   const out = [];
   for (let n = document.body.nextElementSibling; n; n = n.nextElementSibling) out.push(n.tagName + "#" + n.id);
   for (const n of document.body.children) {
-    if (!n.matches(".app, dialog, script")) out.push("body > " + n.tagName + "#" + n.id);
+    if (!n.matches("#app, noscript, script")) out.push("body > " + n.tagName + "#" + n.id);
   }
   return out;
 }
@@ -29,41 +30,45 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   const id = "loop." + info.project.name;
   const seat = id + "/soldier-1";
   const seatState = (name) => rig.json("ls", id).tasks[0].seats.find((s) => s.name === name);
-  const journal = page.locator(".journal-rows");
+  const here = tab(page), journal = here.locator(".journal-rows");
 
   await signIn(page, rig);
 
-  // Start from the form; the list shows the task without a reload.
+  // Start from the form; the tree shows the task without a reload, and the task opens.
   const list = await mark(page);
-  const start = page.locator("details.start");
-  if (!(await start.evaluate((d) => d.open))) await start.locator("summary").click();
+  // A project with no live task offers its own New task in the tree as well.
+  await page.getByRole("button", { name: "New task" }).first().click();
+  const start = page.getByRole("dialog", { name: "New task" });
   await checkView(page, info, "tasks-start-form");
   await start.getByLabel("Task id").fill(id);
   await start.getByLabel("Project").selectOption("app");
   await start.getByLabel("Brief").fill(brief);
   await start.getByLabel(/^Layout/).fill("webloop");
-  await page.getByRole("button", { name: "Start", exact: true }).click();
-  await expect(page.locator("#start-outcome")).toContainText("Started " + id, { timeout: 60_000 });
-  await expect(page.locator(`[data-task="${id}"]`)).toBeVisible({ timeout: 15_000 });
-  await expect(page.locator(`[data-lane="running"] [data-task="${id}"]`)).toBeVisible();
-  expect(await list.same(), "the task list reloaded the page").toBe(true);
+  await start.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(page.locator("#toast")).toContainText("Started " + id, { timeout: 60_000 });
+  await expect(start).toHaveCount(0);
+  await expect(page).toHaveURL(rig.base + "/tasks/" + id);
+  if (info.project.name === "phone") await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(task(page, info, id)).toBeVisible({ timeout: 15_000 });
+  await expect(task(page, info, id)).toHaveAccessibleName(/, Running/);
+  expect(await list.same(), "starting a task reloaded the page").toBe(true);
   await checkView(page, info, "tasks-list");
 
   // The activity of every run follows this one live, each event once.
   const act = await page.context().newPage();
   await act.goto(rig.base + "/activity?task=" + id);
-  await expect(act.locator("#activity [data-status]")).toHaveText("live");
+  await expect(act.locator("[id$=__activity] [data-status]")).toHaveText("live");
   await expect(act.locator(".activity-rows")).toContainText("task.started");
   await checkView(act, info, "activity");
 
   // The task page: its seat comes up, and the journal streams.
-  await page.getByRole("link", { name: "Open " + id }).click();
+  await openTask(page, info, id);
   await expect(page).toHaveURL(rig.base + "/tasks/" + id);
-  await expect(page.locator("#journal-h [data-status]")).toHaveText("live");
+  await expect(tab(page).locator("[id$=__journal-h] [data-status]")).toHaveText("live");
   await expect(journal).toContainText("task.started");
-  const soldier = page.locator('[data-seat="soldier-1"]');
+  const soldier = tab(page).locator('[data-seat="soldier-1"]');
   await expect(soldier.locator(".pill")).toHaveText("alive", { timeout: 60_000 });
-  await expect(page.locator(".next")).toContainText("No hand-in yet");
+  await expect(tab(page).locator(".next")).toContainText("No hand-in yet");
   await checkView(page, info, "task-live");
 
   // The seat terminal, from the task page's link. Its own spec drives it; here one typed line
@@ -85,10 +90,10 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   // live: the journal, the unreviewed pill and the next step, with no reload.
   const live = await mark(page);
   const text = "please hand in hello.txt (" + info.project.name + ")";
-  await page.getByLabel(/^To/).fill(seat);
-  await page.getByLabel(/^Text/).fill(text);
-  await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(page.locator("#send-outcome")).toContainText("Sent to " + seat);
+  await tab(page).getByLabel(/^To/).fill(seat);
+  await tab(page).getByLabel(/^Text/).fill(text);
+  await tab(page).getByRole("button", { name: "Send", exact: true }).click();
+  await expect(tab(page).locator("[id$=__send-outcome]")).toContainText("Sent to " + seat);
   await expect
     .poll(() => fs.existsSync(rig.seatCfg(id, "soldier-1", "inbox")) && fs.readFileSync(rig.seatCfg(id, "soldier-1", "inbox"), "utf8"), {
       message: "the seat read the message from its inbox",
@@ -97,22 +102,22 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
     .toContain(text);
   await expect(journal).toContainText("handin.unreviewed", { timeout: 60_000 });
   await expect(journal).toContainText("checks.passed");
-  await expect(page.locator("#task-state .pill-warn").first()).toContainText("unreviewed");
-  await expect(page.locator(".next")).toContainText("unreviewed");
+  await expect(tab(page).locator("[id$=__task-state] .pill-warn").first()).toContainText("unreviewed");
+  await expect(tab(page).locator(".next")).toContainText("unreviewed");
   expect(await live.same(), "the task page reloaded").toBe(true);
   await checkView(page, info, "task-handed-in");
 
   // The seat's inbox shows the message it read, acked.
   await soldier.getByRole("link", { name: "Inbox" }).click();
-  await page.getByRole("link", { name: "Show acked" }).click();
-  await expect(page.locator(".msg").filter({ hasText: text })).toContainText("acked");
+  await tab(page).getByRole("link", { name: "Show acked" }).click();
+  await expect(tab(page).locator(".msg").filter({ hasText: text })).toContainText("acked");
   await checkView(page, info, "seat-inbox");
-  await page.locator(".crumb").getByRole("link", { name: id }).click();
+  await openTask(page, info, id);
 
   // The hand-in: its URL opens the task with the changes panel at it, in a sheet on a narrow
   // window; its file's diff from the base, and its required checks.
   const taskPage = page.url();
-  await page.getByRole("link", { name: /^Latest hand-in/ }).click();
+  await tab(page).getByRole("link", { name: /^Latest hand-in/ }).click();
   const panel = page.locator(info.project.name === "phone" ? "#sheet" : "#panel");
   const hello = panel.getByRole("button", { name: /hello\.txt/ });
   await expect(hello).toContainText("added");
@@ -129,12 +134,12 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
 
   // Review: the round opens, its reader fails it, and the lead dismisses the FAIL, live.
   const review = await mark(page);
-  await page.getByRole("button", { name: "Open a review round" }).click();
-  await expect(page.locator("#outcome")).toContainText("Round 1 opened", { timeout: 60_000 });
+  await tab(page).getByRole("button", { name: "Open a review round" }).click();
+  await expect(tab(page).locator("[id$=__outcome]")).toContainText("Round 1 opened", { timeout: 60_000 });
   await expect(journal).toContainText("round.opened");
-  const round = page.locator('[data-round="1"]');
+  const round = tab(page).locator('[data-round="1"]');
   await expect(round.locator(".task-main .pill").first()).toHaveText("FAIL", { timeout: 120_000 });
-  await expect(page.locator(".next")).toContainText("dismiss");
+  await expect(tab(page).locator(".next")).toContainText("dismiss");
   await expect(round.locator(".note").first()).toContainText("hello.txt says hello");
   await checkView(page, info, "task-round-fail");
 
@@ -170,10 +175,10 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   const reason = "hello is what the brief asks for";
   await reader.getByLabel("Why the FAIL does not hold").fill(reason);
   await page.evaluate(() => {
-    document.getElementById("task-state").dataset.seen = "1";
+    document.querySelector(".tab-body:not([hidden]) [id$=__task-state]").dataset.seen = "1";
   });
   await expect
-    .poll(() => page.evaluate(() => document.getElementById("task-state")?.dataset.seen === undefined), {
+    .poll(() => page.evaluate(() => document.querySelector(".tab-body:not([hidden]) [id$=__task-state]")?.dataset.seen === undefined), {
       message: "the task state refreshed",
       timeout: 30_000,
     })
@@ -185,63 +190,67 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   const navigations = [];
   page.on("framenavigated", (f) => f === page.mainFrame() && navigations.push(f.url()));
   await reader.getByRole("button", { name: "Dismiss FAIL" }).click();
-  await expect(page.locator("#outcome")).toContainText("FAIL dismissed");
+  await expect(tab(page).locator("[id$=__outcome]")).toContainText("FAIL dismissed");
   expect(navigations, "the dismissal navigated away from the task page").toEqual([]);
   await expect(page).toHaveURL(rig.base + "/tasks/" + id);
   await expect(round.locator(".task-main .pill").first()).toHaveText("PASS");
   await expect(round).toContainText("dismissed: hello is what the brief asks for");
-  await expect(page.locator(".next")).toContainText("passed");
+  await expect(tab(page).locator(".next")).toContainText("passed");
   expect(await review.same(), "the task page reloaded during review").toBe(true);
   expect(await page.evaluate(strays), "elements outside the layout after the dismissal").toEqual([]);
   await checkView(page, info, "task-round-pass");
 
   // The lead's inbox: the hand-in notice, which the lead acks.
-  await page.getByRole("link", { name: "Lead inbox" }).click();
-  const notice = page.locator(".msg").filter({ hasText: "handed in" }).first();
+  await tab(page).getByRole("link", { name: "Lead inbox" }).click();
+  const notice = tab(page).locator(".msg").filter({ hasText: "handed in" }).first();
   await expect(notice).toBeVisible();
   await checkView(page, info, "lead-inbox");
   await notice.getByRole("button", { name: "Ack" }).click();
-  await expect(page.locator("#inbox-outcome")).toContainText("Acked 1 message");
+  await expect(tab(page).locator("[id$=__inbox-outcome]")).toContainText("Acked 1 message");
   // The ack names the message by its sender and text, not by munsu's internal id.
-  await expect(page.locator("#inbox-outcome")).toContainText("munsu: " + id + "/soldier-1 handed in");
-  await expect(page.locator("#inbox-outcome")).not.toContainText(":lead:");
-  await page.locator(".crumb").getByRole("link", { name: id }).click();
+  await expect(tab(page).locator("[id$=__inbox-outcome]")).toContainText("munsu: " + id + "/soldier-1 handed in");
+  await expect(tab(page).locator("[id$=__inbox-outcome]")).not.toContainText(":lead:");
+  await openTask(page, info, id);
 
   // Stop: preview with --discard, then stop for real; the page shows the stopped record.
   const stop = await mark(page);
-  await page.getByText("drop unmerged work").click();
-  await page.getByRole("button", { name: "Preview stop" }).click();
-  await expect(page.locator("#outcome")).toContainText(id + " would stop");
+  await tab(page).getByText("drop unmerged work").click();
+  await tab(page).getByRole("button", { name: "Preview stop" }).click();
+  await expect(tab(page).locator("[id$=__outcome]")).toContainText(id + " would stop");
   expect(rig.task(id), "the preview stopped the task").toBeTruthy();
   await checkView(page, info, "stop-preview");
   // Once the task stops, the page's lead inbox refreshes one last time, is refused with 409 (the
   // task stopped) and stops polling: the one console error this test expects.
   allowed.push(new RegExp(`status of 409 .*/tasks/${id.replace(".", "\\.")}/inbox\\)$`));
-  await page.getByRole("button", { name: "Stop " + id }).click();
-  await expect(page.locator("#outcome")).toContainText(id + " stopped", { timeout: 60_000 });
-  await expect(page.locator("#inbox")).toContainText("stopped");
-  await expect(page.locator("#inbox")).not.toHaveAttribute("hx-trigger", /every/);
+  await tab(page).getByRole("button", { name: "Stop " + id }).click();
+  await expect(tab(page).locator("[id$=__outcome]")).toContainText(id + " stopped", { timeout: 60_000 });
+  await expect(tab(page).locator("[id$=__inbox]")).toContainText("stopped");
+  await expect(tab(page).locator("[id$=__inbox]")).not.toHaveAttribute("hx-trigger", /every/);
   await expect(journal).toContainText("task.stopped");
-  await expect(page.locator("#journal-h [data-status]")).toHaveText("stopped");
-  await expect(page.locator("#task-state .pill").first()).toHaveText("stopped");
-  await expect(page.getByRole("button", { name: "Open a review round" })).toHaveCount(0);
+  await expect(tab(page).locator("[id$=__journal-h] [data-status]")).toHaveText("stopped");
+  await expect(tab(page).locator("[id$=__task-state] .pill").first()).toHaveText("stopped");
+  await expect(tab(page).getByRole("button", { name: "Open a review round" })).toHaveCount(0);
   // A stopped task is read-only: no send form, and its lead mail panel says so without a CLI
   // command first.
-  await expect(page.locator("form.send")).toHaveCount(0);
-  await expect(page.locator("#inbox")).toContainText("takes no more mail");
+  await expect(tab(page).locator("form.send-form")).toHaveCount(0);
+  await expect(tab(page).locator("[id$=__inbox]")).toContainText("takes no more mail");
   expect(await stop.same(), "the task page reloaded during stop").toBe(true);
   await expect.poll(() => rig.task(id), { message: "munsu ls still lists the task" }).toBeUndefined();
   await checkView(page, info, "task-stopped");
 
-  // The board keeps the stopped run as an archived row that opens that run, not a live card.
-  await page.goto(rig.base + "/");
-  await expect(page.locator(`[data-task="${id}"]`)).toHaveCount(0);
-  const archived = page.locator(`#archive [data-archived="${id}"] a`).first();
-  await expect(archived).toHaveAttribute("href", new RegExp(`^/tasks/${id.replace(".", "\\.")}\\?uuid=.+`));
-  await checkView(page, info, "board-archive");
+  // The tree shows the stopped run as no live task, and the overview keeps it as an archived row
+  // that opens that run.
+  if (info.project.name === "phone") await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(task(page, info, id)).toHaveCount(0);
+  await openPage(page, info, "Overview");
+  await expect(page).toHaveURL(rig.base + "/");
+  const archived = tab(page).locator('[id$=__archive] [data-archived="' + id + '"] a').first();
+  await expect(archived).toHaveAttribute("href", new RegExp("^/tasks/" + id.replace(".", "\\.") + "\\?uuid=.+"));
+  await checkView(page, info, "overview-archive");
   await archived.click();
-  await expect(page.locator("#task-state .pill").first()).toHaveText("stopped");
-  await expect(page.locator("form.send")).toHaveCount(0);
+  await expect(page).toHaveURL(/\?uuid=/);
+  await expect(tab(page).locator("[id$=__task-state] .pill").first()).toHaveText("stopped");
+  await expect(tab(page).locator("form.send-form")).toHaveCount(0);
 });
 
 // A stop from the CLI reaches an open task page live: the pill, the actions and a stop preview
@@ -250,48 +259,53 @@ test("a CLI stop updates the open task page", async ({ page, rig, allowed }, inf
   const id = "cli." + info.project.name;
   rig.munsu("start", id, "--project", "app", "--layout", "webloop", "-m", "Wait.", "--wait=false");
   await signIn(page, rig);
-  // The task list's filter narrows to the task; the go-to palette opens it.
-  await page.getByPlaceholder(/^Filter tasks/).fill(id);
-  await expect(page.locator(`[data-task="${id}"]`)).toBeVisible();
-  await expect(page.locator(".task[data-task]:visible")).toHaveCount(1);
-  await page.getByPlaceholder(/^Filter tasks/).fill("no-such-task-here");
-  await expect(page.locator(".filter-none")).toBeVisible();
+  // The tree's filter narrows to the task; the go-to palette, a phone's way too, opens it.
+  await expect(task(page, info, id)).toBeVisible();
+  if (info.project.name === "desktop") {
+    const filter = page.getByPlaceholder(/^Filter tasks/);
+    await filter.fill(id);
+    await expect(task(page, info, id)).toBeVisible();
+    await expect(page.locator('[role=treeitem][data-fold^="task "]')).toHaveCount(1);
+    await filter.fill("no-such-task-here");
+    await expect(page.getByRole("tree")).toContainText("Nothing matches");
+    await filter.fill("");
+  }
   await page.getByRole("button", { name: /^Go to/ }).click();
   const palette = page.getByRole("dialog", { name: "Go to" });
-  await palette.getByRole("searchbox").fill(id);
+  await palette.getByRole("combobox").fill(id);
   await expect(palette.getByRole("option").first()).toContainText(id);
-  await palette.getByRole("searchbox").press("Enter");
+  await palette.getByRole("combobox").press("Enter");
   await expect(page).toHaveURL(rig.base + "/tasks/" + id);
-  await expect(page.locator("#journal-h [data-status]")).toHaveText("live");
-  await expect(page.locator("#task-state .pill").first()).toHaveText("live");
+  await expect(tab(page).locator("[id$=__journal-h] [data-status]")).toHaveText("live");
+  await expect(tab(page).locator("[id$=__task-state] .pill").first()).toHaveText("live");
   const live = await mark(page);
-  await page.getByRole("button", { name: "Preview stop" }).click();
-  await expect(page.locator("#outcome")).toContainText(id + " would stop");
+  await tab(page).getByRole("button", { name: "Preview stop" }).click();
+  await expect(tab(page).locator("[id$=__outcome]")).toContainText(id + " would stop");
 
   allowed.push(new RegExp(`status of 409 .*/tasks/${id.replace(".", "\\.")}/inbox\\)$`));
   // Both live views suspend while the host stops the task. Resume at their respective
   // cursors and compare every displayed sequence number against the stopped journal.
   const act = await page.context().newPage();
   await act.goto(rig.base + "/activity?task=" + id);
-  await expect(act.locator("[data-status]")).toHaveText("live");
+  await expect(tab(act).locator("[data-status]")).toHaveText("live");
   for (const view of [page, act]) {
     await view.evaluate(() => window.dispatchEvent(new Event("offline")));
-    await expect(view.locator("[data-status]")).toHaveText("reconnecting");
+    await expect(tab(view).locator("[data-status]")).toHaveText("reconnecting");
   }
   rig.munsu("stop", id);
   for (const view of [page, act]) await view.evaluate(() => window.dispatchEvent(new Event("online")));
-  await expect(page.locator("#task-state .pill").first()).toHaveText("stopped", { timeout: 20_000 });
+  await expect(tab(page).locator("[id$=__task-state] .pill").first()).toHaveText("stopped", { timeout: 20_000 });
   await expect(act.locator(".activity-rows")).toContainText("task.stopped");
   const events = await (await page.request.get(rig.base + "/tasks/" + id + "/events")).json();
-  const seqs = view => view.locator(".journal-row").evaluateAll(rows => rows.map(row => Number(row.dataset.seq)));
+  const seqs = view => tab(view).locator(".journal-row").evaluateAll(rows => rows.map(row => Number(row.dataset.seq)));
   expect(await seqs(page)).toEqual(events.events.map(e => e.seq));
   expect((await seqs(act)).reverse()).toEqual(await seqs(page));
   await act.close();
-  await expect(page.locator("#journal-h [data-status]")).toHaveText("stopped");
-  await expect(page.locator("#outcome")).not.toContainText("would stop");
-  await expect(page.getByRole("button", { name: "Stop " + id })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Open a review round" })).toHaveCount(0);
-  await expect(page.locator("form.send")).toHaveCount(0);
+  await expect(tab(page).locator("[id$=__journal-h] [data-status]")).toHaveText("stopped");
+  await expect(tab(page).locator("[id$=__outcome]")).not.toContainText("would stop");
+  await expect(tab(page).getByRole("button", { name: "Stop " + id })).toHaveCount(0);
+  await expect(tab(page).getByRole("button", { name: "Open a review round" })).toHaveCount(0);
+  await expect(tab(page).locator("form.send-form")).toHaveCount(0);
   expect(await live.same(), "the task page reloaded").toBe(true);
   expect(await page.evaluate(strays), "elements outside the layout").toEqual([]);
   await checkView(page, info, "task-stopped-from-cli");
