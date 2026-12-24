@@ -1,9 +1,9 @@
 // The workspace's actions: menus of a seat, a task and a pane, and the dialogs they open.
-import { html, api, seatURL, useState, useEffect, useMemo, useRef, useLayoutEffect } from "./lib.js";
+import { html, api, seatURL, onSignedOut, useState, useEffect, useMemo, useRef, useLayoutEffect } from "./lib.js";
 import { Icon, Btn, Mark, Outcome, ask, openDialog, toast } from "./kit.js";
 import { isPinned, togglePin } from "./pins.js";
-import { ws, is, PAGES, active, change, closeTabs, focus, go, moveTab, open, reopen, showChanges, split, taskURL, toNewPane } from "./shell-state.js";
-import { MAX_PANES, focused, leaves } from "./layout.js";
+import { ws, is, PAGES, active, change, closeTabs, focus, go, liveRun, moveTab, open, reopen, showChanges, split, taskURL, toNewPane } from "./shell-state.js";
+import { MAX_PANES, focused, leaves, parse } from "./layout.js";
 
 const enc = encodeURIComponent;
 
@@ -96,18 +96,35 @@ function Stop({ run, close }) {
     </form>`;
 }
 
+// What was typed into New task and not yet started, by the project its button named, so a closed
+// dialog loses nothing. It is in memory alone: another principal gets another document.
+const unsent = new Map();
+onSignedOut(() => unsent.clear());
+
 export function newTask(project = "") {
   openDialog("New task", (close) => html`<${Start} project=${project} close=${close} />`);
 }
+
+// shown is the project a person is looking at: the run on screen's, or a phone hub's choice.
+function shown() {
+  const x = parse(active().path);
+  return (!(is("phone") && ws.hub) && x.task && liveRun(x.task, x.uuid || "")?.project) || ws.project || "";
+}
+
 function Start({ project, close }) {
-  const [said, say] = useState(null), [busy, setBusy] = useState(false);
+  const [said, say] = useState(null), [busy, setBusy] = useState(false), [, again] = useState(0);
   const projects = ws.tree?.projects || [];
+  const [draft] = useState(() => unsent.get(project) || unsent.set(project, {}).get(project));
+  const [first] = useState(() => project || shown());
+  const chosen = draft.project ?? (projects.includes(first) ? first : projects.length === 1 ? projects[0] : "");
+  const keep = (e) => { draft[e.target.name] = e.target.value; again((n) => n + 1); };
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
     const { ok, status, aborted, data } = await api("/tasks", { form: Object.fromEntries(new FormData(e.target)) });
     if (aborted) return;
     setBusy(false);
+    if (ok && status === 201) unsent.delete(project);
     if (ok && status === 201 && !data.warnings?.length) {
       close();
       toast(data.title);
@@ -115,12 +132,14 @@ function Start({ project, close }) {
     } else say(data);
   };
   const plain = { autocomplete: "off", autocapitalize: "off", spellcheck: false };
+  const field = (name) => ({ name, value: draft[name] || "", onInput: keep });
   return html`<form class="form" onSubmit=${submit}>
-    <label>Task id<input name="id" required maxlength="40" placeholder="fix.login" ...${plain} /></label>
-    <label>Project${projects.length ? html`<select name="project" required value=${project || projects[0]}>${projects.map((p) => html`<option value=${p}>${p}</option>`)}</select>` : html`<input name="project" required ...${plain} />`}</label>
-    <label class="wide">Brief<textarea name="brief" required rows="5"></textarea></label>
-    <label>Layout (optional)<input name="layout" ...${plain} /></label>
-    <label>Harness (optional)<input name="harness" ...${plain} /></label>
+    <label>Task id<input ...${field("id")} required maxlength="40" placeholder="fix.login" ...${plain} /></label>
+    <label>Project${projects.length ? html`<select name="project" required value=${chosen} onChange=${keep}>
+      ${projects.length > 1 && html`<option value="">Choose a project</option>`}${projects.map((p) => html`<option value=${p}>${p}</option>`)}</select>` : html`<input ...${field("project")} required ...${plain} />`}</label>
+    <label class="wide">Brief<textarea ...${field("brief")} required rows="5"></textarea></label>
+    <label>Layout (optional)<input ...${field("layout")} ...${plain} /></label>
+    <label>Harness (optional)<input ...${field("harness")} ...${plain} /></label>
     <div class="wide" aria-live="polite"><${Outcome} data=${said} />
       ${said?.link && said.link !== "/" && html`<${Btn} kind="sm" onClick=${() => { close(); open(said.link); }}>${said.linkText}<//>`}</div>
     <div class="actions wide"><button type="submit" class="btn primary" disabled=${busy}>Start</button></div>
