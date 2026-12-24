@@ -178,6 +178,9 @@ as the key `ctrl+@`.
 - **Screen safety.** munsu passes only color and style escapes, and on rex its moves over blank
   cells, from the pane to the browser, which draws the rows as text, so the pane's program cannot
   set the page's title, read its clipboard, query the terminal or add a link.
+- **Reading.** All views of a seat share one read of its screen. A screen that is costly to read,
+  as rex's is, is read less often while it does not change, so new output on a quiet rex seat can
+  show up to 2 seconds late. Typing into the seat, or opening a view, reads it at once.
 - **Pasting** more than one line asks first, since each new line is pressed as Enter.
 - **Keyboard.** While the terminal is being typed into, Tab, Esc and Ctrl keys go to the seat;
   Ctrl + backquote leaves it, and Enter on the screen returns. Shift + PageUp and PageDown
