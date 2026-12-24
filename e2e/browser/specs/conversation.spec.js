@@ -14,7 +14,8 @@ function sessionFile(home) {
 test("a conversation is followed, redacted and drawn as text", async ({ page, rig }, info) => {
   const id = "talk." + info.project.name;
   const before = new Set(fs.existsSync(path.join(rig.home, ".claude", "projects")) ? sessionFile(rig.home) : []);
-  rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
+  rig.munsu("start", id, "--project", "app", "-m",
+    "soldier: echo made > made.txt && git add made.txt && git commit -qm made && munsu done -m made");
   let file;
   await expect.poll(() => (file = sessionFile(rig.home).find((f) => !before.has(f))) !== undefined).toBe(true);
   fs.writeFileSync(file,
@@ -33,8 +34,7 @@ test("a conversation is followed, redacted and drawn as text", async ({ page, ri
     message: { content: [{ type: "text", text: "\u001b[0m\u001b[1m" }], stop_reason: "end_turn" } }));
 
   await signIn(page, rig);
-  await page.goto(rig.base + "/ui/shell");
-  await page.getByRole("button", { name: id + " / soldier-1" }).click();
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
   const log = page.getByLabel("Conversation of " + id + "/soldier-1");
   await expect(log.getByText("Run the tests")).toBeVisible();
   await expect(log.getByRole("link", { name: "https://example.com/a" })).toBeVisible();
@@ -49,33 +49,47 @@ test("a conversation is followed, redacted and drawn as text", async ({ page, ri
   await expect(log.locator("img")).toHaveCount(0);
   await expect(log.getByRole("link")).toHaveCount(1);
   await checkView(page, info, "conversation");
+  // The hand-in is a card of the conversation, which opens its changes.
+  await expect(log.getByText("Handed in")).toBeVisible();
+
+  await page.goto(rig.base + "/settings");
+  const allow = page.getByRole("switch", { name: "Paired devices read conversations" });
+  await expect(allow).toHaveAttribute("aria-checked", "false");
+  await allow.press("Space");
+  await expect(allow).toHaveAttribute("aria-checked", "true");
+  await checkView(page, info, "conversation-access");
+  await allow.press("Space");
+  await expect(allow).toHaveAttribute("aria-checked", "false");
   rig.munsu("stop", id, "--discard");
 });
 
-test("a late page of earlier entries leaves the next tab alone", async ({ page, rig }, info) => {
-  const ids = ["late." + info.project.name, "next." + info.project.name];
+test("a late page of earlier entries leaves the next conversation alone", async ({ page, rig }, info) => {
+  const id = "late." + info.project.name;
   const before = new Set(fs.existsSync(path.join(rig.home, ".claude", "projects")) ? sessionFile(rig.home) : []);
-  rig.munsu("start", ids[0], "--project", "app", "-m", "Say hello.");
+  rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
   let file;
   await expect.poll(() => (file = sessionFile(rig.home).find((f) => !before.has(f))) !== undefined).toBe(true);
   fs.writeFileSync(file, Array.from({ length: 120 }, (_, i) =>
     line({ type: "user", uuid: "m" + i, parentUuid: i ? "m" + (i - 1) : null, message: { content: "entry " + i } })).join(""));
-  rig.munsu("start", ids[1], "--project", "app", "-m", "Say hello.");
 
   await signIn(page, rig);
-  await page.goto(rig.base + "/ui/shell");
-  await page.getByRole("button", { name: ids[0] + " / soldier-1" }).click();
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
   let answer;
   const held = new Promise((r) => { answer = r; });
   await page.route("**/conversation?**", async (route) => { await held; await route.continue(); });
   const asked = page.waitForRequest("**/conversation?**");
   await page.getByRole("button", { name: "Show earlier" }).click();
   await asked;
-  await page.getByRole("button", { name: ids[1] + " / soldier-1" }).click();
-  await expect(page.getByLabel("Conversation of " + ids[1] + "/soldier-1")).toBeVisible();
+  // A restart is another generation of the seat, so its conversation is drawn anew while the
+  // answer for the old one is still on its way.
+  await expect(page.getByRole("button", { name: "Reading…" })).toBeVisible();
+  rig.munsu("restart", id + "/soldier-1");
+  await expect(page.getByRole("button", { name: "Show earlier" })).toBeEnabled();
   const done = page.waitForResponse("**/conversation?**");
   answer();
   await (await done).finished();
+  // The answer is acted on after its body is read; give that a frame before looking.
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 100))));
   await expect(page.getByText("entry 0", { exact: true })).toHaveCount(0);
-  for (const id of ids) rig.munsu("stop", id, "--discard");
+  rig.munsu("stop", id, "--discard");
 });
