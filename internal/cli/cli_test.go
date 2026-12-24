@@ -565,6 +565,7 @@ func TestRefusals(t *testing.T) {
 		"restart with no ready watcher":                        {"started a background watcher for this home", "logging to $HOME/.munsu/watch.log", "munsu service install"},
 		"restart whose background watcher is ready in time":    {"started a background watcher for this home"},
 		"start with no watcher and no service":                 {"started a background watcher for this home", "new1"},
+		"start --dry-run with no watcher and no service":       {"without --dry-run munsu starts one in the background", `"state": "valid"`},
 	}
 	for _, c := range []struct {
 		name, host, seat string
@@ -643,9 +644,12 @@ func TestRefusals(t *testing.T) {
 			startable(t, r)
 			r.a.host = func(string, store.Home) (pane.Host, error) { return spawnHost{h: r.h}, nil }
 		}},
-		// TestStartEmptyBrief's "-m text" row is its nearest valid row: a dry run with a ready
-		// watcher.
-		{"start --dry-run with no ready watcher", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x", "--dry-run"}, notReady, noWatcher},
+		{"start --dry-run with no ready watcher of a registered service", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x", "--dry-run"}, "restart its service with munsu service restart", registeredStopped},
+		{"start --dry-run with no watcher and no service", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x", "--dry-run"}, "", func(t *testing.T, r *rig) {
+			noWatcher(t, r)
+			noErr(t, os.RemoveAll(r.h.Tasks("fix.login")))
+			startable(t, r)
+		}},
 		{"start with a ready watcher", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x"}, "", func(t *testing.T, r *rig) {
 			// fix.login's direct writer would hold the new task's primary.
 			noErr(t, os.RemoveAll(r.h.Tasks("fix.login")))

@@ -559,7 +559,7 @@ func (a *app) request(req any) error {
 }
 
 // ready refuses unless the home's watcher is ready. With no watcher running and no service
-// registered, a lead's call first starts one in the background, as a dry run never does.
+// registered, a lead's call first starts one in the background; a dry run only says so.
 func (a *app) ready() error { return a.readyOr(true) }
 
 func (a *app) readyOr(launch bool) error {
@@ -567,8 +567,12 @@ func (a *app) readyOr(launch bool) error {
 	if w == beat.WatcherReady {
 		return nil
 	}
-	if launch && a.e.Seat == "" && a.launchWatch != nil && w == beat.WatcherStopped && !a.registered() {
-		return a.background()
+	if a.e.Seat == "" && a.launchWatch != nil && w == beat.WatcherStopped && !a.registered() {
+		if launch {
+			return a.background()
+		}
+		fmt.Fprintln(a.err, "munsu: no watcher runs this home; without --dry-run munsu starts one in the background")
+		return nil
 	}
 	return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, a.serviceStep(w, b).Clause())
 }
