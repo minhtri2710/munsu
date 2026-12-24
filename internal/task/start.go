@@ -40,7 +40,8 @@ type StartOpts struct {
 	// refusal of a new task; a seat's request has none, and its refusal reaches the seat
 	// without the step.
 	Again string
-	// Pick asks the Human to choose one of choices; nil when there is no terminal.
+	// Pick asks the Human to choose one of choices, or takes the only one; nil when there is no
+	// terminal.
 	Pick   func(choices []string) (string, error)
 	DryRun bool
 	After  []string

@@ -513,6 +513,10 @@ func (a *app) pick(choices []string) (string, error) {
 		defer a.draw.Unlock()
 		fmt.Fprint(a.out, "\r\x1b[K")
 	}
+	if len(choices) == 1 {
+		fmt.Fprintf(a.err, "munsu: roles that set no harness run %s, the only one with a live pass\n", choices[0])
+		return choices[0], nil
+	}
 	var h string
 	err := a.form(huh.NewSelect[string]().Title("Harness for the roles that set none").Options(huh.NewOptions(choices...)...).Value(&h))
 	return h, err

@@ -326,6 +326,25 @@ func TestPickers(t *testing.T) {
 	}
 }
 
+// TestPickHarness: one choice is taken and named, two are asked about.
+func TestPickHarness(t *testing.T) {
+	for _, c := range []struct {
+		choices       []string
+		in, want, err string
+	}{
+		{[]string{"claude"}, "", "claude", "roles that set no harness run claude, the only one with a live pass"},
+		{[]string{"claude", "pi"}, "2\n", "pi", ""},
+	} {
+		r := newRig(t, true)
+		r.a.out, r.a.err = &r.out, &r.err
+		r.a.prompt, r.a.accessible, r.a.in = true, true, strings.NewReader(c.in)
+		got, err := r.a.pick(c.choices)
+		if err != nil || got != c.want || !strings.Contains(r.err.String(), c.err) || (c.err == "") != (r.err.Len() == 0) {
+			t.Errorf("pick %v: %q, %v, stderr %q", c.choices, got, err, r.err.String())
+		}
+	}
+}
+
 func TestPickerRefusals(t *testing.T) {
 	for _, c := range []struct {
 		name    string
