@@ -52,15 +52,16 @@ type seatTerm struct {
 	closed chan struct{}
 }
 
-// view is one stream: its seat, and the browser session that opened it, "" for a bearer.
+// view is one stream: its seat, and the principal that opened it.
 type view struct {
-	id, key, session string
-	seat             *seatTerm
+	id, key string
+	p       who
+	seat    *seatTerm
 }
 
 func newTerms() *terms { return &terms{views: map[string]*view{}, seats: map[string]*seatTerm{}} }
 
-func (ts *terms) open(tm *task.Terminal, session string) *view {
+func (ts *terms) open(tm *task.Terminal, p who) *view {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	key := tm.ID + "/" + tm.Seat + " " + tm.UUID
@@ -80,25 +81,25 @@ func (ts *terms) open(tm *task.Terminal, session string) *view {
 		ts.seats[key] = st
 	}
 	st.views++
-	v := &view{id: rand.Text(), key: key, session: session, seat: st}
+	v := &view{id: rand.Text(), key: key, p: p, seat: st}
 	ts.views[v.id] = v
 	return v
 }
 
-// mine is view id when it shows seat tag to session; a view is posted to only by its own.
-func (ts *terms) mine(id, tag, session string) *view {
+// mine is view id when it shows seat tag to p; a view is posted to only by its own principal.
+func (ts *terms) mine(id, tag string, p who) *view {
 	v := ts.views[id]
-	if v == nil || v.session != session || v.seat.tm.ID+"/"+v.seat.tm.Seat != tag {
+	if v == nil || v.p != p || v.seat.tm.ID+"/"+v.seat.tm.Seat != tag {
 		return nil
 	}
 	return v
 }
 
-// typer marks view id, of seat tag and session, as typing, and returns its seat's terminal.
-func (ts *terms) typer(id, tag, session string) *task.Terminal {
+// typer marks view id, of seat tag and p, as typing, and returns its seat's terminal.
+func (ts *terms) typer(id, tag string, p who) *task.Terminal {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
-	v := ts.mine(id, tag, session)
+	v := ts.mine(id, tag, p)
 	if v == nil {
 		return nil
 	}
@@ -106,10 +107,10 @@ func (ts *terms) typer(id, tag, session string) *task.Terminal {
 	return v.seat.tm
 }
 
-func (ts *terms) has(id, tag, session string) bool {
+func (ts *terms) has(id, tag string, p who) bool {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
-	return ts.mine(id, tag, session) != nil
+	return ts.mine(id, tag, p) != nil
 }
 
 // leave closes view id, and for end ends the typing session of its seat when it ends with the
@@ -275,8 +276,7 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := whoOf(r)
-	session := p.key()
-	v := s.terms.open(tm, session)
+	v := s.terms.open(tm, p)
 	if v == nil {
 		writeJSON(w, http.StatusConflict, map[string]notice{"refused": {"the previous seat generation still has an open view", "open the seat's terminal again"}})
 		return
@@ -406,9 +406,7 @@ func (s *server) input(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]notice{"error": {Why: fmt.Sprintf("one post types at most %d bytes", termMax), Step: "type it in parts"}})
 		return
 	}
-	p := whoOf(r)
-	session := p.key()
-	tm := s.terms.typer(vid, id+"/"+seat, session)
+	tm := s.terms.typer(vid, id+"/"+seat, whoOf(r))
 	if tm == nil {
 		writeJSON(w, http.StatusConflict, map[string]notice{"refused": {Why: "this page's view of seat " + id + "/" + seat + " is closed", Step: "reload the page"}})
 		return
@@ -442,9 +440,7 @@ func (s *server) leave(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p := whoOf(r)
-	session := p.key()
-	if !s.terms.has(vid, id+"/"+seat, session) {
+	if !s.terms.has(vid, id+"/"+seat, whoOf(r)) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}

@@ -108,6 +108,7 @@ func newServer(c Config) (*server, http.Handler, error) {
 		hub: hub{conns: map[string]*conn{}}, channels: map[string]opener{}, markerKey: make([]byte, 32)}
 	rand.Read(s.markerKey)
 	s.channels["conversation"] = s.openConversation
+	s.channels["terminal"] = s.openTerminal
 	private := http.NewServeMux()
 	// A page's URL answers a browser with the workspace, which opens it as a tab, and the
 	// workspace with the page's own content.
