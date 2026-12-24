@@ -63,7 +63,7 @@ func TestWorkflows(t *testing.T) {
 	d := taskdir.Dir(r.h.Tasks("build.1"))
 	noErr(t, os.MkdirAll(string(d), 0o700))
 	noErr(t, store.WriteYAML(d.TaskYAML(), task.Task{ID: "build.1", UUID: "u1", Project: "app", Workflow: run.ID + "/go"}))
-	noErr(t, os.WriteFile(d.LayoutYAML(), []byte("name: solo\nroles:\n  writer: {count: 1, access: write, hand_in: true}\n"), 0o600))
+	noErr(t, os.WriteFile(d.LayoutYAML(), []byte("name: solo\nreview_on_demand: true\nroles:\n  writer: {count: 1, access: write, hand_in: true}\n  reviewer: {count: 1, access: read}\n"), 0o600))
 	noErr(t, d.WriteHandedIn(sha))
 	page := "/workflows/" + run.ID
 	decide := page + "/steps/go/decide"
@@ -109,6 +109,9 @@ func TestWorkflows(t *testing.T) {
 		{"the run page shows the graph and the bound confirmation", call{"GET", page, nil, nil}, 200,
 			[]string{"data-step=\"build\"", "data-box=\"go\"", "aria-label=\"go, approval, awaiting you\"", "data-run-state=\"running\">awaiting you<", "data-step=\"go\" data-state=\"running\" data-outcome=\"\"", "gates</dt><dd>build", "href=\"/tasks/build.1?uuid=u1\"",
 				"href=\"/tasks/build.1/handin/" + sha + "?uuid=u1\"", "name=\"revision\" value=\"0\"", "name=\"task\" value=\"build.1\"", "Approve aaaaaaa", "Reject aaaaaaa", "data-sig="}, nil},
+		{"the task's next step is the decision, not a review", call{"GET", "/tasks/build.1", nil, nil}, 200,
+			[]string{"Step go of a workflow awaits your decision on aaaaaaa", ">Open the hand-in</a>", "class=\"quiet\">Open a review round"}, nil},
+		{"so is the first need its row shows", call{"GET", "/ui/tree", nil, nil}, 200, []string{"\"needs\":[\"step go of a workflow awaits your decision on aaaaaaa\""}, nil},
 		{"a refresh is the state alone", call{"GET", page, map[string]string{"HX-Request": "true"}, nil}, 200, []string{"id=\"workflow-state\""}, []string{"<html"}},
 		{"an id no run can have is 404", call{"GET", "/workflows/nope", nil, nil}, 404, []string{"Nothing here"}, nil},
 		{"a run that is not there is 404", call{"GET", "/workflows/" + task.NewUUID(), nil, nil}, 404, []string{"Nothing here"}, nil},

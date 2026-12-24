@@ -61,6 +61,8 @@ type detailView struct {
 	// Observed are the panes munsu reads and did not launch, which it never types into.
 	Observed []observedRow
 	Rounds   []roundRow
+	// Decide is the workflow step that awaits a decision on HandedIn, "" for none.
+	Decide string
 	// Undone are the seats that exited and left work.
 	Undone []string
 	// Notes are what the page cannot show or the operator should know: unreadable seats or
@@ -141,6 +143,15 @@ func (s *server) view(e task.Env, cfgErr error, id, pin string) (detailView, err
 			v.Notes = append(v.Notes, "a hand-in the checks may hold back cannot be read: "+oneLine(err.Error()))
 		}
 	}
+	if v.Live && v.HandedIn != "" && t.Run != nil && t.Run.Workflow != "" {
+		d, note := s.awaiting(e, t.Run.Workflow, t.ID, t.UUID, v.HandedIn)
+		if len(d) > 0 {
+			v.Decide = d[0].Step
+		}
+		if note != "" {
+			v.Notes = append(v.Notes, note)
+		}
+	}
 	for _, o := range t.Observed {
 		v.Observed = append(v.Observed, observedRow{Name: o.Name, Adapter: o.Adapter, State: o.State, Tone: map[string]string{task.ObsLive: "quiet", task.ObsGone: "bad", task.ObsUnknown: "warn"}[o.State],
 			Where: o.Where, Cwd: o.Cwd, PID: o.PID, Note: o.Error})
@@ -206,6 +217,9 @@ func (v detailView) step() string {
 	// No hand-in was taken since it, so it is the newest thing to act on.
 	if b := v.Blocked; b != nil {
 		return upperFirst(b.Why()) + ". Send the writer what to fix, then it hands in a new commit."
+	}
+	if v.Decide != "" {
+		return "Step " + v.Decide + " of a workflow awaits your decision on " + short(v.HandedIn) + ": read its diff and checks, then approve or reject it."
 	}
 	if v.Unreviewed != "" {
 		return "Hand-in " + short(v.Unreviewed) + " is unreviewed: read its diff and checks, then open a review round."

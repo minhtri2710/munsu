@@ -272,10 +272,10 @@ func (s *server) runsOf(e task.Env, cards []card, runs []formula.Listed, runsErr
 		r := s.treeRunOf(c, reports)
 		r.Name = c.Name
 		if d := decide[c.UUID]; d != "" && c.UUID != "" {
-			r.Needs = append(r.Needs, d)
+			// It leads: a row and a card show the first alone.
+			r.Needs = append([]string{d}, r.Needs...)
 		}
 		if c.Blocked != "" {
-			// It leads: a row and a card show the first alone.
 			r.Needs = append([]string{c.Blocked}, r.Needs...)
 		}
 		out = append(out, r)

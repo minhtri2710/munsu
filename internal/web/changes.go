@@ -148,11 +148,9 @@ func (s *server) changes(w http.ResponseWriter, r *http.Request) {
 	if h := c.HandIn; h != nil {
 		b.Evidence, b.Checks = &h.Evidence, checksOf(*h)
 		if c.Live && h.Evidence.Workflow != "" {
-			d, note := s.awaiting(e, h.Evidence.Workflow, c.ID, c.UUID, c.Sha)
+			// The view's notes say when the workflow does not read.
+			d, _ := s.awaiting(e, h.Evidence.Workflow, c.ID, c.UUID, c.Sha)
 			b.Decisions = append(b.Decisions, d...)
-			if note != "" {
-				b.Notes = append(b.Notes, note)
-			}
 		}
 	}
 	s.writeJSON(w, http.StatusOK, b)
