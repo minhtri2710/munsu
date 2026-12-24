@@ -22,6 +22,19 @@ test("the composer sends a message with a pasted-in file and an @ name", async (
   await expect(send).toBeEnabled();
   await checkView(page, info, "composer");
 
+  // A pasted and a dropped image attach as a chosen one does.
+  for (const [type, key, name] of [["paste", "clipboardData", "pasted.png"], ["drop", "dataTransfer", "dropped.png"]]) {
+    await box.evaluate((el, [type, key, name]) => {
+      const data = new DataTransfer();
+      data.items.add(new File(["pixels"], name, { type: "image/png" }));
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, key, { value: data });
+      el.dispatchEvent(event);
+    }, [type, key, name]);
+    await expect(page.getByRole("button", { name: "Remove " + name })).toBeVisible();
+    await expect(send).toBeEnabled();
+  }
+
   let sends = 0;
   page.on("request", (r) => { if (r.url().endsWith("/send")) sends++; });
   await send.click();
