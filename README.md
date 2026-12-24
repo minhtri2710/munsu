@@ -50,6 +50,8 @@ linux on amd64 and arm64 into `dist/`; it never creates or pushes a tag.
 ```sh
 cd ~/src/app
 munsu start fix.login -m "fix the login redirect"   # records this checkout, starts a watcher
+# A new harness needs one live pass first: run the munsu harness verify command start names,
+# then start again.
 munsu dashboard                     # live view; keys attach, send, review, restart and stop
 munsu view fix.login/soldier-1      # follow one seat read-only, in any terminal or split
 munsu inbox --wait                  # wait for the seats' messages and round outcomes
