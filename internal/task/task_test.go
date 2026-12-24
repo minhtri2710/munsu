@@ -660,7 +660,7 @@ func TestStartRefusals(t *testing.T) {
 			p.Worktree = "gate"
 			f.e.Config.Projects["p"] = p
 		}, "t1", "worktree provider gate is missing"},
-		{"no project", 0, func(f *fixture) { f.project = "" }, "t1", "is not inside any project; run munsu init there or pass --project"},
+		{"no project", 0, func(f *fixture) { f.project = "" }, "t1", "is not inside any project; cd to a git repository and run munsu init there, or pass --project"},
 		{"unknown project", 0, func(f *fixture) { f.project = "nope" }, "t1", `no project "nope" in config.yaml; pass --project with a project munsu init recorded`},
 		{"recorded project", 0, func(f *fixture) { f.project = "p" }, "t1", ""},
 		{"recorded project whose path is gone", 0, func(f *fixture) { os.Rename(f.primary, f.primary+".gone") }, "t1",

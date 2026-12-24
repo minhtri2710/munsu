@@ -65,7 +65,7 @@ func (o StartOpts) queueUUID() string {
 // repo is no project's.
 func noProject(e Env, name string) error {
 	if name == "" {
-		return &refusal.Refusal{Why: fmt.Sprintf("cwd %s is not inside any project", e.Cwd), Step: "run munsu init there or pass --project"}
+		return &refusal.Refusal{Why: fmt.Sprintf("cwd %s is not inside any project", e.Cwd), Step: "cd to a git repository and run munsu init there, or pass --project"}
 	}
 	return &refusal.Refusal{Why: fmt.Sprintf("no project %q in config.yaml", name), Step: "pass --project with a project munsu init recorded"}
 }

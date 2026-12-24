@@ -1287,7 +1287,7 @@ func (r *rig) plugin(t *testing.T) {
 }
 
 func TestStartDefaultProject(t *testing.T) {
-	const outside, twice, clash = "is not inside any project; run munsu init there or pass --project", "projects web, web2", "is not recorded, and project $dir already records /src/$dir; record it under another name with munsu init --project NAME"
+	const outside, twice, clash = "is not inside any project; cd to a git repository and run munsu init there, or pass --project", "projects web, web2", "is not recorded, and project $dir already records /src/$dir; record it under another name with munsu init --project NAME"
 	for _, c := range []struct {
 		name string
 		// recorded: none, the cwd's repository as web, or twice, as web and web2, apart from the
