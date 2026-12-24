@@ -57,8 +57,8 @@ var (
 	NoticeUndelivered         = declare(NoticeKind{word: "undelivered", hooks: true, seated: true})
 	// NoticeUndeliveredEnded names the mail an ended seat never read.
 	NoticeUndeliveredEnded = declare(NoticeKind{word: "undelivered", hooks: true, seated: true, part: "end", at: 2})
-	// NoticeUndeliveredHeld names the mail a busy or typed-in seat keeps waiting, one per busy
-	// spell.
+	// NoticeUndeliveredHeld names the mail a seat no ring reaches keeps waiting, as one busy or
+	// typed in, one per such spell.
 	NoticeUndeliveredHeld = declare(NoticeKind{word: "undelivered", hooks: true, seated: true, part: "held", at: 2})
 	// NoticeUndeliveredStopped names the mail a seat a stop ended never read.
 	NoticeUndeliveredStopped = declare(NoticeKind{word: "undelivered", hooks: true, seated: true, part: "stop"})

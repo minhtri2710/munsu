@@ -728,7 +728,9 @@ const (
 	wait ringState = iota
 	rang
 	busy
-	typed // someone typed in its pane: the host held the ring
+	typed  // someone typed in its pane: the host held the ring
+	dialog // an attention code shows on its idle screen
+	unsure // its host cannot tell whether it runs
 	dead
 )
 
@@ -871,14 +873,19 @@ func (w *watcher) doorbell(b box) {
 			}
 		}
 		bl.rings = rings + 1
-	case busy, typed:
+	case busy, typed, dialog, unsure:
 		// A ring ends the busy spell, and so does an ack of every mail that came before the rest if
 		// the rest came after the last ring; the spell is next read when the re-ring is due, reRing
 		// after a ring.
 		if since, rung, start := bl.wait(); start.After(bl.told) && w.sys.now().Sub(start) >= t.Layout.Watch.SilentAfter {
-			why := "it stayed busy"
-			if rs == typed {
+			why, until := "it stayed busy", "it is free"
+			switch rs {
+			case typed:
 				why = "someone is typing in its pane"
+			case dialog:
+				why, until = "its screen looks like a dialog, where munsu types nothing", "it no longer does"
+			case unsure:
+				why, until = "munsu cannot tell whether it still runs", "it can"
 			}
 			waited := w.sys.now().Sub(since).Round(time.Second).String()
 			if rung == 0 {
@@ -890,7 +897,7 @@ func (w *watcher) doorbell(b box) {
 				}
 				why += "; it was rung " + times + " without an ack, and its oldest mail has waited " + waited
 			}
-			w.undelivered(b, why+"; munsu keeps them queued and rings the seat once it is free, so do not send them again", true, task.NoticeUndeliveredHeld)
+			w.undelivered(b, why+"; munsu keeps them queued and rings the seat once "+until+", so do not send them again", true, task.NoticeUndeliveredHeld)
 			bl.told = start
 		}
 		fallthrough
@@ -1024,7 +1031,7 @@ func (w *watcher) ring(b box, steer bool) ringState {
 	case s == proc.Dead:
 		return dead
 	case s == proc.Unknown:
-		return wait
+		return unsure
 	}
 	sn := w.seen[seenKey(b.addr(), st.Gen)]
 	hs, stamp := w.hookState(t, b.seat, st.Gen, sn)
@@ -1052,6 +1059,9 @@ func (w *watcher) ring(b box, steer bool) ringState {
 		return again
 	}
 	if !r.rings() {
+		if r.shows && hold == wait {
+			return dialog
+		}
 		return hold
 	}
 	w.off(func() { err = host.Ring(pane.SeatAddr(b.addr()), id) })
@@ -1188,8 +1198,8 @@ func (w *watcher) alive(b box) (pane.Host, *taskdir.Seat, proc.Ident, proc.State
 // same seat, naming that mail and its senders. The ladder's last word, kind NoticeUndelivered,
 // goes at most once per seat per hour: one the hour holds back reports false, and is due
 // again at the hour's end. NoticeUndeliveredEnded, for a seat that ended, names the
-// mail as never read and where it is; it and NoticeUndeliveredHeld, for mail a busy or
-// typed-in seat keeps waiting, go past the hour under their own key, and held starts no hour,
+// mail as never read and where it is; it and NoticeUndeliveredHeld, for mail a seat
+// no ring reaches keeps waiting, go past the hour under their own key, and held starts no hour,
 // so it never hides the ladder's later word on the same mail and generation.
 func (w *watcher) undelivered(b box, why string, live bool, kind task.NoticeKind) bool {
 	if b.seat == taskdir.Lead {
