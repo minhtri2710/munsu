@@ -9,8 +9,7 @@ import (
 // seatPage is one seat: its hold and restart, its generations and what munsu can do with its
 // harness.
 templ seatPage(v seatView) {
-	@shell("Seat "+v.Task+"/"+v.Seat, "tasks") {
-		<p class="crumb"><a href="/">Tasks</a> / <a href={ templ.SafeURL(pinned("/tasks/"+v.Task, v.UUID)) }>{ v.Task }</a> / <span>{ v.Seat }</span></p>
+	@shell("Seat "+v.Task+"/"+v.Seat) {
 		<div id="outcome" class="outcome-slot" aria-live="polite"></div>
 		@seatState(v)
 	}

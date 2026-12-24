@@ -264,11 +264,7 @@ func (tm *Terminal) Type(e Env, input []byte) error {
 	}
 	// Restart and stop take this flock too. A pane host may resolve a seat by name
 	// alone, so keep the lock through the last byte, not just the generation check.
-	lk, err := store.TryLockTasks(e.Home, []string{tm.ID})
-	for end := time.Now().Add(100 * time.Millisecond); errors.Is(err, syscall.EWOULDBLOCK) && time.Now().Before(end); {
-		time.Sleep(10 * time.Millisecond)
-		lk, err = store.TryLockTasks(e.Home, []string{tm.ID})
-	}
+	lk, err := tryLockTask(e.Home, tm.ID)
 	if errors.Is(err, syscall.EWOULDBLOCK) {
 		return &refusal.Refusal{Why: "task " + tm.ID + " is busy, so nothing was typed", Step: "check the screen before typing again"}
 	}

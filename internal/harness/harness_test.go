@@ -968,7 +968,7 @@ func TestAdapterCapabilities(t *testing.T) {
 		if got["steer"] != no {
 			t.Errorf("%s headless=%v steer = %q, want %q", tc.a.Name, tc.headless, got["steer"], no)
 		}
-		if want := map[bool]CapState{true: part, false: no}[tc.headless && tc.a == acp]; got["interrupt"] != want {
+		if want := map[bool]CapState{true: part, false: no}[tc.headless && tc.a == acp || !tc.headless && (tc.a == claude || tc.a.Name == "pi")]; got["interrupt"] != want {
 			t.Errorf("%s headless=%v interrupt = %q, want %q", tc.a.Name, tc.headless, got["interrupt"], want)
 		}
 	}

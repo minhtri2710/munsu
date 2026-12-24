@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -261,12 +260,16 @@ func (t *Task) uncommitted(ctx context.Context, e Env) []Uncommitted {
 			continue
 		}
 		u := Uncommitted{Seat: name}
+		var tree string
 		if err == nil {
-			if _, serr := os.Lstat(s.Tree.Path); errors.Is(serr, fs.ErrNotExist) {
-				continue
-			}
+			tree, err = t.provenTree(ctx, e, name, s)
+		}
+		if err == nil && tree == "" {
+			continue
+		}
+		if err == nil {
 			var files []string
-			files, err = e.Git(s.Tree.Path, e.Config.Projects[t.Project].CacheEnv).Files(ctx, false)
+			files, err = e.Git(tree, e.Config.Projects[t.Project].CacheEnv).Files(ctx, false)
 			u.Count = len(files)
 		}
 		if err != nil {
@@ -326,6 +329,11 @@ func ChangedFileDiff(ctx context.Context, e Env, id, uuid, sha, path string) (Fi
 	if err != nil {
 		return FileDiff{}, err
 	}
+	// A path also matches what a directory of that name holds, on either side.
+	out, cut, err = fileSection(ctx, g, args, d.File, out, cut)
+	if err != nil {
+		return FileDiff{}, err
+	}
 	if cut {
 		out = cutLines(out, HandInDiffCap)
 		d.Cut = fmt.Sprintf("%s of a diff over %d KiB", CutAt(HandInDiffCap), HandInDiffCap>>10)
@@ -343,6 +351,59 @@ func ChangedFileDiff(ctx context.Context, e Env, id, uuid, sha, path string) (Fi
 		d.Cut += "; git diff " + t.BaseSha + " " + sha + " shows all of it"
 	}
 	return d, nil
+}
+
+// fileSection is f's own part of patch, the output of git with args, and whether the cap cut
+// that part. git lists its patches in --raw's order, two for a type change.
+func fileSection(ctx context.Context, g worktree.Git, args []string, f ChangedFile, patch string, cut bool) (string, bool, error) {
+	raw, _, err := g.RunRaw(ctx, changeListCap, append([]string{args[0], args[1], "--raw", "-z"}, args[2:]...)...)
+	if err != nil {
+		return "", false, err
+	}
+	skip, take := 0, 0
+	for e := nulFields(raw); len(e) > 1 && take == 0; {
+		head := strings.Fields(e[0])
+		if len(head) != 5 || head[4] == "" {
+			return "", false, fmt.Errorf("git diff --raw printed %q", e[0])
+		}
+		old, path, n := "", e[1], 1
+		e = e[2:]
+		switch head[4][0] {
+		case 'R', 'C':
+			if len(e) == 0 {
+				return "", false, fmt.Errorf("git diff --raw printed no new path for %q", path)
+			}
+			old, path, e = path, e[0], e[1:]
+		case 'T':
+			n = 2
+		}
+		if path == f.Path && old == f.Old {
+			take = n
+		} else {
+			skip += n
+		}
+	}
+	if take == 0 {
+		return "", false, fmt.Errorf("git diff --raw of %q does not list it", f.Path)
+	}
+	var starts []int
+	for at := 0; at < len(patch); {
+		if strings.HasPrefix(patch[at:], "diff --git ") {
+			starts = append(starts, at)
+		}
+		i := strings.IndexByte(patch[at:], '\n')
+		if i < 0 {
+			break
+		}
+		at += i + 1
+	}
+	switch {
+	case skip >= len(starts):
+		return "", cut, nil
+	case skip+take < len(starts):
+		return patch[starts[skip]:starts[skip+take]], false, nil
+	}
+	return patch[starts[skip]:], cut, nil
 }
 
 // diffLines numbers a patch's lines, and reports whether it cut a long one.

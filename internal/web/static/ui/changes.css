@@ -26,3 +26,16 @@
 .verdict { display: grid; gap: 4px; margin-top: 6px; padding-left: 10px; border-left: 2px solid var(--line-2); font-size: 13px; overflow-wrap: anywhere; justify-items: start; }
 .grab { width: 40px; height: 4px; margin: 0 auto 6px; flex: none; border-radius: 99px; background: var(--line-2); }
 
+.diff { flex: 1; min-height: 0; overflow: auto; tab-size: 4; }
+.diff > .note, .diff > .muted { margin: 10px 14px 0; font-family: var(--sans); font-size: 13px; }
+.diff > .refusal { margin: 10px; font-family: var(--sans); }
+.files { list-style: none; }
+.file:disabled { opacity: .6; }
+.p-head > b { min-width: 0; overflow-wrap: anywhere; }
+.pick { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); }
+.pick select { flex: 1; min-width: 0; padding: 4px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); color: var(--text); }
+.need > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.check .cmd { display: block; }
+.check pre { max-height: 240px; margin: 4px 0; padding: 8px 12px; overflow: auto; border-radius: 12px; background: var(--canvas); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
+.p-card p, .summary { overflow-wrap: anywhere; }
+.summary { white-space: pre-wrap; }

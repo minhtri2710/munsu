@@ -279,6 +279,33 @@ The send form is `munsu send <to> TEXT [--steer]` with the same routing and 256 
 **Check route** is its `--dry-run`. The result notes a dead seat, a hold, and a watcher that is not
 ready, as the CLI does.
 
+### Composer
+
+The message box under a seat's conversation sends what `munsu send <id>/<seat>` sends, **Queue**
+to ring the seat when its turn ends or **Steer** to ring it now. A paired device sends as the
+local sign-in does. It says when the seat is dead or on hold, or no watcher is ready. The box
+never sends again by itself: when the reply to a send is lost, look at the conversation before
+sending again, as the message may have gone.
+
+- **Stop turn** presses the harness's own interrupt key (Esc for claude and pi) in the pane of
+  the run, generation and turn you see. It is refused for a headless seat, a harness whose adapter
+  names no `interrupt` key, a host that cannot type, a dead or unknown seat, and once that turn has
+  ended or another runs. It says **Stopped** only when the harness's session file records the
+  interrupt; else it says the key was sent and not proven. It sends one key a turn, also after a
+  restart of serve: a second Esc into an idle agent can open a menu that takes the next
+  doorbell, so press any further key in the terminal. A turn can still end between munsu's last
+  check and the key. The task journal records `seat.interrupted`, with the generation and turn.
+- **Attachments** (button, paste or drop) are at most 10 MiB each, 10 a message, and 50 files and
+  100 MiB a task. They are kept in the task's `attachments/` directory under names munsu makes,
+  readable by your user alone, and the message gives the seat each file's path. An upload no
+  message took is removed after an hour, at the next upload; sent files stay until
+  `munsu gc` removes the stopped task's record. A send refuses a file that changed since it was
+  uploaded. A seat runs as your user, so it can still change a file after it was sent. A restart
+  of serve forgets unsent uploads. No route serves a file back.
+- **@** names a file git tracks in the seat's own tree, or another seat of the task.
+- An unsent draft is kept in that browser window alone, for the seat and sign-in that typed it,
+  and is removed at sign-out. A restart of serve may drop it.
+
 ### Hand-ins
 
 `/tasks/{id}/handin/{sha}` shows, for a 40-hex sha that is a round's or the handed-in one, the diff
@@ -287,6 +314,27 @@ each check's name, command, pass or fail, exit code and the last 40 lines of its
 written for another run or sha is shown with a note that the review gate does not count it. A sha
 that is not one of the task's hand-ins is refused (`409`) with the real ones named, and a sha that is
 not 40 hex `400`.
+
+### Changes panel
+
+The workspace's Changes panel shows one hand-in of one run of a task, and everything in it is of
+that one sha: the files with how each changed and their added and deleted line counts, the
+required checks, the review rounds and verdicts, and the evidence report. It opens on the latest
+hand-in and stays on the sha it shows. When a newer one comes in it says so and offers it, and
+earlier rounds' hand-ins can be picked from the list.
+
+- A file opens as a diff with line numbers, read when opened; `j` and `k` step through the files.
+  A rename names its old path and a binary file shows no text.
+- A diff is cut at 512 KiB, 5000 lines, or 2000 bytes a line, and a file list at 2000 files; each
+  cut says so and names the git command that shows everything. A name that is not UTF-8 is listed
+  and does not open.
+- Only committed work is a hand-in. A live task's writer trees with uncommitted or untracked files
+  are counted apart. The count is read only from a tree proven to be the seat's own, or the
+  configured primary for a seat that works there.
+- **Approve** and **Reject** show only while an approval step of the task's workflow awaits a
+  decision on the hand-in shown. They use the run page's request and confirmation, with its run,
+  step, attempt, sha and revision checks. Otherwise the Review tab offers **Open a review round**
+  and dismissing a FAIL.
 
 ### Devices
 

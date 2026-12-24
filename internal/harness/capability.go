@@ -104,7 +104,10 @@ func (a *Adapter) Capabilities(headless bool) []Capability {
 			rewind = capFact{CapSupported, "munsu rewind takes the conversation back to the end of an earlier turn; files and commits stay"}
 		}
 		steer = none("munsu send --steer types a doorbell into the pane for mail; the harness has no steer call munsu makes")
-		interrupt = none("munsu makes no interrupt call; a person can press the harness's own key in the pane, and a restart ends the process")
+		interrupt = none("the adapter names no interrupt key; a person can press the harness's own key in the pane, and a restart ends the process")
+		if a.Interrupt != "" {
+			interrupt = capFact{CapRestricted, "the workbench presses the harness's interrupt key, on a host that can type, and says stopped only when the session file shows it"}
+		}
 		permissions = none("the adapter's and role's args decide what is allowed; munsu flags a dialog it recognizes and answers none")
 		activity = none("a pane gives a screen and at most a busy or idle state, not structured events")
 		usage = none("munsu does not meter a pane seat: its tokens are unknown, not zero")

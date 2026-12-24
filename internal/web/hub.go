@@ -26,7 +26,7 @@ const (
 	hubKeepAlive = 15 * time.Second
 	// hubClose is how long a channel waits for the window's last view of its seat to clean up.
 	hubClose = 5 * time.Second
-	hubBody  = 32 << 10
+	hubBody  = 64 << 10
 )
 
 // channel is one live view of a window: Key is the window's name for it, Kind the opener that
@@ -38,6 +38,8 @@ type channel struct {
 	Seat string `json:"seat"`
 	UUID string `json:"uuid"`
 	Gen  int    `json:"gen"`
+	// Query is the filters and the cursor of a view that takes them.
+	Query string `json:"query"`
 }
 
 // feed is an open channel. run sends the channel's events until it is finished or ctx ends, and

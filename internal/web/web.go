@@ -1,4 +1,4 @@
-// Package web serves munsu's browser workbench: server-rendered templ pages, htmx and xterm.js
+// Package web serves munsu's browser workbench: server-rendered templ pages, the workspace's modules and xterm.js
 // assets embedded in the binary, and browser sign-in on top of the host's token check. It knows
 // nothing of the CLI or of serve's listener, so any host can mount the handler New returns.
 package web
@@ -14,6 +14,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/a-h/templ"
@@ -74,6 +75,7 @@ type server struct {
 	poll, idle time.Duration
 	// searches holds a slot for each search serve reads for.
 	searches chan struct{}
+	uploads  uploads
 	// talks indexes the session files whose conversations pages read.
 	talks task.Transcripts
 	// access is who else than loopback reads conversations.
@@ -107,69 +109,92 @@ func newServer(c Config) (*server, http.Handler, error) {
 	rand.Read(s.markerKey)
 	s.channels["conversation"] = s.openConversation
 	private := http.NewServeMux()
-	private.HandleFunc("GET /{$}", s.tasks)
+	// A page's URL answers a browser with the workspace, which opens it as a tab, and the
+	// workspace with the page's own content.
+	page := func(pattern string, content http.HandlerFunc) {
+		private.HandleFunc("GET "+pattern, func(w http.ResponseWriter, r *http.Request) {
+			if navigates(r) {
+				s.workspace(w, r, http.StatusOK)
+				return
+			}
+			content(w, r)
+		})
+	}
+	whole := func(w http.ResponseWriter, r *http.Request) { s.workspace(w, r, http.StatusOK) }
+	page("/{$}", s.home)
+	page("/settings", whole)
+	page("/tasks/{id}/seats/{seat}/chat", whole)
 	private.HandleFunc("GET /ui/tree", s.treePage)
+	private.HandleFunc("GET /ui/runs/{id}", s.runJSON)
 	private.HandleFunc("GET /ui/events", s.events)
 	private.HandleFunc("POST /ui/events/{conn}", s.setChannels)
-	// Until the shell takes over every page, the workspace opens here at ?at=<tab path>.
-	private.HandleFunc("GET /ui/shell", func(w http.ResponseWriter, r *http.Request) { s.workspace(w, r, "Workspace") })
-	private.HandleFunc("GET /reviews", s.reviews)
-	private.HandleFunc("GET /agents", s.agents)
+	page("/reviews", s.reviews)
+	page("/agents", s.agents)
 	private.HandleFunc("POST /tasks", s.start)
-	private.HandleFunc("GET /tasks/{id}", s.detail)
+	page("/tasks/{id}", s.detail)
 	private.HandleFunc("POST /tasks/{id}/stop/preview", s.stopPreview)
 	private.HandleFunc("POST /tasks/{id}/stop", s.stopConfirm)
 	private.HandleFunc("POST /tasks/{id}/review", s.review)
 	private.HandleFunc("POST /tasks/{id}/dismiss", s.dismiss)
-	private.HandleFunc("GET /tasks/{id}/seats/{seat}", s.inspect)
+	page("/tasks/{id}/seats/{seat}", s.inspect)
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/hold", s.holdSeat)
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/release", s.releaseSeat)
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/restart", s.restartSeat)
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/fork", s.forkSeat)
 	private.HandleFunc("GET /tasks/{id}/seats/{seat}/rewind", s.rewindTurns)
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/rewind", s.rewindSeat)
-	private.HandleFunc("GET /tasks/{id}/seats/{seat}/terminal", s.terminal)
+	page("/tasks/{id}/seats/{seat}/terminal", s.terminal)
 	private.HandleFunc("GET /tasks/{id}/seats/{seat}/terminal/stream", s.stream)
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/terminal/input", s.input)
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/terminal/leave", s.leave)
+	private.HandleFunc("GET /tasks/{id}/seats/{seat}/composer", s.composerGet)
+	private.HandleFunc("POST /tasks/{id}/seats/{seat}/attachments", s.composerAttach)
+	private.HandleFunc("POST /tasks/{id}/seats/{seat}/files", s.composerFiles)
+	private.HandleFunc("POST /tasks/{id}/seats/{seat}/interrupt", s.composerStop)
 	private.HandleFunc("GET /tasks/{id}/seats/{seat}/conversation", s.conversation)
 	private.HandleFunc("GET /ui/conversation/access", s.getConversationAccess)
 	private.HandleFunc("POST /ui/conversation/access", s.setConversationAccess)
-	private.HandleFunc("GET /inbox", s.leadInbox)
-	private.HandleFunc("GET /tasks/{id}/inbox", s.leadInbox)
-	private.HandleFunc("GET /tasks/{id}/seats/{seat}/inbox", s.seatInbox)
+	page("/inbox", s.leadInbox)
+	page("/tasks/{id}/inbox", s.leadInbox)
+	page("/tasks/{id}/seats/{seat}/inbox", s.seatInbox)
 	private.HandleFunc("POST /inbox/ack", s.ack)
 	private.HandleFunc("POST /send", s.send)
-	private.HandleFunc("GET /tasks/{id}/handin/{sha}", s.handin)
+	page("/tasks/{id}/handin/{sha}", s.handin)
 	private.HandleFunc("GET /tasks/{id}/changes", s.changes)
 	private.HandleFunc("GET /tasks/{id}/changes/file", s.changesFile)
 	if c.Events != nil {
 		private.Handle("GET /tasks/{id}/events", s.liveEvents(c.Events))
+		s.channels["journal"] = relay(c.Events, journalPath)
 	}
-	private.HandleFunc("GET /activity", s.activity)
+	page("/activity", s.activity)
 	if c.Activity != nil {
 		private.Handle("GET /activity/events", s.liveEvents(c.Activity))
+		s.channels["activity"] = relay(c.Activity, activityPath)
 	}
-	private.HandleFunc("GET /cost", s.cost)
-	private.HandleFunc("GET /search", s.search)
-	private.HandleFunc("GET /schedules", s.schedules)
+	page("/cost", s.cost)
+	page("/search", s.search)
+	page("/schedules", s.schedules)
 	private.HandleFunc("POST /schedules", s.addSchedule)
 	private.HandleFunc("POST /schedules/{name}/{action}", s.changeSchedule)
-	private.HandleFunc("GET /workflows", s.workflows)
-	private.HandleFunc("GET /workflows/new/{name}", s.newWorkflow)
+	page("/workflows", s.workflows)
+	page("/workflows/new/{name}", s.newWorkflow)
 	private.HandleFunc("POST /workflows/new/{name}", s.runWorkflow)
-	private.HandleFunc("GET /workflows/create", s.createWorkflow)
-	private.HandleFunc("GET /workflows/edit/{name}", s.editWorkflow)
+	page("/workflows/create", s.createWorkflow)
+	page("/workflows/edit/{name}", s.editWorkflow)
 	private.HandleFunc("POST /workflows/editor", s.postWorkflow)
 	private.HandleFunc("POST /workflows/{id}/steps/{step}/retry", s.retryWorkflow)
-	private.HandleFunc("GET /workflows/{id}", s.workflow)
+	page("/workflows/{id}", s.workflow)
 	private.HandleFunc("POST /workflows/{id}/steps/{step}/decide", s.decide)
 	private.HandleFunc("POST /workflows/{id}/steps/{step}/confirm", s.confirm)
-	private.HandleFunc("GET /devices", s.devices)
+	page("/devices", s.devices)
 	private.HandleFunc("POST /devices/pair", s.mint)
 	private.HandleFunc("POST /devices/{id}/revoke", s.revoke)
 	private.HandleFunc("POST /logout", s.logout)
 	private.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if navigates(r) {
+			s.workspace(w, r, http.StatusNotFound)
+			return
+		}
 		s.render(w, r, http.StatusNotFound, notFoundPage())
 	})
 	mux := http.NewServeMux()
@@ -240,10 +265,19 @@ func secure(next http.Handler) http.Handler {
 	})
 }
 
-// workspace is the page every tab's URL answers to a browser: the workspace, which opens the tab
-// from its own address.
-func (s *server) workspace(w http.ResponseWriter, r *http.Request, title string) {
-	s.render(w, r, http.StatusOK, workspacePage(title, s.marker(whoOf(r))))
+// workspace is what every page's URL answers to a browser: one document, which opens the tab its
+// address names.
+func (s *server) workspace(w http.ResponseWriter, r *http.Request, status int) {
+	s.render(w, r, status, workspacePage(s.marker(whoOf(r))))
+}
+
+// navigates is whether r is a browser opening a page, not the workspace or a script reading one.
+func navigates(r *http.Request) bool {
+	if r.Header.Get("HX-Request") != "" || r.Header.Get("X-Requested-With") != "" {
+		return false
+	}
+	mode := r.Header.Get("Sec-Fetch-Mode")
+	return mode == "navigate" || mode == "" && strings.Contains(r.Header.Get("Accept"), "text/html")
 }
 
 func (s *server) render(w http.ResponseWriter, r *http.Request, status int, c templ.Component) {

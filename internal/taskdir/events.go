@@ -39,12 +39,15 @@ const (
 	// seat's pane from the workbench. Their detail holds counts, never what was typed.
 	EventTerminalTyping = "terminal.typing"
 	EventTerminalTyped  = "terminal.typed"
+	// EventSeatInterrupted is the workbench pressing a seat's interrupt key, and then whether
+	// the session file showed the turn stopped.
+	EventSeatInterrupted = "seat.interrupted"
 )
 
 // EventKinds are every kind a journal records.
 var EventKinds = []string{EventTaskStarted, EventHandinUnreviewed, EventRoundOpened, EventRoundClosed, EventFailDismissed,
 	EventChecksPassed, EventChecksFailed, EventDeliveryRetried, EventExchangeOpened, EventExchangeSettled, EventSeatLaunched, EventHeadlessCompleted,
-	EventTerminalTyping, EventTerminalTyped, EventTaskStopped}
+	EventTerminalTyping, EventTerminalTyped, EventSeatInterrupted, EventTaskStopped}
 
 const (
 	// eventDetail is the most bytes of an event's detail.
@@ -66,7 +69,9 @@ type Event struct {
 	Exchange string    `json:"exchange,omitempty"`
 	Detail   string    `json:"detail,omitempty"`
 	// Gen and Harness are a seat.launched or headless.completed event's: the seat generation it
-	// is of and the harness that runs it.
+	// is of and the harness that runs it. A seat.interrupted event has Gen too, and Turn, the
+	// turn its key was sent into.
+	Turn    string `json:"turn,omitempty"`
 	Gen     int    `json:"gen,omitempty"`
 	Harness string `json:"harness,omitempty"`
 	// Usage is what a headless.completed event's run reported spending, and Denied how many of

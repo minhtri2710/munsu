@@ -108,7 +108,7 @@ func TestWorkflows(t *testing.T) {
 		absent []string
 	}{
 		{"the list counts what awaits the lead", call{"GET", "/workflows", nil, nil}, 200,
-			[]string{"data-workflow=\"" + run.ID + "\"", "1 awaiting you", "href=\"/workflows\" aria-current=\"page\""}, nil},
+			[]string{"data-workflow=\"" + run.ID + "\"", "1 awaiting you"}, nil},
 		{"the run page shows the graph and the bound confirmation", call{"GET", page, nil, nil}, 200,
 			[]string{"data-step=\"build\"", "data-box=\"go\"", "aria-label=\"go, approval, running\"", "data-step=\"go\" data-state=\"running\" data-outcome=\"\"", "gates</dt><dd>build", "href=\"/tasks/build.1?uuid=u1\"",
 				"href=\"/tasks/build.1/handin/" + sha + "?uuid=u1\"", "name=\"revision\" value=\"0\"", "name=\"task\" value=\"build.1\"", "Approve aaaaaaa", "Reject aaaaaaa", "data-sig="}, nil},

@@ -48,7 +48,7 @@ func (v seatView) Sig() string {
 	return sig
 }
 
-// inspect is a seat's page, or for htmx its state section, which refreshes on the run it shows.
+// inspect is a seat's page, or for a refresh its state section, which refreshes on the run it shows.
 func (s *server) inspect(w http.ResponseWriter, r *http.Request) {
 	id, seat, ok := s.termPaths(w, r)
 	if !ok {

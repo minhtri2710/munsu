@@ -9,7 +9,7 @@ import (
 // newest first, each linking to the task page of its run. It never searches conversations and
 // does not refresh itself.
 templ searchPage(v searchView) {
-	@shell("Search", "search") {
+	@shell("Search") {
 		<form class="board-filters" method="get" action="/search" role="search" aria-label="Search">
 			<label>
 				<span>Text</span>

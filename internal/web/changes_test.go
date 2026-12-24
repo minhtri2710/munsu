@@ -74,6 +74,12 @@ func TestChangesRoutes(t *testing.T) {
 		t.Fatalf("awaiting: %d %s", code, body)
 	}
 
+	// An older hand-in's view offers no decision on the one that awaits.
+	noErr(t, tk.Dir().AppendRounds(taskdir.Round{N: 1, Sha: tk.BaseSha, Outcome: taskdir.RoundOpen}))
+	if code, b, body = get(page + "?sha=" + tk.BaseSha); code != 200 || b.Sha != tk.BaseSha || len(b.Decisions) != 0 {
+		t.Fatalf("an older hand-in: %d %s", code, body)
+	}
+
 	file := page + "/file?uuid=" + tk.UUID + "&sha=" + sha + "&path="
 	for _, c := range []struct {
 		name, path string

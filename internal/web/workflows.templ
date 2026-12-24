@@ -7,7 +7,7 @@ import (
 
 // workflowsPage lists the newest formula runs, each with its state and the decisions it awaits.
 templ workflowsPage(v workflowsView) {
-	@shell("Workflows", "workflows") {
+	@shell("Workflows") {
 		<section id="workflows" class="board" hx-get="/workflows" hx-select="#workflows" hx-swap="outerHTML" hx-trigger="every 5s">
 			<section class="panel">
 				<h2>Formulas</h2>
@@ -30,7 +30,7 @@ templ workflowsPage(v workflowsView) {
 					}
 				</ul>
 			</section>
-			<p class="muted count" role="status">
+			<p class="muted shown-of" role="status">
 				Formula runs: { strconv.Itoa(len(v.Runs)) }
 				if v.Total > len(v.Runs) {
 					of { strconv.Itoa(v.Total) }, newest shown
@@ -76,14 +76,13 @@ templ workflowsPage(v workflowsView) {
 // workflowPage is one run: the decisions it awaits from the lead, then its steps as a graph of
 // needs, branches and gates, with each step's attempt, hand-in, why it waits and what runs next.
 templ workflowPage(v workflowView) {
-	@shell("Workflow "+cmpOr(v.Formula, v.ID), "workflows") {
-		<p class="crumb"><a href="/workflows">Workflows</a> / <span>{ v.ID }</span></p>
+	@shell("Workflow "+cmpOr(v.Formula, v.ID)) {
 		<div id="outcome" class="outcome-slot" aria-live="polite"></div>
 		@workflowState(v)
 	}
 }
 
-// workflowSig changes with each step's state, outcome, hand-in and revision, so app.js clears a
+// workflowSig changes with each step's state, outcome, hand-in and revision, so ui/page.js clears a
 // refusal the page shows once the run moved past it.
 func workflowSig(v workflowView) string {
 	var b strings.Builder
@@ -96,7 +95,7 @@ func workflowSig(v workflowView) string {
 
 // workflowState is the part of the run page a poll refreshes. A decision form holds no typed
 // text, only its binding, so a refresh renders it again from the run as it stands; data-sig
-// changes when the run moves, which app.js reads to clear an outcome it made stale.
+// changes when the run moves, which ui/page.js reads to clear an outcome it made stale.
 templ workflowState(v workflowView) {
 	<section id="workflow-state" class="board" hx-get={ "/workflows/" + v.ID } hx-trigger="every 5s" hx-swap="outerHTML" data-sig={ workflowSig(v) }>
 		<div class="panel">
@@ -205,8 +204,7 @@ templ workflowState(v workflowView) {
 }
 
 templ workflowFormPage(v workflowForm) {
-	@shell("Run "+v.Definition.Name, "workflows") {
-		<p class="crumb"><a href="/workflows">Workflows</a> / { v.Definition.Name }</p>
+	@shell("Run "+v.Definition.Name) {
 		<section class="panel">
 			<h2>Steps</h2>
 			<ol class="rows">

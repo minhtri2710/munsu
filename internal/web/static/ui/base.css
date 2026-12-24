@@ -120,18 +120,6 @@ a.link:hover { text-decoration: underline; }
 .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 99px; background: var(--text-2); transition: transform .14s; }
 .switch[aria-checked=true] { background: var(--accent); border-color: transparent; }
 .switch[aria-checked=true]::after { transform: translateX(18px); background: #fff; }
-.diagram { display: block; width: 100%; max-width: 520px; margin: 4px auto; flex: none; }
-.edge { fill: none; stroke: var(--text-3); stroke-width: 1.2; }
-.edge.gate { stroke-dasharray: 4 3; }
-.node { cursor: pointer; }
-.node rect { fill: var(--card); stroke: var(--line-2); }
-.node.warn rect { stroke: var(--warn); }
-.node:hover rect, .node:focus-visible rect { stroke: var(--accent); stroke-width: 2; }
-.node:focus-visible { outline: 0; }
-.n-title { fill: var(--strong); font-size: 13px; font-weight: 600; }
-.n-kind { fill: var(--text-3); font-size: 10px; }
-.n-state { font-size: 11px; fill: currentColor; }
-.node.quiet .n-state { fill: var(--text-3); }
 
 /* ---------- overlays ---------- */
 dialog { overflow: auto; color: var(--text); background: var(--stage); border: 1px solid var(--line-2); border-radius: 22px; padding: 0; width: min(480px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); box-shadow: var(--shadow); }

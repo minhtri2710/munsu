@@ -1,0 +1,221 @@
+// The workspace's actions: menus of a seat, a task and a pane, and the dialogs they open.
+import { html, api, seatURL, useState, useEffect, useMemo, useRef, useLayoutEffect } from "./lib.js";
+import { Icon, Btn, Mark, Outcome, ask, openDialog, toast } from "./kit.js";
+import { isPinned, togglePin } from "./pins.js";
+import { ws, is, PAGES, active, change, closeTabs, focus, go, moveTab, open, reopen, showChanges, split, taskURL, toNewPane } from "./shell-state.js";
+import { MAX_PANES, focused, leaves } from "./layout.js";
+
+const enc = encodeURIComponent;
+
+// act posts an action and says how it went: a note when done, a dialog with why when not.
+export async function act(path, form) {
+  const { ok, aborted, data } = await api(path, { method: "POST", form });
+  if (aborted) return false;
+  if (ok && data?.kind === "done" && !data.warnings?.length) toast(data.title);
+  else openDialog(data?.title || "Refused", () => html`<${Outcome} data=${{ ...data, title: "" }} />`);
+  return ok;
+}
+
+const pin = (key) => ({ label: isPinned(key) ? "Unpin" : "Pin to the top", run: () => togglePin(key) });
+const beside = (path) => !is("phone") && { label: "Open beside", run: () => open(path, "beside"), why: is("split") ? "" : "needs a wider window" };
+
+export function seatItems(run, seat, view) {
+  const tag = run.id + "/" + seat.name, path = seatURL(run.id, seat.name, "", run.live ? "" : run.uuid), chat = seatURL(run.id, seat.name, view || "chat", run.live ? "" : run.uuid);
+  const stopped = run.live ? "" : "the task has stopped", at = { uuid: run.uuid, gen: seat.gen };
+  const restart = async (fresh) => {
+    const sure = await ask({ title: "Restart " + tag + (fresh ? " with a new conversation" : ""), danger: true, ok: "Restart",
+      text: "This ends generation " + seat.gen + (fresh ? " and leaves its conversation behind." : "; it goes on in the same conversation where its harness can.") });
+    if (sure) act(path + "/restart", { ...at, confirm: true, fresh });
+  };
+  return [
+    view && is("phone") && { label: view === "terminal" ? "Show conversation" : "Show terminal", run: () => open(seatURL(run.id, seat.name, view === "terminal" ? "chat" : "terminal", run.live ? "" : run.uuid)) },
+    beside(chat),
+    run.live && pin("seat " + tag),
+    { label: seat.hold ? "Take off hold" : "Put on hold", why: stopped, run: () => act(path + "/hold", { ...at, off: seat.hold }) },
+    seat.held > 0 && { label: "Release held messages", run: () => act(path + "/release", at) },
+    { label: "Restart…", why: stopped, run: () => restart(false) },
+    { label: "Restart, new conversation…", why: stopped, run: () => restart(true) },
+    null,
+    { label: "Details, rewind and fork", run: () => open(path) },
+    { label: "Mail of this agent", why: stopped, run: () => open(path + "/inbox") },
+  ].filter((x) => x !== false);
+}
+
+export function taskItems(run) {
+  const path = taskURL(run.id, run.live ? "" : run.uuid), queued = run.queued ? "not started" : "", stopped = queued || (run.live ? "" : "already stopped");
+  return [
+    { label: "Open task", run: () => open(path) },
+    beside(path),
+    !queued && pin("task " + run.id),
+    { label: "Changes and review", why: queued, run: () => showChanges(run) },
+    { label: "Mail to you", why: stopped, run: () => open("/tasks/" + enc(run.id) + "/inbox") },
+    null,
+    { label: "Open a review round", why: stopped, run: () => act("/tasks/" + enc(run.id) + "/review", { uuid: run.uuid }) },
+    { label: "Preview stop…", why: stopped, run: () => stopTask(run) },
+  ].filter((x) => x !== false);
+}
+
+export function paneItems(pane) {
+  const all = leaves(ws.layout.root), tab = pane.tabs[pane.active];
+  const full = !is("split") ? "needs a wider window" : all.length >= MAX_PANES ? "four panes at most" : "";
+  return [
+    { label: "Split right", why: full, run: () => split(pane, "row") },
+    { label: "Split down", why: full, run: () => split(pane, "col") },
+    null,
+    ...all.map((p, i) => p !== pane && { label: "Move tab to pane " + (i + 1), run: () => moveTab(pane, pane.tabs.indexOf(tab), p) }),
+    { label: "Move tab to a new pane", why: full || (pane.tabs.length < 2 ? "it is the only tab" : ""), run: () => toNewPane(pane, pane.tabs.indexOf(tab), "row") },
+    null,
+    { label: "Close tab", run: () => closeTabs([tab]) },
+    { label: "Close other tabs", why: pane.tabs.length < 2 ? "it is the only tab" : "", run: () => closeTabs(pane.tabs.filter((t) => t !== tab)) },
+    { label: "Close pane", why: all.length < 2 ? "the last pane" : "", run: () => closeTabs([...pane.tabs]) },
+    { label: "Reopen closed tab", why: ws.shut.length ? "" : "nothing closed", run: reopen },
+  ].filter((x) => x !== false);
+}
+
+// A stop is previewed first, and confirmed on the run the preview read.
+function stopTask(run) {
+  openDialog("Stop " + run.id, (close) => html`<${Stop} run=${run} close=${close} />`);
+}
+function Stop({ run, close }) {
+  const [drop, setDrop] = useState(false), [said, say] = useState(null), [busy, setBusy] = useState(false);
+  const path = "/tasks/" + enc(run.id) + "/stop";
+  const post = async (to, form) => {
+    setBusy(true);
+    const { aborted, data } = await api(to, { method: "POST", form });
+    if (aborted) return;
+    setBusy(false);
+    say(data);
+  };
+  const c = said?.confirm;
+  return html`<form class="form one" onSubmit=${(e) => { e.preventDefault(); post(path + "/preview", { discard: drop }); }}>
+      <label class="check-row"><input type="checkbox" checked=${drop} onChange=${(e) => { setDrop(e.target.checked); say(null); }} />drop unmerged work</label>
+      <${Outcome} data=${said} />
+      <div class="actions"><${Btn} kind="ghost" onClick=${close}>${said?.kind === "done" && !c ? "Close" : "Cancel"}<//>
+        ${c ? html`<${Btn} kind="danger" disabled=${busy} onClick=${() => post(path, { uuid: c.uuid, discard: c.discard })}>Stop ${run.id}<//>`
+          : html`<button type="submit" class="btn primary" disabled=${busy}>Preview</button>`}</div>
+    </form>`;
+}
+
+export function newTask(project = "") {
+  openDialog("New task", (close) => html`<${Start} project=${project} close=${close} />`);
+}
+function Start({ project, close }) {
+  const [said, say] = useState(null), [busy, setBusy] = useState(false);
+  const projects = ws.tree?.projects || [];
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    const { ok, status, aborted, data } = await api("/tasks", { form: Object.fromEntries(new FormData(e.target)) });
+    if (aborted) return;
+    setBusy(false);
+    if (ok && status === 201 && !data.warnings?.length) {
+      close();
+      toast(data.title);
+      open(data.link);
+    } else say(data);
+  };
+  const plain = { autocomplete: "off", autocapitalize: "off", spellcheck: false };
+  return html`<form class="form" onSubmit=${submit}>
+    <label>Task id<input name="id" required maxlength="40" placeholder="fix.login" ...${plain} /></label>
+    <label>Project${projects.length ? html`<select name="project" required value=${project || projects[0]}>${projects.map((p) => html`<option value=${p}>${p}</option>`)}</select>` : html`<input name="project" required ...${plain} />`}</label>
+    <label class="wide">Brief<textarea name="brief" required rows="5"></textarea></label>
+    <label>Layout (optional)<input name="layout" ...${plain} /></label>
+    <label>Harness (optional)<input name="harness" ...${plain} /></label>
+    <div class="wide" aria-live="polite"><${Outcome} data=${said} />
+      ${said?.link && said.link !== "/" && html`<${Btn} kind="sm" onClick=${() => { close(); open(said.link); }}>${said.linkText}<//>`}</div>
+    <div class="actions wide"><button type="submit" class="btn primary" disabled=${busy}>Start</button></div>
+  </form>`;
+}
+
+export const KEYS = [["Ctrl K or ⌘ K", "go to a task, agent, page or action"], ["/", "filter the tree"], ["g t", "overview"], ["g r", "reviews"], ["g a", "agents"], ["g w", "workflows"],
+  ["g e", "activity"], ["g c", "cost"], ["g i", "inbox"], ["g d", "devices"], ["j / k", "next or previous file of a hand-in"], ["↑ ↓ ← →", "move in the tree, the tabs and the menus, or size a pane"], ["?", "these keys"], ["Esc", "close"]];
+export function help() {
+  openDialog("Keyboard shortcuts", () => html`<dl class="kv keys-list">${KEYS.map(([k, what]) => html`<div><dt><kbd>${k}</kbd></dt><dd>${what}</dd></div>`)}</dl>`);
+}
+
+export function more() {
+  openDialog("More", (close) => html`<div class="list">${["/", "/search", "/reviews", "/agents", "/schedules", "/activity", "/cost", "/devices", "/settings"].map((p) => html`
+    <button type="button" class="nav" onClick=${() => { close(); open(p); }}><${Icon} name=${PAGES[p][1]} /><span>${PAGES[p][0]}</span></button>`)}</div>`);
+}
+
+// switcher lists the open tabs and the agents of the task on screen, for a phone's title.
+export function switcher(titles, run) {
+  const tabs = leaves(ws.layout.root).flatMap((p) => p.tabs), at = active();
+  const paths = [...tabs.map((t) => [t.path, titles(t)]), ...(run?.seats || []).map((s) => [seatURL(run.id, s.name, "chat", run.live ? "" : run.uuid), run.id + " / " + s.name])];
+  const seen = new Set();
+  openDialog("Switch to", (close) => html`<div class="list">${paths.filter(([, t]) => !seen.has(t) && seen.add(t)).map(([p, t]) => html`
+    <button type="button" class="nav" aria-current=${p === at.path ? "page" : null} onClick=${() => { close(); open(p); }}><span>${t}</span></button>`)}</div>`);
+}
+
+// score is how well text matches every word of query, its letters in order; -1 for no match.
+function score(text, query) {
+  let total = 0;
+  for (const w of query.toLowerCase().split(/\s+/).filter(Boolean)) {
+    const at = text.toLowerCase().indexOf(w);
+    if (at >= 0) { total += at ? 1 : 0; continue; }
+    let j = 0, last = -1, gaps = 0;
+    for (let k = 0; k < text.length && j < w.length; k++) if (text[k].toLowerCase() === w[j]) { if (last >= 0) gaps += k - last - 1; last = k; j++; }
+    if (j < w.length) return -1;
+    total += 5 + gaps;
+  }
+  return total;
+}
+
+// palette opens what is chosen in pane, or in the focused one.
+export function palette(pane) {
+  openDialog("Go to", (close) => html`<${Palette} close=${close} pane=${pane} />`, { cls: "palette" });
+}
+function Palette({ close, pane }) {
+  const [query, setQuery] = useState(""), [at, setAt] = useState(0);
+  const list = useRef(null), field = useRef(null);
+  const all = useMemo(() => {
+    const out = [["Actions", "New task", "", () => html`<${Icon} name="plus" />`, () => newTask()]], add = (...e) => out.push(e);
+    if (is("split")) for (const [label, dir, icon] of [["Split right", "row", "splitR"], ["Split down", "col", "splitD"]]) add("Actions", label, "", () => html`<${Icon} name=${icon} />`, () => split(focused(ws.layout), dir));
+    const runs = ws.tree?.runs || [];
+    for (const r of runs) add("Tasks", r.id, r.project + " · " + r.title, () => html`<${Mark} kind="task" state=${taskState(r)} />`, () => open(taskURL(r.id)));
+    for (const r of runs) for (const s of r.seats) add("Agents", r.id + " / " + s.name, s.harness + " · " + s.label, () => html`<${Mark} kind=${s.harness} state=${s.state} />`, () => open(seatURL(r.id, s.name)));
+    for (const [p, [title, icon]] of Object.entries(PAGES)) add("Pages", title, "", () => html`<${Icon} name=${icon} />`, () => open(p));
+    for (const r of ws.tree?.stopped || []) if (r.uuid) add("Stopped", r.id, r.project + " · " + r.at.slice(0, 10), () => html`<${Mark} kind="task" state="stopped" />`, () => open(taskURL(r.id, r.uuid)));
+    return out;
+  }, []);
+  const groups = ["Actions", "Tasks", "Agents", "Pages", "Stopped"];
+  let shown = all.map((e, i) => ({ e, i, s: query.trim() ? score(e[1] + " " + e[2] + " " + e[0], query) : 0 })).filter((x) => x.s >= 0);
+  if (query.trim()) shown.sort((a, b) => a.s - b.s || a.i - b.i);
+  shown = shown.slice(0, 60).sort((a, b) => query.trim() ? 0 : groups.indexOf(a.e[0]) - groups.indexOf(b.e[0]) || a.i - b.i).map((x) => x.e);
+  if (query.trim()) shown.push(["Search", "Search all text for “" + query.trim() + "”", "briefs, mail, reviews", () => html`<${Icon} name="search" />`, () => open("/search?q=" + enc(query.trim()))]);
+  const pick = (e) => {
+    if (!e) return;
+    close();
+    if (pane) focus(pane.id);
+    e[4]();
+  };
+  const keys = (e) => {
+    const to = { ArrowDown: (at + 1) % shown.length, ArrowUp: (at + shown.length - 1) % shown.length }[e.key];
+    if (to !== undefined) setAt(to);
+    else if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) pick(shown[at]);
+    else return;
+    e.preventDefault();
+  };
+  useLayoutEffect(() => { list.current.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }); }, [at, query]);
+  let group = "";
+  return html`<div class="pal"><div class="pal-field"><${Icon} name="search" />
+      <input ref=${field} type="search" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-activedescendant=${"pal-" + at} aria-label="Go to" placeholder="Go to a task, agent, page or action"
+        autocomplete="off" autocapitalize="off" spellcheck=${false} value=${query} onInput=${(e) => { setQuery(e.target.value); setAt(0); }} onKeyDown=${keys} /><kbd>Esc</kbd></div>
+    <ul id="pal-list" role="listbox" aria-label="Matches" ref=${list}>${shown.map((e, i) => {
+      const head = !query.trim() && e[0] !== group && html`<li role="presentation" class="group">${e[0]}</li>`;
+      group = e[0];
+      return html`${head}<li role="option" id=${"pal-" + i} aria-selected=${String(i === at)} onClick=${() => pick(e)}>${e[3]()}<span>${e[1]}</span><small>${e[2]}</small></li>`;
+    })}</ul></div>`;
+}
+
+// taskState is a run's badge: what waits on the Human first, then what its seats prove.
+export function taskState(run) {
+  if (run.queued) return run.needs.length ? "bad" : "queued";
+  if (!run.live) return "stopped";
+  if (run.needs.length) return run.tone === "bad" ? "bad" : "waiting";
+  if (run.lane === "ready" || run.lane === "delivered") return "done";
+  for (const s of ["running", "starting", "waiting", "idle"]) if (run.seats.some((x) => x.state === s)) return s;
+  return "unknown";
+}
+
+export { change, go };

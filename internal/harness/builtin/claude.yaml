@@ -27,6 +27,8 @@ effort: [--effort, "{effort}"]
 efforts: [low, medium, high, xhigh, max]
 prompt_arg: [--, "{prompt}"]
 env: {DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_SEND_FEEDBACK: "0", CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false"}
+# Esc, the harness's own key to interrupt a turn.
+interrupt: "\e"
 composer:
   border: "─"
   herdr_empty: ["─", "\e[0m❯", "─"]
