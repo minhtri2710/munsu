@@ -116,6 +116,8 @@ function Panel({ run, sha, asked, visible, open, close, narrow }) {
     if (narrow) close();
     open(handinURL(run.id, b.sha, { uuid: run.uuid, file: f.path }), "beside");
   };
+  // The address is the tab on screen: the file of this hand-in it shows is the one marked here.
+  const at = new URL(location.href), here = at.pathname === new URL(handinURL(run.id, b.sha), at).pathname ? at.searchParams.get("file") : null;
 
   return html`
     <div class="seg p-tabs" role="group" aria-label="Panel">
@@ -146,7 +148,7 @@ function Panel({ run, sha, asked, visible, open, close, narrow }) {
       ${!b.sha ? b.blocked ? null : html`<${Empty} title="No hand-in yet"><p>Changes show here once a seat hands in a commit. Uncommitted work is not handed in.</p><//>` : html`
         <p class="sum">${b.files.length} ${b.files.length === 1 ? "file" : "files"}<span class="add">+${add}</span><span class="del">−${del}</span></p>
         ${b.filesCut && html`<p class="need"><${Icon} name="alert" /><span>${b.filesCut}</span></p>`}
-        <ul class="files">${b.files.map((f) => html`<li key=${f.path}><${FileRow} f=${f} onOpen=${() => show(f)} /></li>`)}</ul>`}
+        <ul class="files">${b.files.map((f) => html`<li key=${f.path}><${FileRow} f=${f} on=${f.path === here} onOpen=${() => show(f)} /></li>`)}</ul>`}
     ` : html`<${Review} run=${run} b=${b} busy=${busy} act=${act} pick=${pick} />`}
   `;
 }
@@ -157,10 +159,10 @@ function Counts({ f }) {
   return html`<span class="add">+${f.add}</span><span class="del">−${f.del}</span>`;
 }
 
-function FileRow({ f, onOpen }) {
+function FileRow({ f, on, onOpen }) {
   const cut = f.path.lastIndexOf("/");
   const sub = [f.status !== "modified" && f.status, cut > 0 && f.path.slice(0, cut), f.old && "from " + f.old, f.unopened].filter(Boolean).join(" · ");
-  return html`<button type="button" class="file" disabled=${!!f.unopened} title=${f.path} onClick=${onOpen}>
+  return html`<button type="button" class=${on ? "file sel" : "file"} aria-current=${on ? "true" : null} disabled=${!!f.unopened} title=${f.path} onClick=${onOpen}>
     <${Icon} name="file" /><span class="fname">${f.path.slice(cut + 1)}<small>${sub}</small></span><${Counts} f=${f} />
   </button>`;
 }
