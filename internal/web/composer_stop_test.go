@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/testwait"
@@ -150,6 +152,40 @@ func TestComposerStop(t *testing.T) {
 	if got := r.host.typedInto(tag); got != "\x1b\x1b" {
 		t.Fatalf("typed %q", got)
 	}
+	// The unproven turn still reads running, and takes no second key: not from this serve, nor
+	// from another process over the same home.
+	if code, body := stop(tk.UUID, seat.Gen, "u2"); code != 409 || !strings.Contains(body, "already sent") || !strings.Contains(body, "terminal") {
+		t.Errorf("a second key into one turn: %d %s", code, body)
+	}
+	if got := state(); !strings.Contains(got, `"stop":{"ok":false,"why":"the interrupt key was already sent`) {
+		t.Errorf("state after the key: %s", got)
+	}
+	fresh := task.Env{Home: r.h, Sys: task.OS(), Environ: os.Environ(), Host: func(string) (pane.Host, error) { return r.host, nil }}
+	if _, err := task.Interrupt(context.Background(), fresh, "st.t", "soldier-1", tk.UUID, seat.Gen, "u2"); err == nil || !strings.Contains(err.Error(), "already sent") {
+		t.Errorf("a second key after a restart of serve: %v", err)
+	}
+	if got := r.host.typedInto(tag); got != "\x1b\x1b" {
+		t.Fatalf("a refused repeat typed %q", got)
+	}
+	// Two requests at once for the next turn send one key.
+	said(prompt("u3", "u2"))
+	codes := make(chan int, 2)
+	for range 2 {
+		go func() {
+			_, err := task.Interrupt(context.Background(), fresh, "st.t", "soldier-1", tk.UUID, seat.Gen, "u3")
+			if err != nil {
+				codes <- 409
+				return
+			}
+			codes <- 200
+		}()
+	}
+	if a, b := <-codes, <-codes; a+b != 609 {
+		t.Errorf("two requests at once: %d %d", a, b)
+	}
+	if got := r.host.typedInto(tag); got != "\x1b\x1b\x1b" {
+		t.Fatalf("two requests at once typed %q", got)
+	}
 	if _, err := os.Lstat(tk.SeatDir("soldier-1").Hold()); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a stop left a hold: %v", err)
 	}
@@ -161,7 +197,7 @@ func TestComposerStop(t *testing.T) {
 			journal = append(journal, ev.Detail)
 		}
 	}
-	if len(journal) != 4 || !strings.Contains(journal[1], "shows the turn stopped") || !strings.Contains(journal[3], "did not show") {
+	if len(journal) != 6 || !strings.Contains(journal[1], "shows the turn stopped") || !strings.Contains(journal[3], "did not show") {
 		t.Errorf("journal: %q", journal)
 	}
 }

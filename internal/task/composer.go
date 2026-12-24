@@ -1,6 +1,7 @@
 package task
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -242,8 +243,11 @@ func SendAt(e Env, id, seat, uuid string, text []byte, files []Attachment, steer
 	}
 	defer rt.Close()
 	var list strings.Builder
-	list.Write(text)
-	list.WriteString("\n\nAttached files:\n")
+	if len(bytes.TrimSpace(text)) > 0 {
+		list.Write(text)
+		list.WriteString("\n\n")
+	}
+	list.WriteString("Attached files:\n")
 	for _, a := range files {
 		if a.UUID != uuid || a.Seat != seat {
 			return "", &refusal.Refusal{Why: a.Label + " was attached for another seat", Step: "attach it again"}

@@ -260,8 +260,10 @@ sending again, as the message may have gone.
   the run, generation and turn you see. It is refused for a headless seat, a harness whose adapter
   names no `interrupt` key, a host that cannot type, a dead or unknown seat, and once that turn has
   ended or another runs. It says **Stopped** only when the harness's session file records the
-  interrupt; else it says the key was sent and not proven. A turn can still end between munsu's
-  last check and the key. The task journal records `seat.interrupted`.
+  interrupt; else it says the key was sent and not proven. It sends one key a turn, also after a
+  restart of serve: a second Esc into an idle agent can open a menu that takes the next
+  doorbell, so press any further key in the terminal. A turn can still end between munsu's last
+  check and the key. The task journal records `seat.interrupted`, with the generation and turn.
 - **Attachments** (button, paste or drop) are at most 10 MiB each, 10 a message, and 50 files and
   100 MiB a task. They are kept in the task's `attachments/` directory under names munsu makes,
   readable by your user alone, and the message gives the seat each file's path. An upload no

@@ -61,6 +61,9 @@ func ComposerOf(e Env, id, seat, uuid string) (Composer, error) {
 	if err == nil && c.Turn.State != harness.TurnRunning {
 		err = &refusal.Refusal{Why: "no turn of " + t.tag(seat) + " is known to be running", Step: "read its screen in the terminal"}
 	}
+	if err == nil {
+		err = t.uninterrupted(seat, s.Gen, c.Turn.ID)
+	}
 	if err != nil && !errors.As(err, &c.NoStop) {
 		return c, err
 	}
@@ -105,6 +108,22 @@ func (t *Task) interruptible(e Env, seat string, s *taskdir.Seat) ([]byte, pane.
 	return []byte(a.Interrupt), host, id, nil
 }
 
+// uninterrupted refuses a turn the journal shows the key was sent into. A harness may record
+// no interrupt, so the turn still reads running, and a second key would reach an idle agent,
+// where it can open a menu that takes the next doorbell.
+func (t *Task) uninterrupted(seat string, gen int, turn string) error {
+	evs, err := t.dir.ReadEvents(0)
+	if err != nil {
+		return err
+	}
+	for _, ev := range evs {
+		if ev.Kind == taskdir.EventSeatInterrupted && ev.Seat == seat && ev.Gen == gen && ev.Turn == turn {
+			return &refusal.Refusal{Why: "the interrupt key was already sent into this turn of " + t.tag(seat) + ", and it is sent once", Step: "read its screen in the terminal, and press any further key there"}
+		}
+	}
+	return nil
+}
+
 // Interrupt presses the harness's interrupt key in seat's pane, only while generation gen of the
 // run uuid is in the turn the lead saw, and reports whether the session file then shows that
 // turn stopped. The journal records the key and the outcome.
@@ -128,7 +147,7 @@ func Interrupt(ctx context.Context, e Env, id, seat, uuid string, gen int, turn 
 	if proven {
 		detail = "the session file shows the turn stopped"
 	}
-	if _, err := t.dir.AppendEvent(taskdir.Event{Kind: taskdir.EventSeatInterrupted, Seat: seat, Time: e.Sys.now(), Detail: detail}); err != nil {
+	if _, err := t.dir.AppendEvent(taskdir.Event{Kind: taskdir.EventSeatInterrupted, Seat: seat, Gen: gen, Turn: turn, Time: e.Sys.now(), Detail: detail}); err != nil {
 		e.warn(fmt.Sprintf("the journal of task %s cannot record the outcome of the interrupt: %v", id, err))
 	}
 	return proven, nil
@@ -174,7 +193,11 @@ func pressInterrupt(e Env, id, seat, uuid string, gen int, turn string) (*Task, 
 	if turn == "" || now.ID != turn || now.State != harness.TurnRunning {
 		return nil, &refusal.Refusal{Why: "the turn you saw of " + tag + " is not the one running, so nothing was sent", Step: "look at the conversation before stopping again"}
 	}
-	if _, err := t.dir.AppendEvent(taskdir.Event{Kind: taskdir.EventSeatInterrupted, Seat: seat, Time: e.Sys.now(), Detail: "the workbench sent the harness's interrupt key"}); err != nil {
+	if err := t.uninterrupted(seat, gen, turn); err != nil {
+		return nil, err
+	}
+	// Written before the key, so a key is never sent twice, by a second request or a new serve.
+	if _, err := t.dir.AppendEvent(taskdir.Event{Kind: taskdir.EventSeatInterrupted, Seat: seat, Gen: gen, Turn: turn, Time: e.Sys.now(), Detail: "the workbench sent the harness's interrupt key"}); err != nil {
 		return nil, fmt.Errorf("the journal of task %s cannot record the interrupt, so nothing was sent: %w", id, err)
 	}
 	if err := host.Can().Type(t.addr(seat), ident, key); err != nil {
