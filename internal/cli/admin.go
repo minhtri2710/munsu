@@ -439,14 +439,17 @@ munsu harness verify claude --project app`,
 					}
 				}
 				wg.Wait()
-				// met are the projects whose roles that name no harness have one that passed for all of
-				// them; installed says whether any harness that could run them is.
-				met, installed := map[string]bool{}, map[string]bool{}
+				// For the roles of a project that name no harness: met is whether one harness passed for
+				// all of them, able the harnesses that could run them all, installed whether one is.
+				met, able, installed := map[string]bool{}, map[string][]string{}, map[string]bool{}
 				for i, n := range names {
 					pass := map[string]bool{}
 					for _, nd := range needs[n] {
-						if nd.Named {
+						if nd.Named || !nd.Whole {
 							continue
+						}
+						if !slices.Contains(able[nd.Project], n) {
+							able[nd.Project] = append(able[nd.Project], n)
 						}
 						ok, _ := v.Pass(n, vers[i], nd.Key)
 						was, seen := pass[nd.Project]
@@ -459,13 +462,13 @@ munsu harness verify claude --project app`,
 				}
 				hs := make([]harnessRow, len(names))
 				for i, n := range names {
-					nds := slices.DeleteFunc(needs[n], func(nd task.Need) bool { return !nd.Named && met[nd.Project] })
+					nds := slices.DeleteFunc(needs[n], func(nd task.Need) bool { return !nd.Named && (met[nd.Project] || !nd.Whole) })
 					hs[i] = harnessLine(n, loaded[n].ad, loaded[n].err, vers[i], verErrs[i], v, nds)
 				}
-				for _, p := range slices.Sorted(maps.Keys(installed)) {
+				for _, p := range slices.Sorted(maps.Keys(able)) {
 					if h := &hs[len(hs)-1]; !installed[p] {
-						h.notes = append(h.notes, fmt.Sprintf("project %s needs a harness, and none is installed", esc.Strip(p)))
-						h.steps = append(h.steps, "install one of "+esc.Strip(strings.Join(names, ", "))+", then run munsu harness verify for it")
+						h.notes = append(h.notes, fmt.Sprintf("project %s needs a harness that can run its roles, and none is installed", esc.Strip(p)))
+						h.steps = append(h.steps, "install one of "+esc.Strip(strings.Join(able[p], ", "))+", then run munsu harness verify for it")
 					}
 				}
 				fmt.Fprintln(w, a.harnessTable(hs, needErr))

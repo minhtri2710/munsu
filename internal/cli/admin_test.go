@@ -352,17 +352,19 @@ func TestShowJSONOmitsUnset(t *testing.T) {
 
 // TestHarnessListAsks: a role that names no harness asks for one that can run it, not for each.
 func TestHarnessListAsks(t *testing.T) {
-	const verify, one, codex = "munsu harness verify claude --project app", "needs a harness, and none is installed", "install codex"
+	const verify, one, codex = "munsu harness verify claude --project app", "needs a harness that can run its roles, and none is installed", "install codex"
 	for _, c := range []struct {
 		name            string
 		installed, pass bool
 		role            config.Names
 		want, not       []string
+		reader          bool
 	}{
-		{"one passed", true, true, nil, []string{"✓ pass"}, []string{"needs", "install "}},
-		{"one installed", true, false, nil, []string{verify}, []string{one, "install "}},
-		{"none installed", false, false, nil, []string{one, "install one of claude, codex, omp, pi"}, []string{codex}},
-		{"a role names one that is not installed", true, true, config.Names{"codex"}, []string{"codex: project app needs it", codex}, []string{one}},
+		{"one passed", true, true, nil, []string{"✓ pass"}, []string{"needs", "install "}, false},
+		{"one installed", true, false, nil, []string{verify}, []string{one, "install "}, false},
+		{"none installed", false, false, nil, []string{one, "install one of claude, codex, omp, pi"}, []string{codex}, false},
+		{"a role names one that is not installed", true, true, config.Names{"codex"}, []string{"codex: project app needs it", codex}, []string{one}, false},
+		{"one passed and cannot isolate the reader", true, true, nil, []string{one, "install one of omp, pi"}, []string{verify}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, true)
@@ -375,6 +377,10 @@ func TestHarnessListAsks(t *testing.T) {
 			}
 			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Layout: "writer", Roles: map[string]config.Role{"soldier": {Harness: c.role}}},
 				Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
+			if c.reader {
+				write(t, r.h.Layouts("writer.yaml"), []byte("name: writer\nroles:\n  soldier: {count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {count: 1, access: read, prompt: reviewer.md}\n"))
+				write(t, r.h.Harnesses("claude.yaml"), []byte("name: claude\nversion_cmd: [claude, --version]\ncommand: [claude]\n"))
+			}
 			a, err := harness.Load("claude", r.h.Harnesses())
 			noErr(t, err)
 			if c.pass {
