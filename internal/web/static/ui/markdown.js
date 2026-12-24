@@ -2,7 +2,7 @@
 // tables, and http and https links. Everything else stays as it was typed, and so does a mark
 // that is not closed. Nothing is ever read as markup. Each pass moves forward only, so a long or
 // hostile text costs its length. _x_ and __x__ are left alone: they are names in code.
-import { html } from "./lib.js";
+import { html, useMemo } from "./lib.js";
 
 const FENCE = /^ {0,3}(~~~|```)/;
 const HEADING = /^ {0,3}(#{1,6})[ \t]+(?=\S)/;
@@ -16,7 +16,13 @@ const cells = (line) => {
   return t.slice(t.startsWith("|") ? 1 : 0, t.endsWith("|") && !t.endsWith("\\|") ? -1 : t.length).split(/(?<!\\)\|/).map((c) => c.trim().replaceAll("\\|", "|"));
 };
 
+// Markdown draws a text once: the same elements come back while the text is the same, so a page
+// drawn again parses and compares nothing it has shown.
 export function Markdown({ text = "" }) {
+  return useMemo(() => blocks(text), [text]);
+}
+
+function blocks(text) {
   const lines = text.split("\n"), out = [];
   // A fence that found no end means that no later one of its kind has one either.
   const open = new Set();
