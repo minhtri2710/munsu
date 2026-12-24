@@ -45,6 +45,9 @@ type Env struct {
 	Host    func(name string) (pane.Host, error)
 	// Task and Seat are the caller's MUNSU_TASK and MUNSU_SEAT; both are empty for the lead.
 	Task, Seat string
+	// Run is the uuid of the task run a review or dismissal was read from, which refuses another
+	// run of that id. It is empty from the CLI, MCP and the watcher, which act on the live one.
+	Run string
 	// Cwd is the caller's working directory, whose repo names the project of a command without one.
 	Cwd string
 	// Environ is the env munsu started with, its PATH filtered; every child env munsu builds

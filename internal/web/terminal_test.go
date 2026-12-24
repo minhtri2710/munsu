@@ -124,7 +124,7 @@ func TestSeatTerminal(t *testing.T) {
 	tk, err := task.Load(e, "term.t")
 	noErr(t, err)
 	noErr(t, tk.TakeHandin(e, r.sha))
-	if res, body := do(t, browser, r.srv, call{"POST", "/tasks/term.t/review", hx, nil}); res.StatusCode != 200 {
+	if res, body := do(t, browser, r.srv, call{"POST", "/tasks/term.t/review", hx, url.Values{"uuid": {tk.UUID}}}); res.StatusCode != 200 {
 		t.Fatalf("review: %d %s", res.StatusCode, body)
 	}
 	held := func() bool {
