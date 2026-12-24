@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect, signIn, mark, checkView } from "../fixtures.js";
+import { openPage, tab } from "../workspace.js";
 
 const formulaYAML = `name: wfweb
 vars: {topic: {}}
@@ -52,17 +53,17 @@ test("a workflow run awaits the lead, who approves it", async ({ page, rig, allo
   allowed.push(/status of 409 .*\/decide\)$/);
   await decision.locator("form").first().evaluate((f) => { f.querySelector('[name="revision"]').value = "7"; });
   await decision.getByRole("button", { name: /^Approve/ }).click();
-  await expect(page.locator("#outcome .outcome-refused")).toContainText("revision 0, not 7");
+  await expect(tab(page).locator("#outcome .outcome-refused")).toContainText("revision 0, not 7");
   await checkView(page, info, "workflow-refused");
 
   // The bound decision, rendered again by the poll, asks for its confirmation, which approves;
   // the approved branch launches.
   await expect(decision.locator('[name="revision"]').first()).toHaveValue("0", { timeout: 10_000 });
   await decision.getByRole("button", { name: /^Approve/ }).click();
-  await expect(page.locator("#outcome")).toContainText("Approve go?");
+  await expect(tab(page).locator("#outcome")).toContainText("Approve go?");
   expect(status().steps[1].attempts ?? [], "a request decided").toHaveLength(0);
-  await page.locator("#outcome").getByRole("button", { name: /^Confirm: Approve/ }).click();
-  await expect(page.locator("#outcome")).toContainText("Approved go");
+  await tab(page).locator("#outcome").getByRole("button", { name: /^Confirm: Approve/ }).click();
+  await expect(tab(page).locator("#outcome")).toContainText("Approved go");
   await expect(page.locator('[data-step="go"]')).toHaveAttribute("data-outcome", "approved", { timeout: 10_000 });
   await expect(page.getByText("No step awaits a decision.")).toBeVisible();
   await expect(page.locator('[data-step="ship"]')).not.toHaveAttribute("data-state", "waiting", { timeout: 60_000 });
@@ -92,7 +93,7 @@ steps:
   await page.goto(rig.base + "/workflows/" + run.id);
   const kept = await mark(page);
   const row = page.locator('[data-step="test"]');
-  const outcome = page.locator("#outcome");
+  const outcome = tab(page).locator("#outcome");
   let previous;
   for (const attempt of [2, 3]) {
     const waiting = step().task;
@@ -115,7 +116,7 @@ steps:
 
 test("a schedule can be paused, resumed, run and removed", async ({ page, rig }, info) => {
   await signIn(page, rig);
-  await page.locator(".content").getByRole("link", { name: "Schedules" }).click();
+  await openPage(page, info, "Schedules");
   const name = "daily-" + info.project.name;
   const summary = page.locator("summary").filter({ hasText: "Add a schedule" });
   if (await summary.evaluate((el) => !el.parentElement.open)) await summary.click();
@@ -127,20 +128,20 @@ test("a schedule can be paused, resumed, run and removed", async ({ page, rig },
   await page.getByRole("button", { name: "Add schedule" }).click();
   const row = page.locator('[data-schedule="' + name + '"]');
   await row.getByRole("button", { name: "Pause" }).click();
-  await expect(page.locator("#outcome")).toContainText("Paused " + name);
+  await expect(tab(page).locator("#outcome")).toContainText("Paused " + name);
   await expect(row.locator(".pill")).toHaveText("paused");
   await expect(page.getByLabel("Brief")).toHaveValue("Wait.");
   await row.getByRole("button", { name: "Resume" }).click();
-  await expect(page.locator("#outcome")).toContainText("Resumed " + name);
+  await expect(tab(page).locator("#outcome")).toContainText("Resumed " + name);
   await expect(row.locator(".pill")).toHaveText("active");
   await row.getByRole("button", { name: "Run now" }).click();
-  await expect(page.locator("#outcome")).toContainText("Started " + name);
+  await expect(tab(page).locator("#outcome")).toContainText("Started " + name);
   const task = row.getByRole("link");
   await expect(task).toContainText(name);
   const id = await task.innerText();
   await checkView(page, info, "schedule-run");
   await row.getByRole("button", { name: "Remove" }).click();
-  await expect(page.locator("#outcome")).toContainText("Remove " + name + "?");
+  await expect(tab(page).locator("#outcome")).toContainText("Remove " + name + "?");
   await checkView(page, info, "schedule-remove");
   await page.getByRole("button", { name: "Confirm removal" }).click();
   await expect(row).toHaveCount(0);

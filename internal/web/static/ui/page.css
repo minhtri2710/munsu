@@ -201,5 +201,5 @@
 .login-form input { min-height: 44px; padding: 8px 14px; border-radius: 14px; border: 1px solid var(--line-2); background: var(--field); font: 16px/22px var(--mono); }
 .login-form button { min-height: 44px; margin-top: 6px; }
 .login .error { padding: 8px 12px; border-radius: 12px; background: color-mix(in srgb, var(--bad) 13%, transparent); color: var(--bad); }
-@media (max-width: 759px), (pointer: coarse) { .page button, .page summary, .page .brand { min-height: 44px; } .page { padding: 12px; } }
+@media (max-width: 759px), (pointer: coarse) { .page button, .page summary, .page .panel.start > summary, .page .brand { min-height: 44px; } .page { padding: 12px; } }
 @media (max-width: 759px) { .page .jump { background: var(--canvas); } }

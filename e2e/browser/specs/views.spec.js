@@ -1,6 +1,7 @@
 // The views outside a task's loop: sign-in (refused, then signed in), the devices page, the
 // inbox of every task and a missing page, each checked for sideways scroll and tap targets.
 import { test, expect, signIn, checkView } from "../fixtures.js";
+import { openPage, tab } from "../workspace.js";
 
 test.describe("sign-in", () => {
   test("refuses a wrong token, then signs in", async ({ page, rig, allowed }, info) => {
@@ -17,7 +18,7 @@ test.describe("sign-in", () => {
     await checkView(page, info, "sign-in-refused");
 
     await signIn(page, rig);
-    await expect(page.getByRole("heading", { name: "Tasks", level: 1 })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Workbench" }).getByRole("group", { name: "Show" })).toBeVisible();
 
     // Install uses only the embedded versioned URLs, never requests from this session.
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
@@ -57,6 +58,8 @@ test.describe("sign-in", () => {
       expect(url.startsWith(rig.base + "/static/")).toBe(true);
       expect(url.slice(rig.base.length)).toMatch(/^[/]static[/][a-f0-9]{16}[/][a-z0-9_./-]+$/i);
     }
+    await openPage(page, info, "Settings");
+    await checkView(page, info, "settings");
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL(rig.base + "/login");
     expect(await inspect()).toEqual(assets);
@@ -70,19 +73,20 @@ test.describe("search", () => {
     rig.munsu("start", id, "--project", "app", "--layout", "webloop", "-m", `Wait. ${word} <b>bold</b>`, "--wait=false");
     try {
       await signIn(page, rig);
-      await page.getByRole("link", { name: "Search tasks" }).click();
+      await openPage(page, info, "Search");
       await expect(page).toHaveURL(rig.base + "/search");
       await expect(page.getByText("Conversations with agents are not searched here")).toBeVisible();
       await checkView(page, info, "search-form");
 
-      await page.getByLabel("Text").fill(word);
-      await page.getByRole("button", { name: "Search" }).click();
+      await tab(page).getByLabel("Text").fill(word);
+      await tab(page).getByRole("button", { name: "Search" }).click();
       const hit = page.locator('[data-hit="brief"]');
       await expect(hit).toContainText("live");
       await expect(hit).toContainText(word + " <b>bold</b>");
       await checkView(page, info, "search-hit");
       await hit.getByRole("link", { name: id }).click();
-      await expect(page).toHaveURL(new RegExp(`/tasks/${id}\\?uuid=`));
+      // The live run needs no uuid in its address.
+      await expect(page).toHaveURL(rig.base + "/tasks/" + id);
       await expect(page.getByRole("heading", { level: 1 })).toContainText(id);
     } finally {
       rig.munsu("stop", id);
@@ -100,28 +104,28 @@ test.describe("search", () => {
 test.describe("other views", () => {
   test("devices, inbox and a missing page", async ({ page, rig, allowed }, info) => {
     await signIn(page, rig);
-    await page.getByRole("link", { name: "Devices" }).click();
+    await openPage(page, info, "Devices");
     await expect(page).toHaveURL(rig.base + "/devices");
     await expect(page.getByText("LAN pairing is off")).toBeVisible();
     await checkView(page, info, "devices");
 
-    await page.getByRole("link", { name: "Inbox", exact: true }).click();
+    await openPage(page, info, "Inbox");
     await expect(page).toHaveURL(rig.base + "/inbox");
     await expect(page.getByRole("heading", { name: "Messages to the lead" })).toBeVisible();
     await checkView(page, info, "inbox-every-task");
 
     // Reviews and agents keep their filter in the URL, and a filter that hides everything says
     // so with its count.
-    await page.getByRole("link", { name: "Agents", exact: true }).click();
+    await openPage(page, info, "Agents");
     await expect(page).toHaveURL(rig.base + "/agents");
-    await page.getByLabel("Harness").selectOption({ label: "every harness" });
-    await page.getByLabel("Status").selectOption("delivered");
-    await page.getByRole("button", { name: "Apply" }).click();
+    await tab(page).getByLabel("Harness").selectOption({ label: "every harness" });
+    await tab(page).getByLabel("Status").selectOption("delivered");
+    await tab(page).getByRole("button", { name: "Apply" }).click();
     await expect(page).toHaveURL(/\/agents\?(.*&)?lane=delivered(&|$)/);
     await expect(page.locator("#agents")).toHaveAttribute("hx-get", "/agents?lane=delivered");
-    await expect(page.locator(".count")).toContainText(/Seats of live runs: 0($| of \d+, filtered)/);
+    await expect(tab(page).locator(".shown-of")).toContainText(/Seats of live runs: 0($| of \d+, filtered)/);
     await checkView(page, info, "agents-filtered");
-    await page.getByRole("link", { name: "Reviews", exact: true }).click();
+    await openPage(page, info, "Reviews");
     await expect(page).toHaveURL(rig.base + "/reviews");
     await checkView(page, info, "reviews-page");
 
@@ -169,19 +173,16 @@ test.describe("other views", () => {
       await expect(page).toHaveURL(rig.base + "/cost");
     }
 
-    // Activity and cost are linked from the board on every size; a filter that matches nothing,
-    // and a search as long as the field takes, still fit the view.
-    await page.goto(rig.base + "/");
-    await page.getByRole("link", { name: "Activity of every task" }).click();
+    // A filter that matches nothing, and a search as long as the field takes, still fit the view.
+    await openPage(page, info, "Activity");
     await expect(page).toHaveURL(rig.base + "/activity");
-    await page.getByLabel("Search").fill("x".repeat(200));
-    await page.getByRole("button", { name: "Apply" }).click();
-    await expect(page.locator("[data-none]")).toHaveText("No event matches.");
+    await tab(page).getByLabel("Search").fill("x".repeat(200));
+    await tab(page).getByRole("button", { name: "Apply" }).click();
+    await expect(tab(page).locator("[data-none]")).toHaveText("No event matches.");
     await checkView(page, info, "activity-none");
-    await page.goto(rig.base + "/");
-    await page.getByRole("link", { name: "Cost and budgets" }).click();
+    await openPage(page, info, "Cost");
     await expect(page).toHaveURL(rig.base + "/cost");
-    const filters = page.getByRole("form", { name: "Filters" });
+    const filters = tab(page).getByRole("form", { name: "Filters" });
     await filters.getByLabel("Task", { exact: true }).fill("no.such.task");
     await filters.getByLabel("Window").selectOption("24h");
     await filters.getByRole("button", { name: "Apply" }).click();

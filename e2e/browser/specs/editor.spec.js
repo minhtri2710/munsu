@@ -141,7 +141,9 @@ test("a workflow is created, edited and run from the browser", async ({ page, ri
   await expect(box("fix")).toHaveAccessibleName("fix, task, skipped", { timeout: 30_000 });
   await expect(box("ship")).not.toHaveAccessibleName("ship, task, waiting", { timeout: 60_000 });
   await box("ship").click();
-  await expect(page).toHaveURL(rig.base + "/workflows/" + run + "#step-ship");
+  await expect(page).toHaveURL(rig.base + "/workflows/" + run);
+  await expect(page.locator("#step-ship")).toBeFocused();
+  await expect(page.locator("#step-ship")).toBeInViewport();
 
   // The run page's refresh keeps where the diagram was scrolled, which a narrow screen needs.
   const size = page.viewportSize();

@@ -2,12 +2,13 @@
 // second browser (the "phone") pairs with it and gets its own sign-in, the code does not work
 // twice, and revoking the device from the Devices page ends that sign-in.
 import { test, expect, signIn, checkView } from "../fixtures.js";
+import { openPage } from "../workspace.js";
 
 test.use({ ignoreHTTPSErrors: true });
 
 test("pair a device, then revoke it", async ({ page, rig, browser, allowed }, info) => {
   await signIn(page, rig, rig.lanBase);
-  await page.getByRole("navigation").getByRole("link", { name: "Devices" }).click();
+  await openPage(page, info, "Devices");
   await expect(page.getByRole("heading", { name: "Paired devices" })).toBeVisible();
   await checkView(page, info, "devices-lan");
   await page.getByRole("button", { name: "Pair a device" }).click();
@@ -30,7 +31,8 @@ test("pair a device, then revoke it", async ({ page, rig, browser, allowed }, in
     await phone.getByLabel("Device name").fill(name);
     await phone.getByRole("button", { name: "Pair" }).click();
     await expect(phone).toHaveURL(rig.lanBase + "/");
-    await expect(phone.getByRole("heading", { name: "Tasks", level: 1 })).toBeVisible();
+    await expect(phone.getByRole("navigation", { name: "Workbench" })).toBeVisible();
+    await expect(phone.getByRole("group", { name: "Show" })).toBeVisible();
     expect(phoneErrors, "the paired device's page errors").toEqual([]);
     expect(await phone.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length)).toBe(0);
 
@@ -43,7 +45,7 @@ test("pair a device, then revoke it", async ({ page, rig, browser, allowed }, in
     expect(again.status()).toBe(401);
 
     // The Devices page lists the device; Revoke ends its sign-in.
-    await page.getByRole("navigation").getByRole("link", { name: "Devices" }).click();
+    await openPage(page, info, "Devices");
     const row = page.locator("[data-device]").filter({ hasText: name });
     await expect(row).toBeVisible();
     await checkView(page, info, "devices-paired");

@@ -12,17 +12,18 @@ templ devicesPage(v devicesView) {
 			</div>
 		} else {
 			if v.CanPair {
-				<form class="panel" method="post" action="/devices/pair">
+				<form class="panel" method="post" action="/devices/pair" hx-post="/devices/pair" hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
 					<p>Pair a phone or another device on this network: it scans a one-time code and gets a sign-in of its own, which you can revoke here.</p>
 					<div class="form-actions">
 						<button type="submit" class="primary">Pair a device</button>
 					</div>
 				</form>
 			}
+			<div id="outcome" class="outcome-slot" aria-live="polite"></div>
 			if v.Error != "" {
 				<p class="error" role="alert">{ v.Error }</p>
 			}
-			<section class="panel" aria-labelledby="devices-h">
+			<section id="devices" class="panel" aria-labelledby="devices-h" hx-get="/devices" hx-select="#devices" hx-swap="outerHTML" hx-trigger="every 5s">
 				<h2 id="devices-h">Paired devices</h2>
 				if len(v.List) == 0 && v.Error == "" {
 					<p class="muted">No device is paired.</p>
@@ -52,15 +53,19 @@ templ devicesPage(v devicesView) {
 // mintPage shows a fresh pairing code as a QR code and as its link.
 templ mintPage(v mintView) {
 	@shell("Pair a device") {
-		<section class="panel pair">
-			<p>Scan this with the device's camera, or open the link on it. It works once, until { v.Expires.Local().Format("15:04:05") }.</p>
-			<div class="qr">
-				@v.QR
-			</div>
-			<p class="pair-url"><code>{ v.URL }</code></p>
-			<p class="muted">The device warns that the certificate is self-signed: check that its SHA-256 fingerprint is the one munsu serve printed before you go on.</p>
-		</section>
+		@mintCode(v)
 	}
+}
+
+templ mintCode(v mintView) {
+	<section class="panel pair">
+		<p>Scan this with the device's camera, or open the link on it. It works once, until { v.Expires.Local().Format("15:04:05") }.</p>
+		<div class="qr">
+			@v.QR
+		</div>
+		<p class="pair-url"><code>{ v.URL }</code></p>
+		<p class="muted">The device warns that the certificate is self-signed: check that its SHA-256 fingerprint is the one munsu serve printed before you go on.</p>
+	</section>
 }
 
 // pairPage asks before it pairs, so a link preview or prefetch cannot use the code up.

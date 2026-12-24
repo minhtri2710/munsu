@@ -2,13 +2,15 @@
 // action from a page of another generation refused in place, and a confirmed restart, which the
 // page follows without a reload, then a fork and a rewind from the page.
 import { test, expect, signIn, mark, checkView } from "../fixtures.js";
+import { tab } from "../workspace.js";
 
-// shown is whether the action's result is on screen, below the sticky top bar.
+// shown is whether the action's result is on screen, inside its tab.
 const shown = (outcome) =>
   expect
     .poll(() => outcome.locator(".outcome").evaluate((e) => {
       const r = e.getBoundingClientRect();
-      return r.top >= document.querySelector(".topbar").getBoundingClientRect().bottom && r.bottom <= innerHeight;
+      const t = e.closest(".tab-body").getBoundingClientRect();
+      return r.top >= t.top && r.bottom <= t.bottom;
     }), { message: "the outcome is off screen" })
     .toBe(true);
 
@@ -20,9 +22,11 @@ test("inspect a seat, hold it, refuse a stale action, restart it", async ({ page
   await page.goto(rig.base + "/tasks/" + id);
   await expect(page.locator('[data-seat="soldier-1"] .pill')).toHaveText("alive", { timeout: 60_000 });
   await page.locator('[data-seat="soldier-1"]').getByRole("link", { name: "Inspect" }).click();
-  await expect(page).toHaveURL(rig.base + `/tasks/${id}/seats/soldier-1?uuid=${inspect().uuid}`);
+  // A live run needs no uuid in its address; the page still refreshes on the run it shows.
+  await expect(page).toHaveURL(rig.base + `/tasks/${id}/seats/soldier-1`);
+  await expect(page.locator("#seat-state")).toHaveAttribute("hx-get", new RegExp("uuid=" + inspect().uuid));
   const state = page.locator("#seat-state");
-  const outcome = page.locator("#outcome");
+  const outcome = tab(page).locator("#outcome");
   await expect(state).toHaveAttribute("data-gen", "1");
   await expect(page.locator('[data-session="1"]')).toContainText("pane · write");
   await expect(page.locator('[data-session="1"]')).toContainText("unknown");
@@ -42,7 +46,7 @@ test("inspect a seat, hold it, refuse a stale action, restart it", async ({ page
 
   // A page that shows another generation than the seat's changes nothing. The boxes checked before
   // a refresh stay checked.
-  const restart = page.locator("form").filter({ has: page.getByRole("button", { name: "Restart" }) });
+  const restart = tab(page).locator("form").filter({ has: page.getByRole("button", { name: "Restart" }) });
   await restart.getByText("end generation 1").click();
   await restart.getByText("start a new conversation").click();
   await page.evaluate(() => { document.getElementById("seat-state").dataset.seen = "1"; });
@@ -65,7 +69,7 @@ test("inspect a seat, hold it, refuse a stale action, restart it", async ({ page
   await checkView(page, info, "seat-restarted");
 
   // The fork form posts in place and starts a task whose seat says where it came from.
-  const fork = page.locator("form").filter({ has: page.getByRole("button", { name: "Fork" }) });
+  const fork = tab(page).locator("form").filter({ has: page.getByRole("button", { name: "Fork" }) });
   const forked = "fork." + info.project.name;
   await fork.getByLabel("New task id").fill(forked);
   await fork.getByText("start another agent from generation 2").click();
@@ -83,7 +87,7 @@ test("inspect a seat, hold it, refuse a stale action, restart it", async ({ page
   await expect(page.locator("[data-turn]")).toHaveCount(0);
   await page.getByRole("button", { name: "Rewind: list turns" }).click();
   await expect(page.locator("[data-turn]")).toHaveCount(2);
-  const rewind = page.locator("form").filter({ has: page.getByRole("button", { name: "Rewind", exact: true }) });
+  const rewind = tab(page).locator("form").filter({ has: page.getByRole("button", { name: "Rewind", exact: true }) });
   await checkView(page, info, "seat-turns");
   await rewind.getByLabel("Go back to the end of").selectOption("bbbbbbb1");
   await rewind.getByText("drop the later turns").click();

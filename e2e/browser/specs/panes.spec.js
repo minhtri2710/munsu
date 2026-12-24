@@ -1,0 +1,117 @@
+// The workspace's own parts: panes and tabs that keep what is typed in them, the layout across a
+// reload, the banner of a task that waits, a part that fails, and two windows of four live panes.
+import { test, expect, signIn, checkView } from "../fixtures.js";
+import { agent, tab, task } from "../workspace.js";
+
+test.use({ serviceWorkers: "block" });
+
+const start = (rig, id) => rig.munsu("start", id, "--project", "app", "--layout", "webloop", "-m", "Wait.");
+const chat = (id) => "/tasks/" + id + "/seats/soldier-1/chat";
+
+test("panes split, resize, take a tab and come back after a reload", async ({ page, rig }, info) => {
+  test.skip(info.project.name === "phone", "a phone shows one screen at a time");
+  const id = "panes.desktop";
+  start(rig, id);
+  await signIn(page, rig);
+  await agent(page, info, id, "soldier-1").click();
+  const box = page.getByRole("textbox", { name: "Message to " + id + "/soldier-1" });
+  await box.fill("kept while its tab moves");
+  await box.evaluate((el) => { el.dataset.same = "1"; });
+  const panes = page.locator("[data-pane]");
+  const split = (name) => panes.first().getByRole("button", { name, exact: true }).click();
+  await split("Split right");
+  await split("Split down");
+  await split("Split down");
+  await expect(panes).toHaveCount(4);
+  await expect(panes.first().getByRole("button", { name: "Split right: four panes at most" })).toBeDisabled();
+  await checkView(page, info, "four-panes");
+
+  // A separator takes the keyboard, and reports its place.
+  const sep = page.getByRole("separator", { name: "Resize panes left and right" });
+  const was = Number(await sep.getAttribute("aria-valuenow"));
+  await sep.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(sep).toHaveAttribute("aria-valuenow", String(was + 5));
+
+  // Moving the tab to another pane neither rebuilds it nor loses what was typed.
+  await panes.first().getByRole("tab", { name: id + " / soldier-1" }).click();
+  await panes.first().getByRole("button", { name: "Pane actions" }).click();
+  await page.getByRole("menuitem", { name: "Move tab to pane 4" }).click();
+  await expect(panes.last().getByRole("tab", { name: id + " / soldier-1" })).toHaveAttribute("aria-selected", "true");
+  await expect(box).toHaveValue("kept while its tab moves");
+  await expect(box).toHaveAttribute("data-same", "1");
+
+  const tabs = await page.getByRole("tab").allInnerTexts();
+  await page.reload();
+  await expect(panes).toHaveCount(4);
+  expect(await page.getByRole("tab").allInnerTexts()).toEqual(tabs);
+  for (const n of [4, 3, 2]) await page.getByRole("button", { name: "Close pane " + n }).click();
+  await expect(panes).toHaveCount(1);
+  rig.munsu("stop", id, "--discard");
+});
+
+test("a task that waits shows in the filters and the banner", async ({ page, rig }, info) => {
+  const id = "calm." + info.project.name, held = "held." + info.project.name;
+  for (const t of [id, held]) start(rig, t);
+  rig.munsu("hold", held + "/soldier-1");
+  await signIn(page, rig);
+  await expect(task(page, info, held)).toHaveAccessibleName(/needs you: soldier-1 is on hold/);
+  const show = page.getByRole("group", { name: "Show" });
+  await show.getByRole("button", { name: /^Needs you/ }).click();
+  await expect(task(page, info, id)).toHaveCount(0);
+  await checkView(page, info, "filter-needs-you");
+  await show.getByRole("button", { name: /^All/ }).click();
+  await agent(page, info, id, "soldier-1").click();
+  const banner = page.getByRole("region", { name: "Waiting on you" });
+  await expect(banner).toContainText(held + " · soldier-1 is on hold");
+  await checkView(page, info, "banner");
+  await banner.getByRole("button", { name: /^Open/ }).last().click();
+  await expect(banner).toHaveCount(0);
+  await expect(page).toHaveURL(rig.base + "/tasks/" + held);
+  await expect(page.locator("[data-pane]")).toHaveCount(info.project.name === "phone" ? 0 : 2);
+  for (const t of [id, held]) rig.munsu("stop", t, "--discard");
+});
+
+test("a part that fails leaves the rest of the workspace working", async ({ page, rig }, info) => {
+  const id = "fault." + info.project.name;
+  start(rig, id);
+  await page.route("**/ui/changes.js", (route) => route.fulfill({ contentType: "text/javascript", body: 'export const Changes = () => { throw new Error("made to fail"); }; export const Diff = Changes, HandinCard = Changes, VerdictCard = Changes;' }));
+  await signIn(page, rig);
+  await page.goto(rig.base + chat(id));
+  await page.getByRole("button", { name: "Changes and review" }).click();
+  await expect(page.getByRole("alert")).toContainText("This part of the page failed");
+  await expect(page.getByRole("alert")).toContainText("made to fail");
+  await checkView(page, info, "part-failed");
+  if (info.project.name === "phone") await page.getByRole("button", { name: "Close changes" }).click();
+  await page.getByRole("textbox", { name: "Message to " + id + "/soldier-1" }).fill("still works");
+  rig.munsu("stop", id, "--discard");
+});
+
+test("two windows of four live panes each answer at once", async ({ page, rig }, info) => {
+  test.skip(info.project.name === "phone", "a phone shows one screen at a time");
+  const ids = [1, 2, 3, 4].map((n) => "live" + n);
+  for (const t of ids) start(rig, t);
+  await signIn(page, rig);
+  // The page saves its own layout once its first tab has loaded.
+  await expect(tab(page).getByText("active tasks")).toBeVisible();
+  const pane = (n) => ({ id: n, tabs: [{ id: n + 10, path: "/tasks/live" + n + "/seats/soldier-1/" + (n % 2 ? "terminal" : "chat"), title: "" }], active: 0 });
+  await page.evaluate((l) => localStorage.setItem("munsu.layout", JSON.stringify(l)), { focus: 1, root: { dir: "row", ratio: 0.5, a: { dir: "col", ratio: 0.5, a: pane(1), b: pane(2) }, b: { dir: "col", ratio: 0.5, a: pane(3), b: pane(4) } } });
+  const windows = [page, await page.context().newPage()], streams = [0, 0];
+  for (const [i, w] of windows.entries()) {
+    w.on("request", (r) => { if (r.method() === "GET" && r.url().endsWith("/ui/events")) streams[i]++; });
+    await w.goto(rig.base + "/");
+    await expect(tab(w)).toHaveCount(4);
+    await expect(w.locator("[data-term-status]")).toHaveText(["live", "live"]);
+  }
+  const took = [];
+  for (const w of windows) for (const path of ["/ui/tree", "/tasks/live1", "/activity"]) {
+    took.push(await w.evaluate(async (p) => { const at = performance.now(); await (await fetch(p, { headers: { "X-Requested-With": "munsu" } })).text(); return performance.now() - at; }, path));
+  }
+  expect(streams, "one event stream for each window").toEqual([1, 1]);
+  expect(Math.max(...took), "a request waited for a connection: " + took.map(Math.round)).toBeLessThan(2000);
+  // Closing one window leaves the other's views live.
+  await windows[1].close();
+  await expect(page.locator("[data-term-status]")).toHaveText(["live", "live"]);
+  await checkView(page, info, "four-live-panes");
+  for (const t of ids) rig.munsu("stop", t, "--discard");
+});

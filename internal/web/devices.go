@@ -66,7 +66,12 @@ func (s *server) mint(w http.ResponseWriter, r *http.Request) {
 		s.respond(w, r, status, title, back, o)
 		return
 	}
-	s.render(w, r, http.StatusOK, mintPage(mintView{URL: link, QR: templ.Raw(string(sym.SVG(4))), Expires: exp}))
+	v := mintView{URL: link, QR: templ.Raw(string(sym.SVG(4))), Expires: exp}
+	if r.Header.Get("HX-Request") != "" {
+		s.render(w, r, http.StatusOK, mintCode(v))
+		return
+	}
+	s.render(w, r, http.StatusOK, mintPage(v))
 }
 
 func (s *server) revoke(w http.ResponseWriter, r *http.Request) {
