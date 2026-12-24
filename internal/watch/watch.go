@@ -93,7 +93,7 @@ type watcher struct {
 	memo      *memo
 	jobs      *pool
 	busy      map[key]bool    // what each queued or running job acts on
-	owed      map[string]bool // each seat, by tag, a pane pass owes a full poll, as another poll of it ran
+	owed      map[string]bool // each seat, by tag, a pane pass owes a full poll, as another poll of it ran or its flock was held
 	starting  map[string]int  // in-flight headless-start jobs per task ID
 	paned     time.Time       // when the running pane pass started
 	born      time.Time       // when this watcher was made

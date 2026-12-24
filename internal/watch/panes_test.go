@@ -475,22 +475,25 @@ func TestPanes(t *testing.T) {
 			}
 		}
 	})
-	// A full poll the pane pass owes a seat whose light poll still runs is made on the next file
-	// pass, once.
+	// A full poll the pane pass owes a seat, whose light poll still runs or whose task's flock is
+	// held as its read ends, is made on the next file pass that takes the flock, once.
 	t.Run("a light poll that runs as the pane pass comes", func(t *testing.T) {
 		t.Parallel()
 		for _, tc := range []struct {
 			row    string
 			meets  bool // the pane pass comes while the light poll runs, not after it
+			held   bool // the flock is taken in the pane pass's read, of a seat no longer young
 			state  proc.State
 			next   time.Duration // from then to the next file pass
 			first  string        // the notice kind the lead has before that pass, "" for none
 			second string        // and after it
 		}{
-			{"a dialog is flagged on the next file pass", true, proc.Alive, filePoll, "", "attention"},
-			{"a dialog of a seat no longer young by then", true, proc.Alive, quick, "", "attention"},
-			{"an exit is told at once", true, proc.Dead, filePoll, "exit", "exit"},
-			{"the light poll is over", false, proc.Alive, filePoll, "attention", "attention"},
+			{"a dialog is flagged on the next file pass", true, false, proc.Alive, filePoll, "", "attention"},
+			{"a dialog of a seat no longer young by then", true, false, proc.Alive, quick, "", "attention"},
+			{"an exit is told at once", true, false, proc.Dead, filePoll, "exit", "exit"},
+			{"the light poll is over", false, false, proc.Alive, filePoll, "attention", "attention"},
+			{"a dialog read as the flock is held", false, true, proc.Alive, filePoll, "", "attention"},
+			{"an exit read as the flock is held", false, true, proc.Dead, filePoll, "", "exit"},
 		} {
 			f := newFixture(t)
 			f.host.start = f.clock
@@ -509,6 +512,23 @@ func TestPanes(t *testing.T) {
 					}
 				}}
 				f.files()
+			} else if tc.held {
+				f.advance(quick)
+				var lk *store.Lock
+				f.host.onRead = map[string]func(){"t1/soldier-1": func() {
+					var err error
+					if lk, err = store.TryLockTasks(f.e.Home, []string{"t1"}); err != nil {
+						t.Error(err)
+					}
+				}}
+				f.panes()
+				f.host.onRead = map[string]func(){"t1/soldier-1": func() { t.Errorf("%s: a poll while the flock is held", tc.row) }}
+				for range 3 {
+					f.advance(filePoll)
+					f.files()
+				}
+				f.host.onRead = nil
+				lk.Unlock()
 			} else {
 				f.files()
 				f.panes()

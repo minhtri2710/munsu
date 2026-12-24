@@ -226,7 +226,9 @@ func (w *watcher) poll(k *task.Task, s string, full bool) {
 		})
 	}
 	kill := false
-	w.try(k, func(t *task.Task) { kill = w.polled(t, s, full, r) })
+	if !w.try(k, func(t *task.Task) { kill = w.polled(t, s, full, r) }) && full {
+		w.owed[tag] = true
+	}
 	if kill {
 		w.off(func() { err = host.Kill(at, id) })
 		if err != nil && !errors.Is(err, pane.ErrMismatch) {
