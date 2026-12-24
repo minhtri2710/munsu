@@ -48,15 +48,15 @@ the test, except the one 401, 404 or 409 a spec names just before the step that 
   to the first, and stops the task, with no reload.
 - `specs/pairing.spec.js` uses `munsu serve --lan` (HTTPS, self-signed) on loopback. The Devices
   page mints a pairing code, a second browser context pairs with it, the code is refused the
-  second time, and Revoke ends the device's sign-in.
-- `specs/views.spec.js` covers sign-in (refused, then accepted), the Devices page without
+  second time, and Revoke ends what the device's cookie admits.
+- `specs/views.spec.js` has two browsers open the address and both see the tasks, and covers the Devices page without
   `--lan`, the inbox of every task, a missing page and, on the desktop, the keyboard shortcuts
   (`?`, `g t`, `g i`, `/`, Ctrl K and Esc). It also searches for a word in a task's brief, live
   and stopped, and opens the hit's task page.
 
 - `specs/tabs.spec.js` opens two pages of one kind as tabs: every form acts on the task of its own tab
   and answers there, a refresh keeps the typed text, caret and focus, hidden and closed tabs ask for
-  nothing, and a sign-in that ended is seen though the element that asked is gone.
+  nothing, and a principal that ended is seen though the element that asked is gone.
 - `specs/panes.spec.js` splits, resizes and moves tabs between panes, reloads the layout, follows the
   banner, breaks one part on purpose, and runs two windows of four live panes over one stream each.
 - `specs/empty.spec.js` serves a home of its own with no project, then one whose tasks cannot be read.
@@ -105,7 +105,7 @@ rig in it:
 - `munsu serve` on a free loopback port, and `munsu serve --lan` on another one.
 
 Seats run on the tmux server at `h/.munsu/tmux.sock`, whose path the setup checks is at most 103
-bytes. Each spec signs in at `/login` with the API token.
+bytes. Each spec opens serve's address, which asks for no sign-in.
 
 Playwright runs the teardown after the last spec, whether specs passed or failed. The teardown
 ends what the setup started:
@@ -132,7 +132,7 @@ dirs it did not create.
 Under `MUNSU_E2E_OUT` (gitignored by default):
 
 - `screens/phone/*.png` and `screens/desktop/*.png`: a full-page screenshot of each view at
-  each viewport (sign-in, task list and start form, live task, terminal, typing, hand-in, round
+  each viewport (task list and start form, live task, terminal, typing, hand-in, round
   FAIL and PASS, inboxes, stop preview, stopped task, devices and pairing);
 - `report/index.html`: Playwright's HTML report (`npx playwright show-report out/report`);
 - `test-results/`: a failed test's screenshot, error context and trace

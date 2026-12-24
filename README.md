@@ -211,7 +211,8 @@ See [configuration](docs/configuration.md#schedules) for the on-disk format.
 ## Browser workbench
 
 `munsu serve` serves a browser workbench at `http://127.0.0.1:7373/`, next to the API under `/v1/`.
-`munsu serve` makes the API token (`~/.munsu/secrets/api-token`, see [HTTP API](docs/api.md)) and prints a one-click link that signs this machine's browser in. It lists
+Open that address in any browser on the same machine; there is no sign-in, so [anything on the machine
+that reaches the port controls munsu](docs/workbench.md#who-gets-in). It lists
 and starts tasks, shows seats, review rounds and the live journal, previews and confirms `stop`
 (including `--discard`), opens a round and dismisses a reader's FAIL, types into a seat's pane in
 its terminal (the seat is held while you type), reads and acks the lead's mail and sends messages, and

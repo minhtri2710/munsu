@@ -20,7 +20,7 @@ flowchart LR
     Task -->|"Run lifecycle hooks"| Plugins["Executable plugins"]
     Watch -->|"Run lifecycle hooks"| Plugins
     Client["HTTP client"] -->|"Bearer token"| Serve["munsu serve"]
-    Browser["Browser or paired phone"] -->|"Session or device cookie"| Serve
+    Browser["Browser or paired phone"] -->|"This machine, or a device cookie"| Serve
     Serve -->|"List, start, stop, review, send and type"| Task
     Serve -->|"Observe task changes"| Home
     Serve -->|"Signed webhooks"| Receiver["Webhook receiver"]

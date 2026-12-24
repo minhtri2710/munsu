@@ -16,8 +16,12 @@ No release has been tagged yet. Breaking changes below are for users of earlier 
   state is a workflow state, not the queue's.
 - Queued dependencies in `queue.yaml` now name the task ID and UUID together; old entries
   with dependency IDs alone do not load.
-- Workbench sessions use `munsu_session_<port>` instead of `munsu_session`. Reopen old seat
-  terminals: streams require the task UUID and, for a pane, the seat generation.
+- The workbench has no sign-in: any browser on the machine that runs `munsu serve` opens its address
+  and is in, and so is any other program there that reaches the port. `/login`, `/open` and the
+  workbench's use of the API token are gone; `/v1/` still asks for it. A request must name serve
+  by `localhost` or a loopback address, so a proxy that sends another `Host` is refused. See
+  [who gets in](docs/workbench.md#who-gets-in).
+- Reopen old seat terminals: streams require the task UUID and, for a pane, the seat generation.
 
 ### Changes
 

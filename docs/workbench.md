@@ -8,12 +8,12 @@ the binary, so it loads nothing from the network. Every
 action calls the same `task` functions as the matching command, so it has the same checks,
 refusals and caps; a refusal shows its why and its next step.
 
-Start it as the [HTTP API](api.md) is started. The first start makes the API token in
-`~/.munsu/secrets/api-token`, and every start prints a one-click link:
+Start it as the [HTTP API](api.md) is started, and open the address it prints in any browser on the
+same machine. There is no sign-in:
 
 ```sh
-munsu serve        # http://127.0.0.1:7373/
-# Open the workbench: http://127.0.0.1:7373/open?code=...
+munsu serve
+# Open the workbench: http://127.0.0.1:7373/
 ```
 
 The workbench opens no seat pane without a ready watcher; run it as `munsu service install` or
@@ -29,32 +29,37 @@ start an offline cache: only opening the installed app in standalone mode starts
 for installation varies by browser. A different port is another origin;
 installing from a temporary port leaves the app pointing at it the next time you start serve.
 
-Only versioned static files are available offline. Pages, task data, API replies, sign-in and
+Only versioned static files are available offline. Pages, task data, API replies and
 pairing links are never saved by the worker. An open journal or activity view resumes from its
 cursor after a network interruption. No offline action is queued for delivery.
 
-## Signing in
+## Who gets in
 
-Without `--lan`, serve listens only on loopback (`127.0.0.1:7373`; `--listen` takes another literal
-loopback address). Open the link serve printed: `GET /open?code=<code>` takes a one-time code that works for 5
-minutes, only from a loopback address, opens the session below and goes to `/`. The code is not the API
-token, which never appears in a URL. A wrong, expired or used code, or a request from the LAN, gets `401`
-and no cookie, and on this machine the sign-in page says the link was used, expired or not valid; a
-request from the LAN leaves the code alone. `/open` is never cached and sends no
-referrer. With `--lan`, serve prints the link for `https://127.0.0.1:<port>` beside the pairing code.
+munsu trusts the machine it runs on. serve admits a request to the workbench when all of these hold:
 
-Otherwise (after the session ends, or in another browser) open `/`: a page navigation without a
-session goes to `/login`, where you paste the API token once. A valid token or code opens a session in a `munsu_session_<port>` cookie (`HttpOnly`,
-`SameSite=Strict`, `Secure` over TLS, 12 hours). Including the listener port in the name prevents
-two local servers signing each other out. It is not a security boundary: browsers send cookies
-to all ports on the same host. The session lives in serve's memory, so a restart of
-serve or **Sign out** ends it, and the token itself is not kept. A session is bound to the token that opened it, so a SIGHUP reload that
-rotates the token ends it. A request that sends
-`Authorization: Bearer <api-token>` is admitted without a session. Any other request without
-credentials (a `fetch`, a post) gets `401`.
+- it comes from a loopback address, as serve's own socket sees it;
+- its `Host` is `localhost`, an address in `127.0.0.0/8` or `[::1]`, with the port serve listens on.
+  No other name is admitted, not even one that resolves to loopback;
+- it carries no `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP` or `Via` header;
+- no other site sent it: see [Security model](#security-model).
 
-With `--lan` the API token is accepted only from a loopback address; a paired device signs in with its
-own cookie instead (see [below](#devices)).
+Anything else gets `403`. With `--lan`, a paired device is admitted by its own cookie from any address
+(see [below](#devices)), and a browser on the LAN that is not paired gets a page that says to scan a
+pairing code. The API under `/v1/` always asks for its bearer token, and that token opens nothing in
+the workbench.
+
+**What this trust means:**
+
+- Anyone and anything on this machine that reaches the port controls munsu: every OS user, every
+  program, and a sandboxed process or container that shares the loopback network. Control means
+  starting coding agents, typing in their terminals and approving work.
+- An agent that munsu runs can reach the workbench without a credential. It can approve its own
+  hand-in, decide a workflow step that waits for you, and type in another seat's terminal. munsu
+  does not prevent this. Run an agent you do not trust in a VM or a container with a network of its
+  own.
+- An SSH tunnel to the port lends this trust to whoever is at its far end. So does a proxy on this
+  machine that rewrites `Host` and adds none of the headers above, as plain nginx does by default. Do
+  not put such a proxy in front of serve; use `--lan` for other devices.
 
 ## Views
 
@@ -73,7 +78,7 @@ own cookie instead (see [below](#devices)).
 | `/activity`, `/cost`, `/search` | Events of every run; spend and budgets; text search |
 | `/schedules` | Scheduled tasks |
 | `/devices` | Paired devices |
-| `/settings` | Conversations on paired devices, the keyboard shortcuts, **Sign out** |
+| `/settings` | Conversations on paired devices, the keyboard shortcuts, and on a paired device **Sign out** |
 
 Each address opens the workspace with that page as a tab, so links and bookmarks work; `?uuid=` pins
 one run of a task id.
@@ -110,10 +115,9 @@ not ready. A task the queue holds shows in the tree as queued.
 
 **Live updates.** A window holds one event stream, which carries the tree, read again every 2 seconds
 and sent when it changed, and the conversations, terminals and journals on screen. serve allows 12 live
-views a window, 8 windows a sign-in or device and 64 in all, and a view over that says so in its place.
-A page refreshes only while its tab is on screen. When the sign-in ends or another takes its place, the
-window drops what it shows and its unsent drafts, then reloads or goes to the sign-in page. A restart of
-serve counts as another sign-in.
+views a window, 8 windows for this machine, 8 for each paired device and 64 in all, and a view over that says so in its place.
+A page refreshes only while its tab is on screen. When its device is unpaired, or serve
+restarts, the window drops what it shows and its unsent drafts, then loads again.
 
 ### Workflows
 
@@ -255,14 +259,14 @@ Who reads a conversation:
 
 | Principal | From a loopback address | From elsewhere |
 | --- | --- | --- |
-| Sign-in or API bearer | yes | refused |
+| This machine, not paired | yes | not admitted |
 | Paired device | only while paired devices are allowed | only while paired devices are allowed |
 
 A paired device is one even when it connects from this machine. The address is the one munsu
-serve sees, so behind a proxy or a tunnel on this machine every request is a loopback one. **Allow paired devices** is off
-by default, is changed only by a sign-in or bearer on a loopback address, and is kept in
+serve sees, so what comes through a tunnel to this machine is this machine. **Allow paired devices** is off
+by default, is changed only from this machine, not by a paired device, and is kept in
 `~/.munsu/conversations.yaml`; a file munsu cannot read means off. An open conversation ends when
-the setting goes off, the device is revoked or the session ends. Where it is refused, a seat's
+the setting goes off, or the device is revoked. Where it is refused, a seat's
 rewind still lists its turns by time and newer commits, without their prompts. The setting covers
 conversations only: a paired device still sees seat terminals and munsu mail, which can show the
 same words. The browser's search never searches conversations.
@@ -339,8 +343,8 @@ ready, as the CLI does.
 ### Composer
 
 The message box under a seat's conversation sends what `munsu send <id>/<seat>` sends, **Queue**
-to ring the seat when its turn ends or **Steer** to ring it now. A paired device sends as the
-local sign-in does. It says when the seat is dead or on hold, or no watcher is ready. The box
+to ring the seat when its turn ends or **Steer** to ring it now. A paired device sends as
+this machine does. It says when the seat is dead or on hold, or no watcher is ready. The box
 never sends again by itself: when the reply to a send is lost, look at the conversation before
 sending again, as the message may have gone.
 
@@ -367,8 +371,8 @@ sending again, as the message may have gone.
   uploaded. A seat runs as your user, so it can still change a file after it was sent. A restart
   of serve forgets unsent uploads. No route serves a file back.
 - **@** names a file git tracks in the seat's own tree, or another seat of the task.
-- An unsent draft is kept in that browser window alone, for the seat and sign-in that typed it,
-  and is removed at sign-out. A restart of serve may drop it.
+- An unsent draft is kept in that browser window alone, for the seat and for this machine or
+  the device that typed it, and is removed at a device's sign-out. A restart of serve may drop it.
 
 ### Changes panel
 
@@ -416,8 +420,8 @@ its fingerprint, the one-time code and its 5-minute expiry. In short:
 - The device gets its own token in a `munsu_device` cookie (`HttpOnly`, `Secure`,
   `SameSite=Strict`, 400 days). munsu keeps only the token's SHA-256 in `~/.munsu/devices.yaml`.
 - Five wrong codes from one address in a minute are refused with `429` for the next minute.
-- The **Devices** page on this machine (a loopback sign-in) mints more codes with **Pair a device**,
-  as a QR code and a link. A paired device, or any LAN request, gets `403` for it.
+- The **Devices** page on this machine mints more codes with **Pair a device**,
+  as a QR code and a link. A paired device gets `403` for it, and an unpaired one `401`.
 
 ### Revoking a device
 
@@ -427,7 +431,7 @@ munsu device revoke <id>       # unpair; a running serve refuses its next reques
 ```
 
 The **Revoke** button on the Devices page does the same, and so does a paired device's own **Sign
-out**. A revoked device's requests get `401` (a page navigation goes to the sign-in page); serve
+out**. A revoked device's requests get `401` (a page navigation gets the page that says to pair); serve
 also ends the device's open event streams. An unknown id is refused with the step
 `munsu device list`. A seat cannot list or revoke devices.
 
@@ -436,20 +440,28 @@ also ends the device's open event streams. An unknown id is refused with the ste
 - **Loopback by default.** Without `--lan`, `--listen` must be a literal loopback address, and
   `--lan-host` is refused. Nothing listens on another address.
 - **With `--lan`, HTTPS only.** One TLS listener (TLS 1.2 or later), no plain HTTP and no redirect.
-  `/v1/` answers only on loopback (`401` elsewhere), the API token is accepted only from loopback,
-  and `/login` from the LAN refuses it and says to scan a pairing code. A paired device reaches the
-  workbench, not the API.
-- **Tokens.** A browser session id is random and held in memory; a device token is kept only as its
-  SHA-256, and a pairing code only as its SHA-256 in memory. munsu logs a device's id and address
-  when it pairs, never a token, a code or a session. Cookies are `HttpOnly` and `SameSite=Strict`.
-- **CSRF.** Every route runs behind Go's cross-origin protection: a state-changing request whose
-  `Origin` or `Sec-Fetch-Site` says another origin gets `403`.
+  `/v1/` answers only on loopback (`401` elsewhere). A paired device reaches the workbench, not the
+  API.
+- **This machine is trusted.** [Who gets in](#who-gets-in) says what that gives away.
+- **Tokens.** A device token is kept only as its SHA-256, and a pairing code only as its SHA-256 in
+  memory. munsu logs a device's id and address when it pairs, never a token or a code. The device
+  cookie is `HttpOnly` and `SameSite=Strict`.
+- **Other sites.** A page of another site, or of another port on this machine, can make your browser
+  send requests to serve. The `Host` check stops a site whose name was pointed at loopback (DNS
+  rebinding). A request whose `Sec-Fetch-Site` is `cross-site` or `same-site` gets `403`, except a
+  top-level navigation, so a link to the workbench works and a frame, script, image or `fetch` does
+  not. An `Origin` other than serve's gets `403`, and Go's cross-origin protection covers every
+  request that changes state. Streams, conversations, diffs and the workspace's other data
+  addresses refuse every navigation. serve sends no CORS header.
+- **Old browsers.** One that sends no `Sec-Fetch-Site` (Safari before 16.4) has only its own
+  same-origin policy, which keeps another site from reading serve's answers but not from sending a
+  `GET`.
 - **Page headers.** Every response carries `Cache-Control: no-store`, a `Content-Security-Policy`
   that allows scripts only from the page's own origin, `X-Frame-Options: DENY`,
-  `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
-- **Same trust as the API token.** A signed-in browser, like the token, is the lead for every
-  project in the home and can start coding agents; the [API](api.md) page's advice on keeping the
-  token from seats and on untrusted repositories applies.
+  `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and
+  `Cross-Origin-Resource-Policy` and `Cross-Origin-Opener-Policy`, both `same-origin`.
+- **Same trust as the API token.** A browser on this machine and a paired device are, like the token,
+  the lead for every project in the home and can start coding agents.
 
 ## For embedding
 
@@ -461,13 +473,13 @@ another host, such as a desktop app, can mount it. `Config` needs:
 | --- | --- |
 | `Home` | The munsu home. |
 | `Load` | Returns the current `task.Env` for an action, so a changed config is read. |
-| `Auth` | `func(token string) bool`: the host's check of a pasted or bearer token. |
 | `Log` | The logger. |
 
 Optional: `Events` (an `http.Handler` for a task's journal, mounted at `/tasks/{id}/events`; without
 it the task page does not stream), `Activity` (the same for every run's events, at
 `/activity/events`), `TermPoll` and `TermIdle` (the terminal's poll interval and idle
-time), and `LAN` (pairing; `nil` leaves every request as a loopback-only host serves it). `New`
+time), and `LAN` (pairing; `nil` admits this machine alone). The handler reads the
+listener's port from `http.LocalAddrContextKey`, which `http.Server` sets. `New`
 refuses a `Config` missing a required field. The boundary test in
 [`internal/boundaries_test.go`](../internal/boundaries_test.go) keeps `internal/web` from importing
 `internal/cli`, `internal/api` or cobra, and requires its actions to call the `task` functions the

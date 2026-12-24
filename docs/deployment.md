@@ -43,20 +43,17 @@ Gatekeeper may block it. Linux needs a graphical session with `xdg-open`.
 
 Keep the files in each platform directory together. On macOS run
 `./dist/macos/munsu.command` in Terminal. On Linux run `./dist/linux/munsu-desktop` in a
-terminal. Sign-in was tested only in Chrome using a test opener, not through Finder,
-`open`, Safari or Firefox. The Linux package was cross-built, not run.
+terminal. The launch was tested only with a test opener, not through Finder, `open` or a browser. The Linux package was cross-built, not run.
 
 The launcher runs its sibling `munsu serve --listen 127.0.0.1:0 --parent-stdin`, **not the
 watcher**. Use the [watcher](#watcher) separately. If tmux, git or an agent is missing,
 check the PATH in that terminal. The launcher never reads shell profiles. It opens the
-workbench through a private one-time redirect file (deleted on exit or after five minutes).
+workbench's address in the default browser and prints it in the terminal.
 Do not install the web app from this random port; use a fixed-port serve instead.
 
 Closing the browser window does not stop serve; reopen the address printed in the terminal.
 Quit the launcher with Ctrl-C to terminate its child. The parent-only stdin pipe closes even
-on a hard kill, so serve shuts down then too. A hard kill leaves a private (0600) redirect
-file containing a code with a five-minute lifetime. Expired redirects are cleaned up at the
-next launch.
+on a hard kill, so serve shuts down then too.
 
 ## Phones on the LAN
 
@@ -83,8 +80,7 @@ devices on the same network:
   for a minute. To mint more codes, open the workbench's **Devices** page on this machine
   (loopback) and use **Pair a device**. A paired device cannot mint codes.
 - **What a device can do.** A paired device gets the workbench. It does not get the HTTP API:
-  `/v1/` answers only on loopback, and the API token, as a bearer or through sign-in, is accepted
-  only from loopback.
+  `/v1/` answers only on loopback.
 - **Revoke.** `munsu device list` shows each device's id, name, pairing time and last-seen time.
   `munsu device revoke <id>`, the **Revoke** button on the Devices page, or the device's own sign
   out unpairs it. Its next request is refused, including on a running serve.

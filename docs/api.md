@@ -19,7 +19,7 @@ webhook secret below is never made for you.
 The listener is plain HTTP on `127.0.0.1:7373` by default. `--listen` only accepts a literal
 loopback address and port (IPv6 example: `[::1]:7373`). Every `/v1/` route requires
 `Authorization: Bearer <api-token>`. The same listener serves the [browser workbench](workbench.md)
-at `/`, which signs in with that token. Treat the token as lead access to **every** project in this
+at `/`, which needs no token from this machine: [who gets in](workbench.md#who-gets-in). Treat the token as lead access to **every** project in this
 home; it can start coding agents. Use a trusted tunnel or TLS proxy if a remote client needs access.
 `munsu serve --lan` opens only the workbench to paired devices on the LAN, over HTTPS; the API and
 the token stay loopback-only (see [Deployment](deployment.md#phones-on-the-lan)).
@@ -149,7 +149,7 @@ that runs the request again, so a client that retries later should read the task
 
 ## Seat terminal
 
-The [browser workbench](workbench.md) that serve offers at `/` (sign in with the API token) shows each running
+The [browser workbench](workbench.md) that serve offers at `/` shows each running
 seat of a live task in a terminal, linked from the task page as **Terminal**, at
 `/tasks/{id}/seats/{seat}/terminal`. It draws the seat's pane live, including its colors and
 scrollback, over the window's one event stream, and the lead can type into it from the keyboard or the key bar (Esc, Tab, Ctrl-C,
@@ -161,7 +161,7 @@ as the key `ctrl+@`.
 - **Typing holds the seat.** The first key of a typing session puts the seat on hold, as
   `munsu hold` does, so the watcher does not ring its pane while the lead types. The session
   ends after 5 seconds without a key, when every page that typed into it leaves or loses its
-  connection, when the sign-in ends, or when the task stops. Its end takes off the hold only if
+  connection, when its device is unpaired, or when the task stops. Its end takes off the hold only if
   the session put it on: a hold placed before the session with `munsu hold` stays, and so
   does one placed during it, since `munsu hold` takes over the session's hold. The task page
   notes a seat the workbench holds. A page whose input arrives after its seat's last page left
@@ -195,8 +195,7 @@ as the key `ctrl+@`.
   while the program hides it.
 
 The input
-and leave posts use the session cookie and refuse cross-origin requests, as the other workbench
-forms do.
+and leave posts refuse cross-origin requests, as the other workbench forms do.
 
 ## Webhooks
 
