@@ -147,7 +147,7 @@ function Start({ project, close }) {
 }
 
 export const KEYS = [["Ctrl K or ⌘ K", "go to a task, agent, page or action"], ["/", "filter the tree"], ["g t", "overview"], ["g r", "reviews"], ["g a", "agents"], ["g w", "workflows"],
-  ["g e", "activity"], ["g c", "cost"], ["g i", "inbox"], ["g d", "devices"], ["j / k", "next or previous file of a hand-in"], ["↑ ↓ ← →", "move in the tree, the tabs and the menus, or size a pane"], ["?", "these keys"], ["Esc", "close"]];
+  ["g e", "activity"], ["g c", "cost"], ["g i", "inbox"], ["g d", "devices"], ["j / k", "next or previous file of a hand-in"], ["Enter", "send the message"], ["Shift Enter", "a new line in the message"], ["@", "name a file or an agent in the message"], ["↑ ↓ ← →", "move in the tree, the tabs and the menus, or size a pane"], ["?", "these keys"], ["Esc", "close"]];
 export function help() {
   openDialog("Keyboard shortcuts", () => html`<dl class="kv keys-list">${KEYS.map(([k, what]) => html`<div><dt><kbd>${k}</kbd></dt><dd>${what}</dd></div>`)}</dl>`);
 }
