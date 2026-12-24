@@ -273,6 +273,12 @@ func TestOpen(t *testing.T) {
 	} {
 		w := get(c.from, c.code, nil)
 		h := w.Header()
+		// A link a loopback browser could not use says so, alike for every bad code, and only
+		// there; the LAN is told of no token file.
+		body, loop := w.Body.String(), c.from != "192.168.1.50:5000"
+		if strings.Contains(body, "used, expired or not valid") != (loop && !c.cookie) || strings.Contains(body, "api-token") && !loop {
+			t.Errorf("%s: says of the link: %s", c.name, body)
+		}
 		if w.Code != c.status || (len(w.Result().Cookies()) > 0) != c.cookie || c.cookie && (!strings.Contains(w.Body.String(), `content="0;url=/"`) || strings.Contains(w.Body.String(), code)) ||
 			h.Get("Referrer-Policy") != "no-referrer" || h.Get("Cache-Control") != "no-store" {
 			t.Errorf("%s: %d %v %v; want %d, cookie %v, no-referrer and no-store", c.name, w.Code, w.Result().Cookies(), h, c.status, c.cookie)
@@ -290,6 +296,23 @@ func TestOpen(t *testing.T) {
 				t.Errorf("session after the token rotated: %d, want 401", got)
 			}
 		}
+	}
+
+	// The sign-in page by itself says nothing of a link; a source that failed too often is told to
+	// wait, and nothing of the codes it tried.
+	plain := httptest.NewRequest("GET", "/login", nil)
+	plain.RemoteAddr = "127.0.0.1:5000"
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, plain)
+	if body := w.Body.String(); w.Code != 200 || strings.Contains(body, "used, expired") || strings.Contains(body, "wait a minute") {
+		t.Errorf("GET /login: %d %s", w.Code, body)
+	}
+	for range 5 {
+		get("127.0.0.2:5000", "wrong", nil)
+	}
+	w = get("127.0.0.2:5000", "wrong", nil)
+	if body := w.Body.String(); w.Code != 429 || w.Header().Get("Retry-After") != "60" || !strings.Contains(body, "wait a minute") || strings.Contains(body, "used, expired") {
+		t.Errorf("throttled link: %d %v %s", w.Code, w.Header(), body)
 	}
 
 	// A followed journal stream, of one task or of every run's activity, ends once its session

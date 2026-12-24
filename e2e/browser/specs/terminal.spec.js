@@ -114,13 +114,20 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
   await expect(rows).toContainText("bottom-mark");
   const screen = page.locator("[data-term-screen]");
   await screen.evaluate((el) => { el.scrollTop = 0; });
+  const jump = page.getByRole("button", { name: "Jump to latest" });
+  // Scrolled up alone offers nothing; newer output below does.
+  await page.waitForTimeout(500);
+  await expect(jump).toHaveCount(0);
   rig.tmux("send-keys", "-t", rig.pane(seat), "-l", "--", "-later");
   await expect.poll(() => rig.capture(seat)).toContain("bottom-mark-later");
   await page.waitForTimeout(800);
   expect(await screen.evaluate((el) => el.scrollTop)).toBe(0);
   await expect(rows).not.toContainText("bottom-mark-later");
-  await screen.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await checkView(page, info, "workspace-terminal-behind");
+  await jump.click();
   await expect(rows).toContainText("bottom-mark-later");
+  await expect(jump).toHaveCount(0);
+  expect(await screen.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(4);
 
   // Ctrl C goes to the seat while text elsewhere on the page is selected, and copies the
   // terminal's own selection. The posts are answered here: a real ^C would end the seat.
@@ -199,6 +206,7 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
       while (Date.now() < until);
     }, loss);
     await expect(status, loss).toHaveText("disconnected");
+    await expect(page.locator("[data-term-notice]"), loss).toContainText("Queued keys discarded");
     await page.waitForTimeout(300);
     expect(posts.length, loss).toBe(queued);
     if (back) await page.evaluate((type) => window.dispatchEvent(new Event(type)), back);
@@ -214,6 +222,9 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
     window.workspaceStream.dispatchEvent(new Event("error"));
   });
   await expect(status).toHaveText("disconnected");
+  // Nothing was queued, so nothing is said to be discarded.
+  await expect(page.locator("[data-term-notice]")).toContainText("Connection lost.");
+  await expect(page.locator("[data-term-notice]")).not.toContainText("discarded");
   await expect(key("Ctrl")).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator("[data-term-key]:enabled")).toHaveCount(0);
   await page.getByRole("button", { name: "Reopen terminal" }).click();
@@ -347,4 +358,33 @@ test("terminal frames draw colours, wide text and large screens", async ({ page,
   console.log(`${info.project.name}: four 2000-line terminals: first ${got.first.toFixed(0)} ms, next ${got.next.toFixed(0)} ms`);
   expect(got.first).toBeLessThan(3000);
   expect(got.next).toBeLessThan(500);
+});
+
+test("an ended seat shows its last screen and takes no keys until it is restarted", async ({ page, rig }, info) => {
+  const id = "ended." + info.project.name;
+  const seat = id + "/soldier-1";
+  rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
+  await signIn(page, rig);
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/terminal");
+  const status = page.locator("[data-term-status]");
+  const rows = page.locator(".term-rows");
+  await expect(rows).toContainText("fake ready");
+  // The watcher saves what it reads of the screen; then the process ends.
+  rig.tmux("send-keys", "-t", rig.pane(seat), "-l", "--", "last-words");
+  await expect(rows).toContainText("last-words");
+  await page.waitForTimeout(3000);
+  process.kill(Number(rig.tmux("display-message", "-p", "-t", rig.pane(seat), "#{pane_pid}").trim()), "SIGKILL");
+  await expect(status).toHaveText("ended");
+  await expect(page.getByText("Last screen munsu kept, not live.")).toBeVisible();
+  await expect(page.getByText("munsu restart " + seat)).toBeVisible();
+  await expect(rows).toContainText("last-words");
+  await expect(page.locator("[data-term-key], .term-field")).toHaveCount(0);
+  await checkView(page, info, "workspace-terminal-ended");
+  // A restart brings the live screen back by itself.
+  rig.munsu("restart", seat);
+  await expect(status).toHaveText("live");
+  await expect(rows).toContainText("fake ready");
+  await expect(page.getByText("Last screen munsu kept, not live.")).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Type into " + seat })).toHaveCount(1);
+  rig.munsu("stop", id, "--discard");
 });

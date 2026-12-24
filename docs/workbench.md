@@ -39,7 +39,8 @@ Without `--lan`, serve listens only on loopback (`127.0.0.1:7373`; `--listen` ta
 loopback address). Open the link serve printed: `GET /open?code=<code>` takes a one-time code that works for 5
 minutes, only from a loopback address, opens the session below and goes to `/`. The code is not the API
 token, which never appears in a URL. A wrong, expired or used code, or a request from the LAN, gets `401`
-and no cookie, and a request from the LAN leaves the code alone. `/open` is never cached and sends no
+and no cookie, and on this machine the sign-in page says the link was used, expired or not valid; a
+request from the LAN leaves the code alone. `/open` is never cached and sends no
 referrer. With `--lan`, serve prints the link for `https://127.0.0.1:<port>` beside the pairing code.
 
 Otherwise (after the session ends, or in another browser) open `/`: a page navigation without a

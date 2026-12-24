@@ -22,6 +22,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
@@ -138,6 +139,11 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string, headless 
 	ver, err := a.Version()
 	if err != nil {
 		return nil, err
+	}
+	// Before any seat: a live pass of a version start refuses would prove nothing, and its
+	// failure would blame the harness's own config.
+	if p := a.TooOld(ver); p != nil {
+		return nil, &refusal.Refusal{Why: p.Note, Step: p.Step}
 	}
 	id := "verify-" + hex.EncodeToString(random(4))
 	pl, again := placeOf(e.Home, id), VerifyCmd(h, layoutName, project, headless)

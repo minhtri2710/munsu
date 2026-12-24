@@ -2,7 +2,7 @@
 // is typed is posted to the view that channel names, in order, one batch at a time. A view's
 // keys never move to another: when a view goes, what it had not sent is discarded.
 import { html, useState, useRef, useEffect, api, useChannel } from "./lib.js";
-import { Btn, Chip, ask } from "./kit.js";
+import { Btn, Chip, JumpLatest, ask } from "./kit.js";
 import { screen, keyBytes } from "./terminal-screen.js";
 
 // BATCH is the most bytes one post types; serve refuses more.
@@ -36,11 +36,12 @@ function sender({ view, input, leave }, refused, lost) {
       if (queue) later();
       return;
     }
+    const dropped = queue !== "";
     queue = "";
     if (res.data?.refused) {
       held = true;
       refused(res.data.refused);
-    } else lost(true);
+    } else lost(true, dropped);
   }
   return {
     type(data) {
@@ -50,6 +51,7 @@ function sender({ view, input, leave }, refused, lost) {
     },
     resume() { held = false; },
     get busy() { return busy; },
+    get queued() { return queue !== ""; },
     stop() {
       if (over) return;
       over = true;
@@ -68,6 +70,10 @@ export function Terminal({ run, seat, visible }) {
   const [hold, setHold] = useState(false);
   const [ctrl, setCtrl] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // over is set once the seat runs no process: the screen is its last one, or none was kept.
+  const [over, setOver] = useState(null);
+  // behind is set while newer output waits below a reader who scrolled up.
+  const [behind, setBehind] = useState(false);
   // stopped is why this view is over until it is reopened: lost, or ended.
   const [stopped, setStopped] = useState("");
   const box = useRef(), rows = useRef(), field = useRef(), draw = useRef();
@@ -85,8 +91,10 @@ export function Terminal({ run, seat, visible }) {
     if (!draw.current) return;
     if (now.frame && (!now.follow || selected())) {
       now.pending = frame;
+      setBehind(!now.follow);
       return;
     }
+    setBehind(false);
     now.pending = null;
     now.frame = frame;
     draw.current.draw(frame);
@@ -99,6 +107,13 @@ export function Terminal({ run, seat, visible }) {
     box.current.scrollTop = box.current.scrollHeight;
   };
   const catchUp = () => { if (now.pending && now.follow && !selected()) show(now.pending); };
+  const latest = () => {
+    getSelection().removeAllRanges();
+    now.follow = true;
+    catchUp();
+    box.current.scrollTop = box.current.scrollHeight;
+    box.current.focus({ preventScroll: true });
+  };
   const scrolled = () => {
     const el = box.current;
     now.follow = el.scrollHeight - el.scrollTop - el.clientHeight < 4;
@@ -113,8 +128,8 @@ export function Terminal({ run, seat, visible }) {
     setCtrl(false);
     if (field.current) field.current.value = "";
   };
-  const lost = (sending) => {
-    setNote({ why: sending ? "Delivery of the last batch is unknown. Queued keys discarded." : "Connection lost. Queued keys discarded.", reopen: true });
+  const lost = (sending, dropped) => {
+    setNote({ why: (sending ? "Delivery of the last batch is unknown." : "Connection lost.") + (dropped ? " Queued keys discarded." : ""), reopen: true });
     quit("lost");
   };
 
@@ -129,6 +144,7 @@ export function Terminal({ run, seat, visible }) {
       now.follow = true;
       setHold(false);
       setNote(null);
+      setOver(null);
       setInfo(v);
     },
     screen(f) {
@@ -136,10 +152,23 @@ export function Terminal({ run, seat, visible }) {
       show(f);
     },
     // Called as the stream drops, before any queued batch can be due.
-    lost() { if (now.send) lost(now.send.busy); },
+    lost() { if (now.send) lost(now.send.busy, now.send.queued); },
+    // The seat's process ended. A restart is another generation, which mounts this anew.
+    last(f) {
+      now.frame = now.pending = null;
+      draw.current?.clear();
+      setBehind(false);
+      show(f);
+      const what = f.lines.length > 0 ? "Last screen munsu kept, not live." : f.unread ? "The screen munsu saved of this seat cannot be read; see the munsu serve logs." : "munsu kept no screen of this seat.";
+      setOver({ kept: f.lines.length > 0, what, why: f.why, step: f.step });
+      setInfo((i) => i && { ...i, input: "" });
+      setNote(null);
+      quit("ended");
+    },
     typing: ({ typing }) => setHold(typing),
     notice: (n) => setNote((old) => (old?.resume ? old : n)),
     refused(n) {
+      setBehind(false);
       now.frame = now.pending = null;
       draw.current?.clear();
       setInfo(null);
@@ -257,7 +286,9 @@ export function Terminal({ run, seat, visible }) {
       ${hold && html`<span data-term-hold><${Chip} tone="warn">on hold while you type<//></span>`}
       ${info?.headless && html`<span class="muted">run output</span>`}
     </div>
-    <div class="term" ref=${box} tabindex="0" role="log" aria-live="off" aria-label=${"Terminal of " + tag} data-term-screen
+    ${over && html`<p class="term-over" role="status">${over.what} ${over.why}${over.step ? ". Next step: " + over.step : ""}</p>`}
+    <div class="term-frame">
+    <div class="term" hidden=${over && !over.kept} ref=${box} tabindex="0" role="log" aria-live="off" aria-label=${"Terminal of " + tag} data-term-screen
       onScroll=${scrolled}
       onKeyDown=${(e) => { if (e.key === "Enter" && e.target === box.current && writable) { e.preventDefault(); field.current.focus(); } }}
       onClick=${() => { if (writable && getSelection().isCollapsed) field.current.focus({ preventScroll: true }); }}>
@@ -268,6 +299,8 @@ export function Terminal({ run, seat, visible }) {
         oncompositionstart=${(e) => { now.composing = true; e.target.classList.add("composing"); }}
         oncompositionend=${(e) => { now.composing = false; e.target.classList.remove("composing"); commit(); }}
         onPaste=${(e) => { e.preventDefault(); if (typing) paste(e.clipboardData.getData("text/plain")); }}></textarea>`}
+    </div>
+    ${behind && html`<${JumpLatest} onClick=${latest} />`}
     </div>
     ${(note || info?.readOnly) && html`<div class="term-note" data-term-notice role="status">
       ${info?.readOnly && html`<p>Read-only. ${info.readOnly.why}. ${info.readOnly.step && "Next step: " + info.readOnly.step}</p>`}

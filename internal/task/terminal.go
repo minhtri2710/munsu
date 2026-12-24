@@ -71,6 +71,9 @@ var ErrStopped = errors.New("task stopped")
 // ErrRestarted ends a terminal when the pane seat changed generation.
 var ErrRestarted = errors.New("seat restarted")
 
+// ErrExited is the cause of a terminal's refusal once no process of the seat's runs.
+var ErrExited = errors.New("seat exited")
+
 // terminalOut is how much of a headless run's output a View reads from its end.
 const terminalOut = 1 << 20
 
@@ -167,7 +170,30 @@ func (tm *Terminal) pane(e Env, locked bool) (*Task, pane.Host, proc.Ident, erro
 // gone is the refusal for seat tm whose pane holds no process of the seat's.
 func (tm *Terminal) gone(e Env, t *Task) error {
 	step, _ := e.DeadStep(t, tm.Seat)
-	return &refusal.Refusal{Why: "seat " + tm.tag() + " is not running: its process exited or its pane was closed", Step: step}
+	return &refusal.Refusal{Why: "seat " + tm.tag() + " is not running: its process exited or its pane was closed", Step: step, Cause: ErrExited}
+}
+
+// LastScreen is the screen munsu last saved of the seat's pane in this generation, as plain
+// text, up to ScreenLines of it, and none when it saved none. A seat can write its task dir, so
+// the file is read as that dir's own and its escapes are dropped.
+func (tm *Terminal) LastScreen(e Env) ([]string, error) {
+	t, _, _, err := tm.pane(e, false)
+	if err != nil {
+		return nil, err
+	}
+	data, err := t.dir.ReadFile(t.SeatDir(tm.Seat).Screen(), 1<<20)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	s := strings.TrimRight(esc.Strip(string(data)), "\n ")
+	if s == "" {
+		return nil, nil
+	}
+	l := strings.Split(s, "\n")
+	return l[max(0, len(l)-ScreenLines):], nil
 }
 
 // View reads the seat's screen to draw it, with up to lines of scrollback: a pane seat's with

@@ -57,6 +57,9 @@ button:disabled, .btn:disabled:hover { cursor: default; opacity: .42; filter: no
 .ib:disabled:hover { background: none; }
 button.linkish { color: var(--run); text-decoration: underline; text-underline-offset: 2px; }
 
+/* a way back to the newest; the view that shows it places it */
+.jump { box-shadow: var(--shadow); }
+
 /* segmented control */
 .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 99px; background: var(--field); border: 1px solid var(--line); }
 .seg button { display: flex; flex: 1 0 auto; align-items: center; justify-content: center; gap: 5px; min-height: 26px; padding: 0 10px; border-radius: 99px; font-size: 12px; font-weight: 500; color: var(--text-2); white-space: nowrap; }

@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/url"
+	"runtime"
 	"strconv"
 	"time"
 
@@ -441,7 +442,8 @@ templ archiveSection(v boardView) {
 }
 
 // loginPage is sign-in with the API token; lan is a request from the LAN, which pairs instead.
-templ loginPage(refused, lan bool) {
+// refused is a token that did not check, and link why a one-time link signed nothing in.
+templ loginPage(refused, lan bool, link linkRefusal) {
 	<!DOCTYPE html>
 	<html lang="en">
 		@head("Sign in")
@@ -453,7 +455,16 @@ templ loginPage(refused, lan bool) {
 					<p class="muted">The API token works only on the machine that runs munsu serve. To use the workbench from this device, scan the pairing code that <code>munsu serve --lan</code> prints, or that its Devices page shows, on that machine.</p>
 				} else {
 					<h1>Sign in to the workbench</h1>
+					switch link {
+						case linkBad:
+							<p class="error" role="alert">That sign-in link was used, expired or not valid. Restart munsu serve for a new one, which also signs out every other browser, or paste the token below.</p>
+						case linkThrottled:
+							<p class="error" role="alert">Too many failed tries from this address; wait a minute, then open the link again or paste the token below.</p>
+					}
 					<p class="muted">Paste the API token from <code>~/.munsu/secrets/api-token</code>. The browser keeps a session cookie, never the token.</p>
+					if runtime.GOOS == "darwin" {
+						<p class="muted">To copy it, run <code>pbcopy &lt; ~/.munsu/secrets/api-token</code> on this machine.</p>
+					}
 					if refused {
 						<p class="error" role="alert">That token is not valid.</p>
 					}

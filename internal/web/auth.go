@@ -227,7 +227,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.local(r) {
-		s.render(w, r, http.StatusUnauthorized, loginPage(false, true))
+		s.render(w, r, http.StatusUnauthorized, loginPage(false, true, linkNone))
 		return
 	}
 	src := device.Source(r.RemoteAddr)
@@ -239,12 +239,22 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	token := strings.TrimSpace(r.PostForm.Get("token"))
 	if token == "" || !s.cfg.Auth(token) {
 		s.loginFails.fail(src)
-		s.render(w, r, http.StatusUnauthorized, loginPage(true, false))
+		s.render(w, r, http.StatusUnauthorized, loginPage(true, false, linkNone))
 		return
 	}
 	s.signIn(w, r, token)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
+
+// linkRefusal is why a one-time link signed nothing in. A used, expired and wrong code are one,
+// so the page tells them apart for no one.
+type linkRefusal int
+
+const (
+	linkNone linkRefusal = iota
+	linkBad
+	linkThrottled
+)
 
 // open is the one-click sign-in link serve prints: from a local address only, a one-time code
 // that is live opens a session bound to the API token in force now, and the code is used up. A
@@ -253,21 +263,21 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 // it on as a referrer (secure sets both).
 func (s *server) open(w http.ResponseWriter, r *http.Request) {
 	if !s.local(r) {
-		s.render(w, r, http.StatusUnauthorized, loginPage(false, true))
+		s.render(w, r, http.StatusUnauthorized, loginPage(false, true, linkNone))
 		return
 	}
 	if err := s.cfg.Open.Codes.Redeem(r.URL.Query().Get("code"), device.Source(r.RemoteAddr)); err != nil {
-		status := http.StatusUnauthorized
+		status, why := http.StatusUnauthorized, linkBad
 		if errors.Is(err, device.ErrThrottled) {
-			status = http.StatusTooManyRequests
+			status, why = http.StatusTooManyRequests, linkThrottled
 			w.Header().Set("Retry-After", "60")
 		}
-		s.render(w, r, status, loginPage(false, false))
+		s.render(w, r, status, loginPage(false, false, why))
 		return
 	}
 	token := s.cfg.Open.Token()
 	if token == "" || !s.cfg.Auth(token) {
-		s.render(w, r, http.StatusUnauthorized, loginPage(false, false))
+		s.render(w, r, http.StatusUnauthorized, loginPage(false, false, linkNone))
 		return
 	}
 	s.signIn(w, r, token)

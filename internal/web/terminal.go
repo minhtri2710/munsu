@@ -281,6 +281,14 @@ type screen struct {
 	Y     int      `json:"y"`
 }
 
+// lastScreen is the screen of a seat that runs no process any more, and why.
+type lastScreen struct {
+	screen
+	notice
+	// Unread is a saved screen that is there but cannot be read; the log says why.
+	Unread bool `json:"unread,omitempty"`
+}
+
 // notice is a channel's word on why it shows no screen, a refusal's why and step.
 type notice struct {
 	Why  string `json:"why"`

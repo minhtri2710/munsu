@@ -390,7 +390,7 @@ func TestVerify(t *testing.T) {
 // verifyHost sets f up for a verify of fake on layout duo, its reader on clone so the writer
 // and the reader are two passes, with no verified rows, and returns the host its seats run on.
 func verifyHost(t *testing.T, f *fixture, worktree string) *simHost {
-	noErr(t, os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(plantHarness), 0o600))
+	noErr(t, os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(plantHarness+f.minVersion), 0o600))
 	noErr(t, os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, worktree: clone", 1)), 0o600))
 	os.Remove(f.e.Home.Verified())
 	f.e.Config.Projects["p"] = config.Project{Path: filepath.Join(t.TempDir(), "no-primary"), Worktree: worktree}
@@ -513,6 +513,9 @@ func TestVerifyRefusals(t *testing.T) {
 		// kept: the refusal leaves the earlier verify's seats to the Human.
 		kept bool
 	}{
+		{"the harness is below min_version", func(t *testing.T, f *fixture, _ string) { f.minVersion = "min_version: \"1.1\"\n" },
+			"fake 1.0 is below min_version 1.1; upgrade fake", false},
+		{"the harness is at min_version", func(t *testing.T, f *fixture, _ string) { f.minVersion = "min_version: \"1.0\"\n" }, "", false},
 		{"verify.lock held", func(t *testing.T, f *fixture, _ string) {
 			lk, _ := os.OpenFile(f.e.Home.VerifyLock(), os.O_CREATE|os.O_RDWR, 0o600)
 			t.Cleanup(func() { lk.Close() })

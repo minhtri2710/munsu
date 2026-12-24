@@ -589,9 +589,17 @@ func (p *Problem) Next() string {
 
 func (p *Problem) Error() string { return p.Note + "; " + p.Next() }
 
+// TooOld is why a at version runs nothing, nil when version is a's min_version or later.
+func (a *Adapter) TooOld(version string) *Problem {
+	if a.MinVersion == "" || !older(version, a.MinVersion) {
+		return nil
+	}
+	return &Problem{Note: fmt.Sprintf("%s %s is below min_version %s", a.Name, version, a.MinVersion), Step: "upgrade " + a.Name}
+}
+
 func (a *Adapter) Check(v *Verified, version string, k Key, verify string) (warn, err *Problem) {
-	if a.MinVersion != "" && older(version, a.MinVersion) {
-		return nil, &Problem{Note: fmt.Sprintf("%s %s is below min_version %s", a.Name, version, a.MinVersion), Step: "upgrade " + a.Name}
+	if p := a.TooOld(version); p != nil {
+		return nil, p
 	}
 	ok, other := v.Pass(a.Name, version, k)
 	if ok {

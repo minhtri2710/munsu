@@ -175,6 +175,10 @@ as the key `ctrl+@`.
   of its stderr, as `munsu view` does, and takes no keys. Keys are refused, with the reason and
   the next step, once the seat's process has exited (`munsu restart`), when its state cannot be
   read, or when the task has stopped. Only the lead can open a terminal, never a seat.
+- **Ended seats.** Once a seat's process has exited or its pane was closed, the terminal shows the
+  last screen munsu kept of this generation, the kept pane's own or else the watcher's saved text,
+  says it is not live and takes no keys; it says so when none was kept. A restart brings the live
+  screen back. Like the live terminal, it is not redacted.
 - **Screen safety.** munsu passes only color and style escapes, and on rex its moves over blank
   cells, from the pane to the browser, which draws the rows as text, so the pane's program cannot
   set the page's title, read its clipboard, query the terminal or add a link.
