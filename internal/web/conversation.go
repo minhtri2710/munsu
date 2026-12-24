@@ -94,7 +94,7 @@ func (s *server) conversation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	page, err := s.talks.Page(conversationEnv(s.cfg.Home), id, seat, q.Get("uuid"), q.Get("before"))
+	page, err := s.talks.Page(r.Context(), conversationEnv(s.cfg.Home), id, seat, q.Get("uuid"), q.Get("before"))
 	// The read may be slow, and the setting or the principal may have changed meanwhile.
 	if refused() || !s.live(whoOf(r)) {
 		return
@@ -140,7 +140,10 @@ func (s *server) followConversation(ctx context.Context, id, seat, uuid string, 
 		var page task.ConversationPage
 		changed := err == nil && (first || now != stamp)
 		if changed {
-			page, err = s.talks.Page(e, id, seat, uuid, "")
+			page, err = s.talks.Page(ctx, e, id, seat, uuid, "")
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		if err != nil {
 			n := notice{"the conversation cannot be read", "see the munsu serve logs"}

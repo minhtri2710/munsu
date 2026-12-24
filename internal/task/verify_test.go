@@ -896,7 +896,7 @@ func TestEvidenceRedacts(t *testing.T) {
 	sha := strings.Repeat("0123456789abcdef", 4)[:40]
 	opaque := strings.Repeat("Ab3", 14)
 	// A search reads line by line, so what spans lines is blanked before the text is split.
-	for _, l := range lines("a\n-----BEGIN PRIVATE KEY-----\nMIIEow/IBAAK\n-----END PRIVATE KEY-----\nb\nmachine db.test\nlogin app\npassword MIIEfakepw\ncurl http://db.test \\\n  -u app:MIIEfakepw", 0, 0, SearchMail, time.Time{}) {
+	for _, l := range lines("a\n-----BEGIN PRIVATE KEY-----\nMIIEow/IBAAK\n-----END PRIVATE KEY-----\nb\nmachine db.test\nlogin app\npassword \"a \\\"q\\\" MIIEfakepw\"\ncurl http://db.test \\\n  -u app:MIIEfakepw", 0, 0, SearchMail, time.Time{}) {
 		if strings.Contains(l.text, "MIIE") {
 			t.Errorf("search line %q holds the key", l.text)
 		}
@@ -987,6 +987,52 @@ func TestEvidenceRedacts(t *testing.T) {
 		{"Authorization: SharedKey app:fakepw12345", "Authorization: SharedKey [redacted]"},
 		{"Authorization: failed for user app2", "Authorization: failed for user app2"},
 		{"authorization: token is not valid here", "authorization: token is not valid here"},
+		{"curl -d \"{\\\"password\\\":\\\"a \\\\\\\"quote\\\\\\\" fakepw1234\\\"}\" x", "curl -d \"{\\\"password\\\":[redacted]}\" x"},
+		{"{\"password\":\"a \\\"quote\\\" fakepw1234\",\"user\":\"app\"}", "{\"password\":[redacted],\"user\":\"app\"}"},
+		{"machine db.test login app password \"a fakepw1234\" # prod", "machine db.test login app password [redacted] # prod"},
+		{"curl -u \"app:a \\\"q\\\" fakepw1234\" x", "curl -u \"app:[redacted]\" x"},
+		{"curl -u app:\"a fakepw1234\" x", "curl -u app:\"[redacted]\" x"},
+		{"deploy --token \"a \\\"q\\\" fakepw1234\" now", "deploy --token [redacted] now"},
+		{"password: \"fakepw 1234", "password: [redacted]"},
+		{"grep \"password:\" main.go", "grep \"password:\" main.go"},
+		{"printf(\"token=\")", "printf(\"token=\")"},
+		{"curl -u app:\"fakepw1234\" https://example.test", "curl -u app:\"[redacted]\" https://example.test"},
+		{"curl -u \\\napp:fakepw1234 x", "curl -u \\\napp:[redacted] x"},
+		{"curl -u app:fakepw1111 x --next -u app:fakepw1234 y", "curl -u app:[redacted] x --next -u app:[redacted] y"},
+		{"curl \"http://a.test/?q=1;2\" -u app:fakepw1234", "curl \"http://a.test/?q=1;2\" -u app:[redacted]"},
+		{"curl x; sudo -u app:staff id", "curl x; sudo -u app:staff id"},
+		{"Authorization: Digest username=\"app\", response = \"fakepw1234\"", "Authorization: Digest [redacted]"},
+		{"Authorization: SharedKey example:fakepw1234 ", "Authorization: SharedKey [redacted] "},
+		{"Authorization: token is no longer valid after 1 hour", "Authorization: token is no longer valid after 1 hour"},
+		{"Authorization: token fakepw12345 was refused", "Authorization: token [redacted] was refused"},
+		// A quoted value ends at its own closing quote, however deeply both are escaped.
+		{`{\"password\":\"a \\\"q\\\" fakepw1234\",\"user\":\"app\"}`, `{\"password\":[redacted],\"user\":\"app\"}`},
+		{`{\\\"password\\\":\\\"a \\\\\\\"q\\\\\\\" fakepw1234\\\",\\\"user\\\":1}`, `{\\\"password\\\":[redacted],\\\"user\\\":1}`},
+		{`password='a \'q\' fakepw1234' user=app`, `password=[redacted] user=app`},
+		{`deploy --token 'a \'q\' fakepw1234' --model m`, `deploy --token [redacted] --model m`},
+		{`Cookie: sid="a \"q\" fakepw1234"; t=x`, `Cookie: sid=[redacted]; t=[redacted]`},
+		{`-H \"Cookie: sid=fakepw1234\" -v`, `-H \"Cookie: sid=[redacted]\" -v`},
+		{`Authorization: Digest username="a \"q\" fakepw1234", nc=1`, `Authorization: Digest [redacted]`},
+		{`machine db.test login app password ""`, `machine db.test login app password ""`},
+		// A curl user is one shell word, quoted and bare parts joined, in one command.
+		{`curl -u "app":fakepw1234 x`, `curl -u "app":[redacted] x`},
+		{`curl -u app:"fake"pw1234 x`, `curl -u app:[redacted] x`},
+		{`curl -u 'app:a;b fakepw' x`, `curl -u 'app:[redacted]' x`},
+		{`curl -uapp:"a;b|c fakepw" x`, `curl -uapp:"[redacted]" x`},
+		{"curl -d '{\n  \"a\": 1;\n}' \\\n  -u app:fakepw1234 x", "curl -d '{\n  \"a\": 1;\n}' \\\n  -u app:[redacted] x"},
+		{"curl x\nsudo -u app:staff id", "curl x\nsudo -u app:staff id"},
+		{`curl x | sudo -u app:staff tee f`, `curl x | sudo -u app:staff tee f`},
+		{`curl x\nsudo -u app:staff id`, `curl x\nsudo -u app:staff id`},
+		{`echo "curl -u app:fakepw1234" done`, `echo "curl -u app:[redacted]" done`},
+		{`Authorization: token fakepw12345   `, `Authorization: token [redacted]   `},
+		{`Authorization: token v2 is deprecated`, `Authorization: token v2 is deprecated`},
+		{"curl -u app:return-nettle x", "curl -u app:[redacted] x"},
+		{"sent {\"password\":\"a \\\"q\\\" fakepw1234\"} ok", "sent {\"password\":[redacted]} ok"},
+		{"Cookie: key=one; sid= fakepw1234", "Cookie: key=[redacted]; sid= [redacted]"},
+		{"curl -u \"app:a \\\"q\\\" fakepw1234\"", "curl -u \"app:[redacted]\""},
+		{"Authorization: Digest username=\"a \\\"q\\\" fakepw1234\" and", "Authorization: Digest [redacted]"},
+		{`curl -u 0"000:"0 0" 0`, `curl -u 0"000:"[redacted] 0" 0`},
+		{`password00=\"00\"00=\"00\"B`, `password00=[redacted]00=\"00\"B`},
 		{"", ""},
 		{" \n\x1b[0m ", ""},
 	} {
@@ -999,6 +1045,20 @@ func TestEvidenceRedacts(t *testing.T) {
 		}
 		if got := Evidence([]string{c.line}); got != want {
 			t.Errorf("Evidence(%q) = %q, want %q", c.line, got, want)
+		}
+	}
+}
+
+// TestRedactCost: a line made of what redact looks for takes a time that grows with its length,
+// not with its square, which would take many seconds here.
+func TestRedactCost(t *testing.T) {
+	for _, u := range [][2]string{{"", "token="}, {"", "--token="}, {"", "password=\\\""}, {"", "cookie: a=1;"}, {"", "set-cookie: "},
+		{"", "authorization: a "}, {"authorization: x ", "\\"}, {"curl -u a:", "\\"}, {"", "curl -u a:b "}, {"", "machine a login b password "}} {
+		s := u[0] + strings.Repeat(u[1], 64<<10/len(u[1]))
+		at := time.Now()
+		redact(s)
+		if d := time.Since(at); d > 5*time.Second {
+			t.Errorf("%q then %q: %v", u[0], u[1], d)
 		}
 	}
 }
