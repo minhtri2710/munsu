@@ -233,11 +233,10 @@ export function showChanges(run) {
   if (!run.sha) change(() => { ws.panel.sha = ""; });
 }
 
-// firstOf is the tab to open for a run that waits: its waiting or exited seat, its inbox when only mail
-// waits, else its task.
+// firstOf is the tab to open for a run that waits: the exited or waiting seat its first need names, its
+// inbox when only mail waits, else its task.
 export function firstOf(run) {
-  const seat = run.seats.find((s) => s.state === "waiting") || run.seats.find((s) => s.attention || s.undone);
-  if (seat) return "/tasks/" + enc(run.id) + "/seats/" + enc(seat.name) + "/chat";
+  if (run.lead) return "/tasks/" + enc(run.id) + "/seats/" + enc(run.lead) + "/chat";
   return taskURL(run.id) + (run.mail && run.needs.length === 1 ? "/inbox" : "");
 }
 

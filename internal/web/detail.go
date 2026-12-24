@@ -68,7 +68,9 @@ type detailView struct {
 	BriefCut bool
 	// SendTo is what the send form starts with (soleWriter).
 	SendTo string
-	// Undone are the seats that exited and left work.
+	// Undone are the seats that exited and left work (card.undone); Failed says the latest round
+	// waits on the writer, which leads.
+	Failed bool
 	Undone []string
 	// Notes are what the page cannot show or the operator should know: unreadable seats or
 	// rounds, a watcher that is not running, a config.yaml that does not load, a stopped run.
@@ -177,10 +179,15 @@ func (s *server) view(e task.Env, cfgErr error, id, pin string) (detailView, err
 	if snap.WatcherNote != "" {
 		v.Notes = append(v.Notes, snap.WatcherNote+"; "+snap.WatcherStep)
 	}
-	for _, sv := range t.Seats {
-		if v.Live && undone(t, sv) {
-			v.Undone = append(v.Undone, sv.Name)
+	if v.Live {
+		c := liveCard(e, t)
+		c.Decide = v.Decide
+		if v.Blocked != nil {
+			c.Blocked = v.Blocked.Why()
 		}
+		v.Undone, v.Failed = c.undone(), c.Lane == laneChanges
+	}
+	for _, sv := range t.Seats {
 		row := seatRow{Name: sv.Name, Role: sv.Role, Harness: sv.Harness, State: string(sv.State), Tone: seatTone(sv.State), Tree: sv.Tree, Branch: sv.Branch}
 		if st, err := dir.Seat(sv.Name).Seat(); err == nil {
 			row.Provider = st.Provider
@@ -220,7 +227,10 @@ func (v detailView) Next() string {
 		return v.step()
 	}
 	lead := strings.Join(v.Undone, ", ") + " exited: restart it under Inspect, below."
-	if v.Blocked == nil && v.Unreviewed == "" && len(v.Rounds) == 0 {
+	switch {
+	case v.Blocked != nil || v.Decide != "" || v.Failed: // the tree's order
+		return v.step() + " " + lead
+	case v.Unreviewed == "" && len(v.Rounds) == 0:
 		return lead
 	}
 	return lead + " " + v.step()

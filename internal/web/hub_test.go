@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -358,12 +357,31 @@ func TestUndone(t *testing.T) {
 		{"one whose end is not recorded yet", snapshot.Seat{Name: "auto-1", State: snapshot.SeatDead, Gen: 3}, false},
 	} {
 		run.Seats = []snapshot.Seat{c.seat}
-		needs := (&server{}).runNeeds(run)
-		if got := slices.Equal(needs, []string{c.seat.Name + " exited"}); got != c.want || !c.want && len(needs) > 0 {
-			t.Errorf("%s: needs %q, want exited %v", c.name, needs, c.want)
+		got := (&server{}).treeRunOf(card{run: &run}, func(string) bool { return true })
+		if want := (map[bool]string{true: c.seat.Name + " exited"})[c.want]; strings.Join(got.Needs, "|") != want || (got.Lead == c.seat.Name) != c.want {
+			t.Errorf("%s: needs %q, lead %q, want exited %v", c.name, got.Needs, got.Lead, c.want)
 		}
-		if got := treeSeatOf(run, c.seat, func(string) bool { return true }); got.Undone != c.want || got.Attention != "" {
-			t.Errorf("%s: %+v", c.name, got)
+		for _, seat := range got.Seats {
+			if seat.Undone != c.want || seat.Attention != "" {
+				t.Errorf("%s: %+v", c.name, seat)
+			}
+		}
+	}
+	// A seat whose work passed left none, until something of that work waits, which leads.
+	run.Seats = []snapshot.Seat{{Name: "soldier-1", State: snapshot.SeatDead}}
+	for _, c := range []struct {
+		card        card
+		needs, lead string
+	}{
+		{card{Lane: laneReady}, "", ""},
+		{card{Lane: laneReady, Decide: "a decision"}, "a decision|soldier-1 exited", ""},
+		{card{Lane: laneReady, Blocked: "blocked"}, "blocked|soldier-1 exited", ""},
+		{card{Lane: laneChanges, State: "failed"}, "failed|soldier-1 exited", ""},
+		{card{Lane: laneReview}, "soldier-1 exited", "soldier-1"},
+	} {
+		c.card.run = &run
+		if got := (&server{}).treeRunOf(c.card, func(string) bool { return true }); strings.Join(got.Needs, "|") != c.needs || got.Lead != c.lead || got.Seats[0].Undone != (c.needs != "") {
+			t.Errorf("%s: %+v", c.needs, got)
 		}
 	}
 	// The send form starts with the one writer, and with no one when there are two.
@@ -374,14 +392,18 @@ func TestUndone(t *testing.T) {
 			t.Errorf("with %s: %q, want %q", c.seat, got, c.want)
 		}
 	}
+	const exited = "soldier-1 exited: restart it under Inspect, below."
 	for _, c := range []struct {
-		v    detailView
-		want string
+		v          detailView
+		start, end string
 	}{
-		{detailView{Live: true, Undone: []string{"soldier-1"}}, "soldier-1 exited: restart it under Inspect, below."},
-		{detailView{Live: true, Undone: []string{"soldier-1"}, Unreviewed: "abcdef0123"}, "open a review round."},
+		{detailView{}, exited, exited},
+		{detailView{Unreviewed: "abcdef0123"}, exited, "open a review round."},
+		{detailView{Unreviewed: "abcdef0123", Decide: "go"}, "Step go of a workflow", exited},
+		{detailView{Rounds: []roundRow{{N: 1, Outcome: string(taskdir.RoundFail)}}, Failed: true}, "Round 1 failed", exited},
 	} {
-		if got := c.v.Next(); !strings.HasPrefix(got, "soldier-1 exited") || !strings.HasSuffix(got, c.want) {
+		c.v.Live, c.v.Undone = true, []string{"soldier-1"}
+		if got := c.v.Next(); !strings.HasPrefix(got, c.start) || !strings.HasSuffix(got, c.end) {
 			t.Errorf("next: %q", got)
 		}
 	}

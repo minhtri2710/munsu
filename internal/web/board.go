@@ -57,6 +57,8 @@ type card struct {
 	Name string
 	// Blocked says which hand-in of a live run required checks hold back, "" for none.
 	Blocked string
+	// Decide says which decision of a workflow a live run awaits, "" for none.
+	Decide string
 	// Queued is a start the queue holds, which is no run yet: QState is its queue state.
 	Queued    bool
 	QState    string

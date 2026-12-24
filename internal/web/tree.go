@@ -87,6 +87,8 @@ type treeRun struct {
 	Sha     string `json:"sha"`
 	// Needs is what of the run waits on the Human, each in one line.
 	Needs []string `json:"needs"`
+	// Lead is the seat that exited or waits, when the first of Needs says so, else "".
+	Lead string `json:"lead"`
 	// Mail counts the unacked messages to the lead, which are one of Needs.
 	Mail     int            `json:"mail"`
 	Notes    []string       `json:"notes"`
@@ -108,7 +110,7 @@ type treeSeat struct {
 	Hold      bool   `json:"hold"`
 	Held      int    `json:"held"`
 	Unacked   int    `json:"unacked"`
-	// Undone: the seat exited and left work (undone).
+	// Undone: the seat exited and left work (card.undone).
 	Undone bool `json:"undone"`
 }
 
@@ -269,15 +271,11 @@ func (s *server) runsOf(e task.Env, cards []card, runs []formula.Listed, runsErr
 	}
 	reports := turnReports(e)
 	for _, c := range cards {
+		if c.UUID != "" {
+			c.Decide = decide[c.UUID]
+		}
 		r := s.treeRunOf(c, reports)
 		r.Name = c.Name
-		if d := decide[c.UUID]; d != "" && c.UUID != "" {
-			// It leads: a row and a card show the first alone.
-			r.Needs = append([]string{d}, r.Needs...)
-		}
-		if c.Blocked != "" {
-			r.Needs = append([]string{c.Blocked}, r.Needs...)
-		}
 		out = append(out, r)
 	}
 	s.tree.mail.keep(out)
@@ -336,14 +334,27 @@ func (s *server) treeRunOf(c card, reports func(harness string) bool) treeRun {
 		}
 		return r
 	}
-	r.Parent, r.Mail, r.Needs = c.run.Parent, c.run.Unacked, s.runNeeds(*c.run)
-	if c.Lane == laneChanges && c.Blocked == "" {
-		// The failed round leads: a row and a card show the first alone.
-		r.Needs = append([]string{c.State}, r.Needs...)
+	exited := c.undone()
+	r.Parent, r.Mail = c.run.Parent, c.run.Unacked
+	// What of its work waits leads: a row and a card show the first alone.
+	for _, n := range []string{c.Blocked, c.Decide} {
+		if n != "" {
+			r.Needs = append(r.Needs, n)
+		}
 	}
+	if c.Lane == laneChanges && c.Blocked == "" {
+		r.Needs = append(r.Needs, c.State)
+	}
+	needs, lead := s.runNeeds(*c.run, exited)
+	if len(r.Needs) == 0 {
+		r.Lead = lead
+	}
+	r.Needs = append(r.Needs, needs...)
 	for _, sv := range c.run.Seats {
 		if sv.State != snapshot.SeatRetired {
-			r.Seats = append(r.Seats, treeSeatOf(*c.run, sv, reports))
+			seat := treeSeatOf(*c.run, sv, reports)
+			seat.Undone = slices.Contains(exited, sv.Name)
+			r.Seats = append(r.Seats, seat)
 		}
 	}
 	names, _ := c.run.Run.ObservedNames()
@@ -357,17 +368,20 @@ func (s *server) treeRunOf(c card, reports func(harness string) bool) treeRun {
 
 // runNeeds is what of live run t waits on the Human, as snapshot.Needs finds it, in the
 // workspace's words: the page has the step, so none names a command. A hold the workbench put on
-// while the lead types is no one's to take off.
-func (s *server) runNeeds(t snapshot.Task) []string {
-	out := []string{}
-	for _, sv := range t.Seats {
-		if undone(t, sv) {
-			// It leads: a row and a card show the first alone.
-			out = append(out, sv.Name+" exited")
-		}
+// while the lead types is no one's to take off. exited are its undone seats, which come first; lead
+// is the seat that exited or waits, when the first need says so.
+func (s *server) runNeeds(t snapshot.Task, exited []string) (out []string, lead string) {
+	for _, name := range exited {
+		out = append(out, name+" exited")
+	}
+	if len(exited) > 0 {
+		lead = exited[0]
 	}
 	for _, sv := range t.Seats {
 		if sv.Attention != "" && sv.State != snapshot.SeatDead {
+			if len(out) == 0 {
+				lead = sv.Name
+			}
 			out = append(out, sv.Name+" needs you: "+strings.ReplaceAll(sv.Attention, "_", " "))
 		}
 		if sv.Hold && !s.terms.typing(t.ID, sv.Name) {
@@ -400,7 +414,21 @@ func (s *server) runNeeds(t snapshot.Task) []string {
 	if t.Unreviewed != "" {
 		out = append(out, "hand-in "+short(t.Unreviewed)+" is unreviewed")
 	}
-	return out
+	return out, lead
+}
+
+// undone are the seats of live card c that exited and left work: none once its newest hand-in
+// passed and nothing of it waits.
+func (c card) undone() (names []string) {
+	if (c.Lane == laneReady || c.Lane == laneDelivered) && c.Blocked == "" && c.Decide == "" {
+		return nil
+	}
+	for _, sv := range c.run.Seats {
+		if undone(*c.run, sv) {
+			names = append(names, sv.Name)
+		}
+	}
+	return names
 }
 
 // undone reports whether seat sv of live run t exited and left work: a reader that voted did not,
@@ -439,15 +467,14 @@ func (s *server) runJSON(w http.ResponseWriter, r *http.Request) {
 	runs, _, _ := formula.Runs(e, workflowsShown)
 	out.Name = namesOf(runs)[t.UUID]
 	if t.Stopped != nil {
-		out.Live, out.Lane, out.Title, out.Tone, out.Needs = false, "stopped", "Stopped", "quiet", []string{}
+		out.Live, out.Lane, out.Title, out.Tone, out.Needs, out.Lead = false, "stopped", "Stopped", "quiet", []string{}, ""
 		out.State = "stopped " + whenAt(t.Stopped.At)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 func treeSeatOf(t snapshot.Task, sv snapshot.Seat, reports func(harness string) bool) treeSeat {
-	out := treeSeat{Name: sv.Name, Role: sv.Role, Harness: sv.Harness, Gen: sv.Gen, Attention: sv.Attention, Hold: sv.Hold, Held: sv.Held, Unacked: sv.Unacked,
-		Undone: undone(t, sv)}
+	out := treeSeat{Name: sv.Name, Role: sv.Role, Harness: sv.Harness, Gen: sv.Gen, Attention: sv.Attention, Hold: sv.Hold, Held: sv.Held, Unacked: sv.Unacked}
 	if sv.State == snapshot.SeatDead {
 		out.Attention = "" // no one answers a dialog of a process that is gone
 	}
