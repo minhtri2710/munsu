@@ -66,7 +66,8 @@ not ready while a task is live; `munsu service status` says why. A watcher is st
 last beat is over {{.StaleSecs}}s old. Every command names the same step: `munsu service restart` for a
 watcher beside the home's registration file, since restart keeps that registration as it is,
 except that `munsu service status` names `munsu service install`, with what differs, for one
-that is not stale whose registration differs in more than a dropped server; for a stale one
+that is not stale whose registration differs in more than a dropped server (a ready one that
+differs in `PATH` alone needs no step); for a stale one
 with none, as a `munsu watch` you run yourself is, ending its pid yourself
 with `kill -CONT N && kill N`, since it holds the lock the service's watcher waits on and
 munsu signals no watcher; then, or for any other with none, `munsu service install`. A home
