@@ -8,6 +8,8 @@ const REFRESH = 10000;
 const short = (sha) => (sha || "").slice(0, 7);
 const enc = encodeURIComponent;
 const taskPath = (id) => "/tasks/" + enc(id);
+// The tones of a run, as the top bar draws them.
+const RUN_TONE = { live: "ok", bad: "bad", warn: "warn", notice: "run" };
 const TONE = { PASS: "ok", FAIL: "bad", STALLED: "warn", open: "run" };
 const tone = (v) => TONE[v] || "quiet";
 const CHECKS = { none: "none required", passed: "passed", failed: "failed", missing: "not run", stale: "out of date", unreadable: "unreadable", unknown: "unknown" };
@@ -108,6 +110,8 @@ function Panel({ run, sha, asked, visible, open, close, narrow }) {
 
   const newer = b.latest && b.sha !== b.latest;
   const add = b.files.reduce((n, f) => n + Math.max(f.add, 0), 0), del = b.files.reduce((n, f) => n + Math.max(f.del, 0), 0);
+  // The latest round on the hand-in shown, when it failed: said where the files are read.
+  const failed = b.rounds.filter((r) => r.sha === b.sha).slice(-1).find((r) => r.outcome === "FAIL");
   const show = (f) => {
     if (narrow) close();
     open(handinURL(run.id, b.sha, { uuid: run.uuid, file: f.path }), "beside");
@@ -115,10 +119,10 @@ function Panel({ run, sha, asked, visible, open, close, narrow }) {
 
   return html`
     <div class="seg p-tabs" role="group" aria-label="Panel">
-      ${[["changes", "Changes"], ["review", "Review"]].map(([k, label]) => html`<button type="button" aria-pressed=${String(tab === k)} onClick=${() => setTab(k)}>${label}${k === "changes" && b.sha ? html`<span class="count plain">${b.files.length}</span>` : null}</button>`)}
+      ${[["changes", "Changes"], ["review", "Review"]].map(([k, label]) => html`<button type="button" aria-pressed=${String(tab === k)} onClick=${() => setTab(k)}>${label}${k === "changes" && b.sha ? html`<span class="count plain">${b.files.length}</span>` : null}${k === "review" && failed ? html`<${Chip} tone="bad">FAIL<//>` : null}</button>`)}
     </div>
     <div class="p-card">
-      <div class="p-head"><b title=${run.id}>${run.name || run.id}</b>${!b.live && html`<${Chip}>stopped<//>`}<span class="spacer"></span><${Chip}>${run.lane || run.state}<//></div>
+      <div class="p-head"><b title=${run.id}>${run.name || run.id}</b>${!b.live && html`<${Chip}>stopped<//>`}<span class="spacer"></span><${Chip} tone=${RUN_TONE[run.tone] || "quiet"}>${run.title || run.state}<//></div>
       <p class="muted">${run.project}</p>
       ${b.sha && html`<p class="muted">Hand-in <code title=${b.sha}>${short(b.sha)}</code> on <code title=${b.base}>${short(b.base)}</code>${b.sha === b.latest ? " · latest" : ""}</p>`}
       ${b.shas.length > 1 && html`<label class="pick">Showing
@@ -137,6 +141,7 @@ function Panel({ run, sha, asked, visible, open, close, narrow }) {
     </section>`)}
     ${b.notes.map((n) => html`<p class="need" key=${n}><${Icon} name="alert" /><span>${n}</span></p>`)}
     <${Outcome} data=${answer} />
+    ${tab === "changes" && failed && html`<p class="need" role="status"><${Icon} name="alert" /><span>Round ${failed.n} failed this hand-in.</span><${Btn} kind="sm" onClick=${() => setTab("review")}>Read the review<//></p>`}
     ${tab === "changes" ? html`
       ${!b.sha ? b.blocked ? null : html`<${Empty} title="No hand-in yet"><p>Changes show here once a seat hands in a commit. Uncommitted work is not handed in.</p><//>` : html`
         <p class="sum">${b.files.length} ${b.files.length === 1 ? "file" : "files"}<span class="add">+${add}</span><span class="del">−${del}</span></p>

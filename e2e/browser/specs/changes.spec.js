@@ -107,6 +107,7 @@ test("the changes panel moves only when a person asks", async ({ page, rig }, in
   const id = "asked." + info.project.name;
   rig.munsu("start", id, "--project", "app", "-m",
     "soldier: echo one > one.txt && git add one.txt && git commit -qm one && munsu done -m one\n" +
+    "reviewer: munsu done FAIL -m 'one is not enough'\n" +
     "soldier-bell: n=$(git rev-list --count HEAD); echo $n > more$n.txt && git add -A && git commit -qm more$n && munsu done -m more");
   await signIn(page, rig);
   const latest = async () => (await (await page.request.get(rig.base + "/tasks/" + id + "/changes")).json()).latest;
@@ -132,7 +133,17 @@ test("the changes panel moves only when a person asks", async ({ page, rig }, in
   await expect(shown).toHaveValue(second);
   await shown.selectOption(first);
   await expect(panel.getByRole("button", { name: /one\.txt/ })).toBeVisible();
+  // Its failed round shows where the files are, and on the Review tab; the chip is the run's
+  // title, as the top bar says it: a newer hand-in awaits review.
+  await expect(panel).toContainText("Round 1 failed this hand-in.", { timeout: 60_000 });
+  await expect(panel.getByRole("button", { name: /^Review/ }).first()).toContainText("FAIL");
+  await expect(panel.locator(".p-head .chip")).toHaveText("In review");
+  await checkView(page, info, "changes-failed");
+  await panel.getByRole("button", { name: "Read the review" }).click();
+  await expect(panel).toContainText("one is not enough");
+  await panel.getByRole("button", { name: /^Changes/ }).click();
   await openLink();
+  await expect(panel).not.toContainText("failed this hand-in");
   await expect(shown).toHaveValue(second);
   await checkView(page, info, "changes-asked");
 
