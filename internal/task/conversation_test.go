@@ -182,6 +182,20 @@ func TestConversationMail(t *testing.T) {
 	if !strings.Contains(out, "unreadable message") || strings.Contains(out, "no header") {
 		t.Errorf("a bad record: %s", out)
 	}
+	// Mail that reached the lead can be acked until it is; what still waits in the outbox cannot.
+	mid := NewUUID()
+	noErr(t, os.WriteFile(filepath.Join(tk.SeatDir(taskdir.Lead).Inbox(), mid), taskdir.Message("t1/soldier-1", "t1/lead", false, []byte("which one?")), 0o600))
+	id := tk.UUID + ":lead:" + mid
+	before, err := c.Stamp(f.e, "t1", "soldier-1", "")
+	noErr(t, err)
+	if out := page(); strings.Count(out, `"ack":`) != 1 || !strings.Contains(out, `"ack":"`+id+`"`) {
+		t.Errorf("unacked mail to the lead: %s", out)
+	}
+	_, err = Ack(f.e, "t1", []string{id})
+	noErr(t, err)
+	if after, err := c.Stamp(f.e, "t1", "soldier-1", ""); err != nil || after == before || strings.Contains(page(), `"ack":`) {
+		t.Errorf("acked mail to the lead: %v, stamp moved %t: %s", err, after != before, page())
+	}
 	// A dir above a box that leads elsewhere, and a journal that does not read.
 	noErr(t, os.MkdirAll(filepath.Join(outside, "outbox"), 0o700))
 	noErr(t, os.WriteFile(filepath.Join(outside, "outbox", NewUUID()), taskdir.Message("lead", "t1/soldier-1", false, []byte("OUTSIDE")), 0o600))
@@ -196,7 +210,7 @@ func TestConversationMail(t *testing.T) {
 	if again := page(); again != out {
 		t.Errorf("an unchanged task reads differently: %s, then %s", out, again)
 	}
-	_, err := c.Stamp(f.e, "t1", "soldier-1", "")
+	_, err = c.Stamp(f.e, "t1", "soldier-1", "")
 	noErr(t, err)
 }
 

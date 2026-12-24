@@ -84,6 +84,8 @@ type ConversationCard struct {
 	To   string    `json:"to"`
 	Text string    `json:"text"`
 	Cut  bool      `json:"cut,omitempty"`
+	// Ack is the ID that acks a message in the lead's inbox, while it is not acked.
+	Ack string `json:"ack,omitempty"`
 	// The rest are a HandInCard's.
 	Sha       string          `json:"sha,omitempty"`
 	Round     int             `json:"round,omitempty"`
@@ -302,7 +304,7 @@ func (c *Transcripts) Page(ctx context.Context, e Env, id, name, uuid, before st
 }
 
 // Stamp changes whenever a page of seat name may: the conversation it is of, its file's size
-// and time, and the times of the mail boxes.
+// and time, and the times of the mail boxes and the lead's acks.
 func (c *Transcripts) Stamp(e Env, id, name, uuid string) (string, error) {
 	src, err := conversationOf(e, id, name, uuid)
 	if err != nil {
@@ -322,7 +324,7 @@ func (c *Transcripts) Stamp(e Env, id, name, uuid string) (string, error) {
 		return "", err
 	}
 	// The journal, the rounds and the verdicts are what hand-in cards are read from.
-	paths := append(boxes, src.t.dir.Events(), src.t.dir.Round())
+	paths := append(boxes, src.t.SeatDir(taskdir.Lead).Ack(), src.t.dir.Events(), src.t.dir.Round())
 	for _, s := range seats {
 		paths = append(paths, src.t.SeatDir(s).Verdict())
 	}
@@ -403,11 +405,11 @@ func (c *conversationSource) mail(since, until time.Time) ([]ConversationCard, e
 		name string
 		at   time.Time
 		// head is the seat's own box, whose every message is its; queued is its outbox, which
-		// the seat writes, so the sender named there is not taken.
-		head, queued bool
+		// the seat writes, so the sender named there is not taken; lead is the lead's inbox.
+		head, queued, lead bool
 	}
 	var all []found
-	outbox, inbox := boxes[0], c.t.SeatDir(c.seat).Inbox()
+	outbox, inbox, lead := boxes[0], c.t.SeatDir(c.seat).Inbox(), c.t.SeatDir(taskdir.Lead).Inbox()
 	for _, box := range boxes {
 		// A seat writes in its task dir, so no element of a box may be a link to another place.
 		rt, err := c.t.dir.OpenReal(box, false)
@@ -425,7 +427,7 @@ func (c *conversationSource) mail(since, until time.Time) ([]ConversationCard, e
 		for _, d := range ents {
 			fi, err := d.Info()
 			if err == nil && fi.Mode().IsRegular() && !fi.ModTime().Before(since) && (until.IsZero() || fi.ModTime().Before(until)) {
-				all = append(all, found{rt, d.Name(), fi.ModTime(), box == outbox || box == inbox, box == outbox})
+				all = append(all, found{rt, d.Name(), fi.ModTime(), box == outbox || box == inbox, box == outbox, box == lead})
 			}
 		}
 	}
@@ -462,6 +464,9 @@ func (c *conversationSource) mail(since, until time.Time) ([]ConversationCard, e
 		}
 		card := ConversationCard{ID: id, At: m.at.UTC(), Type: "mail", From: shown(from), To: shown(to)}
 		card.Text, card.Cut = bounded(body, toolMax)
+		if m.lead && !c.t.acked(taskdir.Lead, m.name) {
+			card.Ack = c.t.UUID + ":" + taskdir.Lead + ":" + m.name
+		}
 		cards[id] = card
 	}
 	out := slices.SortedFunc(maps.Values(cards), func(a, b ConversationCard) int { return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.ID, b.ID)) })

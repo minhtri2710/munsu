@@ -336,7 +336,8 @@ input is delivered.
 
 `/inbox` lists the lead's mail across live tasks, and `/tasks/{id}/inbox` that of one task, as
 `munsu inbox --peek`: viewing acks nothing, and the section refreshes every 5 seconds and on journal
-events. **Ack** acks one message, and **Ack all shown** the ones listed (`munsu inbox --ack`). The
+events. **Ack** acks one message, here or beside **Reply** in the agent's conversation, and **Ack all
+shown** the ones listed (`munsu inbox --ack`). The
 seat inbox (`/tasks/{id}/seats/{seat}/inbox`) is read-only: the workbench never acks a seat's mail.
 The send form is `munsu send <to> TEXT [--steer]` with the same routing and 256 KiB cap;
 **Check route** is its `--dry-run`. The result notes a dead seat, a hold, and a watcher that is not

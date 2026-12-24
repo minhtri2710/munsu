@@ -95,6 +95,24 @@ test("a dialog is answered in the terminal, which takes the focus", async ({ pag
   rig.munsu("stop", id, "--discard");
 });
 
+test("a question is acked beside its reply", async ({ page, rig }, info) => {
+  const id = "ack." + info.project.name;
+  const unacked = () => rig.task(id).unacked;
+  rig.munsu("start", id, "--project", "app", "-m", "soldier: munsu send lead 'Which index?'");
+  await expect.poll(unacked).toBe(1);
+  await openHome(page, rig);
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
+  const card = page.locator(".card").filter({ hasText: "Which index?" });
+  const ack = card.getByRole("button", { name: "Ack" });
+  await expect(ack).toBeVisible();
+  await checkView(page, info, "conversation-ack");
+  await ack.click();
+  await expect(ack).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Reply" })).toBeFocused();
+  expect(unacked()).toBe(0);
+  rig.munsu("stop", id, "--discard");
+});
+
 test("an answer's marks become elements and hostile text stays text", async ({ page, rig }, info) => {
   const id = "marks." + info.project.name;
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");

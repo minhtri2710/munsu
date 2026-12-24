@@ -4,6 +4,7 @@ import { html, useState, useEffect, useLayoutEffect, useRef, api, useChannel, ha
 import { Icon, Btn, Chip, Empty, JumpLatest, toast } from "./kit.js";
 import * as changes from "./changes.js";
 import { Markdown } from "./markdown.js";
+import { act } from "./shell-dialogs.js";
 import { arrive } from "./shell-state.js";
 
 // places is where each conversation was being read: the entry at the top, how far it sat from
@@ -67,10 +68,17 @@ function Card({ card, run, seat, open }) {
     const sent = from === seat.name;
     return html`<div class="card"><div class="card-head"><${Icon} name="inbox" /><b>${sent ? "Mail to " + (to === "lead" ? "you" : to) : "Mail from " + from}</b></div>
       <${Markdown} text=${card.text} /><${Cut} on=${card.cut} />
-      ${sent && to === "lead" && run.live && html`<div class="card-actions"><${Btn} kind="ghost sm" onClick=${reply}>Reply<//></div>`}</div>`;
+      ${sent && to === "lead" && run.live && html`<div class="card-actions"><${Btn} kind="ghost sm" onClick=${reply}>Reply<//>${card.ack && html`<${Btn} kind="ghost sm" onClick=${(e) => ack(e, run, card.ack)}>Ack<//>`}</div>`}</div>`;
   }
   const Shown = card.type === "handin" ? changes.HandinCard : changes.VerdictCard;
   return Shown ? html`<${Shown} card=${card} onOpen=${(sha) => open(handinURL(run.id, sha, { uuid: run.uuid }))} />` : null;
+}
+
+// ack acks a message to the lead as the inbox does. The button goes with it, so the focus goes to
+// the one beside it.
+function ack(e, run, id) {
+  e.currentTarget.previousElementSibling.focus();
+  act("/inbox/ack", { task: run.id, id });
 }
 
 // rows merges the entries and munsu's cards by time, and folds each run of steps into one.
