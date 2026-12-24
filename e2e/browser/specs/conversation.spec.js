@@ -190,8 +190,24 @@ test("a page sent again keeps what overlaps and never joins over a gap", async (
     await context.setOffline(false);
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
   };
+  // Reading further up, something new is offered and does not move the view; one's own message
+  // is followed.
+  const older = log.getByText("entry 40", { exact: true });
+  await older.evaluate((e) => e.scrollIntoView({ block: "start" }));
+  fs.appendFileSync(file, said(200, 201, "news", "entry129"));
+  const jump = log.getByRole("button", { name: "Jump to latest" });
+  await expect(jump).toBeVisible();
+  await expect(older).toBeInViewport();
+  await jump.click();
+  await expect(log.getByText("news 200", { exact: true })).toBeInViewport();
+  await expect(jump).toHaveCount(0);
+  await older.evaluate((e) => e.scrollIntoView({ block: "start" }));
+  await page.getByRole("textbox", { name: "Message to " + id + "/soldier-1" }).fill("my own words");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(log.getByText("my own words")).toBeInViewport();
+  await older.evaluate((e) => e.scrollIntoView({ block: "start" }));
   // Some more: the pages overlap, so what was read stays.
-  await away(() => fs.appendFileSync(file, said(130, 135, "entry", "entry129")));
+  await away(() => fs.appendFileSync(file, said(130, 135, "entry", "news200")));
   await expect(log.getByText("entry 134", { exact: true })).toHaveCount(1);
   await expect(log.getByText("entry 0", { exact: true })).toHaveCount(1);
   // The branch went back: what it left goes, what it kept stays.

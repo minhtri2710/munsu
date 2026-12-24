@@ -117,6 +117,8 @@ export function Conversation({ run, seat, visible, open, show }) {
   const [over, setOver] = useState(null);
   const [again, setAgain] = useState(0);
   const [loading, setLoading] = useState(false);
+  // fresh is something new below a reader who is further up.
+  const [fresh, setFresh] = useState(false);
   // drawn counts the pages that replaced what was shown, so a late answer of an older one is dropped.
   const drawn = useRef(0);
   const box = useRef(null), stick = useRef(true), grown = useRef(0);
@@ -130,6 +132,7 @@ export function Conversation({ run, seat, visible, open, show }) {
   const drop = (why) => {
     drawn.current++;
     back.current = 0;
+    setFresh(false);
     // A refusal keeps nothing, not even the place.
     if (why) {
       place.at = null;
@@ -156,7 +159,14 @@ export function Conversation({ run, seat, visible, open, show }) {
       setOver(null);
       setPage((was) => resume(was, p));
     },
-    items: (more) => setPage((p) => p && { ...p, items: merge(p.items, more.items), cards: byTime(merge(p.cards, more.cards)) }),
+    items: (more) => {
+      const has = new Set([...held.current?.items || [], ...held.current?.cards || []].map((x) => x.id));
+      const added = [...more.items, ...more.cards].filter((x) => !has.has(x.id));
+      // One's own message is followed to the end.
+      if (added.some((c) => c.type === "mail" && short(c.from, run) === "lead" && short(c.to, run) === seat.name)) stick.current = true;
+      if (added.length && !stick.current) setFresh(true);
+      setPage((p) => p && { ...p, items: merge(p.items, more.items), cards: byTime(merge(p.cards, more.cards)) });
+    },
     refused: drop,
     end: drop,
   });
@@ -186,6 +196,7 @@ export function Conversation({ run, seat, visible, open, show }) {
   const note = (e) => {
     const el = e.currentTarget;
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    if (stick.current) setFresh(false);
     if (!page || back.current !== null) return;
     const top = el.getBoundingClientRect().top;
     const row = !stick.current && [...el.querySelectorAll("[data-at]")].find((r) => r.getBoundingClientRect().bottom > top);
@@ -226,7 +237,8 @@ export function Conversation({ run, seat, visible, open, show }) {
           : r.card ? html`<${Card} card=${r.card} run=${run} seat=${seat} open=${open} />`
           : html`<${Said} item=${r.item} name=${seat.name} folds=${place.folds} />`}</div>`;
       })}
-      ${state === "waiting" && html`<p class="muted" role="status">The connection is lost; this may be out of date.</p>`}`;
+      ${state === "waiting" && html`<p class="muted" role="status">The connection is lost; this may be out of date.</p>`}
+      ${fresh && html`<button type="button" class="btn sm jump" onClick=${() => { box.current.scrollTop = box.current.scrollHeight; }}>Jump to latest</button>`}`;
   }
   return html`<div class="body log" ref=${box} tabindex="0" aria-label=${"Conversation of " + run.id + "/" + seat.name}
     onScroll=${note}>
