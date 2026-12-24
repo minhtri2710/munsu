@@ -100,7 +100,7 @@ templ homePage(v boardView) {
 				<div><dt>watcher</dt><dd><span class={ "pill", "pill-" + watcherTone(v.Watcher) } data-watcher={ v.Watcher }>{ v.Watcher }</span></dd></div>
 			</dl>
 			if v.WatcherNote != "" {
-				<p class="notice" role="status">{ v.WatcherNote }</p>
+				<p class="notice" role="status">{ v.WatcherNote }; { v.WatcherStep }</p>
 			}
 			if v.Skipped > 0 {
 				<p class="notice" role="status">
@@ -135,12 +135,15 @@ templ homePage(v boardView) {
 			for _, line := range v.Other {
 				<p class="notice" data-other>{ line }</p>
 			}
+			if v.StoppedLine != "" {
+				<p class="notice" data-stopped-mail>{ v.StoppedLine }</p>
+			}
 			if v.Stats.Tasks == 0 && v.Stats.Queued == 0 {
 				<div class="empty">
 					<p class="empty-title">No live tasks</p>
 					<p>Start one with New task, or in a terminal with <code>munsu start &lt;id&gt; --project &lt;name&gt; -m "brief"</code>.</p>
 				</div>
-			} else if v.Stats.Needs == 0 && len(v.Other) == 0 && v.RunsNote == "" {
+			} else if v.Stats.Needs == 0 && v.WatcherNote == "" && len(v.Other) == 0 && v.StoppedLine == "" && v.RunsNote == "" {
 				<div class="empty">
 					<p class="empty-title">Nothing waits on you</p>
 					<p>Agents that ask, fail or hand in show here.</p>

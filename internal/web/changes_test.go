@@ -345,11 +345,27 @@ func TestOverviewWaiting(t *testing.T) {
 		calm bool
 	}{
 		{"neither", func() {}, nil, true},
-		{"only a line of no task", r.down, []string{"data-other", "<dt>needs you</dt><dd>0</dd>"}, false},
+		{"only a watcher that does not run", r.down, []string{"no watcher runs, so hand-ins and mail wait; run munsu service install", "<dt>needs you</dt><dd>0</dd>"}, false},
 		{"workflow runs that do not read", func() {
 			r.up(t)
 			noErr(t, os.WriteFile(r.h.FormulaRuns(), nil, 0o600))
 		}, []string{"a decision may wait unseen"}, false},
+		{"only a stopped run's mail", func() {
+			noErr(t, os.Remove(r.h.FormulaRuns()))
+			// As the watcher delivers a seat's mail to the lead.
+			inbox := filepath.Join(r.h.Tasks("fix.login"), "seats", "lead", "inbox")
+			noErr(t, os.MkdirAll(inbox, 0o700))
+			noErr(t, os.WriteFile(filepath.Join(inbox, "11111111-1111-4111-8111-111111111111"), []byte("from: soldier-1\nto: lead\n\nread me\n"), 0o600))
+			tk, err := task.Load(task.Env{Home: r.h}, "fix.login")
+			noErr(t, err)
+			if res, body := do(t, browser, r.srv, call{"POST", "/tasks/fix.login/stop", same, url.Values{"uuid": {tk.UUID}, "discard": {"1"}}}); res.StatusCode != 200 {
+				t.Fatalf("stop: %d %s", res.StatusCode, body)
+			}
+			_, tree := do(t, browser, r.srv, call{"GET", "/ui/tree", nil, nil})
+			if !strings.Contains(tree, `"mail":"Stopped tasks hold unacked mail: fix.login (1)"`) || strings.Contains(tree, "read each unacked") {
+				t.Errorf("tree mail: %s", tree)
+			}
+		}, []string{"data-stopped-mail", "read each unacked message"}, false},
 	} {
 		c.set()
 		_, body := do(t, browser, r.srv, call{"GET", "/", nil, nil})

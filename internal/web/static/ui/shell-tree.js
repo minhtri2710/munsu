@@ -150,7 +150,7 @@ function Status() {
 }
 
 function Notes() {
-  const { end } = useFeed(), notes = [...(end ? [end.why + "; " + end.step] : []), ...(ws.tree?.watcher?.note ? [ws.tree.watcher.note + "; " + ws.tree.watcher.step] : []), ...(ws.tree?.notes || [])].slice(0, 3);
+  const { end } = useFeed(), notes = [...(end ? [end.why + "; " + end.step] : []), ...(ws.tree?.watcher?.note ? [ws.tree.watcher.note + "; " + ws.tree.watcher.step] : []), ...(ws.tree?.mail ? [html`<button type="button" class="linkish" onClick=${() => open("/")}>${ws.tree.mail}</button>`] : []), ...(ws.tree?.notes || [])].slice(0, 3);
   return notes.length ? html`<ul class="side-notes" tabindex="0" aria-label="Notes">${notes.map((n) => html`<li>${n}</li>`)}</ul>` : null;
 }
 

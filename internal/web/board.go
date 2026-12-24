@@ -167,7 +167,10 @@ type boardView struct {
 	Attention                         []need
 	// Other is what waits that is of no live task.
 	Other []string
-	Lanes []laneView
+	// StoppedLine says which stopped runs hold unacked mail and how to read it, StoppedShort
+	// which alone; both "" for none.
+	StoppedLine, StoppedShort string
+	Lanes                     []laneView
 	// Cards is every card, unfiltered, which the filtered counts are of.
 	Cards               []card
 	Filters             filters
@@ -314,7 +317,20 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 			v.Skipped++
 		}
 	}
-	for _, n := range snapshot.Needs(snap) {
+	// Said once each: the page draws the watcher's step beside its note, counts the task dirs
+	// that do not load in a notice of its own, and draws stopped runs' mail apart.
+	said := snap
+	said.WatcherStep, said.StoppedMail, said.Skipped = "", nil, nil
+	for _, k := range snap.Skipped {
+		if k.Dir == e.Home.Done() {
+			said.Skipped = append(said.Skipped, k)
+		}
+	}
+	for _, n := range snapshot.Needs(snapshot.Snapshot{StoppedMail: snap.StoppedMail}) {
+		v.StoppedLine = n.Line
+	}
+	v.StoppedShort = stoppedShort(snap.StoppedMail)
+	for _, n := range snapshot.Needs(said) {
 		// A line of no task, as a watcher's or a stopped run's, is not a task that waits.
 		if n.Task == "" {
 			v.Other = append(v.Other, n.Line)
@@ -726,4 +742,20 @@ func (v boardView) labelOf(id string) string {
 		}
 	}
 	return id
+}
+
+// stoppedShort names the stopped runs that hold unacked lead mail, "" for none.
+func stoppedShort(held []task.Gone) string {
+	if len(held) == 0 {
+		return ""
+	}
+	names := make([]string, len(held))
+	for i, g := range held {
+		n := strconv.Itoa(g.Unacked)
+		if g.Unreadable != "" {
+			n += ", maybe more"
+		}
+		names[i] = g.Task + " (" + n + ")"
+	}
+	return "Stopped tasks hold unacked mail: " + strings.Join(names, ", ")
 }

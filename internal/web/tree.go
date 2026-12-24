@@ -39,9 +39,11 @@ const (
 // treeView is the workspace's tree: every live run and queued start with its seats, and the
 // newest stopped runs. The browser nests them by project and parent.
 type treeView struct {
-	Error    string        `json:"error,omitempty"`
-	Watcher  treeWatcher   `json:"watcher"`
-	Notes    []string      `json:"notes"`
+	Error   string      `json:"error,omitempty"`
+	Watcher treeWatcher `json:"watcher"`
+	Notes   []string    `json:"notes"`
+	// Mail names the stopped runs that hold unacked mail, "" for none; the overview says more.
+	Mail     string        `json:"mail"`
 	Projects []string      `json:"projects"`
 	Runs     []treeRun     `json:"runs"`
 	Stopped  []treeStopped `json:"stopped"`
@@ -184,7 +186,7 @@ func (s *server) readTree() treeView {
 			out.Notes = append(out.Notes, n)
 		}
 	}
-	out.Notes = append(out.Notes, v.Other...)
+	out.Notes, out.Mail = append(out.Notes, v.Other...), v.StoppedShort
 	out.Runs, out.Awaiting = append(out.Runs, v.Runs...), v.Awaiting
 	if v.RunsNote != "" {
 		out.Notes = append(out.Notes, v.RunsNote)
