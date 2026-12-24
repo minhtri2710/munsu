@@ -2,7 +2,7 @@
 // the sha it first showed until the person picks or opens another, so a new hand-in never changes what an
 // Approve button or a file row is about.
 import { html, api, useState, useEffect, useLayoutEffect, useRef, handinURL } from "./lib.js";
-import { Btn, IconBtn, Icon, Chip, Empty, Outcome, ask, openDialog } from "./kit.js";
+import { Btn, IconBtn, Icon, Chip, Empty, Outcome, ask, openDialog, RUN_TONE } from "./kit.js";
 
 const REFRESH = 10000;
 const short = (sha) => (sha || "").slice(0, 7);
@@ -20,8 +20,6 @@ function after(files, path, by) {
   return at < 0 || open.length < 2 ? null : open[(at + by + open.length) % open.length];
 }
 const taskPath = (id) => "/tasks/" + enc(id);
-// The tones of a run, as the top bar draws them.
-const RUN_TONE = { live: "ok", bad: "bad", warn: "warn", notice: "run" };
 const TONE = { PASS: "ok", FAIL: "bad", STALLED: "warn", open: "run" };
 const tone = (v) => TONE[v] || "quiet";
 const CHECKS = { none: "none required", passed: "passed", failed: "failed", missing: "not run", stale: "out of date", unreadable: "unreadable", unknown: "unknown" };

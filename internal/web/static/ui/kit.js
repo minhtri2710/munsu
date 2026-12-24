@@ -71,6 +71,8 @@ export function Mark({ kind, state, size }) {
 // Btn is a button of class kind: primary, ghost, danger, sm, or several.
 export const Btn = ({ kind = "", children, ...rest }) => html`<button type="button" ...${rest} class=${"btn " + kind}>${children}</button>`;
 export const IconBtn = ({ icon, label, class: cls = "", ...rest }) => html`<button type="button" aria-label=${label} title=${label} ...${rest} class=${"ib " + cls}><${Icon} name=${icon} /></button>`;
+// The chip tones of a run, by the tone the tree gives it.
+export const RUN_TONE = { live: "ok", bad: "bad", warn: "warn", notice: "run" };
 export const Chip = ({ tone = "quiet", children }) => html`<span class=${"chip " + tone}>${children}</span>`;
 export const Empty = ({ title, children }) => html`<div class="empty"><p class="empty-title">${title}</p>${children}</div>`;
 
