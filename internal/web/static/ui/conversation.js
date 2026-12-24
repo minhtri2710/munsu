@@ -19,12 +19,12 @@ const Fold = ({ id, folds, children, ...rest }) => html`<details ...${rest} open
 const Cut = ({ on }) => on && html`<p class="muted">Cut here; the terminal or the session file has the rest.</p>`;
 
 function Step({ item, folds }) {
-  if (item.type === "thinking") return html`<${Fold} id=${item.id} folds=${folds}><summary><${Icon} name="chev" /><span class="verb">Thinking</span></summary><pre tabindex="0">${item.text}</pre><${Cut} on=${item.cut} /><//>`;
+  if (item.type === "thinking") return html`<${Fold} id=${item.id} folds=${folds}><summary><${Icon} name="chev" /><span class="verb">Thinking</span></summary><pre class="wrap" tabindex="0">${item.text}</pre><${Cut} on=${item.cut} /><//>`;
   const t = item.tool;
   const target = (t.input || "").split("\n")[0].replace(/^[\w.[\]-]+: /, "");
   return html`<${Fold} id=${item.id} folds=${folds}><summary><${Icon} name="chev" /><span class="verb">${t.name}</span><code>${target}</code>
     ${t.failed ? html`<${Chip} tone="bad">failed<//>` : !t.done && html`<${Chip} tone="run">no result yet<//>`}</summary>
-    ${t.input && html`<pre tabindex="0" aria-label="Input">${t.input}</pre>`}
+    ${t.input && html`<pre class="wrap" tabindex="0" aria-label="Input">${t.input}</pre>`}
     ${t.output && html`<pre tabindex="0" aria-label="Result">${t.output}</pre>`}
     <${Cut} on=${item.cut} /><//>`;
 }
@@ -43,7 +43,7 @@ function Said({ item, name, folds }) {
   if (item.type === "interrupted") return html`<p class="muted mark-line">The turn was interrupted.</p>`;
   if (item.type === "error") return html`<div class="refusal"><p><b>The harness reported an error</b></p><p>${item.text}</p></div>`;
   return html`<div class="compaction"><p class="muted mark-line">${item.id === "cut" ? item.text : "The harness compacted the conversation here."}</p>
-    ${item.id !== "cut" && item.text && html`<${Fold} id=${item.id} folds=${folds}><summary><${Icon} name="chev" />Summary</summary><pre tabindex="0">${item.text}</pre><//>`}</div>`;
+    ${item.id !== "cut" && item.text && html`<${Fold} id=${item.id} folds=${folds}><summary><${Icon} name="chev" />Summary</summary><pre class="wrap" tabindex="0">${item.text}</pre><//>`}</div>`;
 }
 
 const short = (tag = "", run) => tag.startsWith(run.id + "/") ? tag.slice(run.id.length + 1) : tag;
