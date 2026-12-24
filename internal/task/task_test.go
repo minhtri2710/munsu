@@ -225,6 +225,8 @@ type fixture struct {
 	// it and the TTY pick of TestStartRefusals' starts.
 	harness, layout, again string
 	pick                   func([]string) (string, error)
+	// minVersion is a min_version line verifyHost adds to the adapter it writes.
+	minVersion string
 }
 
 func git(t *testing.T, dir string, args ...string) string {
