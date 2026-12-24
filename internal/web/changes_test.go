@@ -135,8 +135,9 @@ func TestChangesRoutes(t *testing.T) {
 	_, tree := do(t, browser, r.srv, call{"GET", "/ui/tree", nil, nil})
 	var seen treeView
 	noErr(t, json.Unmarshal([]byte(tree), &seen))
-	if len(seen.Runs) != 1 || len(seen.Runs[0].Needs) < 2 || !strings.Contains(overview, "<dt>needs you</dt><dd>1</dd>") {
-		t.Errorf("the overview does not count the one task that waits: %v: %s", seen.Runs, overview)
+	if len(seen.Runs) != 1 || len(seen.Runs[0].Needs) < 2 || !strings.Contains(overview, "<dt>needs you</dt><dd>1</dd>") ||
+		strings.Count(overview, "data-need=") != 1 || !strings.Contains(overview, "<span>"+html.EscapeString(strings.Join(seen.Runs[0].Needs, "; "))+"</span>") {
+		t.Errorf("the overview does not show the one task that waits as the tree does: %v: %s", seen.Runs, overview)
 	}
 	// A time on a page is serve's local time with its offset, its datetime the instant.
 	if _, body := do(t, browser, r.srv, call{"GET", "/activity", nil, nil}); !regexp.MustCompile(`datetime="[^"]+">\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [+-]\d\d:\d\d</time>`).MatchString(body) || !strings.Contains(body, "data-zone=\"") {

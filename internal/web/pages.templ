@@ -3,6 +3,7 @@ package web
 import (
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/task"
@@ -115,15 +116,17 @@ templ homePage(v boardView) {
 			if v.QueueNote != "" {
 				<p class="notice">{ v.QueueNote }</p>
 			}
-			if len(v.Attention) > 0 {
+			if v.Stats.Needs > 0 {
 				<section class="panel attention-panel" aria-labelledby="attention-h">
 					<h2 id="attention-h">Needs you <span class="muted">{ strconv.Itoa(v.Stats.Needs) }</span></h2>
 					<ul class="attention-list">
-						for _, n := range v.Attention {
-							<li data-need={ n.Task }>
-								<a class="link mono" title={ n.Task } href={ templ.SafeURL("/tasks/" + url.PathEscape(n.Task)) }>{ n.Name }</a>
-								<span>{ n.Line }</span>
-							</li>
+						for _, r := range v.Runs {
+							if len(r.Needs) > 0 {
+								<li data-need={ r.ID }>
+									<a class="link mono" title={ r.ID } href={ templ.SafeURL("/tasks/" + url.PathEscape(r.ID)) }>{ cmpOr(r.Name, r.ID) }</a>
+									<span>{ strings.Join(r.Needs, "; ") }</span>
+								</li>
+							}
 						}
 					</ul>
 				</section>

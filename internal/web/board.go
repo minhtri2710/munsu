@@ -124,9 +124,6 @@ type statView struct {
 	Spent string
 }
 
-// need is a line of the attention list: what waits on the Human and the live task it is of.
-type need struct{ Task, Name, Line string }
-
 // label is what a person reads for the card's task.
 func (c card) label() string { return cmpOr(c.Name, c.ID) }
 
@@ -160,11 +157,10 @@ type archivedRow struct {
 }
 
 // boardView is the Mission Control page: one read of the home, as munsu ls and munsu queue
-// read it, cut into counts, the watcher's health, the attention list and lanes.
+// read it, cut into counts, the watcher's health, the runs and lanes.
 type boardView struct {
 	Watcher, WatcherNote, WatcherStep string
 	Stats                             statView
-	Attention                         []need
 	// Other is what waits that is of no live task.
 	Other []string
 	// StoppedLine says which stopped runs hold unacked mail and how to read it, StoppedShort
@@ -317,11 +313,6 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 	}
 	runs, _, runsErr := formula.Runs(e, workflowsShown)
 	v.Names = namesOf(runs)
-	// A task's name, its id for one no workflow runs.
-	labels := map[string]string{}
-	for _, t := range snap.Tasks {
-		labels[t.ID] = cmpOr(v.Names[t.UUID], t.ID)
-	}
 	// Said once each: the page draws the watcher's step beside its note, counts the task dirs
 	// that do not load in a notice of its own, and draws stopped runs' mail apart.
 	said := snap
@@ -336,11 +327,9 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 	}
 	v.StoppedShort = stoppedShort(snap.StoppedMail)
 	for _, n := range snapshot.Needs(said) {
-		// A line of no task, as a watcher's or a stopped run's, is not a task that waits.
+		// What a live task waits for is in Runs.
 		if n.Task == "" {
 			v.Other = append(v.Other, n.Line)
-		} else {
-			v.Attention = append(v.Attention, need{n.Task, labels[n.Task], n.Line})
 		}
 	}
 	v.Stats.Spent = spentStat(snap.Tasks)
@@ -361,7 +350,6 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 		} else if b != nil {
 			// The newest thing of the run, over what its rounds say; its lane stays.
 			c.Blocked, c.State = b.Why(), b.Why()
-			v.Attention = append(v.Attention, need{t.ID, labels[t.ID], c.Blocked})
 		}
 		cards = append(cards, c)
 	}
@@ -394,22 +382,12 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 		cards[i].Name = v.Names[cards[i].UUID]
 	}
 	v.Cards = cards
-	// The overview and the tree, which also read the archive, count the tasks that wait alike.
+	// The overview and the tree, which also read the archive, show the same tasks that wait.
 	if archive {
 		v.Runs, v.Awaiting, v.RunsNote = s.runsOf(e, cards, runs, runsErr)
-		listed := map[string]bool{}
-		for _, n := range v.Attention {
-			listed[n.Task] = true
-		}
-		v.Stats.Needs = 0
 		for _, r := range v.Runs {
-			if len(r.Needs) == 0 {
-				continue
-			}
-			v.Stats.Needs++
-			// A task counted is a task listed, also one only a decision waits on.
-			if !listed[r.ID] {
-				v.Attention = append(v.Attention, need{r.ID, cmpOr(r.Name, r.ID), r.Needs[0]})
+			if len(r.Needs) > 0 {
+				v.Stats.Needs++
 			}
 		}
 	}
