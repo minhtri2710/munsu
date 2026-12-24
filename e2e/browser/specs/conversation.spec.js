@@ -56,6 +56,7 @@ test("a conversation is followed, redacted and drawn as text", async ({ page, ri
   await log.getByText("2 steps").click();
   await log.getByText("Bash", { exact: true }).click();
   await expect(log.getByLabel("Input")).toContainText("[redacted]");
+  await expect(log.getByText("no result")).toHaveCount(0);
   await expect(log).not.toContainText("ghp_0123456789");
 
   fs.appendFileSync(file, line({ type: "assistant", uuid: "a2", parentUuid: "a9", timestamp: "2026-01-01T10:00:03Z",
@@ -77,6 +78,156 @@ test("a conversation is followed, redacted and drawn as text", async ({ page, ri
   await checkView(page, info, "conversation-access");
   await allow.press("Space");
   await expect(allow).toHaveAttribute("aria-checked", "false");
+  rig.munsu("stop", id, "--discard");
+});
+
+// What an answer marks up becomes elements; what it does not close, and anything that looks like
+// markup or a script, stays as typed.
+test("an answer's marks become elements and hostile text stays text", async ({ page, rig }, info) => {
+  const id = "marks." + info.project.name;
+  rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
+  const file = await sessionFile(rig, id);
+  const text = [
+    "## What is wrong", "", "It splits on **every newline** in `lines()`, not in __init__ or snake_case_name.", "",
+    "- one", "- two with **weight**", "  1. nested", "",
+    "| case | after |", "|---|---|", "| a very long cell that has to scroll inside its own box on a phone | **found** |", "",
+    "```go", "a := \"**not bold**\" // [x](https://no.example)", "```", "",
+    "[the docs](https://user@evil.example/p) [bad](javascript:alert(1)) <b>raw</b> **open and `half", "", "https://a.example/q?password=hunter2horse [x](https://a.example/?password=hunter2horse)",
+  ].join("\n");
+  // What munsu types is told as its own; the same words after a person's draft stay theirs.
+  const doorbell = ": munsu message waiting, run munsu inbox";
+  fs.writeFileSync(file, line({ type: "user", uuid: "p1", message: { content: "Read $MUNSU_ROLE and $MUNSU_BRIEF; begin." } }) +
+    line({ type: "user", uuid: "d1", parentUuid: "p1", message: { content: doorbell } }) +
+    line({ type: "user", uuid: "d2", parentUuid: "d1", message: { content: "my half typed line" + doorbell } }) +
+    line({ type: "user", uuid: "u1", parentUuid: "d2", message: { content: "go" } }) +
+    line({ type: "assistant", uuid: "a1", parentUuid: "u1", message: { content: [{ type: "text", text }], stop_reason: "end_turn" } }));
+  await signIn(page, rig);
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
+  const log = page.getByLabel("Conversation of " + id + "/soldier-1");
+  await expect(log.getByRole("heading", { name: "What is wrong" })).toBeVisible();
+  await expect(log.locator(".msg strong")).toHaveText(["every newline", "weight", "found"]);
+  await expect(log.locator(".msg li")).toHaveCount(3);
+  await expect(log.locator(".msg ul ol li")).toHaveText("nested");
+  await expect(log.locator(".msg table th")).toHaveText(["case", "after"]);
+  await expect(log.locator(".msg pre")).toContainText('"**not bold**" // [x](https://no.example)');
+  // The link shows the host it really goes to; only http and https are links.
+  await expect(log.getByRole("link")).toHaveCount(1);
+  await expect(log.getByRole("link", { name: "the docs" })).toHaveAttribute("href", "https://user@evil.example/p");
+  await expect(log.locator(".md-host")).toHaveText("(evil.example)");
+  await expect(log).toContainText("[bad](javascript:alert(1)) <b>raw</b> **open and `half");
+  await expect(log).toContainText("__init__ or snake_case_name");
+  await expect(log.locator(".msg b")).toHaveCount(0);
+  await expect(log.locator(".msg.you")).toHaveText([/my half typed line: munsu message waiting/, /go$/]);
+  await expect(log.getByText("munsu rang: mail waiting")).toBeVisible();
+  await expect(log.getByText("munsu started the agent on its role and brief")).toBeVisible();
+  await checkView(page, info, "conversation-marks");
+
+  // A megabyte made to make a renderer go back over itself is drawn in time that grows with it.
+  const slowest = await page.evaluate(async () => {
+    const at = performance.getEntriesByType("resource").find((e) => e.name.endsWith("/ui/conversation.js")).name;
+    const [{ Markdown }, { html, render }] = await Promise.all([import(at.replace("conversation.js", "markdown.js")), import(at.replace("conversation.js", "lib.js"))]);
+    let worst = 0;
+    const many = (unit) => unit.repeat(Math.ceil((1 << 20) / unit.length));
+    // Shapes that end in what turns every earlier opening down.
+    const texts = ["a" + many("\n") + "b", many("http://") + "[redacted]", many("[a](http://x/") + "[redacted])", many("**a ") + "\n\nb**"];
+    texts.push(...["**a", "a** ", "[a](", "[[[[", "` `` ", "```\n", "| a |\n|-|\n", "- x\n", "  - x\n", "http://.", "# ", "- a\n1. a\n"].map(many));
+    for (const text of texts) {
+      const box = document.createElement("div"), from = performance.now();
+      render(html`<${Markdown} text=${text} />`, box);
+      worst = Math.max(worst, performance.now() - from);
+      render(null, box);
+    }
+    return worst;
+  });
+  expect(slowest).toBeLessThan(8000);
+  rig.munsu("stop", id, "--discard");
+});
+
+// The place a conversation was being read at outlasts its tab going off screen.
+test("a reader comes back to the place and the open folds", async ({ page, rig }, info) => {
+  const id = "place." + info.project.name;
+  rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
+  const file = await sessionFile(rig, id);
+  fs.writeFileSync(file, Array.from({ length: 130 }, (_, i) =>
+    line({ type: "user", uuid: "m" + i, parentUuid: i ? "m" + (i - 1) : null, message: { content: "entry " + i } })).join("") +
+    line({ type: "assistant", uuid: "t", parentUuid: "m129", message: { content: [{ type: "tool_use", id: "c", name: "Bash", input: { command: "ls" } }], stop_reason: "tool_use" } }));
+  await signIn(page, rig);
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
+  const log = page.getByLabel("Conversation of " + id + "/soldier-1");
+  await log.getByText("1 step").click();
+  await log.getByRole("button", { name: "Show earlier" }).click();
+  const at = log.getByText("entry 12", { exact: true });
+  await at.evaluate((e) => e.scrollIntoView({ block: "start" }));
+  await expect(at).toBeInViewport();
+  // Only the conversation scrolls: the tab around it has nothing to scroll, so its bar stays.
+  expect(await page.locator(".tab-body:visible").evaluate((t) => [t.scrollTop, t.scrollHeight - t.clientHeight])).toEqual([0, 0]);
+  if (info.project.name !== "phone") await expect(page.getByRole("button", { name: "Terminal", exact: true })).toBeInViewport({ ratio: 1 });
+  const view = async (name) => {
+    if (info.project.name === "phone" && name === "Terminal") {
+      await page.getByRole("button", { name: "Agent actions" }).click();
+      await page.getByRole("menuitem", { name: "Show terminal" }).click();
+    } else await page.getByRole("button", { name, exact: true }).click();
+  };
+  await view("Terminal");
+  await expect(log).toHaveCount(0);
+  await view("Conversation");
+  await expect(at).toBeInViewport();
+  await expect(log.locator("details.work")).toHaveAttribute("open", "");
+  rig.munsu("stop", id, "--discard");
+});
+
+// A lost connection sends the page again: it is joined to what shows only where the two overlap.
+test("a page sent again keeps what overlaps and never joins over a gap", async ({ page, rig, context, allowed }, info) => {
+  const id = "again." + info.project.name;
+  rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
+  const file = await sessionFile(rig, id);
+  const said = (from, to, word, parent) => Array.from({ length: to - from }, (_, i) =>
+    line({ type: "user", uuid: word + (from + i), parentUuid: i ? word + (from + i - 1) : parent, message: { content: word + " " + (from + i) } })).join("");
+  fs.writeFileSync(file, said(0, 130, "entry", null));
+  allowed.push(/ERR_INTERNET_DISCONNECTED/);
+  await signIn(page, rig);
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
+  const log = page.getByLabel("Conversation of " + id + "/soldier-1");
+  await log.getByRole("button", { name: "Show earlier" }).click();
+  await expect(log.getByText("entry 0", { exact: true })).toHaveCount(1);
+  const away = async (change) => {
+    await context.setOffline(true);
+    await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+    change();
+    await context.setOffline(false);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  };
+  // Reading further up, something new is offered and does not move the view; one's own message
+  // is followed.
+  const older = log.getByText("entry 40", { exact: true });
+  await older.evaluate((e) => e.scrollIntoView({ block: "start" }));
+  fs.appendFileSync(file, said(200, 201, "news", "entry129"));
+  const jump = log.getByRole("button", { name: "Jump to latest" });
+  await expect(jump).toBeVisible();
+  await expect(older).toBeInViewport();
+  await checkView(page, info, "conversation-jump");
+  await jump.click();
+  await expect(log.getByText("news 200", { exact: true })).toBeInViewport();
+  await expect(jump).toHaveCount(0);
+  await older.evaluate((e) => e.scrollIntoView({ block: "start" }));
+  await page.getByRole("textbox", { name: "Message to " + id + "/soldier-1" }).fill("my own words");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(log.getByText("my own words")).toBeInViewport();
+  await older.evaluate((e) => e.scrollIntoView({ block: "start" }));
+  // Some more: the pages overlap, so what was read stays.
+  await away(() => fs.appendFileSync(file, said(130, 135, "entry", "news200")));
+  await expect(log.getByText("entry 134", { exact: true })).toHaveCount(1);
+  await expect(log.getByText("entry 0", { exact: true })).toHaveCount(1);
+  // The branch went back: what it left goes, what it kept stays.
+  await away(() => fs.appendFileSync(file, said(0, 3, "instead", "entry120")));
+  await expect(log.getByText("instead 2", { exact: true })).toHaveCount(1);
+  await expect(log.getByText("entry 121", { exact: true })).toHaveCount(0);
+  await expect(log.getByText("entry 0", { exact: true })).toHaveCount(1);
+  // More than a page while away: no overlap, so the new page stands alone.
+  await away(() => fs.appendFileSync(file, said(0, 150, "later", "instead2")));
+  await expect(log.getByText("later 149", { exact: true })).toHaveCount(1);
+  await expect(log.getByText("entry 0", { exact: true })).toHaveCount(0);
+  await expect(log.getByRole("button", { name: "Show earlier" })).toBeVisible();
   rig.munsu("stop", id, "--discard");
 });
 

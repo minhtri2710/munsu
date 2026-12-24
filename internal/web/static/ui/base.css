@@ -189,7 +189,8 @@ dialog.palette .dlg-head { display: none; }
 .view-head .seg button { flex: none; }
 .meta { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.body { flex: 1; min-height: 0; overflow: auto; }
+/* placed, so what is placed inside, such as a hidden label, scrolls with it and not the tab around it */
+.body { position: relative; flex: 1; min-height: 0; overflow: auto; }
 .column { width: 100%; max-width: 790px; margin: 0 auto; padding: 0 20px; }
 .body > .column { display: flex; flex-direction: column; gap: 14px; padding-block: 18px 22px; }
 .column > * { flex: none; }

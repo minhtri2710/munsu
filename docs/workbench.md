@@ -229,6 +229,9 @@ ones before; of a file over 64 MiB only the newest end is read. A harness can ch
 an entry munsu cannot read is counted in a note on the page. What of it does read may still show,
 and a turn it could decide reads as unknown.
 
+Headings, bold, lists, tables, code and `http` or `https` links that a text marks up are shown as
+such, a written link with the host it really goes to. Nothing in a text is read as HTML.
+
 Every text is stripped of control sequences and redacted as search results are, tool input,
 output and errors included. **Redaction can miss things**: it matches key labels, known key
 prefixes, long opaque strings, passwords in URLs, `.netrc` entries and `curl -u`, cookie and

@@ -1,48 +1,53 @@
 // A seat's conversation, read from its harness's session file by serve, with munsu's mail,
 // hand-ins and verdicts. Every text arrives redacted and is drawn as text, never as markup.
-import { html, useState, useEffect, useLayoutEffect, useRef, api, useChannel, handinURL } from "./lib.js";
-import { Icon, Btn, Chip, Empty, toast } from "./kit.js";
+import { html, useState, useEffect, useLayoutEffect, useRef, api, useChannel, handinURL, onSignedOut } from "./lib.js";
+import { Icon, Btn, Chip, Empty, JumpLatest, toast } from "./kit.js";
 import * as changes from "./changes.js";
+import { Markdown } from "./markdown.js";
 
-// Bare http and https addresses become links; nothing else in a text does.
-const INLINE = /(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]}]|`[^`\n]+`)/;
-const inline = (text) => text.split(INLINE).map((part, i) => {
-  if (!(i % 2)) return part;
-  if (part[0] === "`") return html`<code>${part.slice(1, -1)}</code>`;
-  return html`<a href=${part} target="_blank" rel="noopener noreferrer">${part}</a>`;
-});
-// Fenced blocks are shown as they are.
-const Prose = ({ text = "" }) => text.split(/^```[^\n]*$/m).map((part, i) => i % 2
-  ? html`<pre tabindex="0">${part.replace(/^\n|\n$/g, "")}</pre>`
-  : part.trim() && html`<div class="prose">${inline(part.replace(/^\n+|\n+$/g, ""))}</div>`);
+// places is where each conversation was being read: the entry at the top, how far it sat from
+// there, and which folds were open. It holds ids only, never a word of the conversation, and
+// lives as long as this window's sign-in.
+const places = new Map();
+onSignedOut(() => places.clear());
+// How many pages of earlier entries are read again to get back to a place.
+const BACK = 5;
+
+// Fold is a details that stays as it was left.
+const Fold = ({ id, folds, children, ...rest }) => html`<details ...${rest} open=${folds.has(id)} onToggle=${(e) => { e.currentTarget.open ? folds.add(id) : folds.delete(id); }}>${children}</details>`;
 
 const Cut = ({ on }) => on && html`<p class="muted">Cut here; the terminal or the session file has the rest.</p>`;
 
-function Step({ item }) {
-  if (item.type === "thinking") return html`<details><summary><${Icon} name="chev" /><span class="verb">Thinking</span></summary><pre tabindex="0">${item.text}</pre><${Cut} on=${item.cut} /></details>`;
+// Without is the word of a call with no result: one more may come only while it is the last entry.
+const Without = ({ waiting }) => html`<${Chip} tone=${waiting ? "run" : "quiet"}>${waiting ? "no result yet" : "no result"}<//>`;
+
+function Step({ item, folds, waiting }) {
+  if (item.type === "thinking") return html`<${Fold} id=${item.id} folds=${folds}><summary><${Icon} name="chev" /><span class="verb">Thinking</span></summary><pre class="wrap" tabindex="0">${item.text}</pre><${Cut} on=${item.cut} /><//>`;
   const t = item.tool;
   const target = (t.input || "").split("\n")[0].replace(/^[\w.[\]-]+: /, "");
-  return html`<details><summary><${Icon} name="chev" /><span class="verb">${t.name}</span><code>${target}</code>
-    ${t.failed ? html`<${Chip} tone="bad">failed<//>` : !t.done && html`<${Chip} tone="run">no result yet<//>`}</summary>
-    ${t.input && html`<pre tabindex="0" aria-label="Input">${t.input}</pre>`}
+  return html`<${Fold} id=${item.id} folds=${folds}><summary><${Icon} name="chev" /><span class="verb">${t.name}</span><code>${target}</code>
+    ${t.failed ? html`<${Chip} tone="bad">failed<//>` : !t.done && html`<${Without} waiting=${waiting} />`}</summary>
+    ${t.input && html`<pre class="wrap" tabindex="0" aria-label="Input">${t.input}</pre>`}
     ${t.output && html`<pre tabindex="0" aria-label="Result">${t.output}</pre>`}
-    <${Cut} on=${item.cut} /></details>`;
+    <${Cut} on=${item.cut} /><//>`;
 }
 
-function Steps({ items }) {
+function Steps({ items, folds, waiting }) {
   const verbs = [...new Set(items.map((i) => i.tool ? i.tool.name : "thinking"))].join(", ");
-  return html`<details class="work"><summary><${Icon} name="chev" /><span>${items.length === 1 ? "1 step" : items.length + " steps"} · ${verbs}</span>
-    ${items.some((i) => i.tool?.failed) && html`<${Chip} tone="bad">failed<//>`}</summary>
-    <div>${items.map((i) => html`<${Step} key=${i.id} item=${i} />`)}</div></details>`;
+  return html`<${Fold} class="work" id=${"steps " + items[0].id} folds=${folds}><summary><${Icon} name="chev" /><span>${items.length === 1 ? "1 step" : items.length + " steps"} · ${verbs}</span>
+    ${items.some((i) => i.tool?.failed) && html`<${Chip} tone="bad">failed<//>`}
+    ${items.some((i) => i.tool && !i.tool.done) && html`<${Without} waiting=${waiting} />`}</summary>
+    <div>${items.map((i) => html`<${Step} key=${i.id} item=${i} folds=${folds} waiting=${waiting} />`)}</div><//>`;
 }
 
-function Said({ item, name }) {
-  if (item.type === "user") return html`<div class="msg you"><span class="sr">You: </span><${Prose} text=${item.text} /><${Cut} on=${item.cut} /></div>`;
-  if (item.type === "assistant") return html`<div class="msg"><span class="sr">${name}: </span><${Prose} text=${item.text} /><${Cut} on=${item.cut} /></div>`;
+function Said({ item, name, folds }) {
+  if (item.type === "user") return html`<div class="msg you"><span class="sr">You: </span><${Markdown} text=${item.text} /><${Cut} on=${item.cut} /></div>`;
+  if (item.type === "assistant") return html`<div class="msg"><span class="sr">${name}: </span><${Markdown} text=${item.text} /><${Cut} on=${item.cut} /></div>`;
+  if (item.type === "munsu") return html`<p class="muted mark-line">${item.text}</p>`;
   if (item.type === "interrupted") return html`<p class="muted mark-line">The turn was interrupted.</p>`;
   if (item.type === "error") return html`<div class="refusal"><p><b>The harness reported an error</b></p><p>${item.text}</p></div>`;
   return html`<div class="compaction"><p class="muted mark-line">${item.id === "cut" ? item.text : "The harness compacted the conversation here."}</p>
-    ${item.id !== "cut" && item.text && html`<details><summary><${Icon} name="chev" />Summary</summary><pre tabindex="0">${item.text}</pre></details>`}</div>`;
+    ${item.id !== "cut" && item.text && html`<${Fold} id=${item.id} folds=${folds}><summary><${Icon} name="chev" />Summary</summary><pre class="wrap" tabindex="0">${item.text}</pre><//>`}</div>`;
 }
 
 const short = (tag = "", run) => tag.startsWith(run.id + "/") ? tag.slice(run.id.length + 1) : tag;
@@ -57,10 +62,10 @@ function Card({ card, run, seat, open }) {
   if (card.type === "unreadable") return html`<p class="muted mark-line">${card.text}</p>`;
   if (card.type === "mail") {
     const from = short(card.from, run) || "unknown", to = short(card.to, run) || "unknown";
-    if (from === "lead" && to === seat.name) return html`<div class="msg you"><${Prose} text=${card.text || ""} /><${Cut} on=${card.cut} /><small>Sent as mail</small></div>`;
+    if (from === "lead" && to === seat.name) return html`<div class="msg you"><${Markdown} text=${card.text} /><${Cut} on=${card.cut} /><small>Sent as mail</small></div>`;
     const sent = from === seat.name;
     return html`<div class="card"><div class="card-head"><${Icon} name="inbox" /><b>${sent ? "Mail to " + (to === "lead" ? "you" : to) : "Mail from " + from}</b></div>
-      <${Prose} text=${card.text || ""} /><${Cut} on=${card.cut} />
+      <${Markdown} text=${card.text} /><${Cut} on=${card.cut} />
       ${sent && to === "lead" && run.live && html`<div class="card-actions"><${Btn} kind="ghost sm" onClick=${reply}>Reply<//></div>`}</div>`;
   }
   const Shown = card.type === "handin" ? changes.HandinCard : changes.VerdictCard;
@@ -97,17 +102,46 @@ function merge(list, more) {
 }
 const byTime = (cards) => cards.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
+// resume joins a page sent again, as after a lost connection, to what is shown. Only the same
+// session with its first entry among those held is joined: what came before that entry stays, and
+// everything from it on is the new page's, so an entry the branch left goes. Anything else
+// replaces, so nothing is ever joined over a gap.
+function resume(held, now) {
+  if (!held || held.session !== now.session || held.unavailable || now.unavailable) return now;
+  const first = now.items.find((i) => i.id !== "cut");
+  const k = first ? held.items.findIndex((i) => i.id === first.id) : -1;
+  if (k <= 0) return now;
+  return { ...now, older: held.older, items: [...held.items.slice(0, k), ...now.items.filter((i) => i.id !== "cut")],
+    cards: byTime(merge(held.cards.filter((c) => Date.parse(c.at) < Date.parse(first.at)), now.cards)) };
+}
+
 // Conversation is a seat's conversation: { run, seat, visible, open, show }.
 export function Conversation({ run, seat, visible, open, show }) {
   const [page, setPage] = useState(null);
   const [over, setOver] = useState(null);
   const [again, setAgain] = useState(0);
   const [loading, setLoading] = useState(false);
+  // fresh is something new below a reader who is further up.
+  const [fresh, setFresh] = useState(false);
   // drawn counts the pages that replaced what was shown, so a late answer of an older one is dropped.
   const drawn = useRef(0);
   const box = useRef(null), stick = useRef(true), grown = useRef(0);
+  const key = [run.uuid, seat.name, seat.gen].join(" ");
+  if (!places.has(key)) places.set(key, { session: "", at: null, folds: new Set() });
+  const place = places.get(key);
+  // back counts the pages read to get to the place again, null once there.
+  const back = useRef(0);
+  const held = useRef(null);
+  held.current = page;
   const drop = (why) => {
     drawn.current++;
+    back.current = 0;
+    setFresh(false);
+    // A refusal keeps nothing, not even the place.
+    if (why) {
+      place.at = null;
+      place.folds.clear();
+    }
     setPage(null);
     setOver(why);
   };
@@ -118,22 +152,60 @@ export function Conversation({ run, seat, visible, open, show }) {
   const state = useChannel(visible ? { kind: "conversation", task: run.id, seat: seat.name, uuid: run.uuid, gen: seat.gen, try: again } : null, {
     page: (p) => {
       drawn.current++;
-      stick.current = true;
+      // A place belongs to its session.
+      if (place.session !== p.session) {
+        place.session = p.session;
+        place.at = null;
+        place.folds.clear();
+      }
+      // A page that is drawn anew goes to the place; one joined to what shows leaves the view be.
+      if (!held.current) stick.current = !place.at;
       setOver(null);
-      setPage(p);
+      setPage((was) => resume(was, p));
     },
-    items: (more) => setPage((p) => p && { ...p, items: merge(p.items, more.items), cards: byTime(merge(p.cards, more.cards)) }),
+    items: (more) => {
+      const has = new Set([...held.current?.items || [], ...held.current?.cards || []].map((x) => x.id));
+      const added = [...more.items, ...more.cards].filter((x) => !has.has(x.id));
+      // One's own message is followed to the end.
+      if (added.some((c) => c.type === "mail" && short(c.from, run) === "lead" && short(c.to, run) === seat.name)) stick.current = true;
+      if (added.length && !stick.current) setFresh(true);
+      setPage((p) => p && { ...p, items: merge(p.items, more.items), cards: byTime(merge(p.cards, more.cards)) });
+    },
     refused: drop,
     end: drop,
   });
 
   useLayoutEffect(() => {
     const el = box.current;
-    if (!el) return;
-    if (grown.current) el.scrollTop += el.scrollHeight - grown.current;
+    if (!el || !page) return;
+    if (back.current !== null && place.at) {
+      // Back to the entry that was at the top, reading earlier pages for it when need be.
+      const row = [...el.querySelectorAll("[data-at]")].find((r) => r.dataset.at === place.at.id);
+      if (row) el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - place.at.off;
+      else if (page.older && back.current < BACK) {
+        back.current++;
+        earlier();
+        return;
+      } else {
+        stick.current = true;
+        el.scrollTop = el.scrollHeight;
+      }
+    } else if (grown.current) el.scrollTop += el.scrollHeight - grown.current;
     else if (stick.current) el.scrollTop = el.scrollHeight;
+    back.current = null;
     grown.current = 0;
   }, [page]);
+
+  // Where the reader is, by the first entry that reaches into view.
+  const note = (e) => {
+    const el = e.currentTarget;
+    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    if (stick.current) setFresh(false);
+    if (!page || back.current !== null) return;
+    const top = el.getBoundingClientRect().top;
+    const row = !stick.current && [...el.querySelectorAll("[data-at]")].find((r) => r.getBoundingClientRect().bottom > top);
+    place.at = row ? { id: row.dataset.at, off: row.getBoundingClientRect().top - top } : null;
+  };
 
   const earlier = async () => {
     const of = drawn.current;
@@ -142,7 +214,10 @@ export function Conversation({ run, seat, visible, open, show }) {
     const res = await api(`/tasks/${encodeURIComponent(run.id)}/seats/${encodeURIComponent(seat.name)}/conversation?${q}`);
     setLoading(false);
     if (of !== drawn.current) return;
-    if (!res.ok) return res.status === 403 ? drop(res.data) : toast(res.data.why);
+    if (!res.ok) {
+      back.current = null;
+      return res.status === 403 ? drop(res.data) : toast(res.data.why);
+    }
     grown.current = box.current.scrollHeight;
     stick.current = false;
     setPage((p) => p && { ...p, older: res.data.older, items: merge(res.data.items, p.items), cards: byTime(merge(res.data.cards, p.cards)) });
@@ -160,13 +235,18 @@ export function Conversation({ run, seat, visible, open, show }) {
       ${page.unavailable
         ? html`<${Empty} title=${page.unavailable.why}><p>${page.unavailable.step}</p>${page.unavailable.terminal && terminal}<//>`
         : html`<p class="muted redacted">munsu redacts likely credentials here and can miss some.</p>`}
-      ${rows(page.items, page.cards).map((r) => r.steps ? html`<${Steps} key=${r.steps[0].id} items=${r.steps} />`
-        : r.card ? html`<${Card} key=${r.card.id} card=${r.card} run=${run} seat=${seat} open=${open} />`
-        : html`<${Said} key=${r.item.id} item=${r.item} name=${seat.name} />`)}
-      ${state === "waiting" && html`<p class="muted" role="status">The connection is lost; this may be out of date.</p>`}`;
+      ${!page.unavailable && !page.items.length && !page.cards.length && html`<${Empty} title="Nothing said yet"><p>${run.live ? "It shows here once the agent takes its first turn." : "The task stopped before anything was said."}</p><//>`}
+      ${rows(page.items, page.cards).map((r) => {
+        const id = r.steps ? r.steps[0].id : r.card ? r.card.id : r.item.id;
+        return html`<div class="at" key=${id} data-at=${id}>${r.steps ? html`<${Steps} items=${r.steps} folds=${place.folds} waiting=${run.live && r.steps.at(-1) === page.items.at(-1)} />`
+          : r.card ? html`<${Card} card=${r.card} run=${run} seat=${seat} open=${open} />`
+          : html`<${Said} item=${r.item} name=${seat.name} folds=${place.folds} />`}</div>`;
+      })}
+      ${state === "waiting" && html`<p class="muted" role="status">The connection is lost; this may be out of date.</p>`}
+      ${fresh && html`<${JumpLatest} onClick=${() => { box.current.scrollTop = box.current.scrollHeight; }} />`}`;
   }
   return html`<div class="body log" ref=${box} tabindex="0" aria-label=${"Conversation of " + run.id + "/" + seat.name}
-    onScroll=${(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48; }}>
+    onScroll=${note}>
     <div class="column">${body}
       ${run.live && seat.attention && html`<div class="card warn-edge" role="status"><div class="card-head"><${Icon} name="alert" /><b>${seat.name} ${seat.label || "needs you"}</b></div>
         <p class="muted">munsu flags what waits on you and answers no dialog.</p>

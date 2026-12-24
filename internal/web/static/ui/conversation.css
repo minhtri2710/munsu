@@ -17,9 +17,23 @@ details pre { margin: 4px 0 8px; padding: 10px 12px; border-radius: 12px; backgr
 
 .msg .prose { white-space: pre-wrap; }
 .msg pre, .card pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.card > pre { margin: 6px 0; }
+.md-h { margin: 10px 0 4px; font-size: 15px; font-weight: 600; color: var(--strong); }
+h3.md-h { font-size: 17px; }
+.msg ul, .msg ol, .card ul, .card ol { margin: 4px 0; padding-left: 22px; white-space: pre-wrap; }
+.msg li, .card li { margin: 2px 0; }
+.md-host { color: var(--text-3); font-size: .85em; unicode-bidi: isolate; }
+.md-table { max-width: 100%; overflow-x: auto; margin: 6px 0; }
+.md-table table { border-collapse: collapse; font-size: 13.5px; line-height: 20px; }
+.md-table th, .md-table td { padding: 4px 10px; border: 1px solid var(--line-2); text-align: left; vertical-align: top; overflow-wrap: normal; }
 .msg > pre { margin: 6px 0; padding: 10px 12px; border-radius: 12px; background: var(--canvas); border: 1px solid var(--line); line-height: 18px; }
 .msg a, .card a { color: var(--run); text-decoration: underline; overflow-wrap: anywhere; }
 .body.log .column > * { flex: none; }
+.at { display: flex; flex-direction: column; }
+.msg > .sr { user-select: none; }
+.compaction summary { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 28px; cursor: pointer; list-style: none; color: var(--text-2); font-size: 13px; }
+details pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.body.log > .column > .jump { position: sticky; bottom: 8px; align-self: center; }
 .mark-line { text-align: center; }
 .setting .switch:disabled { opacity: .5; }
 @media (max-width: 760px), (pointer: coarse) {
