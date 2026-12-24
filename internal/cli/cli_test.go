@@ -937,7 +937,9 @@ func TestStopChildrenFlag(t *testing.T) {
 		if dry := strings.Contains(c.args, "--dry-run"); dry != slices.Contains(names, "lone") {
 			t.Errorf("%s: tasks %v after the stop", c.args, names)
 		}
-		if next := strings.Contains(r.err.String(), "Next: munsu ls"); next != (c.tty && !strings.Contains(c.args, "--dry-run")) {
+		// One stopped task has its record to read; several leave only the list.
+		step := map[bool]string{true: "Next: munsu ls\n", false: "Next: munsu ls lone\n"}[strings.Contains(c.args, "--children stop")]
+		if next := strings.HasSuffix(r.err.String(), step); next != (c.tty && !strings.Contains(c.args, "--dry-run")) || !next && strings.Contains(r.err.String(), "Next:") {
 			t.Errorf("%s, tty %v: Next line %v in %q", c.args, c.tty, next, r.err.String())
 		}
 		if k, err := os.ReadFile(taskdir.Dir(r.h.Tasks("kid2")).TaskYAML()); strings.Contains(c.args, "--dry-run") && !strings.Contains(string(k), "lone/soldier-1") {

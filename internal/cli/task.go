@@ -1388,10 +1388,10 @@ munsu stop fix.login --discard --children stop`,
 			case o.DryRun:
 			case len(r.Pending) > 0:
 				a.next(o.Typed(as[0]))
-			case o.Seat != "":
-				a.next("munsu ls " + as[0])
-			default:
+			case len(r.Stopped) > 0:
 				a.next("munsu ls")
+			default:
+				a.next("munsu ls " + as[0])
 			}
 			return nil
 		}}
