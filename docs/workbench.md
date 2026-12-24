@@ -184,11 +184,11 @@ query is in the page's address, so it stays in the browser's history.
 
 Three runs on one 8-core Apple M2, without `-race`, with a warm file cache and other work running
 (load average 5 to 8), searched 100 live and 10,000 stopped synthetic tasks, each with a brief, a
-message, a hand-in, a verdict and a 50-event journal. A page that filled at once took 4 to 5 ms at
-p95 and a page with no hit 520 to 780 ms. The whole paged walk for a word that hits nowhere took 21
-pages and about 10 s; with conversations and a 2 MiB transcript in each live task, of which the
-newest 1 MiB is read, 24 pages and 11 to 12 s, no page over 730 ms. These are measurements, not a
-promise.
+message, a hand-in, a verdict and a 50-event journal. A page that filled at once took 4 to 5.3 ms
+at p95 and a page with no hit about 0.5 to 0.8 s. The whole paged walk for a word that hits nowhere
+took 21 pages and about 10 s; with conversations and a 2 MiB transcript in each live task, of which
+the newest 1 MiB is read, 24 pages and 11 to 12 s, no page over 730 ms. These are measurements, not
+a promise.
 
 ### One task
 
@@ -347,11 +347,11 @@ sending again, as the message may have gone.
   interrupt; else it says the key was sent and not proven. It sends one key a turn, also after a
   restart of serve: a second Esc into an idle agent can open a menu that takes the next doorbell,
   so press any further key in the terminal. claude runs no hook on an interrupt, so once the stop
-  is proven munsu reads the busy state its hook left as idle, until the hook writes again. A
-  message queued while a turn ran is rung at the watcher's next look, up to about 30 seconds after
-  the turn ends or is stopped; one sent after that look is rung at the next pass. It does not when
-  the hook wrote in the last 2 seconds before the key, since a next write could then carry the same
-  time on a coarse file clock. An Esc you type in the terminal or in `munsu attach` leaves the seat
+  is proven munsu reads the busy state its hook left as idle, until the hook writes again. It does
+  not when the hook wrote in the last 2 seconds before the key, since a next write could then carry
+  the same time on a coarse file clock. A message queued while a turn ran is rung at the watcher's
+  next look, up to about 30 seconds after the turn ends or is stopped; one sent after that look is
+  rung at the next pass. An Esc you type in the terminal or in `munsu attach` leaves the seat
   reading busy; the composer says so, and **Steer** still reaches it. A turn can still end between
   munsu's last check and the key. The task journal records `seat.interrupted`, with the generation
   and turn.
