@@ -368,8 +368,14 @@ func TestSeatTerminal(t *testing.T) {
 	// A headless seat shows its run's activity, read-only: no reply text, and no keys.
 	tr, err := task.Load(e, "term.t")
 	noErr(t, err)
+	// A run that wrote nothing yet shows no lines, as a list the page can walk.
+	noErr(t, os.WriteFile(tr.SeatDir("reviewer-1.r1").HeadlessOut(), nil, 0o600))
+	quiet, qcancel := follow(t, browser, r.srv, tk.ID, "reviewer-1.r1", tk.UUID, 0)
+	next(t, quiet, "screen", `"lines":[]`)
 	noErr(t, os.WriteFile(tr.SeatDir("reviewer-1.r1").HeadlessOut(), []byte(`{"type":"system","subtype":"init","model":"m1"}`+"\n"+
 		`{"type":"assistant","message":{"content":[{"type":"text","text":"private reply"}]}}`+"\n"), 0o600))
+	next(t, quiet, "screen", "session started, model m1")
+	qcancel()
 	hbase := "/tasks/term.t/seats/reviewer-1.r1/terminal"
 	hch, hcancel := follow(t, browser, r.srv, tk.ID, "reviewer-1.r1", tk.UUID, 0)
 	opened := next(t, hch, "view", "runs headless")
@@ -688,6 +694,37 @@ func TestSeatTerminalViews(t *testing.T) {
 				t.Fatalf("input: %d, leave %d, held %v", code, left, held())
 			}
 			p[0].drop()
+		}},
+		{"a view that posted nothing does not keep the session of one that left", 2, task.TypingLeft, func(p []page) {
+			typeIn(p[0])
+			if res, _ := do(t, browser, r.srv, call{"POST", base + "/input", same, url.Values{"view": {p[1].id}, "data": {""}}}); res.StatusCode != 204 {
+				t.Fatalf("empty input: %d", res.StatusCode)
+			}
+			leave(p[0])
+		}},
+		{"a view refused before it typed does not keep the session of one that left meanwhile", 2, task.TypingLeft, func(p []page) {
+			typeIn(p[0])
+			hook := func() {
+				post("leave", p[0].id)
+				noErr(t, os.WriteFile(r.h.Config(), []byte("projects: [\n"), 0o600))
+			}
+			r.beforeLoad.Store(&hook)
+			code := post("input", p[1].id)
+			noErr(t, os.WriteFile(r.h.Config(), cfg, 0o600))
+			if code != 500 {
+				t.Fatalf("input while config.yaml does not load: %d", code)
+			}
+			p[0].drop()
+		}},
+		{"a view that leaves with its input on the way types nothing, while another watches", 2, task.TypingIdle, func(p []page) {
+			before, left := r.host.typedInto("views.t/soldier-1"), 0
+			hook := func() { left = post("leave", p[0].id) }
+			r.beforeLoad.Store(&hook)
+			if code := post("input", p[0].id); code != 409 || left != 204 || held() || r.host.typedInto("views.t/soldier-1") != before {
+				t.Fatalf("input that raced its view's leave: %d, leave %d, held %v", code, left, held())
+			}
+			p[0].drop()
+			typeIn(p[1])
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

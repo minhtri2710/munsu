@@ -92,8 +92,7 @@ func (s *server) watchScreen(ctx context.Context, e task.Env, v *view, send func
 	var last string
 	typing := false
 	for ctx.Err() == nil {
-		if ended, err := tm.EndIdle(e, s.idle); ended {
-			s.terms.idle(v.seat)
+		if ended, err := s.terms.idle(e, v.seat, s.idle); ended {
 			if err != nil {
 				s.cfg.Log.Printf("web: terminal %s: end of idle typing: %v", tag, err)
 			}

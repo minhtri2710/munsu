@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,9 +35,17 @@ type terms struct {
 }
 
 type seatTerm struct {
-	tm     *task.Terminal
-	views  int
+	// mu is held while an input types, a view leaves or the session idles out, so each sees
+	// the others done. It is taken before terms.mu, never under it.
+	mu    sync.Mutex
+	tm    *task.Terminal
+	views int
+	// typers are the views whose input went into the open session.
 	typers map[string]bool
+	// pending counts inputs admitted and not yet done; orphan is how the session ends once
+	// they are, when the last typer left meanwhile and none of them types.
+	pending int
+	orphan  string
 	// closed is set once the last view left, and closed once the terminal is.
 	closed chan struct{}
 }
@@ -84,16 +93,56 @@ func (ts *terms) mine(id, tag string, p who) *view {
 	return v
 }
 
-// typer marks view id, of seat tag and p, as typing, and returns its seat's terminal.
-func (ts *terms) typer(id, tag string, p who) *task.Terminal {
+// admit is view id of seat tag for an input of p, which release ends.
+func (ts *terms) admit(id, tag string, p who) *view {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	v := ts.mine(id, tag, p)
-	if v == nil {
+	if v != nil {
+		v.seat.pending++
+	}
+	return v
+}
+
+// write types data through v unless it left. Only input that reached the session makes v one of
+// its typers.
+func (ts *terms) write(e task.Env, v *view, data []byte) (open bool, err error) {
+	st := v.seat
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	ts.mu.Lock()
+	open = ts.views[v.id] == v
+	ts.mu.Unlock()
+	if !open {
+		return false, nil
+	}
+	was := st.tm.Typing()
+	err = st.tm.Type(e, data)
+	// A write that failed after it opened the session is still this view's to end.
+	if len(data) > 0 && (err == nil || !was && st.tm.Typing()) {
+		ts.mu.Lock()
+		st.typers[v.id] = true
+		st.orphan = ""
+		ts.mu.Unlock()
+	}
+	return true, err
+}
+
+// release ends an admitted input, and the session its typers left while it was on the way.
+func (ts *terms) release(e task.Env, v *view) error {
+	st := v.seat
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	ts.mu.Lock()
+	end := ""
+	if st.pending--; st.pending == 0 {
+		end, st.orphan = st.orphan, ""
+	}
+	ts.mu.Unlock()
+	if end == "" {
 		return nil
 	}
-	v.seat.typers[id] = true
-	return v.seat.tm
+	return st.tm.EndTyping(e, end)
 }
 
 func (ts *terms) has(id, tag string, p who) bool {
@@ -107,16 +156,26 @@ func (ts *terms) has(id, tag string, p who) bool {
 func (ts *terms) leave(e task.Env, id, end string) (*task.Terminal, error) {
 	ts.mu.Lock()
 	v := ts.views[id]
+	ts.mu.Unlock()
 	if v == nil {
+		return nil, nil
+	}
+	st := v.seat
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	ts.mu.Lock()
+	if ts.views[id] != v {
 		ts.mu.Unlock()
 		return nil, nil
 	}
 	delete(ts.views, id)
-	st := v.seat
 	typed := st.typers[id]
 	delete(st.typers, id)
 	if st.views--; st.views > 0 {
 		endTyping := typed && len(st.typers) == 0
+		if endTyping && st.pending > 0 {
+			st.orphan, endTyping = end, false
+		}
 		ts.mu.Unlock()
 		if endTyping {
 			return st.tm, st.tm.EndTyping(e, end)
@@ -137,20 +196,29 @@ func (ts *terms) leave(e task.Env, id, end string) (*task.Terminal, error) {
 // hold that none does is one a serve that ended left behind, which only munsu hold --off ends.
 func (ts *terms) typing(id, seat string) bool {
 	ts.mu.Lock()
-	defer ts.mu.Unlock()
+	var of []*task.Terminal
 	for _, st := range ts.seats {
-		if st.tm.ID == id && st.tm.Seat == seat && len(st.typers) > 0 {
-			return true
+		if st.tm.ID == id && st.tm.Seat == seat {
+			of = append(of, st.tm)
 		}
 	}
-	return false
+	ts.mu.Unlock()
+	// Typing waits for a write in progress, which no other seat should wait for.
+	return slices.ContainsFunc(of, (*task.Terminal).Typing)
 }
 
-// idle clears the typers of seat st, whose session idled.
-func (ts *terms) idle(st *seatTerm) {
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
-	clear(st.typers)
+// idle ends the seat's typing session once it idled, and reports whether it did.
+func (ts *terms) idle(e task.Env, st *seatTerm, after time.Duration) (bool, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	ended, err := st.tm.EndIdle(e, after)
+	if ended {
+		ts.mu.Lock()
+		clear(st.typers)
+		st.orphan = ""
+		ts.mu.Unlock()
+	}
+	return ended, err
 }
 
 func (s *server) termPaths(w http.ResponseWriter, r *http.Request) (id, seat string, ok bool) {
@@ -184,7 +252,8 @@ type notice struct {
 func must(b []byte, _ error) []byte { return b }
 
 func frameOf(v pane.View) screen {
-	return screen{Lines: v.Lines, Rows: v.Rows, Cols: v.Cols, X: v.CursorX, Y: v.CursorY}
+	// A screen with no lines is an empty list, not null, which the page cannot walk.
+	return screen{Lines: append([]string{}, v.Lines...), Rows: v.Rows, Cols: v.Cols, X: v.CursorX, Y: v.CursorY}
 }
 
 // leaveView closes view id and ends its seat's typing session when it ends with the view.
@@ -225,19 +294,34 @@ func (s *server) input(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]notice{"error": {Why: fmt.Sprintf("one post types at most %d bytes", termMax), Step: "type it in parts"}})
 		return
 	}
-	tm := s.terms.typer(vid, id+"/"+seat, whoOf(r))
-	if tm == nil {
-		writeJSON(w, http.StatusConflict, map[string]notice{"refused": {Why: "this page's view of seat " + id + "/" + seat + " is closed", Step: "reload the page"}})
+	closed := map[string]notice{"refused": {Why: "this page's view of seat " + id + "/" + seat + " is closed", Step: "reload the page"}}
+	v := s.terms.admit(vid, id+"/"+seat, whoOf(r))
+	if v == nil {
+		writeJSON(w, http.StatusConflict, closed)
 		return
 	}
 	e, err := s.cfg.Load()
-	if err != nil {
+	loaded := err == nil
+	if !loaded {
 		s.cfg.Log.Printf("web: %s: config.yaml does not load: %v", r.URL.Path, err)
+		e = task.Env{Home: s.cfg.Home, Sys: task.OS()}
+	}
+	defer func() {
+		if err := s.terms.release(e, v); err != nil {
+			s.cfg.Log.Printf("web: terminal %s/%s: end of typing: %v", id, seat, err)
+		}
+	}()
+	if !loaded {
 		writeJSON(w, http.StatusInternalServerError, map[string]notice{"error": {Why: "config.yaml does not load, so nothing was typed", Step: "fix it; munsu doctor names the step"}})
 		return
 	}
 	e.Warn = func(m string) { s.cfg.Log.Printf("web: terminal %s/%s: %s", id, seat, m) }
-	if err := tm.Type(e, []byte(data)); err != nil {
+	open, err := s.terms.write(e, v, []byte(data))
+	if !open {
+		writeJSON(w, http.StatusConflict, closed)
+		return
+	}
+	if err != nil {
 		status, o := s.classify(r, "Typing", err)
 		key := "refused"
 		if o.Kind != kindRefused {
