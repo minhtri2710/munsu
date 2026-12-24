@@ -249,6 +249,13 @@ func TestRequiredChecksOffFlock(t *testing.T) {
 	t.Parallel()
 	check := func(e Env, sha string) error { _, err := RunChecks(context.Background(), e, "t1", sha); return err }
 	review := func(e Env, _ string) error { _, _, err := Review(context.Background(), e, "t1", ""); return err }
+	// The run is read before the goroutine that reviews it starts.
+	var run string
+	reviewRun := func(e Env, _ string) error {
+		e.Run = run
+		_, _, err := Review(context.Background(), e, "t1", "")
+		return err
+	}
 	moved := func(tk *Task, sha string) error { return tk.dir.WriteHandedIn(sha) }
 	for _, tc := range []struct {
 		name string
@@ -261,14 +268,16 @@ func TestRequiredChecksOffFlock(t *testing.T) {
 		{"check: nothing moves while the checks run", check, func(*Task, string) error { return nil }, ""},
 		{"review: the hand-in moves while the checks run", review, moved, "discarded as stale…hand-in…was recorded while they ran…munsu review t1 again"},
 		{"review: nothing moves while the checks run", review, func(*Task, string) error { return nil }, ""},
+		{"review of a run: the run is replaced while the checks run", reviewRun, func(tk *Task, _ string) error { tk.UUID = NewUUID(); return tk.save() }, "not the live run of task t1"},
+		{"review of a run: nothing moves while the checks run", reviewRun, func(*Task, string) error { return nil }, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			f.work(tk)
 			sha, err := tk.Tip(context.Background(), f.e, "soldier-1")
 			noErr(t, err)
+			run = tk.UUID
 			dir := t.TempDir()
 			started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
 			f.e.Config.Projects["p"] = config.Project{Path: f.primary, RequiredChecks: []config.RequiredCheck{{Name: "wait",

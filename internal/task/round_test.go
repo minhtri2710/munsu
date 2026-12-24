@@ -349,8 +349,20 @@ func TestDismissFinding(t *testing.T) {
 	if _, err := DismissFinding(seatEnv, "t1", "reviewer-1.r1", sha, "F1", "ok"); err == nil || !strings.Contains(err.Error(), "only the lead dismisses") {
 		t.Fatalf("seat DismissFinding = %v, want refusal", err)
 	}
+	// A run other than the live one dismisses nothing, though it names the same round and sha.
+	replaced, same := f.e, f.e
+	replaced.Run, same.Run = NewUUID(), tk.UUID
+	if _, err := DismissFinding(replaced, "t1", "reviewer-1.r1", sha, "F1", "ok"); err == nil || !strings.Contains(err.Error(), "not the live run") {
+		t.Fatalf("DismissFinding of a replaced run = %v, want refusal", err)
+	}
+	if n, _, err := Review(context.Background(), replaced, "t1", ""); n != 0 || err == nil || !strings.Contains(err.Error(), "not the live run") {
+		t.Fatalf("Review of a replaced run = %d, %v, want refusal", n, err)
+	}
+	if _, err := tk.SeatDir("reviewer-1.r1").ReadFindingDismissal("F1"); err == nil {
+		t.Fatal("a refused run wrote a dismissal")
+	}
 	// Dismiss F1: round still held by reviewer-1.r1 until F2 is dismissed.
-	r1, err := DismissFinding(f.e, "t1", "reviewer-1.r1", sha, "F1", "covered by invariant")
+	r1, err := DismissFinding(same, "t1", "reviewer-1.r1", sha, "F1", "covered by invariant")
 	noErr(t, err)
 	if r1.Passed || r1.Finding != "F1" || len(r1.Holding) != 1 {
 		t.Fatalf("after F1: %+v", r1)

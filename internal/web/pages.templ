@@ -763,6 +763,7 @@ templ taskState(v detailView) {
 			if v.Live {
 				<div class="actions">
 					<form method="post" action={ templ.SafeURL("/tasks/" + v.ID + "/review") } hx-post={ "/tasks/" + v.ID + "/review" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+						<input type="hidden" name="uuid" value={ v.UUID }/>
 						<button type="submit" class="primary">Open a review round</button>
 					</form>
 					<form id="stop-preview" hx-preserve class="stop" method="post" action={ templ.SafeURL("/tasks/" + v.ID + "/stop/preview") } hx-post={ "/tasks/" + v.ID + "/stop/preview" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
@@ -876,6 +877,7 @@ templ taskState(v detailView) {
 											}
 											if vd.Dismissable {
 												<form id={ domID("dismiss", rd.Sha, vd.Seat) } hx-preserve class="form dismiss" method="post" action={ templ.SafeURL("/tasks/" + v.ID + "/dismiss") } hx-post={ "/tasks/" + v.ID + "/dismiss" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+													<input type="hidden" name="uuid" value={ v.UUID }/>
 													<input type="hidden" name="seat" value={ vd.Seat }/>
 													<input type="hidden" name="sha" value={ rd.Sha }/>
 													<label class="wide">
