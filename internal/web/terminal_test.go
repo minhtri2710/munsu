@@ -62,7 +62,7 @@ func follow(t *testing.T, c *http.Client, base, id, seat, uuid string, gen int) 
 					ch <- sse{said.Event, string(said.Data)}
 				}
 			case "end":
-				ch <- sse{ev.event, ev.data}
+				ch <- sse(ev)
 			}
 		}
 	}()

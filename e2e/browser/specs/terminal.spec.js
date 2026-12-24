@@ -64,6 +64,9 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
   await cdp.send("Input.insertText", { text: "tiếng Việt" });
   await expect.poll(() => posts.slice(before).join("")).toBe("tiếng Việt");
   await expect.poll(() => rig.capture(seat)).toContain("endtiếng Việt");
+  const entered = posts.length;
+  await key("Enter").click();
+  await expect.poll(() => posts.slice(entered)).toEqual(["\r"]);
 
   // Pasting more than one line asks first.
   const paste = (text) => field.evaluate((el, t) => {
@@ -162,9 +165,11 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
   await page.keyboard.type("x");
   const route = await blocked.promise;
   await page.keyboard.type("discard-me");
+  await key("Ctrl").click();
   await route.fulfill({ status: 409, json: { refused: { why: "task busy" } } });
   await expect(page.locator("[data-term-notice]")).toContainText("discarded");
   await expect(page.locator("[data-term-key]:enabled")).toHaveCount(0);
+  await expect(key("Ctrl")).toHaveAttribute("aria-pressed", "false");
   const rejected = posts.length;
   await page.keyboard.type("suffix");
   expect(posts.length).toBe(rejected);
