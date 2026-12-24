@@ -29,6 +29,7 @@ h3.md-h { font-size: 17px; }
 .msg > pre { margin: 6px 0; padding: 10px 12px; border-radius: 12px; background: var(--canvas); border: 1px solid var(--line); line-height: 18px; }
 .msg a, .card a { color: var(--run); text-decoration: underline; overflow-wrap: anywhere; }
 .body.log .column > * { flex: none; }
+.at { display: flex; flex-direction: column; }
 .mark-line { text-align: center; }
 .setting .switch:disabled { opacity: .5; }
 @media (max-width: 760px), (pointer: coarse) {

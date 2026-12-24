@@ -139,6 +139,36 @@ test("an answer's marks become elements and hostile text stays text", async ({ p
   rig.munsu("stop", id, "--discard");
 });
 
+// The place a conversation was being read at outlasts its tab going off screen.
+test("a reader comes back to the place and the open folds", async ({ page, rig }, info) => {
+  const id = "place." + info.project.name;
+  rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
+  const file = await sessionFile(rig, id);
+  fs.writeFileSync(file, Array.from({ length: 130 }, (_, i) =>
+    line({ type: "user", uuid: "m" + i, parentUuid: i ? "m" + (i - 1) : null, message: { content: "entry " + i } })).join("") +
+    line({ type: "assistant", uuid: "t", parentUuid: "m129", message: { content: [{ type: "tool_use", id: "c", name: "Bash", input: { command: "ls" } }], stop_reason: "tool_use" } }));
+  await signIn(page, rig);
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
+  const log = page.getByLabel("Conversation of " + id + "/soldier-1");
+  await log.getByText("1 step").click();
+  await log.getByRole("button", { name: "Show earlier" }).click();
+  const at = log.getByText("entry 12", { exact: true });
+  await at.evaluate((e) => e.scrollIntoView({ block: "start" }));
+  await expect(at).toBeInViewport();
+  const view = async (name) => {
+    if (info.project.name === "phone" && name === "Terminal") {
+      await page.getByRole("button", { name: "Agent actions" }).click();
+      await page.getByRole("menuitem", { name: "Show terminal" }).click();
+    } else await page.getByRole("button", { name, exact: true }).click();
+  };
+  await view("Terminal");
+  await expect(log).toHaveCount(0);
+  await view("Conversation");
+  await expect(at).toBeInViewport();
+  await expect(log.locator("details.work")).toHaveAttribute("open", "");
+  rig.munsu("stop", id, "--discard");
+});
+
 test("a late page of earlier entries leaves the next conversation alone", async ({ page, rig }, info) => {
   const id = "paged." + info.project.name;
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
