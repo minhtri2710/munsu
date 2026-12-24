@@ -87,9 +87,9 @@ func TestInbox(t *testing.T) {
 	}
 	for _, c := range []row{
 		{"task page links the inboxes and offers a send", call{"GET", "/tasks/fix.login", nil, nil}, 200,
-			[]string{"href=\"/tasks/fix.login/inbox\"", "href=\"/tasks/fix.login/seats/soldier-1/inbox\"", "action=\"/send\"", "fix.login/soldier-1"}, nil, nil},
+			[]string{"href=\"/tasks/fix.login/inbox\"", "href=\"/tasks/fix.login/seats/soldier-1/inbox\"", "action=\"/send\"", "name=\"to\" value=\"fix.login/soldier-1\""}, nil, nil},
 		{"lead inbox lists its message with its ack", call{"GET", "/tasks/fix.login/inbox", nil, nil}, 200,
-			[]string{"looks stuck on the login form", "notice", "name=\"id\" value=\"" + leadID + "\"", "action=\"/inbox/ack\"", "Act on the task page"},
+			[]string{"looks stuck on the login form", "notice", "name=\"id\" value=\"" + leadID + "\"", "action=\"/inbox/ack\"", "Act on the task page", "name=\"to\" value=\"fix.login/soldier-1\""},
 			[]string{"conflict marker"}, func() string {
 				if acked(taskdir.Lead, leadKey) {
 					return "viewing the lead inbox acked its message"

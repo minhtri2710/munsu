@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/beat"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -125,7 +126,7 @@ func (s *server) leadInbox(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Msgs = msgRows(msgs, true)
 	if id != "" {
-		v.SendTo, v.Seats = id+"/", s.addresses(e, id, ws)
+		v.SendTo, v.Seats = s.addresses(e, id, ws)
 	}
 	v.Warnings = ws.all()
 	s.inboxRender(w, r, v)
@@ -172,7 +173,8 @@ func (s *server) seatInbox(w http.ResponseWriter, r *http.Request) {
 		s.inboxFail(w, r, e, v, back, err, ws)
 		return
 	}
-	v.Msgs, v.SendTo, v.Seats = msgRows(msgs, false), tag, s.addresses(e, id, ws)
+	_, v.Seats = s.addresses(e, id, ws)
+	v.Msgs, v.SendTo = msgRows(msgs, false), tag
 	v.Warnings = ws.all()
 	s.inboxRender(w, r, v)
 }
@@ -187,13 +189,12 @@ func (s *server) inboxRender(w http.ResponseWriter, r *http.Request, v inboxView
 
 // addresses are the send targets of task id the form offers: each of its seats, then its lead.
 // A seat list that cannot be read is a warning; the form still takes any address.
-func (s *server) addresses(e task.Env, id string, ws *warnings) []string {
+func (s *server) addresses(e task.Env, id string, ws *warnings) (writer string, out []string) {
 	t, err := task.Load(e, id)
 	if err != nil {
 		ws.add("the seats of " + id + " cannot be listed for the send form: " + err.Error())
-		return nil
+		return "", nil
 	}
-	var out []string
 	seats, err := t.Spawns()
 	if err != nil {
 		ws.add("not every seat of " + id + " can be listed for the send form: " + err.Error())
@@ -203,7 +204,24 @@ func (s *server) addresses(e task.Env, id string, ws *warnings) []string {
 			out = append(out, id+"/"+seat)
 		}
 	}
-	return append(out, id+"/"+taskdir.Lead)
+	return soleWriter(t), append(out, id+"/"+taskdir.Lead)
+}
+
+// soleWriter is the address of t's one writer that is not retired, "" for none or several, which
+// leaves the choice to the person.
+func soleWriter(t *task.Task) (to string) {
+	seats, _ := t.Spawns()
+	for _, n := range seats {
+		st, err := t.SeatDir(n).Seat()
+		if err != nil || st.Retired || t.Layout.Roles[st.Role].Access == layout.AccessRead {
+			continue
+		}
+		if to != "" {
+			return ""
+		}
+		to = t.ID + "/" + n
+	}
+	return to
 }
 
 // ack is munsu inbox [<id>] --ack ID...: the lead acks messages its inbox listed, in the lead box

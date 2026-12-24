@@ -493,7 +493,7 @@ templ taskPage(v detailView) {
 						<p class="muted">loading</p>
 					</section>
 					<div id="send" data-live-only>
-						@sendForm(v.ID+"/", v.Addresses())
+						@sendForm(v.SendTo, v.Addresses())
 					</div>
 				}
 				if v.Events != "" {

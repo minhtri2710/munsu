@@ -63,6 +63,8 @@ type detailView struct {
 	Rounds   []roundRow
 	// Decide is the workflow step that awaits a decision on HandedIn, "" for none.
 	Decide string
+	// SendTo is what the send form starts with (soleWriter).
+	SendTo string
 	// Undone are the seats that exited and left work.
 	Undone []string
 	// Notes are what the page cannot show or the operator should know: unreadable seats or
@@ -139,6 +141,9 @@ func (s *server) view(e task.Env, cfgErr error, id, pin string) (detailView, err
 		v.HandedIn = sha
 	}
 	if v.Live {
+		if t.Run != nil {
+			v.SendTo = soleWriter(t.Run)
+		}
 		if v.Blocked, err = task.BlockedHandin(e, t.ID, t.UUID); err != nil {
 			v.Notes = append(v.Notes, "a hand-in the checks may hold back cannot be read: "+oneLine(err.Error()))
 		}

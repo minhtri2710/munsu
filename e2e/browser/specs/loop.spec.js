@@ -90,7 +90,7 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   // live: the journal, the unreviewed pill and the next step, with no reload.
   const live = await mark(page);
   const text = "please hand in hello.txt (" + info.project.name + ")";
-  await tab(page).getByLabel(/^To/).fill(seat);
+  await expect(tab(page).getByLabel(/^To/)).toHaveValue(seat);
   await tab(page).getByLabel(/^Text/).fill(text);
   await tab(page).getByRole("button", { name: "Send", exact: true }).click();
   await expect(tab(page).locator("[id$=__send-outcome]")).toContainText("Sent to " + seat);
