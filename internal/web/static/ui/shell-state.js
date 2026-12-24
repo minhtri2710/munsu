@@ -2,7 +2,7 @@
 // tree filters on and whether the changes panel is open. A tab is a page's address, so opening one
 // is going to its address, and the browser's back and forward go through them.
 import { store, handinURL } from "./lib.js";
-import { ask } from "./kit.js";
+import { ask, onLostFocus } from "./kit.js";
 import * as L from "./layout.js";
 
 export const media = { phone: "(max-width: 759px)", split: "(min-width: 900px)", dock: "(min-width: 1100px)" };
@@ -164,6 +164,7 @@ export function toTab() {
 }
 // arrive is toTab once what was chosen is drawn, unless that was a dialog.
 export const arrive = () => requestAnimationFrame(() => { if (!document.querySelector("dialog[open]")) toTab(); });
+onLostFocus(arrive);
 export function toHub() {
   ws.hub = true;
   visit();

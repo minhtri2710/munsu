@@ -77,9 +77,11 @@ export function paneItems(pane) {
 
 // A stop is previewed first, and confirmed on the run the preview read.
 function stopTask(run) {
-  openDialog("Stop " + run.id, (close) => html`<${Stop} run=${run} close=${close} />`);
+  // The row or button that asked goes once the run has stopped.
+  let done = false;
+  openDialog("Stop " + run.id, (close) => html`<${Stop} run=${run} close=${close} stopped=${() => { done = true; }} />`, { onClose: () => done && arrive() });
 }
-function Stop({ run, close }) {
+function Stop({ run, close, stopped }) {
   const [drop, setDrop] = useState(false), [said, say] = useState(null), [busy, setBusy] = useState(false);
   const path = "/tasks/" + enc(run.id) + "/stop";
   const post = async (to, form) => {
@@ -88,14 +90,15 @@ function Stop({ run, close }) {
     if (aborted) return;
     setBusy(false);
     say(data);
+    if (data.kind === "done" && !data.confirm) stopped();
   };
   const c = said?.confirm;
-  return html`<form class="form one" onSubmit=${(e) => { e.preventDefault(); post(path + "/preview", { discard: drop }); }}>
+  return html`<form class="form one" onSubmit=${(e) => { e.preventDefault(); if (!busy) post(path + "/preview", { discard: drop }); }}>
       <label class="check-row"><input type="checkbox" checked=${drop} onChange=${(e) => { setDrop(e.target.checked); say(null); }} />drop unmerged work</label>
-      <${Outcome} data=${said} />
+      <${Outcome} data=${said} take />
       <div class="actions"><${Btn} kind="ghost" onClick=${close}>${said?.kind === "done" && !c ? "Close" : "Cancel"}<//>
-        ${c ? html`<${Btn} kind="danger" disabled=${busy} onClick=${() => post(path, { uuid: c.uuid, discard: c.discard })}>Stop ${run.id}<//>`
-          : html`<button type="submit" class="btn primary" disabled=${busy}>Preview</button>`}</div>
+        ${c ? html`<${Btn} kind="danger" busy=${busy} onClick=${() => post(path, { uuid: c.uuid, discard: c.discard })}>Stop ${run.id}<//>`
+          : html`<${Btn} type="submit" kind="primary" busy=${busy}>Preview<//>`}</div>
     </form>`;
 }
 
@@ -126,6 +129,7 @@ function Start({ project, close }) {
   const keep = (e) => { draft[e.target.name] = e.target.value; again((n) => n + 1); };
   const submit = async (e) => {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     const { ok, status, aborted, data } = await api("/tasks", { form: Object.fromEntries(new FormData(e.target)) });
     if (aborted) return;
@@ -135,6 +139,7 @@ function Start({ project, close }) {
       close();
       toast(data.title);
       open(data.link);
+      arrive();
     } else say(data);
   };
   const plain = { autocomplete: "off", autocapitalize: "off", spellcheck: false };
@@ -149,9 +154,9 @@ function Start({ project, close }) {
     <label class="wide">Brief<textarea ...${field("brief")} required rows="5"></textarea></label>
     <label>Layout (optional)<input ...${field("layout")} ...${plain} /></label>
     <label>Harness (optional)<input ...${field("harness")} ...${plain} /></label>
-    <div class="wide" aria-live="polite"><${Outcome} data=${said} />
+    <div class="wide" aria-live="polite"><${Outcome} data=${said} take />
       ${said?.link && said.link !== "/" && html`<${Btn} kind="sm" onClick=${() => { close(); open(said.link); }}>${said.linkText}<//>`}</div>
-    <div class="actions wide"><button type="submit" class="btn primary" disabled=${busy}>Start</button></div>
+    <div class="actions wide"><${Btn} type="submit" kind="primary" busy=${busy}>Start<//></div>
   </form>`;
 }
 

@@ -57,7 +57,7 @@ kbd { color: var(--text-3); font-size: 11px; }
 .ib { display: inline-grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 99px; color: var(--text-2); }
 .ib:hover { background: var(--sel); color: var(--strong); }
 .ib[aria-expanded=true].panel-btn { background: var(--sel); color: var(--strong); }
-button:disabled, .btn:disabled:hover { cursor: default; opacity: .42; filter: none; transform: none; }
+button:disabled, .btn:disabled:hover, .btn[aria-disabled=true] { cursor: default; opacity: .42; filter: none; transform: none; }
 .ib:disabled:hover { background: none; }
 button.linkish { color: var(--run); text-decoration: underline; text-underline-offset: 2px; }
 

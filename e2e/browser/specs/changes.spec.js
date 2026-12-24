@@ -60,9 +60,16 @@ test("the changes panel shows a hand-in and decides it", async ({ page, rig }, i
   await expect(gate.locator(".chip")).toHaveText("passed");
   await expect(gate.locator(".chip")).toHaveClass(/\bok\b/);
 
+  // The focus comes back to a decision not made, and goes to the answer of one that was.
+  const reject = panel.getByRole("button", { name: "Reject " + sha.slice(0, 7) });
+  await reject.press("Enter");
+  await expect(page.getByRole("button", { name: "Confirm: Reject " + sha.slice(0, 7) })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(reject).toBeFocused();
   await panel.getByRole("button", { name: "Approve " + sha.slice(0, 7) }).click();
   await page.getByRole("button", { name: "Confirm: Approve " + sha.slice(0, 7) }).click();
   await expect(panel).toContainText("Approved go");
+  await expect(panel.locator(".result")).toBeFocused();
   await expect(panel.getByRole("button", { name: /^Approve/ })).toHaveCount(0);
   expect(status().steps[1].outcome).toBe("approved");
 

@@ -77,8 +77,9 @@ export function Mark({ kind, state, size }) {
   </span>`;
 }
 
-// Btn is a button of class kind: primary, ghost, danger, sm, or several.
-export const Btn = ({ kind = "", children, ...rest }) => html`<button type="button" ...${rest} class=${"btn " + kind}>${children}</button>`;
+// Btn is a button of class kind: primary, ghost, danger, sm, or several. A busy one does nothing
+// and, unlike a disabled one, keeps the focus.
+export const Btn = ({ kind = "", busy, onClick, children, ...rest }) => html`<button type="button" ...${rest} aria-disabled=${busy ? "true" : null} onClick=${busy ? (e) => e.preventDefault() : onClick} class=${"btn " + kind}>${children}</button>`;
 export const IconBtn = ({ icon, label, class: cls = "", ...rest }) => html`<button type="button" aria-label=${label} title=${label} ...${rest} class=${"ib " + cls}><${Icon} name=${icon} /></button>`;
 // The chip tones of a run, by the tone the tree gives it.
 export const RUN_TONE = { live: "ok", bad: "bad", warn: "warn", notice: "run" };
@@ -89,10 +90,16 @@ export const Chip = ({ tone = "quiet", children }) => html`<span class=${"chip "
 export const Empty = ({ title, children }) => html`<div class="empty"><p class="empty-title">${title}</p>${children}</div>`;
 
 // Outcome is an action's answer, as api gives it: done, or refused with why and the next step.
-export function Outcome({ data }) {
+// With take it takes the focus from the button that asked, which may be gone.
+export function Outcome({ data, take }) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const at = document.activeElement;
+    if (take && data && (at === document.body || at?.tagName === "BUTTON")) ref.current.focus();
+  }, [data]);
   if (!data) return null;
   const done = data.kind === "done";
-  return html`<div class=${done ? "result" : "refusal"} role=${done ? "status" : "alert"}>
+  return html`<div ref=${ref} tabindex=${take ? "-1" : null} class=${done ? "result" : "refusal"} role=${done ? "status" : "alert"}>
     ${data.title && html`<p><b>${data.title}</b></p>`}
     ${data.why && html`<p>${data.why}</p>`}
     ${(data.hint || data.step) && html`<p><b>Next step: </b>${data.hint || data.step}</p>`}
@@ -103,7 +110,9 @@ export function Outcome({ data }) {
 }
 
 // The overlays: one menu, a stack of dialogs and one toast.
-const over = { menu: null, dialogs: [], toast: "", draw: () => {} };
+const over = { menu: null, dialogs: [], toast: "", draw: () => {}, lost: () => {} };
+// onLostFocus sets what takes the focus when a dialog closes and what opened it is gone.
+export const onLostFocus = (fn) => { over.lost = fn; };
 let toastTimer = 0, dialogs = 0;
 
 export function toast(text) {
@@ -188,7 +197,11 @@ function Dialog({ d }) {
     const el = ref.current, from = document.activeElement;
     el.showModal();
     (el.querySelector("[data-autofocus]") || el.querySelector("input, textarea, select, .list button"))?.focus();
-    return () => { if (from?.isConnected) from.focus(); };
+    return () => {
+      el.close(); // while it is open the rest of the page takes no focus
+      if (from?.isConnected && from !== document.body) from.focus();
+      else over.lost();
+    };
   }, []);
   return html`<dialog ref=${ref} class=${d.cls} aria-label=${d.title} onCancel=${(e) => { e.preventDefault(); d.close(); }}
     onClick=${(e) => { if (e.target === ref.current) d.close(); }}>

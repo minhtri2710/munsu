@@ -103,7 +103,8 @@ function Panel({ run, sha, asked, visible, open, close, narrow }) {
     setBusy(true);
     const res = await api(path, { method: "POST", form });
     setBusy(false);
-    setAnswer(res.data);
+    // A decision's answer is a question, asked in a dialog.
+    setAnswer(res.data?.decide ? null : res.data);
     again();
     return res;
   };
@@ -113,7 +114,6 @@ function Panel({ run, sha, asked, visible, open, close, narrow }) {
     const res = await act(step + "/decide", { decision: approve ? "approve" : "reject", task: run.id, sha: d.sha, revision: d.revision });
     const c = res.data?.decide;
     if (!res.ok || !c) return;
-    setAnswer(null);
     const sure = await ask({ title: c.verb + " " + short(c.sha) + "?", text: c.verb + " the hand-in " + c.sha + " of " + run.id + " as step " + c.step + ". Confirm until " + c.until + "; a new hand-in, attempt or decision since refuses it.", ok: "Confirm: " + c.verb + " " + short(c.sha), danger: !approve });
     if (sure) await act(step + "/confirm", { request: c.request });
   };
@@ -157,10 +157,10 @@ function Panel({ run, sha, asked, visible, open, close, narrow }) {
     ${b.decisions.map((d) => html`<section class="card warn-edge" aria-label="Approval" key=${d.run + d.step}>
       <div class="card-head"><b>Approval</b></div>
       <p>Step <b>${d.step}</b> of <button type="button" class="linkish" onClick=${() => open("/workflows/" + enc(d.run), "beside")}>its workflow run</button> awaits your decision on <code title=${d.sha}>${short(d.sha)}</code>.</p>
-      <div class="two"><${Btn} kind="primary" disabled=${busy} onClick=${() => decide(d, true)}>Approve ${short(d.sha)}<//><${Btn} kind="danger" disabled=${busy} onClick=${() => decide(d, false)}>Reject ${short(d.sha)}<//></div>
+      <div class="two"><${Btn} kind="primary" busy=${busy} onClick=${() => decide(d, true)}>Approve ${short(d.sha)}<//><${Btn} kind="danger" busy=${busy} onClick=${() => decide(d, false)}>Reject ${short(d.sha)}<//></div>
     </section>`)}
     ${b.notes.map((n) => html`<p class="need" key=${n}><${Icon} name="alert" /><span>${n}</span></p>`)}
-    <${Outcome} data=${answer} />
+    <${Outcome} data=${answer} take />
     ${tab === "changes" && failed && html`<p class="need" role="status"><${Icon} name="alert" /><span>Round ${failed.n} failed this hand-in.</span><${Btn} kind="sm" onClick=${() => setTab("review")}>Read the review<//></p>`}
     ${tab === "changes" ? html`
       ${!b.sha ? b.blocked ? null : html`<${Empty} title="No hand-in yet"><p>Changes show here once a seat hands in a commit. Uncommitted work is not handed in.</p><//>` : html`
@@ -223,10 +223,10 @@ function Review({ run, b, busy, act, pick }) {
           ${v.text && html`<p class="muted">${v.text}</p>`}
           ${v.unreadable && html`<p class="warn">${v.unreadable}</p>`}
           ${v.dismissed && html`<p class="muted">Dismissed: ${v.dismissed}</p>`}
-          ${v.dismissable && html`<${Btn} kind="sm danger" disabled=${busy} onClick=${() => dismiss(r, v)}>Dismiss FAIL…<//>`}
+          ${v.dismissable && html`<${Btn} kind="sm danger" busy=${busy} onClick=${() => dismiss(r, v)}>Dismiss FAIL…<//>`}
         </div>`)}
       </div>`)}
-      ${b.live && html`<div class="card-actions"><${Btn} kind="sm" disabled=${busy} onClick=${() => act(taskPath(run.id) + "/review", { uuid: run.uuid })}>Open a review round<//><span class="muted">reviews the task's current commit, which may be newer than the hand-in shown</span></div>`}
+      ${b.live && html`<div class="card-actions"><${Btn} kind="sm" busy=${busy} onClick=${() => act(taskPath(run.id) + "/review", { uuid: run.uuid })}>Open a review round<//><span class="muted">reviews the task's current commit, which may be newer than the hand-in shown</span></div>`}
     </section>
     ${e && html`<${Evidence} e=${e} />`}
   `;
