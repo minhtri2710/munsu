@@ -8,6 +8,10 @@ import * as L from "./layout.js";
 export const media = { phone: "(max-width: 759px)", split: "(min-width: 900px)", dock: "(min-width: 1100px)" };
 export const is = (name) => matchMedia(media[name]).matches;
 
+// roomFor is whether n columns of panes, none under 280px, fit beside the tree and the docked
+// changes panel.
+export const roomFor = (n) => matchMedia("(min-width: " + (n * 280 + (ws.side ? 296 : 0) + (ws.panel.open && is("dock") ? 324 : 0)) + "px)").matches;
+
 export const ws = {
   layout: L.restore(store.get("layout", null)),
   tree: null,

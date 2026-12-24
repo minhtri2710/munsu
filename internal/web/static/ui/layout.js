@@ -27,6 +27,8 @@ export function keyOf(path) {
 }
 
 export const leaves = (n) => (n.dir ? [...leaves(n.a), ...leaves(n.b)] : [n]);
+// columns is how many panes stand side by side under n.
+export const columns = (n) => (n.dir ? (n.dir === "row" ? columns(n.a) + columns(n.b) : Math.max(columns(n.a), columns(n.b))) : 1);
 export const focused = (l) => leaves(l.root).find((p) => p.id === l.focus) || leaves(l.root)[0];
 export const activeTab = (l) => focused(l).tabs[focused(l).active];
 export function find(l, test) {

@@ -2,8 +2,8 @@
 import { html, api, seatURL, onSignedOut, useState, useEffect, useMemo, useRef, useLayoutEffect } from "./lib.js";
 import { Icon, Btn, Mark, Outcome, ask, openDialog, toast } from "./kit.js";
 import { isPinned, togglePin } from "./pins.js";
-import { ws, is, PAGES, active, change, closeTabs, focus, go, liveRun, moveTab, open, reopen, showChanges, split, taskURL, toNewPane } from "./shell-state.js";
-import { MAX_PANES, focused, leaves, parse } from "./layout.js";
+import { ws, is, PAGES, active, change, closeTabs, focus, go, liveRun, moveTab, open, reopen, roomFor, showChanges, split, taskURL, toNewPane } from "./shell-state.js";
+import { MAX_PANES, columns, focused, leaves, parse } from "./layout.js";
 
 const enc = encodeURIComponent;
 
@@ -59,7 +59,7 @@ export function paneItems(pane) {
   const all = leaves(ws.layout.root), tab = pane.tabs[pane.active];
   const full = !is("split") ? "needs a wider window" : all.length >= MAX_PANES ? "four panes at most" : "";
   return [
-    { label: "Split right", why: full, run: () => split(pane, "row") },
+    { label: "Split right", why: full || (roomFor(columns(ws.layout.root) + 1) ? "" : "needs a wider window"), run: () => split(pane, "row") },
     { label: "Split down", why: full, run: () => split(pane, "col") },
     null,
     ...all.map((p, i) => p !== pane && { label: "Move tab to pane " + (i + 1), run: () => moveTab(pane, pane.tabs.indexOf(tab), p) }),

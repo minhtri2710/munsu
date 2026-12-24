@@ -105,6 +105,20 @@ test("the first Tab offers a way past the tree to the focused pane's message box
   rig.munsu("stop", id, "--discard");
 });
 
+test("columns that do not fit show one pane, never slivers", async ({ page, rig }, info) => {
+  test.skip(info.project.name === "phone", "a phone shows one screen at a time");
+  await signIn(page, rig);
+  await page.goto(rig.base + "/workflows");
+  const pane = page.locator("#panes .pane");
+  for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Split right", exact: true }).first().click();
+  await expect(pane).toHaveCount(4);
+  await page.setViewportSize({ width: 900, height: 700 });
+  await expect(pane).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /^Split right:/ })).toBeDisabled();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(pane).toHaveCount(4);
+});
+
 test("a part that fails leaves the rest of the workspace working", async ({ page, rig }, info) => {
   const id = "fault." + info.project.name;
   start(rig, id);
