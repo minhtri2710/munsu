@@ -265,6 +265,61 @@ func TestLadder(t *testing.T) {
 	}
 }
 
+// A second undelivered inside the hour of the first waits for the hour's end, then is told once,
+// with no ring of its own.
+func TestLadderHour(t *testing.T) {
+	t.Parallel()
+	send := func(f *fixture) {
+		_, err := task.Send(f.e, "t1/soldier-1", []byte("y"), false, false)
+		noErr(t, err)
+	}
+	for _, tc := range []struct {
+		row   string
+		again func(f *fixture)
+		rings int
+		why   string
+	}{
+		{"a new generation", func(f *fixture) {
+			noErr(t, task.Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""))
+		}, 8, "rung four times without an ack"},
+		{"new mail to the same generation", send, 8, "rung four times without an ack"},
+		{"new mail to a dead pane", func(f *fixture) {
+			f.host.state["t1/soldier-1"], f.host.gone = proc.Dead, []string{"t1/soldier-1"}
+			send(f)
+		}, 4, "its pane is gone"},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.start("t1", "")
+			f.host.screen["t1/soldier-1"] = []string{"READY"}
+			send(f)
+			told := func() []string {
+				return slices.DeleteFunc(f.inbox("t1", "lead"), func(k string) bool { return !strings.HasPrefix(k, "undelivered_") })
+			}
+			run := func(d time.Duration, notices, rung int) {
+				t.Helper()
+				for ; d > 0; d -= 30 * time.Second {
+					f.advance(30 * time.Second)
+					f.files()
+				}
+				if n := told(); len(n) != notices || len(f.host.rings) != rung {
+					t.Fatalf("lead %v, %d rings; want %d notices, %d rings", n, len(f.host.rings), notices, rung)
+				}
+			}
+			f.files()
+			run(4*reRing, 1, 4)
+			first := told()
+			tc.again(f)
+			f.files()
+			run(time.Hour-30*time.Second, 1, tc.rings)
+			run(30*time.Second, 2, tc.rings)
+			f.notice("t1", slices.DeleteFunc(told(), func(k string) bool { return slices.Contains(first, k) })[0], []string{tc.why}, nil)
+			run(3*time.Hour, 2, tc.rings)
+		})
+	}
+}
+
 func TestRungFour(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

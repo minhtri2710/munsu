@@ -840,8 +840,11 @@ func (w *watcher) doorbell(b box) {
 		case b.t.NewRound(b.seat):
 			again = "; its mail is not carried to a new round, so send it again to the new round's reader; "
 		}
-		w.undelivered(b, "rung "+ringCount+" without an ack; munsu keeps them queued and rings the seat again only once new mail comes, a hold on it ends or the watcher restarts"+again+step, s == proc.Alive, task.NoticeUndelivered)
-		bl.rings++
+		if w.undelivered(b, "rung "+ringCount+" without an ack; munsu keeps them queued and rings the seat again only once new mail comes, a hold on it ends or the watcher restarts"+again+step, s == proc.Alive, task.NoticeUndelivered) {
+			bl.rings++
+		} else {
+			bl.next = w.undel[b.addr()].Add(time.Hour)
+		}
 		return
 	}
 	rs := w.ring(b, bl.rings == 0 && bl.steer)
@@ -862,7 +865,10 @@ func (w *watcher) doorbell(b box) {
 			if !ok {
 				return
 			}
-			w.undelivered(b, why+"; "+w.waits(b), false, task.NoticeUndelivered)
+			if !w.undelivered(b, why+"; "+w.waits(b), false, task.NoticeUndelivered) {
+				bl.next = w.undel[b.addr()].Add(time.Hour)
+				return
+			}
 		}
 		bl.rings = rings + 1
 	case busy, typed:
@@ -1180,17 +1186,21 @@ func (w *watcher) alive(b box) (pane.Host, *taskdir.Seat, proc.Ident, proc.State
 
 // undelivered escalates b's unacked mail to its task's lead, up the tree, never back to the
 // same seat, naming that mail and its senders. The ladder's last word, kind NoticeUndelivered,
-// goes at most once per seat per hour. NoticeUndeliveredEnded, for a seat that ended, names the
+// goes at most once per seat per hour: one the hour holds back reports false, and is due
+// again at the hour's end. NoticeUndeliveredEnded, for a seat that ended, names the
 // mail as never read and where it is; it and NoticeUndeliveredHeld, for mail a busy or
 // typed-in seat keeps waiting, go past the hour under their own key, and held starts no hour,
 // so it never hides the ladder's later word on the same mail and generation.
-func (w *watcher) undelivered(b box, why string, live bool, kind task.NoticeKind) {
-	if last, ok := w.undel[b.addr()]; b.seat == taskdir.Lead || kind == task.NoticeUndelivered && ok && w.sys.now().Sub(last) < time.Hour {
-		return
+func (w *watcher) undelivered(b box, why string, live bool, kind task.NoticeKind) bool {
+	if b.seat == taskdir.Lead {
+		return true
+	}
+	if last, ok := w.undel[b.addr()]; kind == task.NoticeUndelivered && ok && w.sys.now().Sub(last) < time.Hour {
+		return false
 	}
 	lb, err := w.leadBox(b.t)
 	if err != nil || lb.addr() == b.addr() {
-		return
+		return true
 	}
 	if kind != task.NoticeUndeliveredHeld {
 		w.undel[b.addr()] = w.sys.now()
@@ -1216,4 +1226,5 @@ func (w *watcher) undelivered(b box, why string, live bool, kind task.NoticeKind
 		rest = append(rest, start.UnixNano())
 	}
 	w.notice(lb, b.t.NoticeKey(kind, b.seat, rest...), msg)
+	return true
 }
