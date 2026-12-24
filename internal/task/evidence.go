@@ -74,8 +74,14 @@ var (
 	// A list of parameters.
 	paramsRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*[ \t]*=`) })
 
-	bearerRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\b(bearer(?:[ \t]|\\\r?\n)+)([^\s"',;}]+)`) })
-	prefixRE = sync.OnceValue(func() *regexp.Regexp {
+	// Digits and a , or } after which the next thing reads: the end, white space, a bracket, a
+	// quote that closes, or the next key.
+	countRE = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[0-9]{1,15}[,}](?:$|[\s)\]}]|\\*["'](?:$|[\s,;)\]}])|\\*["']?[A-Za-z0-9_$.-]+\\*["']?[ \t]*[:=])`)
+	})
+	nextKeyRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9_$.-]*\\*["']?[ \t]*[:=]`) })
+	bearerRE  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\b(bearer(?:[ \t]|\\\r?\n)+)([^\s"',;}]+)`) })
+	prefixRE  = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`\b(?:sk-|ghp_|gho_|ghs_|github_pat_|glpat-|hf_|xox[abprs]-|xapp-|AKIA|AIza)[A-Za-z0-9_-]{8,}|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*`)
 	})
 	opaqueRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[A-Za-z0-9+=]{40,}`) })
@@ -165,6 +171,10 @@ func (q *quotes) headerEnd(from, to int) int {
 		case '\n':
 			return i
 		case '"', '\'':
+			if n := quoteIdiom(s[i:]); n > 0 {
+				i += n - 1
+				continue
+			}
 			end := joinedPart(i)
 			if end == 0 {
 				return i
@@ -192,7 +202,8 @@ func (q *quotes) headerEnd(from, to int) int {
 		case '=':
 			j := len(s) - len(strings.TrimLeft(s[i+1:], " \t"))
 			if _, _, end, ok := quotedAt(s[j:]); ok && !q.closes(from+j) {
-				i = j + end - 1
+				// With what is joined to it, as far as the header goes.
+				i = min(wordEnd(q, from+j+end, cookieStop, true)-from, len(s)) - 1
 			}
 		}
 	}
@@ -371,6 +382,9 @@ type quotes struct {
 // grep "password:" file: then nothing quoted follows. A quote that opens a value, cut off or not,
 // does not close one. An apostrophe between letters is no quote.
 func (q *quotes) closes(at int) bool {
+	if quoteIdiom(q.s[at:]) > 0 {
+		return false
+	}
 	rest := strings.TrimLeft(q.s[at:], `\`)
 	depth := len(q.s) - at - len(rest)
 	if rest == "" || rest[0] != '"' && rest[0] != '\'' || len(rest) > 1 && strings.IndexByte(" \t\r\n)]},;+.:>\\", rest[1]) < 0 {
@@ -422,6 +436,17 @@ func wordEnd(q *quotes, i int, stop string, quoted bool) int {
 			i += run + 1
 		case run > 0 && strings.HasPrefix(rest, "\r\n"):
 			i += run + 2
+		// The shell's '\'' is a quote inside a word: it leaves the quote it is in, writes one
+		// and opens it again.
+		case run == 0 && quoteIdiom(s[i:]) > 0:
+			i, quoted = i+quoteIdiom(s[i:]), false
+		// After a part that closed, an escaped quote is one more character of the word, and a
+		// quote right after it opens the next part.
+		case quoted && run == 1 && (rest[:min(1, len(rest))] == `"` || rest[:min(1, len(rest))] == "'"):
+			i, quoted = i+2, false
+			if _, _, end, ok := quotedAt(s[i:]); ok {
+				i, quoted = i+end, true
+			}
 		case rest != "" && (rest[0] == '"' || rest[0] == '\''):
 			if q.closes(i) {
 				return i
@@ -446,12 +471,27 @@ func wordEnd(q *quotes, i int, stop string, quoted bool) int {
 	return i
 }
 
+// quoteIdiom is the length of the quote, escaped quote of the same kind and quote again that s
+// opens with, which is how a shell writes an apostrophe inside a single-quoted word, or 0.
+func quoteIdiom(s string) int {
+	if s == "" || s[0] != '"' && s[0] != '\'' {
+		return 0
+	}
+	rest := strings.TrimLeft(s[1:], `\`)
+	if len(rest) == len(s)-1 || len(rest) < 2 || rest[0] != s[0] || rest[1] != s[0] {
+		return 0
+	}
+	return len(s) - len(rest) + 2
+}
+
 func wordStart(c byte) bool {
 	return c == '$' || c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
-// Where a bare word ends, after a label or a flag, in a cookie pair and in a .netrc entry.
+// Where a bare word ends: after a flag or a label's tight =, after any other label, in a cookie
+// pair and in a .netrc entry.
 const (
+	tightStop  = " \t\r\n;"
 	labelStop  = " \t\r\n,;}"
 	cookieStop = " \t\r\n;"
 	netrcStop  = " \t\r\n"
@@ -489,13 +529,26 @@ func flagValue(q *quotes, m []int, at int) (int, int) {
 	if strings.HasPrefix(q.s[at:], "-") {
 		return 0, 0
 	}
-	return wholeValue(labelStop)(q, m, at)
+	return wholeValue(tightStop)(q, m, at)
 }
 
 // labelValue is what follows a key label: a word with a quoted part, any word after Bearer or
 // Basic, and else one that looks like a credential.
 func labelValue(q *quotes, m []int, at int) (int, int) {
-	n, quoted := wordAt(q, at, labelStop)
+	// name=value with no space, as in an env file, is a shell word: , and } are of it.
+	tight := m[4] < 0 && m[3] > 1 && q.s[m[3]-1] == '=' && q.s[m[3]-2] != ' ' && q.s[m[3]-2] != '\t'
+	stop := labelStop
+	// A number is a count when what follows its , or } is the next thing; else it opens a value.
+	if tight && !countRE().MatchString(q.s[at:]) {
+		stop = tightStop
+	}
+	n, quoted := wordAt(q, at, stop)
+	// Elsewhere , or } is of the value only when a word follows it directly that does not read
+	// as the next key, as in {token:abc,n:1}.
+	for !quoted && stop == labelStop && !tight && n > 0 && at+n+1 < len(q.s) && strings.IndexByte(",}", q.s[at+n]) >= 0 &&
+		wordStart(q.s[at+n+1]) && !nextKeyRE().MatchString(q.s[at+n+1:]) {
+		n = wordEnd(q, at+n+1, labelStop, false) - at
+	}
 	// m[4] is where Bearer or Basic begins.
 	if !quoted && m[4] < 0 && !credential(q.s[at:at+n], 6, 16) {
 		return 0, 0
@@ -640,9 +693,12 @@ func maskSpanning(text string) string {
 			}
 		}
 	}
-	for _, re := range []*regexp.Regexp{keyBlockRE(), keyEndRE()} {
-		for _, m := range re.FindAllStringIndex(text, -1) {
-			blank(m[0], m[1])
+	// Both patterns need these words, and most files a search reads have none.
+	if strings.Contains(text, "PRIVATE KEY") {
+		for _, re := range []*regexp.Regexp{keyBlockRE(), keyEndRE()} {
+			for _, m := range re.FindAllStringIndex(text, -1) {
+				blank(m[0], m[1])
+			}
 		}
 	}
 	// A search hands this whole files, so each pattern runs only where it can find something.
