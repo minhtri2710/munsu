@@ -159,9 +159,24 @@ test("a reader comes back to the place and the open folds", async ({ page, rig }
   const at = log.getByText("entry 12", { exact: true });
   await at.evaluate((e) => e.scrollIntoView({ block: "start" }));
   await expect(at).toBeInViewport();
-  // Only the conversation scrolls: the tab around it has nothing to scroll, so its bar stays.
-  expect(await page.locator(".tab-body:visible").evaluate((t) => [t.scrollTop, t.scrollHeight - t.clientHeight])).toEqual([0, 0]);
-  if (info.project.name !== "phone") await expect(page.getByRole("button", { name: "Terminal", exact: true })).toBeInViewport({ ratio: 1 });
+  // Only the conversation scrolls: nothing around it, up to the page, has room to, or bringing an
+  // entry or a control into view would move the bars off screen.
+  const around = () => log.evaluate((l) => {
+    const out = [];
+    for (let e = l.parentElement; e; e = e.parentElement) if (e.scrollTop || e.scrollHeight > e.clientHeight) out.push([e.id || e.className || e.tagName, e.scrollTop, e.scrollHeight - e.clientHeight]);
+    return out;
+  });
+  expect(await around()).toEqual([]);
+  if (info.project.name !== "phone") {
+    await expect(page.getByRole("button", { name: "Terminal", exact: true })).toBeInViewport({ ratio: 1 });
+    // A window too low for the side column, as a phone held sideways is with notes showing.
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 900, height: 300 });
+    await page.getByRole("button", { name: "Settings", exact: true }).focus();
+    expect(await around()).toEqual([]);
+    await page.setViewportSize(size);
+    await at.evaluate((e) => e.scrollIntoView({ block: "start" }));
+  }
   const view = async (name) => {
     if (info.project.name === "phone" && name === "Terminal") {
       await page.getByRole("button", { name: "Agent actions" }).click();
