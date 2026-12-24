@@ -203,3 +203,4 @@
 .login .error { padding: 8px 12px; border-radius: 12px; background: color-mix(in srgb, var(--bad) 13%, transparent); color: var(--bad); }
 @media (max-width: 759px), (pointer: coarse) { .page button, .page summary, .page .panel.start > summary, .page .brand { min-height: 44px; } .page { padding: 12px; } }
 @media (max-width: 759px) { .page .jump { background: var(--canvas); } }
+@media (max-width: 759px), (pointer: coarse) { .page a.task-id { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; } }
