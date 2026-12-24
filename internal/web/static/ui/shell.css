@@ -29,8 +29,6 @@
 #side > .seg button { padding: 0 5px; min-height: 28px; }
 #side > .seg .n { font-size: 10.5px; color: var(--text-3); }
 #side > .seg button.hot { color: var(--warn); }
-/* A long note scrolls, so it never leaves the tree a single row. */
-.side-notes { flex: 0 1 auto; max-height: min(96px, 14vh); overflow-y: auto; }
 .tree { flex: 1; min-height: 60px; overflow-y: auto; margin: 0 -4px; padding: 2px 4px; }
 .tree .row { position: relative; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 6px; border-radius: 10px; cursor: pointer; font-size: 13.5px; line-height: 19px; user-select: none; }
 .tree .row:hover { background: var(--hover); }
@@ -71,7 +69,8 @@
 .tree .row .count.plain { margin-left: auto; }
 .tree-wait { flex: 1; padding: 8px; }
 .tree-more { padding: 8px 0 4px 14px; }
-.side-notes { flex: none; list-style: none; padding: 8px 12px; border-radius: 14px; background: color-mix(in srgb, var(--warn) 10%, transparent); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
+/* A long note scrolls, and in a low window gives up its room, down to a line, before the tree. */
+.side-notes { flex: 0 1 auto; min-height: 33px; max-height: min(96px, 14vh); overflow-y: auto; list-style: none; padding: 8px 12px; border-radius: 14px; background: color-mix(in srgb, var(--warn) 10%, transparent); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
 .side-notes li + li { margin-top: 6px; }
 .led.ok, .led.warn, .led.bad, .led.run, .led.quiet { flex: none; }
 
