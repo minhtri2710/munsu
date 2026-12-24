@@ -30,7 +30,7 @@ export function Composer({ run, seat, visible, show }) {
   const [over, setOver] = useState(false);
   const [pressed, setPressed] = useState("");
   const [again, setAgain] = useState(0);
-  const box = useRef(null), picker = useRef(null), alive = useRef(true), asked = useRef(0), ids = useRef(0);
+  const box = useRef(null), picker = useRef(null), alive = useRef(true), asked = useRef(0), ids = useRef(0), uploads = useRef(Promise.resolve());
 
   useEffect(() => () => { alive.current = false; }, []);
   useEffect(() => {
@@ -116,7 +116,8 @@ export function Composer({ run, seat, visible, show }) {
       }
       room--;
       setFiles((now) => [...now, { id, label: file.name, name: "" }]);
-      api(base + "attachments", { body: file, headers: { "Content-Type": "application/octet-stream", "X-Munsu-Name": encodeURIComponent(file.name), "X-Munsu-Run": run.uuid } }).then((res) => {
+      // One after another: each takes the task's lock, and serve refuses one that waits long for it.
+      uploads.current = uploads.current.then(() => alive.current && api(base + "attachments", { body: file, headers: { "Content-Type": "application/octet-stream", "X-Munsu-Name": encodeURIComponent(file.name), "X-Munsu-Run": run.uuid } })).then((res) => {
         if (!alive.current) return;
         if (res.ok) return setFiles((now) => now.map((f) => f.id === id ? { id, label: res.data.label, name: res.data.name } : f));
         setFiles((now) => now.filter((f) => f.id !== id));

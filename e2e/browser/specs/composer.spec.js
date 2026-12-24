@@ -43,9 +43,15 @@ test("the composer sends a message with a pasted-in file and an @ name", async (
 
   // Long names are cut, not the row: each file and the send button stay on screen.
   const long = Array.from({ length: 6 }, (_, i) => ({ name: "Screenshot 2026-12-24 at 11.33.2" + i + " checkout page error state.png", mimeType: "image/png", buffer: Buffer.from("x") }));
+  let up = 0, most = 0;
+  const upload = (r) => r.url().endsWith("/attachments");
+  page.on("request", (r) => { if (upload(r)) most = Math.max(most, ++up); });
+  page.on("response", (r) => { if (upload(r)) up--; });
   await page.locator(".composer input[type=file]").setInputFiles(long);
   for (const f of long) await expect(page.getByRole("button", { name: "Remove " + f.name })).toBeVisible();
   await expect(send).toBeInViewport({ ratio: 1 });
+  await expect(send).toBeEnabled();
+  expect(most, "uploads at once, which refuse each other the task's lock").toBe(1);
   for (const f of long) {
     const b = await page.getByRole("button", { name: "Remove " + f.name }).boundingBox();
     expect(b.x + b.width).toBeLessThanOrEqual(page.viewportSize().width);
