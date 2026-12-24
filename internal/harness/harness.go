@@ -96,8 +96,10 @@ type Adapter struct {
 	Model, Effort []string `yaml:",omitempty"`
 	// ModelsCmd prints the models the harness offers; Efforts are the effort tokens it takes.
 	// Both only feed the suggestions of munsu layout edit and config edit.
-	ModelsCmd    []string            `yaml:"models_cmd,omitempty"`
-	Efforts      []string            `yaml:",omitempty"`
+	ModelsCmd []string `yaml:"models_cmd,omitempty"`
+	Efforts   []string `yaml:",omitempty"`
+	// Interrupt is the keys that interrupt a turn in the harness's pane, "" for none known.
+	Interrupt    string              `yaml:"interrupt,omitempty"`
 	PromptArg    []string            `yaml:"prompt_arg,omitempty"`
 	EnvVars      map[string]string   `yaml:"env,omitempty"`
 	EnvPass      []string            `yaml:"env_pass,omitempty"`

@@ -39,12 +39,15 @@ const (
 	// seat's pane from the workbench. Their detail holds counts, never what was typed.
 	EventTerminalTyping = "terminal.typing"
 	EventTerminalTyped  = "terminal.typed"
+	// EventSeatInterrupted is the workbench pressing a seat's interrupt key, and then whether
+	// the session file showed the turn stopped.
+	EventSeatInterrupted = "seat.interrupted"
 )
 
 // EventKinds are every kind a journal records.
 var EventKinds = []string{EventTaskStarted, EventHandinUnreviewed, EventRoundOpened, EventRoundClosed, EventFailDismissed,
 	EventChecksPassed, EventChecksFailed, EventDeliveryRetried, EventExchangeOpened, EventExchangeSettled, EventSeatLaunched, EventHeadlessCompleted,
-	EventTerminalTyping, EventTerminalTyped, EventTaskStopped}
+	EventTerminalTyping, EventTerminalTyped, EventSeatInterrupted, EventTaskStopped}
 
 const (
 	// eventDetail is the most bytes of an event's detail.

@@ -248,6 +248,31 @@ The send form is `munsu send <to> TEXT [--steer]` with the same routing and 256 
 **Check route** is its `--dry-run`. The result notes a dead seat, a hold, and a watcher that is not
 ready, as the CLI does.
 
+### Composer
+
+The message box under a seat's conversation sends what `munsu send <id>/<seat>` sends, **Queue**
+to ring the seat when its turn ends or **Steer** to ring it now. A paired device sends as the
+local sign-in does. It says when the seat is dead or on hold, or no watcher is ready. The box
+never sends again by itself: when the reply to a send is lost, look at the conversation before
+sending again, as the message may have gone.
+
+- **Stop turn** presses the harness's own interrupt key (Esc for claude and pi) in the pane of
+  the run, generation and turn you see. It is refused for a headless seat, a harness whose adapter
+  names no `interrupt` key, a host that cannot type, a dead or unknown seat, and once that turn has
+  ended or another runs. It says **Stopped** only when the harness's session file records the
+  interrupt; else it says the key was sent and not proven. A turn can still end between munsu's
+  last check and the key. The task journal records `seat.interrupted`.
+- **Attachments** (button, paste or drop) are at most 10 MiB each, 10 a message, and 50 files and
+  100 MiB a task. They are kept in the task's `attachments/` directory under names munsu makes,
+  readable by your user alone, and the message gives the seat each file's path. An upload no
+  message took is removed after an hour, at the next upload; sent files stay until
+  `munsu gc` removes the stopped task's record. A send refuses a file that changed since it was
+  uploaded. A seat runs as your user, so it can still change a file after it was sent. A restart
+  of serve forgets unsent uploads. No route serves a file back.
+- **@** names a file git tracks in the seat's own tree, or another seat of the task.
+- An unsent draft is kept in that browser window alone, for the seat and sign-in that typed it,
+  and is removed at sign-out. A restart of serve may drop it.
+
 ### Hand-ins
 
 `/tasks/{id}/handin/{sha}` shows, for a 40-hex sha that is a round's or the handed-in one, the diff

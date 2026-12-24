@@ -104,7 +104,7 @@ is `409`.
 event is `{"seq", "time", "kind", "seat"?, "round"?, "exchange"?, "detail"?}`, a `seat.launched` event also has `gen`, `harness` and `policy` (`mode`, `access`, `isolated`, `resumed`, and `model` and `effort` when set), and a `headless.completed` event also has `gen`, `harness`, `usage` and, for an ACP run that wrote its result, failed or not, `denied`, how many requests munsu denied; `seq` starts at 1
 and grows by one per event of that run, so it orders events and resumes a read. `kind` is one of
 `task.started`, `handin.unreviewed`, `round.opened`, `round.closed`, `fail.dismissed`, `exchange.opened`, `exchange.settled`, `seat.launched`,
-`headless.completed`, `checks.passed`, `checks.failed`, `delivery.retried`, `terminal.typing`, `terminal.typed` (see [Seat terminal](#seat-terminal)) and `task.stopped`; ignore kinds you do not know. A task started before the
+`headless.completed`, `checks.passed`, `checks.failed`, `delivery.retried`, `terminal.typing`, `terminal.typed` (see [Seat terminal](#seat-terminal)), `seat.interrupted` (the workbench's Stop turn: the key, then whether it was proven) and `task.stopped`; ignore kinds you do not know. A task started before the
 journal existed has no events.
 
 - Without `follow`, the response is one JSON page, `{"events": [...], "more", "uuid"}`: up to

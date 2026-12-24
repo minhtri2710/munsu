@@ -73,6 +73,7 @@ type server struct {
 	poll, idle time.Duration
 	// searches holds a slot for each search serve reads for.
 	searches chan struct{}
+	uploads  uploads
 }
 
 // New returns the workbench handler. It refuses a Config missing any field.
@@ -108,6 +109,10 @@ func New(c Config) (http.Handler, error) {
 	private.HandleFunc("GET /tasks/{id}/seats/{seat}/terminal/stream", s.stream)
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/terminal/input", s.input)
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/terminal/leave", s.leave)
+	private.HandleFunc("GET /tasks/{id}/seats/{seat}/composer", s.composerGet)
+	private.HandleFunc("POST /tasks/{id}/seats/{seat}/attachments", s.composerAttach)
+	private.HandleFunc("POST /tasks/{id}/seats/{seat}/files", s.composerFiles)
+	private.HandleFunc("POST /tasks/{id}/seats/{seat}/interrupt", s.composerStop)
 	private.HandleFunc("GET /inbox", s.leadInbox)
 	private.HandleFunc("GET /tasks/{id}/inbox", s.leadInbox)
 	private.HandleFunc("GET /tasks/{id}/seats/{seat}/inbox", s.seatInbox)
