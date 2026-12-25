@@ -248,6 +248,21 @@ func TestRepair(t *testing.T) {
 			t.Fatalf("go %+v, note %q, notices %q", r.step("go"), s.Repairing.Note, r.notices())
 		}
 	})
+	row("with no approval step munsu merges what passes", func(t *testing.T) {
+		r := newRepair(t, "2", passAtTwo, func(f *fixture) {
+			p := f.e.Home.Formulas("rp.yaml")
+			noErr(t, os.WriteFile(p, []byte(strings.Replace(f.read(p), "  - {id: go, kind: approval, of: build, needs: [rv]}\n", "", 1)), 0o600))
+		})
+		s := r.until("the merge", func(s formula.RunStep) bool { return s.State == formula.StateDone })
+		run, err := formula.ReadRun(r.e, r.run)
+		noErr(t, err)
+		if len(s.Repairs) != 1 || s.Integration == nil || s.Integration.Sha == s.Repairs[0].Sha || run.Head == run.Base || len(r.notices()) != 0 {
+			t.Fatalf("claims %+v, integration %+v, head %s, notices %q", s.Repairs, s.Integration, run.Head, r.notices())
+		}
+		if r.told("step") {
+			t.Error("told of what munsu settled by itself")
+		}
+	})
 	row("the limit", func(t *testing.T) {
 		r := newRepair(t, "1", newEach, nil)
 		if s := r.ended("1 of 1 repairs"); len(s.Repairs) != 1 {

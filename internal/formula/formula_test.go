@@ -90,7 +90,7 @@ steps:
 		{"repair-nine", "name: repair-nine\nsteps: [{id: a, brief: x, repair: 9}, {id: b, kind: review, of: a, trigger: true}, {id: c, kind: approval, of: a, needs: [b]}]\n", "repair 9"},
 		{"repair-on-gate", "name: repair-on-gate\nsteps: [{id: a, brief: x}, {id: b, kind: review, of: a, repair: 1}]\n", "takes no repair"},
 		{"repair-no-trigger", "name: repair-no-trigger\nsteps: [{id: a, brief: x, repair: 1}, {id: b, kind: review, of: a}, {id: c, kind: approval, of: a, needs: [b]}]\n", "trigger: true"},
-		{"repair-no-approval", "name: repair-no-approval\nsteps: [{id: a, brief: x, repair: 1}, {id: b, kind: review, of: a, trigger: true}]\n", "no approval step"},
+		{"repair-no-approval", "name: repair-no-approval\nsteps: [{id: a, brief: x, repair: 1}, {id: b, kind: review, of: a, trigger: true}]\n", ""},
 		{"repair-fail-branch", "name: repair-fail-branch\nsteps: [{id: a, brief: x, repair: 1}, {id: b, kind: review, of: a, trigger: true}, {id: c, kind: approval, of: a, needs: [b]}, {id: d, brief: x, needs: [b], when: {step: b, outcome: fail}}]\n", "cannot branch on the fail"},
 		{"trigger-review", "name: trigger-review\nsteps: [{id: a, brief: x}, {id: b, kind: review, of: a, trigger: true}]\n", ""},
 		{"gated", "name: gated\nsteps: [{id: a, brief: x}, {id: b, kind: check, of: a}, {id: c, needs: [b], when: {step: b, outcome: fail}, brief: x}, {id: d, needs: [b, c], join: any, brief: x}]\n", ""},

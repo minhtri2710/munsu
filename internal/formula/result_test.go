@@ -159,6 +159,11 @@ func TestMergeCommand(t *testing.T) {
 	main := git(t, m.repo, "rev-parse", "main")
 	git(t, m.repo, "branch", "-q", "-D", "main")
 	merge(false, dropped, on, "main is gone")
+	r := m.run()
+	r.BaseBranch = "token=base123secret"
+	if got, err := r.MergeCommand(t.Context(), m.e); err != nil || !strings.Contains(strings.Join(got.Notes, "\n"), "branch token=[redacted] is gone") || strings.Contains(strings.Join(got.Notes, "\n"), "base123") {
+		t.Fatalf("notes %q, %v", got.Notes, err)
+	}
 	git(t, m.repo, "commit", "-q", "--allow-empty", "-m", "moved")
 	git(t, m.repo, "branch", "-q", "main")
 	run := merge(true, dropped, gone, on, "main moved from "+main)

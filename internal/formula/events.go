@@ -55,7 +55,7 @@ func (r *Run) marks() (out []string) {
 // turning is whether s waits on a gate of a step whose repair may still turn that gate, so that what
 // its FAIL blocks is no news yet.
 func (r *Run) turning(s RunStep) bool {
-	return slices.ContainsFunc(s.Needs, func(id string) bool {
+	return slices.ContainsFunc(s.edges(), func(id string) bool {
 		n := r.Steps[stepIndex(r.Steps, id)]
 		if n.Of != "" {
 			of := r.Steps[stepIndex(r.Steps, n.Of)]
