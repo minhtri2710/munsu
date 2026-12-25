@@ -312,7 +312,7 @@ func (a *app) leadOnly(action string) error {
 
 func (a *app) env(h store.Home, c *config.Config) {
 	a.e = task.Env{Home: h, Config: c, Task: a.caller.task, Seat: a.caller.seat, Cwd: a.cwd, Environ: a.environ, Warn: a.warn, Sys: a.sys,
-		RunHead: formula.Head, StepNeeds: formula.Needs, WorkflowGate: formula.DeliveryGate}
+		RunHead: formula.Head, StepNeeds: formula.Needs}
 	if c != nil {
 		a.e.Plugins = plugin.Open(h, c, a.environ, a.runner)
 	}

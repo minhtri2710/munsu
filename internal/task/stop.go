@@ -47,6 +47,8 @@ type StopOpts struct {
 	// Base, when set, is the commit whose history proves a writer's work merged, in place of the
 	// base branch: a dry run of the stop that follows a merge.
 	Base string
+	// Keep keeps every branch, so work that is committed need not be merged.
+	Keep bool
 	// UUID, when set, is the task the stop is for: a later task at the id is left alone.
 	UUID string
 }

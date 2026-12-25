@@ -64,9 +64,7 @@ type Env struct {
 	// to it: a block for the end of its brief, and where each part came from; nil when this
 	// process reads no runs.
 	StepNeeds func(ctx context.Context, e Env, workflow string) (string, []HandedOn, error)
-	// WorkflowGate refuses a delivery of t at sha that the gates of t.Workflow do not let on.
-	WorkflowGate func(e Env, t *Task, sha string) error
-	Sys          *Sys
+	Sys       *Sys
 }
 
 // Sys is what munsu reaches past its home, the process table, signals, exec and the host's
@@ -290,7 +288,7 @@ type Task struct {
 	// Dynamic maps each spawned seat, retired ones included, to its spawn depth.
 	Dynamic map[string]int `yaml:"dynamic,omitempty"`
 	// Workflow is the formula run and step, <run>/<step>, this task is an attempt of: it starts from
-	// the run's branch and munsu merges it there. Its delivery waits on the step's gates; Env.WorkflowGate judges it, and a task with one is never delivered without it.
+	// the run's branch and munsu merges it there.
 	Workflow string `yaml:"workflow,omitempty"`
 	// Handed is what the steps this one needs handed on to its brief when it started.
 	Handed []HandedOn `yaml:"handed,omitempty"`

@@ -124,12 +124,33 @@ func (p *stopping) unsaved(ctx context.Context, e Env) error {
 	if err != nil {
 		bad = joined(err)
 	}
+	if p.o.Keep {
+		return errors.Join(append(bad, p.adrift(ctx, e)...)...)
+	}
 	if err == nil || !errors.As(err, new(stepped)) {
 		if err := p.merged(ctx, e); err != nil {
 			bad = append(bad, joined(err)...)
 		}
 	}
 	return errors.Join(bad...)
+}
+
+// adrift refuses each writer's tree whose HEAD holds commits no branch does, which go with it.
+func (p *stopping) adrift(ctx context.Context, e Env) (bad []error) {
+	for _, name := range slices.Sorted(maps.Keys(p.ss)) {
+		tree, err := p.owned(ctx, e, name)
+		if _, r, _ := p.t.role(name); r.Access != layout.AccessWrite || p.ss[name].Caps().InPrimary || err == nil && tree.Path == "" {
+			continue
+		}
+		cs := ""
+		if err == nil {
+			cs, err = p.strayList(ctx, e, name, e.Git(tree.Path, e.Config.Projects[p.t.Project].CacheEnv), true)
+		}
+		if err != nil || cs != "" {
+			bad = append(bad, &refusal.Refusal{Why: fmt.Sprintf("%s's HEAD holds commits no branch holds%s", p.t.tag(name), cmp.Or(cs, fmt.Sprintf(", or git cannot tell (%v)", err))), Step: "make a branch of them in " + tree.Path})
+		}
+	}
+	return bad
 }
 
 // clean refuses while a writer's tree, which teardown deletes, holds uncommitted changes,
@@ -451,6 +472,9 @@ func (p *stopping) rescueRefusal(fails []error) *refusal.Refusal {
 // stop fetches it, the clone's tip.
 func (p *stopping) doomedTip(ctx context.Context, e Env, g worktree.Git, name string, fetched bool) (string, bool) {
 	s := p.ss[name]
+	if p.o.Keep {
+		return "", false
+	}
 	if !fetched {
 		if tree, err := p.owned(ctx, e, name); s.Branch != "" && err == nil && tree.Path != "" && p.fetches(e, name) {
 			if tip, err := e.Git(tree.Path, e.Config.Projects[p.t.Project].CacheEnv).Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); err == nil {

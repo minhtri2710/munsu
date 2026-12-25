@@ -62,6 +62,7 @@ type RunStep struct {
 	Repairing *RepairStatus `yaml:"-" json:"repair_status,omitempty"`
 	// Integration is the last merge of a task step's hand-in into the run's branch.
 	Integration *Integration `yaml:"integration,omitempty" json:"integration,omitempty"`
+	Dropped     *Dropped     `yaml:"dropped,omitempty" json:"dropped,omitempty"`
 	// Pending is an approval step's decision the lead requested and has not confirmed.
 	Pending *Pending `yaml:"pending,omitempty" json:"pending,omitempty"`
 	Task    string   `yaml:"-" json:"task,omitempty"`
@@ -72,9 +73,10 @@ type RunStep struct {
 	Sha string `yaml:"-" json:"sha,omitempty"`
 	// last is the queue's progress of the current task attempt, as settle read it, withdraw
 	// whether that attempt, not started, is to leave the queue, and decided a check or review
-	// outcome inspect read on Sha.
+	// outcome inspect read on Sha. drops is that s is ready once the work it runs without is dropped.
 	last     task.QueueProgress
 	withdraw bool
+	drops    bool
 	decided  Outcome
 	launch   *Launch
 }
@@ -115,10 +117,12 @@ const (
 	StateBlocked State = "blocked"
 	// StateSkipped is a branch not taken: its when did not hold, or its needs were skipped.
 	StateSkipped State = "skipped"
+	// StateDropped is a task whose hand-in a gate refused and a step branched on that.
+	StateDropped State = "dropped"
 )
 
 func (s State) settled() bool {
-	return s == StateDone || s == StateFailed || s == StateBlocked || s == StateSkipped
+	return s == StateDone || s == StateFailed || s == StateBlocked || s == StateSkipped || s == StateDropped
 }
 
 // static is whether s is queued with the run: a task step that branches on nothing, joins all
@@ -608,7 +612,13 @@ func (r *Run) advance(e task.Env) error {
 		return err
 	}
 	prefix := strings.ReplaceAll(r.ID, "-", "")
-	added, memo := false, map[string]bool{}
+	// The drop and the attempts of every branch it selects are one write.
+	added, unlock, err := r.drop(e)
+	defer func() { unlock() }()
+	if err != nil {
+		return err
+	}
+	memo := map[string]bool{}
 	for i := range r.Steps {
 		s := &r.Steps[i]
 		if s.kind() != KindTask {
@@ -622,7 +632,7 @@ func (r *Run) advance(e task.Env) error {
 				return err
 			}
 			added = true
-		case s.State == StateReady && (!ok || a.Withdrawn):
+		case s.State == StateReady && !s.drops && (!ok || a.Withdrawn):
 			if err := s.again(e, prefix, i); err != nil {
 				return err
 			}
@@ -638,10 +648,13 @@ func (r *Run) advance(e task.Env) error {
 		if err := r.write(e); err != nil {
 			return err
 		}
+		killPoint("added")
 		if err := r.read(e); err != nil {
 			return err
 		}
 	}
+	unlock()
+	unlock = func() {}
 	withdrawn, starting := false, false
 	for i := range r.Steps {
 		s := &r.Steps[i]
@@ -673,9 +686,9 @@ func (r *Run) advance(e task.Env) error {
 		if a.Queued && !(added && !s.last.Absent && (s.last.State == task.QueuePending || s.last.State == task.QueueBlocked)) {
 			continue
 		}
-		k := task.QueueTask{TaskRef: task.TaskRef{ID: a.Task, UUID: a.UUID}, Brief: s.Brief, Layout: s.Layout, Profile: s.Profile, Harness: s.Harness, Workflow: r.ID + "/" + s.ID}
+		k := task.QueueTask{TaskRef: task.TaskRef{ID: a.Task, UUID: a.UUID}, Brief: r.brief(e, &s), Layout: s.Layout, Profile: s.Profile, Harness: s.Harness, Workflow: r.ID + "/" + s.ID}
 		for _, id := range s.Needs {
-			if n := r.Steps[stepIndex(r.Steps, id)]; n.kind() == KindTask && n.State != StateSkipped {
+			if n := r.Steps[stepIndex(r.Steps, id)]; n.kind() == KindTask && n.State != StateSkipped && n.State != StateDropped {
 				if na, ok := n.current(); ok {
 					k.After = append(k.After, task.TaskRef{ID: na.Task, UUID: na.UUID})
 				}
@@ -782,7 +795,7 @@ func (s RunStep) CheckRetry() error {
 	switch {
 	case s.kind() != KindTask:
 		return fmt.Errorf("step %q is a %s step; retry the task step %q it gates", s.ID, s.kind(), s.Of)
-	case s.State == StateHeld:
+	case s.State == StateHeld || s.State == StateDropped && s.Dropped.Error != "":
 		return nil
 	case s.State != StateFailed:
 		return fmt.Errorf("step %q is %s; only a failed or held task step is retried", s.ID, s.State)
@@ -816,9 +829,12 @@ func Retry(e task.Env, id, step, attempt string) (*Run, error) {
 			return err
 		}
 		var err error
-		if s.State == StateHeld {
+		switch s.State {
+		case StateHeld:
 			err = s.Integration.again(r, s)
-		} else {
+		case StateDropped:
+			s.Dropped.Error = ""
+		default:
 			err = s.again(e, strings.ReplaceAll(r.ID, "-", ""), i)
 		}
 		if err != nil {
@@ -882,6 +898,9 @@ func (r *Run) settle(progress func(task.TaskRef) task.QueueProgress, handin func
 			p.UUID == "" || task.ValidateID(p.Task) != nil || !shaRE().MatchString(p.Sha) || p.Revision != len(s.Attempts) || p.Expires.IsZero()) {
 			return fmt.Errorf("step %q holds a pending decision not bound to its attempt, commit, revision and expiry", s.ID)
 		}
+		if !s.validDrop() {
+			return fmt.Errorf("step %q holds an invalid drop", s.ID)
+		}
 		for j, a := range s.Attempts {
 			switch {
 			case a.N != j+1:
@@ -908,7 +927,7 @@ func (r *Run) settle(progress func(task.TaskRef) task.QueueProgress, handin func
 		s := &r.Steps[i]
 		s.launch = nil
 		s.settle(r, progress, handin)
-		if inspect != nil && s.kind().gate() && s.Sha != "" {
+		if inspect != nil && s.kind().gate() && s.Sha != "" && r.Steps[stepIndex(r.Steps, s.Of)].Dropped == nil {
 			inspect(s)
 		}
 	}
@@ -927,7 +946,7 @@ func (r *Run) settle(progress func(task.TaskRef) task.QueueProgress, handin func
 // static step's waits on its needs in the queue), or that was withdrawn, is to be withdrawn; one that started reports its task whatever s's
 // selection, so nothing that may act is hidden.
 func (s *RunStep) settle(r *Run, progress func(task.TaskRef) task.QueueProgress, handin func(task.TaskRef) (string, error)) {
-	s.State, s.Outcome, s.Error, s.Task, s.Sha, s.last, s.withdraw, s.decided = "", "", "", "", "", task.QueueProgress{}, false, ""
+	s.State, s.Outcome, s.Error, s.Task, s.Sha, s.last, s.withdraw, s.drops, s.decided = "", "", "", "", "", task.QueueProgress{}, false, false, ""
 	s.selection(r)
 	a, ok := s.current()
 	if s.kind() != KindTask {
@@ -958,6 +977,10 @@ func (s *RunStep) settle(r *Run, progress func(task.TaskRef) task.QueueProgress,
 	default:
 		s.progress(a, p)
 	}
+	if d := s.Dropped; d != nil {
+		s.State, s.withdraw, s.Error = StateDropped, false, cmp.Or(d.Error, fmt.Sprintf("%s ended %s on %s, so its work is not in the run's branch", d.Gate, d.Outcome, d.Sha))
+		return
+	}
 	if in := s.Integration; s.State == StateRunning && in != nil && in.UUID == a.UUID && in.Error != "" {
 		// A new hand-in is judged and merged on its own.
 		if sha, err := handin(task.TaskRef{ID: a.Task, UUID: a.UUID}); err != nil || sha == in.Sha {
@@ -982,12 +1005,15 @@ func (s *RunStep) selection(r *Run) {
 				return
 			}
 			skipped++
-		case n.State == StateSkipped:
+		case n.State == StateSkipped || n.State == StateDropped:
 			skipped++
 		case !n.State.settled():
 			waiting = true
-		case n.kind().gate() && s.Of != n.Of && n.Outcome == outcomes[n.kind()][0] && (s.When == nil || *s.When != When{id, outcomes[n.kind()][1]}):
+		case n.kind().gate() && n.Outcome == outcomes[n.kind()][0] && s.buildsOn(n.Step, r.def):
 			// What passed is there to build on once it is merged.
+			if of(n.Of).State == StateDropped {
+				skipped++
+			}
 			waiting = waiting || !of(n.Of).State.settled()
 		}
 	}
@@ -1002,6 +1028,14 @@ func (s *RunStep) selection(r *Run) {
 		s.State, s.Error = StateSkipped, fmt.Sprintf("%s ended %s, not %s", s.When.Step, of(s.When.Step).Outcome, s.When.Outcome)
 	default:
 		s.State = StateReady
+		if g, ok := s.refuses(r.def); ok && of(g.Of).Dropped == nil {
+			o := of(g.Of)
+			s.drops = true
+			if in := o.Integration; in != nil && in.UUID == o.uuid() && (in.State == Moving || in.State == Merged) {
+				// What is merged is not dropped; the writer hands in again.
+				s.State, s.drops, s.Error = StateWaiting, false, "an earlier hand-in of "+g.Of+" is merged, so its work cannot be dropped"
+			}
+		}
 	}
 }
 
@@ -1016,6 +1050,11 @@ func (s *RunStep) gate(r *Run, a Attempt, ok bool, handin func(task.TaskRef) (st
 		return
 	case o.State == StateFailed || o.State == StateBlocked:
 		s.block(s.Of + " " + string(o.State))
+		return
+	case o.Dropped != nil:
+		if s.State, s.Error = StateSkipped, s.Of+" was dropped"; ok && a.UUID == o.Dropped.UUID && a.Sha == o.Dropped.Sha {
+			s.State, s.Error, s.Task, s.Outcome, s.Sha = StateDone, "", o.Task, a.Outcome, a.Sha
+		}
 		return
 	case o.State != StateRunning && o.State != StateHeld && o.State != StateDone:
 		s.State = StateWaiting
@@ -1081,6 +1120,10 @@ func (r *Run) State() State {
 		case StateDone:
 			bad = bad || s.kind().gate() && s.Outcome != outcomes[s.kind()][0] && !r.branches(s.ID, s.Outcome)
 		case StateSkipped:
+		case StateDropped:
+			if s.stopsDropped() {
+				return StateRunning
+			}
 		default:
 			return StateRunning
 		}
