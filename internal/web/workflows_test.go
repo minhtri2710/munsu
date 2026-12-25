@@ -16,6 +16,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/formula"
+	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -30,6 +31,7 @@ func repairing(t *testing.T, h store.Home) formula.Run {
 		{Step: formula.Step{ID: "build", Brief: "b", Repair: 2}, Attempts: []formula.Attempt{{N: 1, Task: "build.2", UUID: "u2", Queued: true}}},
 		{Step: formula.Step{ID: "rv", Kind: formula.KindReview, Of: "build", Trigger: true}},
 		{Step: formula.Step{ID: "go", Kind: formula.KindApproval, Of: "build", Needs: []string{"rv"}}},
+		{Step: formula.Step{ID: "lint", Kind: formula.KindCheck, Of: "build", Trigger: true}},
 	}}
 	run.Steps[0].Repairs = []formula.Repair{{UUID: "u2", Sha: sha, Tree: sha, Gen: 1}}
 	noErr(t, os.MkdirAll(h.FormulaRuns(run.ID), 0o700))
@@ -377,7 +379,7 @@ func TestStepWaitsForSlot(t *testing.T) {
 	}
 }
 
-// TestRepairNeeds: a failed round munsu repairs needs nobody on any page, which say what munsu
+// TestRepairNeeds: a failed round, or a hand-in the checks refuse, that munsu repairs needs nobody on any page, which say what munsu
 // does; one it does not take further stays a need, beside a hold of its writer.
 func TestRepairNeeds(t *testing.T) {
 	r := newActionRig(t)
@@ -388,13 +390,28 @@ func TestRepairNeeds(t *testing.T) {
 	layout, err := os.ReadFile(d.LayoutYAML())
 	noErr(t, err)
 	noErr(t, os.MkdirAll(w.AnsweredHandin(), 0o700))
-	noErr(t, store.WriteYAML(filepath.Join(w.AnsweredHandin(), "a"), taskdir.Answer{Handin: taskdir.Handin{Sha: run.Steps[0].Repairs[0].Sha, Gen: 1}, Result: "ok"}))
+	answer := func(sha, result string) {
+		noErr(t, store.WriteYAML(filepath.Join(w.AnsweredHandin(), "a"), taskdir.Answer{Handin: taskdir.Handin{Sha: sha, Gen: 1}, Result: result}))
+	}
+	config, err := os.ReadFile(r.h.Config())
+	noErr(t, err)
+	noErr(t, os.WriteFile(r.h.Config(), append(config, "    required_checks: [{name: lint, command: [lint]}]\n"...), 0o600))
+	// refuse has the checks refuse a hand-in newer than the failed round's.
+	newer := strings.Repeat("d", 40)
+	refuse := func(exit int) {
+		answer(newer, "refused: required checks blocked it")
+		noErr(t, d.WriteChecks(taskdir.CheckRecord{UUID: "u2", Sha: newer, Results: []taskdir.CheckResult{{Name: "lint", Command: []string{"lint"}, ExitCode: exit}}}))
+	}
+	used := func(s *formula.RunStep) { s.Repair = 1 }
 	seat := func(gen, collected int) {
 		noErr(t, store.WriteYAML(w.SeatYAML(), taskdir.Seat{Role: "writer", Gen: gen, Collected: collected}))
 	}
 	unclaimed := func(s *formula.RunStep) { s.Repairs = nil }
 	hold := func() { noErr(t, os.WriteFile(w.Hold(), nil, 0o600)) }
-	const failed, held = "round 1 failed on ccccccc", "writer-1 is on hold"
+	rounds := func() {
+		noErr(t, os.WriteFile(d.LayoutYAML(), append(slices.Clone(layout), "limits: {max_rounds: 1}\n"...), 0o600))
+	}
+	const failed, held, blocked = "round 1 failed on ccccccc", "writer-1 is on hold", "hand-in ddddddd is blocked by required checks: lint (exit "
 	for _, c := range []struct {
 		name  string
 		step  func(*formula.RunStep)
@@ -407,10 +424,15 @@ func TestRepairNeeds(t *testing.T) {
 		{"waiting", unclaimed, func() { seat(1, 0) }, nil, "0 of 2 used, waiting"},
 		{"ended", nil, func() { seat(2, 2) }, []string{failed}, ""},
 		{"on hold", unclaimed, hold, []string{failed, held}, ""},
-		{"stuck", unclaimed, func() {
-			noErr(t, os.WriteFile(d.LayoutYAML(), append(slices.Clone(layout), "limits: {max_rounds: 1}\n"...), 0o600))
-			hold()
-		}, []string{failed, held}, ""},
+		{"stuck", unclaimed, func() { rounds(); hold() }, []string{failed, held}, ""},
+		{"refused, due", nil, func() { refuse(2) }, nil, "1 of 2 used, due"},
+		{"refused, used up", used, func() { refuse(2) }, []string{blocked + "2)"}, ""},
+		{"refused, on hold", nil, func() { refuse(2); hold() }, []string{blocked + "2)", held}, ""},
+		{"refused, stuck", nil, func() { refuse(2); rounds() }, []string{blocked + "2)"}, ""},
+		{"refused, a check that could not run", nil, func() { refuse(127) }, []string{blocked + "127)"}, ""},
+		{"refused, no repair", func(s *formula.RunStep) { s.Repair, s.Repairs = 0, nil }, func() { refuse(2) }, []string{blocked + "2)"}, ""},
+		{"refused, a run that does not read", nil, func() { refuse(2); noErr(t, os.WriteFile(file, []byte("["), 0o600)) }, []string{blocked + "2)"}, ""},
+		{"refused, the first hand-in", unclaimed, func() { refuse(2); noErr(t, os.Remove(d.Round())); noErr(t, os.Remove(d.HandedIn())) }, nil, "0 of 2 used, due"},
 		{"no repair", func(s *formula.RunStep) { s.Repair, s.Repairs = 0, nil }, nil, []string{failed}, ""},
 		{"a held step", func(s *formula.RunStep) { s.Attempts[0].Replaced = &formula.Replaced{Error: "it does not stop"} }, nil, []string{failed}, ""},
 		{"a run that does not read", nil, func() { noErr(t, os.WriteFile(file, []byte("["), 0o600)) }, []string{failed}, ""},
@@ -425,6 +447,9 @@ func TestRepairNeeds(t *testing.T) {
 		noErr(t, os.WriteFile(d.LayoutYAML(), layout, 0o600))
 		seat(1, 1)
 		_ = os.Remove(w.Hold())
+		answer(run.Steps[0].Repairs[0].Sha, "ok")
+		noErr(t, d.WriteHandedIn(run.Steps[0].Repairs[0].Sha))
+		noErr(t, os.WriteFile(d.Round(), []byte("1 "+run.Steps[0].Repairs[0].Sha+" open\n1 "+run.Steps[0].Repairs[0].Sha+" FAIL\n"), 0o600))
 		if c.set != nil {
 			c.set()
 		}
@@ -443,11 +468,20 @@ func TestRepairNeeds(t *testing.T) {
 			t.Errorf("%s: the overview wants %q: %s", c.name, listed, home)
 		}
 		advice := "munsu repairs it, " + c.says
-		if page := get("/tasks/build.2"); strings.Contains(page, advice) != (c.needs == nil) {
+		if page := get("/tasks/build.2"); strings.Contains(page, advice) != (c.needs == nil) || c.needs == nil && strings.Contains(page, "end the writer what to fix") {
 			t.Errorf("%s: the task page says %q wrongly: %s", c.name, advice, page)
 		}
-		if page := get("/workflows/" + run.ID); c.name != "a run that does not read" && strings.Contains(page, "data-need=\"build\"") != (c.needs != nil) {
+		if page := get("/workflows/" + run.ID); !strings.HasSuffix(c.name, "does not read") && strings.Contains(page, "data-need=\"build\"") != (c.needs != nil) {
 			t.Errorf("%s: the run page's needs: %s", c.name, page)
+		}
+	}
+	// A repair of another commit, or of none, is not of the hand-in the checks refuse, nor does the
+	// failed round before it come up.
+	for sha, needs := range map[string]int{newer: 0, strings.Repeat("e", 40): 1, "": 1} {
+		c := card{Lane: laneChanges, State: failed, run: &snapshot.Task{Run: &task.Task{}}}
+		c.failed(&task.Blocked{Sha: newer}, &formula.RepairStatus{Sha: sha, State: formula.RepairWaiting})
+		if got := (&server{}).treeRunOf(c, func(string) bool { return true }).Needs; len(got) != needs || strings.Contains(strings.Join(got, ""), failed) {
+			t.Errorf("a repair of %q: needs %q", sha, got)
 		}
 	}
 }

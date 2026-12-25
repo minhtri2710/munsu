@@ -405,6 +405,7 @@ func TestUndone(t *testing.T) {
 		{detailView{Unreviewed: "abcdef0123"}, exited, "open a review round."},
 		{detailView{Unreviewed: "abcdef0123", Decide: "go"}, "Step go of a workflow", exited},
 		{detailView{Rounds: []roundRow{{N: 1, Outcome: string(taskdir.RoundFail)}}, Failed: true}, "Round 1 failed", exited},
+		{detailView{Rounds: []roundRow{{N: 1, Outcome: string(taskdir.RoundFail)}}, Failed: true, Repair: "0 of 2 used, due"}, exited, "munsu repairs it, 0 of 2 used, due."},
 	} {
 		c.v.Live, c.v.Undone = true, []string{"soldier-1"}
 		if got := c.v.Next(); !strings.HasPrefix(got, c.start) || !strings.HasSuffix(got, c.end) {

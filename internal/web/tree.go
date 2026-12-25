@@ -383,10 +383,11 @@ func (s *server) treeRunOf(c card, reports func(harness string) bool) treeRun {
 	exited := c.undone()
 	r.Parent, r.Mail = c.run.Parent, c.run.Unacked
 	// What of its work waits leads: a row and a card show the first alone.
-	for _, n := range []string{c.Blocked, c.Decide} {
-		if n != "" {
-			r.Needs = append(r.Needs, n)
-		}
+	if c.Blocked != "" && c.Repair == "" {
+		r.Needs = append(r.Needs, c.Blocked)
+	}
+	if c.Decide != "" {
+		r.Needs = append(r.Needs, c.Decide)
 	}
 	if c.Lane == laneChanges && c.Blocked == "" && c.Repair == "" {
 		r.Needs = append(r.Needs, c.State)
@@ -515,7 +516,11 @@ func (s *server) runJSON(w http.ResponseWriter, r *http.Request) {
 	// Runs that do not read name nothing, and the run shows its id.
 	runs, _, _ := formula.Runs(e, workflowsShown)
 	c := liveCard(e, t)
-	c.repaired(repairsOf(runs)[t.UUID])
+	b, err := task.BlockedHandin(e, t.ID, t.UUID)
+	if err != nil {
+		c.Warn = append(c.Warn, "a hand-in the checks may hold back cannot be read: "+oneLine(err.Error()))
+	}
+	c.failed(b, repairsOf(runs)[t.UUID])
 	out := s.treeRunOf(c, turnReports(e))
 	out.Name = namesOf(runs)[t.UUID]
 	if t.Stopped != nil {

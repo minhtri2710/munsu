@@ -74,7 +74,7 @@ type detailView struct {
 	// SendTo is what the send form starts with (soleWriter).
 	SendTo string
 	// Undone are the seats that exited and left work (card.undone); Failed says the latest round
-	// waits on the writer, which leads, and Repair how munsu repairs it instead.
+	// failed, which leads, and Repair how munsu repairs that or Blocked itself.
 	Repair string
 	Failed bool
 	Undone []string
@@ -185,7 +185,7 @@ func (s *server) view(e task.Env, cfgErr error, id, pin string) (detailView, err
 		}
 	}
 	var repair *formula.RepairStatus
-	if v.Live && v.HandedIn != "" && t.Run != nil && t.Run.Workflow != "" {
+	if v.Live && t.Run != nil && t.Run.Workflow != "" {
 		d, p, note := s.awaiting(e, t.Run.Workflow, t.ID, t.UUID, v.HandedIn)
 		repair = p
 		if len(d) > 0 {
@@ -210,11 +210,8 @@ func (s *server) view(e task.Env, cfgErr error, id, pin string) (detailView, err
 	if v.Live {
 		c := liveCard(e, t)
 		c.Decide = v.Decide
-		if v.Blocked != nil {
-			c.Blocked = v.Blocked.Why()
-		}
-		c.repaired(repair)
-		v.Undone, v.Repair, v.Failed = c.undone(), c.Repair, c.Lane == laneChanges && c.Repair == ""
+		c.failed(v.Blocked, repair)
+		v.Undone, v.Repair, v.Failed = c.undone(), c.Repair, c.Lane == laneChanges
 	}
 	for _, sv := range t.Seats {
 		row := seatRow{Name: sv.Name, Role: sv.Role, Harness: sv.Harness, State: string(sv.State), Tone: seatTone(sv.State), Tree: sv.Tree, Branch: sv.Branch}
@@ -257,7 +254,7 @@ func (v detailView) Next() string {
 	}
 	lead := strings.Join(v.Undone, ", ") + " exited: restart it under Inspect, below."
 	switch {
-	case v.Blocked != nil || v.Decide != "" || v.Failed: // the tree's order
+	case v.Decide != "" || v.Repair == "" && (v.Blocked != nil || v.Failed): // the tree's order
 		return v.step() + " " + lead
 	case v.Unreviewed == "" && len(v.Rounds) == 0:
 		return lead
@@ -268,6 +265,9 @@ func (v detailView) Next() string {
 func (v detailView) step() string {
 	// No hand-in was taken since it, so it is the newest thing to act on.
 	if b := v.Blocked; b != nil {
+		if v.Repair != "" {
+			return upperFirst(b.Why()) + ". munsu repairs it, " + v.Repair + "."
+		}
 		return upperFirst(b.Why()) + ". Send the writer what to fix, then it hands in a new commit."
 	}
 	if v.Decide != "" {

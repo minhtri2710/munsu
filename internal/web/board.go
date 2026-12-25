@@ -59,7 +59,7 @@ type card struct {
 	Blocked string
 	// Decide says which decision of a workflow a live run awaits, "" for none.
 	Decide string
-	// Repair is how munsu repairs the failed round itself, "" when that round waits on the lead.
+	// Repair is how munsu repairs the failed round or Blocked itself, "" when that waits on the lead.
 	Repair string
 	// Queued is a start the queue holds, which is no run yet: QState is its queue state.
 	Queued    bool
@@ -351,13 +351,11 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 		}
 		c := liveCard(e, t)
 		c.Name = v.Names[t.UUID]
-		if b, err := task.BlockedHandin(e, t.ID, t.UUID); err != nil {
+		b, err := task.BlockedHandin(e, t.ID, t.UUID)
+		if err != nil {
 			c.Warn = append(c.Warn, "a hand-in the checks may hold back cannot be read: "+oneLine(err.Error()))
-		} else if b != nil {
-			// The newest thing of the run, over what its rounds say; its lane stays.
-			c.Blocked, c.State = b.Why(), b.Why()
 		}
-		c.repaired(repairs[t.UUID])
+		c.failed(b, repairs[t.UUID])
 		cards = append(cards, c)
 	}
 	if cfgErr != nil {
@@ -577,9 +575,15 @@ func (c *card) lane(e task.Env, t snapshot.Task) {
 	}
 }
 
-// repaired says how munsu repairs c's failed round, where p is a repair it acts on.
-func (c *card) repaired(p *formula.RepairStatus) {
-	if p.Acting() && c.Lane == laneChanges && c.Blocked == "" {
+// failed puts b, the hand-in checks hold back, over what c's rounds say, as the newest thing of the
+// run, its lane kept; then how munsu repairs what failed, where p is a repair of it that acts.
+func (c *card) failed(b *task.Blocked, p *formula.RepairStatus) {
+	fixes := c.Lane == laneChanges
+	if b != nil {
+		c.Blocked, c.State = b.Why(), b.Why()
+		fixes = p != nil && p.Sha == b.Sha
+	}
+	if fixes && p.Acting() {
 		c.Repair = repairLine(p)
 		c.State, c.Tone = c.State+"; munsu repairs it: "+c.Repair, "notice"
 	}
