@@ -114,7 +114,8 @@ other pages, and a tab fills the screen.
 **New task** is `munsu start <id> --project P -m BRIEF [--layout L] [--harness H]`: the project is
 chosen from `config.yaml`'s projects. Like the CLI, it refuses with `409` while the home's watcher is
 not ready, which the dialog says at its top; with no project it shows only the `munsu init` step. A task the queue holds shows in the tree as queued,
-with what it waits for; it waits on you only when it never starts by itself.
+with what it waits for; it waits on you only when it never starts by itself. The overview's **Needs you**
+lists the tasks that wait, and each run whose result awaits your approval.
 
 **Live updates.** A window holds one event stream, which carries the tree, read again every 2 seconds
 and sent when it changed, and the conversations, terminals and journals on screen. serve allows 12 live
@@ -170,7 +171,10 @@ labelled by each step's state, then the steps, their tasks and any approval awai
 step that started shows its agent and the time from its start to its stop, or to now. While its task
 is live, the step links to each agent's **Conversation** and **Terminal** and, once it handed in, to its **Changes**; a
 headless agent has no terminal. A step whose task waits on you reads **needs you**, and the top of the
-page says why and links there. **Retry**
+page says why and links there. A failed round or a refused hand-in that munsu repairs itself is
+no such wait: the pages say what munsu does, and it is one once the repair is on hold or ended. Unacked
+mail about it still is.
+The page of a new run shows each step's brief, a long one folded, and a plan's goal. **Retry**
 queues another attempt of a failed task step only if the attempt shown can still be replaced.
 Runs and retries wait in the queue if the watcher is not ready; the page warns you.
 
