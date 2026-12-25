@@ -59,6 +59,8 @@ type card struct {
 	Blocked string
 	// Decide says which decision of a workflow a live run awaits, "" for none.
 	Decide string
+	// Repair is how munsu repairs the failed round itself, "" when that round waits on the lead.
+	Repair string
 	// Queued is a start the queue holds, which is no run yet: QState is its queue state.
 	Queued    bool
 	QState    string
@@ -318,6 +320,7 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 	}
 	runs, _, runsErr := formula.Runs(e, workflowsShown)
 	v.Names = namesOf(runs)
+	repairs := repairsOf(runs)
 	// Said once each: the page draws the watcher's step beside its note, counts the task dirs
 	// that do not load in a notice of its own, and draws stopped runs' mail apart.
 	said := snap
@@ -354,6 +357,7 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 			// The newest thing of the run, over what its rounds say; its lane stays.
 			c.Blocked, c.State = b.Why(), b.Why()
 		}
+		c.repaired(repairs[t.UUID])
 		cards = append(cards, c)
 	}
 	if cfgErr != nil {
@@ -570,6 +574,14 @@ func (c *card) lane(e task.Env, t snapshot.Task) {
 		c.Lane, c.State, c.Tone = passed(e, tk, rd, c)
 	default:
 		c.State, c.Tone = at+"reads "+string(rd.Outcome), "warn"
+	}
+}
+
+// repaired says how munsu repairs c's failed round, where p is a repair it acts on.
+func (c *card) repaired(p *formula.RepairStatus) {
+	if p.Acting() && c.Lane == laneChanges && c.Blocked == "" {
+		c.Repair = repairLine(p)
+		c.State, c.Tone = c.State+"; munsu repairs it: "+c.Repair, "notice"
 	}
 }
 

@@ -149,7 +149,7 @@ func (s *server) changes(w http.ResponseWriter, r *http.Request) {
 		b.Evidence, b.Checks = &h.Evidence, checksOf(*h)
 		if c.Live && h.Evidence.Workflow != "" {
 			// The view's notes say when the workflow does not read.
-			d, _ := s.awaiting(e, h.Evidence.Workflow, c.ID, c.UUID, c.Sha)
+			d, _, _ := s.awaiting(e, h.Evidence.Workflow, c.ID, c.UUID, c.Sha)
 			b.Decisions = append(b.Decisions, d...)
 		}
 	}
@@ -176,18 +176,18 @@ func (s *server) changesFile(w http.ResponseWriter, r *http.Request) {
 }
 
 // awaiting is the approval steps of workflow, <run>/<step>, that await the lead on hand-in sha of
-// this run of task id, so a view of one hand-in never offers to decide another; note is why the workflow does not read.
-func (s *server) awaiting(e task.Env, workflow, id, uuid, sha string) ([]decisionBody, string) {
+// this run of task id, so a view of one hand-in never offers to decide another; repair is where the repair of its
+// failed work stands, nil for none, and note why the workflow does not read.
+func (s *server) awaiting(e task.Env, workflow, id, uuid, sha string) (out []decisionBody, repair *formula.RepairStatus, note string) {
 	runID, _, _ := strings.Cut(workflow, "/")
 	if !formula.ValidRunID(runID) {
-		return nil, "the task's workflow " + workflow + " names no run"
+		return nil, nil, "the task's workflow " + workflow + " names no run"
 	}
 	run, err := formula.ReadRun(e, runID)
 	if err != nil {
 		s.cfg.Log.Printf("web: read formula run %s: %v", runID, err)
-		return nil, "workflow run " + runID + " does not read, so no decision is offered here"
+		return nil, nil, "workflow run " + runID + " does not read, so no decision is offered here"
 	}
-	var out []decisionBody
 	for _, d := range workflowOf(run, "").Decisions {
 		if d.Task != id || d.Sha != sha {
 			continue
@@ -198,7 +198,7 @@ func (s *server) awaiting(e task.Env, workflow, id, uuid, sha string) ([]decisio
 			}
 		}
 	}
-	return out, ""
+	return out, repairsOf([]formula.Listed{{Run: run}})[uuid], ""
 }
 
 // checksOf is the panel's view of h's required-checks record.

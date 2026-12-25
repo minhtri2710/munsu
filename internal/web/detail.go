@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/minhtri2710/munsu/internal/beat"
+	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -73,7 +74,8 @@ type detailView struct {
 	// SendTo is what the send form starts with (soleWriter).
 	SendTo string
 	// Undone are the seats that exited and left work (card.undone); Failed says the latest round
-	// waits on the writer, which leads.
+	// waits on the writer, which leads, and Repair how munsu repairs it instead.
+	Repair string
 	Failed bool
 	Undone []string
 	// Notes are what the page cannot show or the operator should know: unreadable seats or
@@ -182,8 +184,10 @@ func (s *server) view(e task.Env, cfgErr error, id, pin string) (detailView, err
 			v.Notes = append(v.Notes, "a hand-in the checks may hold back cannot be read: "+oneLine(err.Error()))
 		}
 	}
+	var repair *formula.RepairStatus
 	if v.Live && v.HandedIn != "" && t.Run != nil && t.Run.Workflow != "" {
-		d, note := s.awaiting(e, t.Run.Workflow, t.ID, t.UUID, v.HandedIn)
+		d, p, note := s.awaiting(e, t.Run.Workflow, t.ID, t.UUID, v.HandedIn)
+		repair = p
 		if len(d) > 0 {
 			v.Decide = d[0].Step
 		}
@@ -209,7 +213,8 @@ func (s *server) view(e task.Env, cfgErr error, id, pin string) (detailView, err
 		if v.Blocked != nil {
 			c.Blocked = v.Blocked.Why()
 		}
-		v.Undone, v.Failed = c.undone(), c.Lane == laneChanges
+		c.repaired(repair)
+		v.Undone, v.Repair, v.Failed = c.undone(), c.Repair, c.Lane == laneChanges && c.Repair == ""
 	}
 	for _, sv := range t.Seats {
 		row := seatRow{Name: sv.Name, Role: sv.Role, Harness: sv.Harness, State: string(sv.State), Tone: seatTone(sv.State), Tree: sv.Tree, Branch: sv.Branch}
@@ -267,6 +272,9 @@ func (v detailView) step() string {
 	}
 	if v.Decide != "" {
 		return "Step " + v.Decide + " of a workflow awaits your decision on " + short(v.HandedIn) + ": read its diff and checks, then approve or reject it."
+	}
+	if n := len(v.Rounds); v.Repair != "" && n > 0 {
+		return "Round " + strconv.Itoa(v.Rounds[n-1].N) + " failed on " + short(v.Rounds[n-1].Sha) + ": munsu repairs it, " + v.Repair + "."
 	}
 	if v.OneMore != "" {
 		return "The task's review rounds are used up: read the findings on " + short(v.OneMore) + ", then allow one more round, dismiss a FAIL that is wrong, or stop the task."

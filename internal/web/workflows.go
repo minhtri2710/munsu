@@ -507,13 +507,7 @@ func workflowOf(run *formula.Run, note string) workflowView {
 			sv.When = s.When.Step + " is " + string(s.When.Outcome)
 		}
 		if p := s.Repairing; p != nil {
-			sv.Repair = strconv.Itoa(p.Used) + " of " + strconv.Itoa(p.Max) + " used"
-			if p.State != "" {
-				sv.Repair += ", " + p.State
-			}
-			if p.Note != "" {
-				sv.Repair += ": " + p.Note
-			}
+			sv.Repair = repairLine(p)
 		}
 		uuid := ""
 		if kind == formula.KindTask {

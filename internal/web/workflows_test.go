@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"html"
 	"net/url"
 	"os"
@@ -372,6 +373,81 @@ func TestStepWaitsForSlot(t *testing.T) {
 	} {
 		if res, body := do(t, browser, r.srv, call{"GET", c.path, nil, nil}); res.StatusCode != 200 || !strings.Contains(body, c.want) || strings.Contains(body, c.need) {
 			t.Errorf("%s: %d, want %q and no %q: %s", c.path, res.StatusCode, c.want, c.need, body)
+		}
+	}
+}
+
+// TestRepairNeeds: a failed round munsu repairs needs nobody on any page, which say what munsu
+// does; one it does not take further stays a need, beside a hold of its writer.
+func TestRepairNeeds(t *testing.T) {
+	r := newActionRig(t)
+	browser := client(t)
+	run := repairing(t, r.h)
+	d := taskdir.Dir(r.h.Tasks("build.2"))
+	w, file := d.Seat("writer-1"), r.h.FormulaRuns(run.ID, "run.yaml")
+	layout, err := os.ReadFile(d.LayoutYAML())
+	noErr(t, err)
+	noErr(t, os.MkdirAll(w.AnsweredHandin(), 0o700))
+	noErr(t, store.WriteYAML(filepath.Join(w.AnsweredHandin(), "a"), taskdir.Answer{Handin: taskdir.Handin{Sha: run.Steps[0].Repairs[0].Sha, Gen: 1}, Result: "ok"}))
+	seat := func(gen, collected int) {
+		noErr(t, store.WriteYAML(w.SeatYAML(), taskdir.Seat{Role: "writer", Gen: gen, Collected: collected}))
+	}
+	unclaimed := func(s *formula.RunStep) { s.Repairs = nil }
+	hold := func() { noErr(t, os.WriteFile(w.Hold(), nil, 0o600)) }
+	const failed, held = "round 1 failed on ccccccc", "writer-1 is on hold"
+	for _, c := range []struct {
+		name  string
+		step  func(*formula.RunStep)
+		set   func()
+		needs []string
+		says  string
+	}{
+		{"due", nil, nil, nil, "1 of 2 used, due"},
+		{"running", nil, func() { seat(2, 1) }, nil, "1 of 2 used, running"},
+		{"waiting", unclaimed, func() { seat(1, 0) }, nil, "0 of 2 used, waiting"},
+		{"ended", nil, func() { seat(2, 2) }, []string{failed}, ""},
+		{"on hold", unclaimed, hold, []string{failed, held}, ""},
+		{"stuck", unclaimed, func() {
+			noErr(t, os.WriteFile(d.LayoutYAML(), append(slices.Clone(layout), "limits: {max_rounds: 1}\n"...), 0o600))
+			hold()
+		}, []string{failed, held}, ""},
+		{"no repair", func(s *formula.RunStep) { s.Repair, s.Repairs = 0, nil }, nil, []string{failed}, ""},
+		{"a held step", func(s *formula.RunStep) { s.Attempts[0].Replaced = &formula.Replaced{Error: "it does not stop"} }, nil, []string{failed}, ""},
+		{"a run that does not read", nil, func() { noErr(t, os.WriteFile(file, []byte("["), 0o600)) }, []string{failed}, ""},
+	} {
+		at := run
+		at.Steps = slices.Clone(run.Steps)
+		at.Steps[0].Attempts = slices.Clone(run.Steps[0].Attempts)
+		if c.step != nil {
+			c.step(&at.Steps[0])
+		}
+		noErr(t, store.WriteYAML(file, at))
+		noErr(t, os.WriteFile(d.LayoutYAML(), layout, 0o600))
+		seat(1, 1)
+		_ = os.Remove(w.Hold())
+		if c.set != nil {
+			c.set()
+		}
+		get := func(path string) string {
+			_, body := do(t, browser, r.srv, call{"GET", path, nil, nil})
+			return html.UnescapeString(body)
+		}
+		get("/ui/tree") // read now, as the run page takes a tree up to a second old
+		var one treeRun
+		noErr(t, json.Unmarshal([]byte(get("/ui/runs/build.2")), &one))
+		if !slices.Equal(one.Needs, append([]string{}, c.needs...)) || !strings.Contains(one.State, c.says) {
+			t.Errorf("%s: needs %q, state %q, want %q", c.name, one.Needs, one.State, c.needs)
+		}
+		listed := strings.Join(c.needs, "; ")
+		if home := get("/"); strings.Count(home, "data-need=\"build.2\"") != min(1, len(c.needs)) || !strings.Contains(home, listed) {
+			t.Errorf("%s: the overview wants %q: %s", c.name, listed, home)
+		}
+		advice := "munsu repairs it, " + c.says
+		if page := get("/tasks/build.2"); strings.Contains(page, advice) != (c.needs == nil) {
+			t.Errorf("%s: the task page says %q wrongly: %s", c.name, advice, page)
+		}
+		if page := get("/workflows/" + run.ID); c.name != "a run that does not read" && strings.Contains(page, "data-need=\"build\"") != (c.needs != nil) {
+			t.Errorf("%s: the run page's needs: %s", c.name, page)
 		}
 	}
 }

@@ -310,6 +310,33 @@ func namesOf(runs []formula.Listed) map[string]string {
 	return names
 }
 
+// repairsOf is where the repair of each task step's latest attempt stands, by its uuid.
+func repairsOf(runs []formula.Listed) map[string]*formula.RepairStatus {
+	by := map[string]*formula.RepairStatus{}
+	for _, l := range runs {
+		if l.Err != nil {
+			continue
+		}
+		for _, st := range l.Run.Steps {
+			if n := len(st.Attempts); n > 0 && st.Repairing != nil {
+				by[st.Attempts[n-1].UUID] = st.Repairing
+			}
+		}
+	}
+	return by
+}
+
+func repairLine(p *formula.RepairStatus) string {
+	line := fmt.Sprintf("%d of %d used", p.Used, p.Max)
+	if p.State != "" {
+		line += ", " + p.State
+	}
+	if p.Note != "" {
+		line += ": " + p.Note
+	}
+	return line
+}
+
 // workflowNames names each task attempt of run r by uuid, and the latest of a step by <run>/<step>
 // too, as the queue has no uuid of it: its formula and step, the attempt past
 // the first, and the run, which tell retries and runs of one formula apart.
@@ -361,7 +388,7 @@ func (s *server) treeRunOf(c card, reports func(harness string) bool) treeRun {
 			r.Needs = append(r.Needs, n)
 		}
 	}
-	if c.Lane == laneChanges && c.Blocked == "" {
+	if c.Lane == laneChanges && c.Blocked == "" && c.Repair == "" {
 		r.Needs = append(r.Needs, c.State)
 	}
 	needs, lead := s.runNeeds(*c.run, exited)
@@ -485,9 +512,11 @@ func (s *server) runJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t := snap.Tasks[0]
-	out := s.treeRunOf(liveCard(e, t), turnReports(e))
 	// Runs that do not read name nothing, and the run shows its id.
 	runs, _, _ := formula.Runs(e, workflowsShown)
+	c := liveCard(e, t)
+	c.repaired(repairsOf(runs)[t.UUID])
+	out := s.treeRunOf(c, turnReports(e))
 	out.Name = namesOf(runs)[t.UUID]
 	if t.Stopped != nil {
 		out.Live, out.Lane, out.Title, out.Tone, out.Needs, out.Lead = false, "stopped", "Stopped", "quiet", []string{}, ""
