@@ -144,7 +144,7 @@ func TestMergeCommand(t *testing.T) {
 	merge(true, dropped, gone, "is on side")
 	main := git(t, m.repo, "rev-parse", "main")
 	git(t, m.repo, "branch", "-q", "-D", "main")
-	merge(true, dropped, gone, "is on side", "main is gone")
+	merge(false, dropped, "is on side", "main is gone")
 	git(t, m.repo, "commit", "-q", "--allow-empty", "-m", "moved")
 	git(t, m.repo, "branch", "-q", "main")
 	run := merge(true, dropped, gone, "is on side", "main moved from "+main)

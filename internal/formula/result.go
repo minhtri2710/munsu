@@ -58,7 +58,7 @@ func (r *Run) stale(sha string) error {
 }
 
 // MergeCommand is how the Human takes a run's result into its base branch: Command, "" until the
-// result is approved and once the branch holds it, and Notes, what to know before.
+// result is approved, while the branch is gone and once it holds the result, and Notes, what to know before.
 type MergeCommand struct {
 	Command string   `json:"command,omitempty"`
 	Notes   []string `json:"notes,omitempty"`
@@ -89,7 +89,7 @@ func (r *Run) MergeCommand(ctx context.Context, e task.Env) (m MergeCommand, err
 		return m, nil
 	}
 	if p.Base == "" {
-		note("branch %s is gone from %s", r.BaseBranch, p.Path)
+		note("branch %s is gone from %s; make it again first, then munsu gives the merge command", r.BaseBranch, p.Path)
 	} else if p.Base != r.Base {
 		note("%s moved from %s to %s since the run began, so the merge can conflict and its result was not checked", r.BaseBranch, r.Base, p.Base)
 	}
@@ -101,7 +101,8 @@ func (r *Run) MergeCommand(ctx context.Context, e task.Env) (m MergeCommand, err
 	if p.Dirty > 0 {
 		note("%s has %d uncommitted or untracked files; commit them first", p.Path, p.Dirty)
 	}
-	if st == StateDone {
+	// A switch to a branch that is gone can make one from a remote's of that name.
+	if st == StateDone && p.Base != "" {
 		m.Command = fmt.Sprintf("%s switch %s && %[1]s merge --no-ff %[3]s", git, base, r.Head)
 		note("once it is merged the run's branch can go: %s branch -D %s", git, r.Branch)
 	}
