@@ -2,13 +2,16 @@ package formula
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
@@ -137,7 +140,7 @@ func TestDropOutcomes(t *testing.T) {
 // a retry stops it.
 func TestDropStopRefused(t *testing.T) {
 	t.Parallel()
-	m := newMerge(t, nil, reviewed)
+	m := newMerge(t, nil, reviewed+"  - {id: any, needs: [a, fix], join: any, brief: any}\n")
 	a, tree := m.step("a").Task, m.tree("a")
 	sha := m.handIn("a", "a.txt", "a\n")
 	noErr(t, os.WriteFile(filepath.Join(tree, "a.txt"), []byte("later\n"), 0o600))
@@ -148,12 +151,50 @@ func TestDropStopRefused(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(tree, "a.txt")); string(got) != "later\n" || !task.IsTask(m.e.Home, a) {
 		t.Fatalf("the uncommitted work is %q", got)
 	}
+	// What needs either of the two does not wait for the task that goes on.
+	m.deliver("fix", "fix.txt", "fix\n")
+	if m.want("any", StateRunning); !task.IsTask(m.e.Home, a) {
+		t.Fatalf("task %s ended", a)
+	}
 	git(t, tree, "commit", "-q", "-am", "later")
 	_, err := Retry(m.e, m.id, "a", "")
 	noErr(t, err)
 	m.pump()
-	if m.want("a", StateDropped); task.IsTask(m.e.Home, a) || m.tip() != m.run().Base {
+	if m.want("a", StateDropped); task.IsTask(m.e.Home, a) || m.tip() != m.run().Head {
 		t.Fatalf("task %s still runs, or its work was merged at %s", a, m.tip())
+	}
+}
+
+// TestDropDetached: commits of a dropped writer that no branch holds keep its task from stopping;
+// once a branch holds them they outlive its tree.
+func TestDropDetached(t *testing.T) {
+	t.Parallel()
+	for _, provider := range []string{"git-worktree", "clone"} {
+		t.Run(provider, func(t *testing.T) {
+			t.Parallel()
+			m := newMergeIn(t, provider, nil, reviewed)
+			a, tree := m.step("a").Task, m.tree("a")
+			sha := m.handIn("a", "a.txt", "a\n")
+			git(t, tree, "checkout", "-q", "--detach")
+			git(t, tree, "commit", "-q", "--allow-empty", "-m", "loose")
+			loose := git(t, tree, "rev-parse", "HEAD")
+			m.round("a", sha, taskdir.RoundFail)
+			m.pump()
+			m.want("a", StateDropped, "still runs", "no branch holds")
+			if got := git(t, tree, "rev-parse", "HEAD"); got != loose || !task.IsTask(m.e.Home, a) {
+				t.Fatalf("HEAD is %s, want %s", got, loose)
+			}
+			git(t, tree, "checkout", "-q", "-b", "keep")
+			_, err := Retry(m.e, m.id, "a", "")
+			noErr(t, err)
+			m.pump()
+			if m.want("a", StateDropped); task.IsTask(m.e.Home, a) {
+				t.Fatalf("task %s still runs: %s", a, m.step("a").Error)
+			}
+			if got := git(t, m.repo, "branch", "--contains", loose, "--format=%(refname:short)"); got == "" {
+				t.Fatalf("%s is on no branch of the project", loose)
+			}
+		})
 	}
 }
 
@@ -183,8 +224,44 @@ func TestDropRaces(t *testing.T) {
 			t.Fatalf("states %s", got)
 		}
 	})
-	t.Run("the watcher ends after it", func(t *testing.T) {
+	t.Run("nothing is handed in between its judgement and it", func(t *testing.T) {
 		m := newMerge(t, nil, reviewed)
+		a := m.step("a").Task
+		m.round("a", m.handIn("a", "a.txt", "a\n"), taskdir.RoundFail)
+		var lock error
+		at(t, "judged", func() {
+			lk, err := store.TryLockTasks(m.e.Home, []string{a})
+			if lock = err; err == nil {
+				lk.Unlock()
+			}
+		})
+		m.pump()
+		if m.want("a", StateDropped); !errors.Is(lock, syscall.EWOULDBLOCK) {
+			t.Fatalf("the task's lock was free: %v", lock)
+		}
+	})
+	t.Run("the rest of the run ends before its stop", func(t *testing.T) {
+		m := newMerge(t, nil, reviewed)
+		a, active := m.step("a").Task, filepath.Join(ActiveRuns(m.e.Home), m.id)
+		m.round("a", m.handIn("a", "a.txt", "a\n"), taskdir.RoundFail)
+		pass := func() { noErr(t, Advance(m.e, func(Launch) {})) }
+		pass()
+		noErr(t, task.DispatchQueue(t.Context(), m.e))
+		_, err := task.Stop(t.Context(), m.e, m.want("fix", StateRunning).Task, task.StopOpts{Discard: true})
+		noErr(t, err)
+		pass()
+		m.want("fix", StateFailed)
+		if _, err := os.Stat(active); err != nil || m.run().State() != StateRunning || !task.IsTask(m.e.Home, a) {
+			t.Fatalf("run %s with %s still to stop: %v", m.run().State(), a, err)
+		}
+		m.pump()
+		if _, err := os.Stat(active); !os.IsNotExist(err) || m.run().State() != StateFailed || task.IsTask(m.e.Home, a) {
+			t.Fatalf("run %s once %s is stopped: %v", m.run().State(), a, err)
+		}
+	})
+	t.Run("the watcher ends after it", func(t *testing.T) {
+		m := newMerge(t, nil, reviewed+"  - {id: after, needs: [a], brief: after}\n")
+		after, _ := m.step("after").current()
 		sha := m.handIn("a", "a.txt", "a\n")
 		m.round("a", sha, taskdir.RoundFail)
 		at(t, "added", func() { panic("added") })
@@ -200,13 +277,39 @@ func TestDropRaces(t *testing.T) {
 		if d := m.step("a").Dropped; d == nil || first.UUID == "" || first.Queued {
 			t.Fatalf("dropped %+v, attempt %+v", d, first)
 		}
+		// What waited in the queue for the dropped task leaves it before that task may be stopped.
+		noErr(t, Advance(m.e, func(Launch) {
+			if q, err := os.ReadFile(m.e.Home.Queue()); err != nil || strings.Contains(string(q), after.UUID) {
+				t.Errorf("after is still queued as a's stop is launched: %v", err)
+			}
+		}))
 		// A later pass of what was dropped changes nothing.
 		m.round("a", sha, taskdir.RoundOpen)
 		m.round("a", sha, taskdir.RoundPass)
 		m.pump()
 		now, _ := m.step("fix").current()
-		if got := m.states(); got != "dropped done running" || now.UUID != first.UUID || m.tip() != m.run().Base {
+		if got := m.states(); got != "dropped done running skipped" || now.UUID != first.UUID || m.tip() != m.run().Base {
 			t.Fatalf("states %s, attempt %+v after %+v, tip %s", got, now, first, m.tip())
+		}
+	})
+	t.Run("a merge claimed before it", func(t *testing.T) {
+		m := newMerge(t, nil, reviewed)
+		sha := m.handIn("a", "a.txt", "a\n")
+		m.round("a", sha, taskdir.RoundPass)
+		at(t, "claimed", func() { panic("claimed") })
+		func() {
+			defer func() {
+				if p := recover(); p != "claimed" {
+					t.Fatalf("ended with %v", p)
+				}
+			}()
+			m.pump()
+		}()
+		m.round("a", sha, taskdir.RoundOpen)
+		m.round("a", sha, taskdir.RoundFail)
+		m.pump()
+		if got, in := m.states(), m.step("a").Integration; got != "dropped done running" || in == nil || in.State != Merging || m.tip() != m.run().Base {
+			t.Fatalf("states %s, integration %+v, tip %s", got, in, m.tip())
 		}
 	})
 	t.Run("a hand-in that was merged", func(t *testing.T) {

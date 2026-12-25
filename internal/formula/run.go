@@ -49,9 +49,11 @@ type Run struct {
 // task; a gate step's is its outcome on one hand-in of its of step's task. The fields with no
 // yaml key are read from the queue and tasks each time a run is read, never stored.
 type RunStep struct {
-	Step     `yaml:",inline"`
-	Harness  string    `yaml:"harness,omitempty" json:"harness,omitempty"`
-	Attempts []Attempt `yaml:"attempts,omitempty" json:"attempts,omitempty"`
+	Step    `yaml:",inline"`
+	Harness string `yaml:"harness,omitempty" json:"harness,omitempty"`
+	// Agents are those of the plan the run was made from, and none in a run of a formula.
+	Agents   task.Agents `yaml:"agents,omitempty" json:"-"`
+	Attempts []Attempt   `yaml:"attempts,omitempty" json:"attempts,omitempty"`
 	// Fired records the gate launches claimed before doing work, including uncertain ones.
 	Fired  []Launch  `yaml:"fired,omitempty" json:"-"`
 	Budget *gateWait `yaml:"budget,omitempty" json:"-"`
@@ -175,13 +177,14 @@ type RunOptions struct {
 	ID, Digest          string
 	CheckHarness        bool
 	RequireNonEmptyVars bool // variables without defaults must be nonempty
-	// Supervisor is the seat that asks, as the watcher read it from its task; nil for the lead.
-	Supervisor *Supervisor
 }
 
 // Instantiate makes a run of formula name and queues the task steps that need no branch, as one
 // batch whose after order is the steps' needs; the watcher queues the rest as they are selected.
 func Instantiate(e task.Env, name string, assignments []string, opts RunOptions) (*Run, error) {
+	if err := leadOnly(e, "runs a formula"); err != nil {
+		return nil, err
+	}
 	id, asked := opts.ID, askedOf(assignments, opts)
 	if id == "" {
 		id = task.NewUUID()
@@ -250,6 +253,12 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 			handsIn[s.ID] = handsIn[s.ID] || role.HandIn
 		}
 		reviewed[s.ID] = l.Reviews()
+		if opts.Agents = nil; d.Plan != nil {
+			if opts.Agents = d.Plan.Agents[s.ID]; opts.Agents == nil {
+				return nil, &refusal.Refusal{Why: fmt.Sprintf("plan %s does not say which agents step %q runs", name, s.ID), Step: "propose a new plan"}
+			}
+			r.Steps[i].Agents = opts.Agents
+		}
 		as := [2]string{s.Layout, s.Profile}
 		h, ok := harnesses[as]
 		if !ok {
@@ -348,23 +357,16 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 	return r, nil
 }
 
-// allows is why opts may not run d: a plan runs only in its project and under its own ID, and a
-// seat runs only the plans it proposed, by the digest it showed.
+// allows is why opts may not run d: a plan runs only in its project and under its own ID.
 func (d Definition) allows(opts RunOptions) error {
 	p := d.Plan
 	switch {
-	case opts.Supervisor != nil && opts.Digest == "":
-		return &refusal.Refusal{Why: "a seat's run of " + d.Name + " names no digest, so it is not bound to the plan the Human saw", Step: "show the plan again and run the digest shown"}
-	case p == nil && opts.Supervisor != nil:
-		return &refusal.Refusal{Why: "formula " + d.Name + " is no plan, and a seat runs only plans it proposed", Step: "propose the steps as a plan"}
 	case p == nil:
 		return nil
 	case p.Project != opts.Project:
 		return &refusal.Refusal{Why: fmt.Sprintf("plan %s is for project %s, not %q", d.Name, p.Project, opts.Project), Step: "run it with --project " + task.ShellArg(p.Project)}
 	case opts.ID != "" && opts.ID != p.ID:
 		return &refusal.Refusal{Why: fmt.Sprintf("plan %s runs once, as run %s, not %s", d.Name, p.ID, opts.ID), Step: "open the plan again"}
-	case opts.Supervisor != nil && !opts.Supervisor.same(p.By):
-		return &refusal.Refusal{Why: "plan " + d.Name + " was proposed by the lead or another seat, or by an earlier run of this task", Step: "propose it as a new plan; the Human can still run this one"}
 	}
 	return nil
 }
@@ -686,7 +688,7 @@ func (r *Run) advance(e task.Env) error {
 		if a.Queued && !(added && !s.last.Absent && (s.last.State == task.QueuePending || s.last.State == task.QueueBlocked)) {
 			continue
 		}
-		k := task.QueueTask{TaskRef: task.TaskRef{ID: a.Task, UUID: a.UUID}, Brief: r.brief(e, &s), Layout: s.Layout, Profile: s.Profile, Harness: s.Harness, Workflow: r.ID + "/" + s.ID}
+		k := task.QueueTask{TaskRef: task.TaskRef{ID: a.Task, UUID: a.UUID}, Brief: r.brief(e, &s), Layout: s.Layout, Profile: s.Profile, Agents: s.Agents, Harness: s.Harness, Workflow: r.ID + "/" + s.ID}
 		for _, id := range s.Needs {
 			if n := r.Steps[stepIndex(r.Steps, id)]; n.kind() == KindTask && n.State != StateSkipped && n.State != StateDropped {
 				if na, ok := n.current(); ok {
@@ -790,6 +792,15 @@ func (s *RunStep) again(e task.Env, prefix string, i int) error {
 	return nil
 }
 
+// agentsHold is why no new attempt of s may start: its plan was approved with other agents.
+func (r *Run) agentsHold(e task.Env, s *RunStep) error {
+	if s.Agents == nil {
+		return nil
+	}
+	_, err := task.StartOpts{Project: r.Project, Layout: s.Layout, Profile: s.Profile, Agents: s.Agents}.StepAgents(e)
+	return err
+}
+
 // CheckRetry reports whether the lead can replace the current attempt.
 func (s RunStep) CheckRetry() error {
 	switch {
@@ -812,6 +823,9 @@ func (s RunStep) CheckRetry() error {
 // good or is gone, as a cancel leaves it; one that is held keeps its attempt and is merged again. An attempt that may still act, or whose end cannot be
 // read, is never replaced.
 func Retry(e task.Env, id, step, attempt string) (*Run, error) {
+	if err := leadOnly(e, "retries a step"); err != nil {
+		return nil, err
+	}
 	var out *Run
 	err := locked(e, id, func(r *Run) error {
 		if err := r.read(e); err != nil {
@@ -835,6 +849,9 @@ func Retry(e task.Env, id, step, attempt string) (*Run, error) {
 		case StateDropped:
 			s.Dropped.Error = ""
 		default:
+			if err = r.agentsHold(e, s); err != nil {
+				return err
+			}
 			err = s.again(e, strings.ReplaceAll(r.ID, "-", ""), i)
 		}
 		if err != nil {

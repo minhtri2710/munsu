@@ -99,7 +99,7 @@ func (r *Run) makeBranch(e task.Env) error {
 // approval did, as required checks alone are no review.
 func (r *Run) passed(e task.Env, s *RunStep) (sha string, by Kind) {
 	a, ok := s.current()
-	if !ok || s.Dropped != nil {
+	if !ok {
 		return "", ""
 	}
 	t, err := task.LoadAs(e, a.Task, a.UUID)
@@ -219,14 +219,8 @@ func (l Launch) Merge(ctx context.Context, e task.Env) (task.StopResult, error) 
 	case Checking:
 		return none, l.hold(e, in, &refusal.Refusal{Why: "munsu ended while the required checks ran on the merge of " + in.Sha, Step: "run them again with " + retry})
 	case Merging:
-		tip, err := r.branch().Tip(ctx, e)
-		if err == nil && tip != r.Head {
-			err = task.RunHead{Branch: r.Branch, Sha: r.Head}.Moved(e, r.Project, tip, "run "+retry)
-		}
-		if err == nil {
-			// What would keep the task from stopping after the merge keeps it from merging.
-			_, err = task.Stop(ctx, e, l.Task, task.StopOpts{UUID: l.UUID, Base: l.Sha, DryRun: true})
-		}
+		// What would keep the task from stopping after the merge keeps it from merging.
+		_, err = task.Stop(ctx, e, l.Task, task.StopOpts{UUID: l.UUID, Base: l.Sha, DryRun: true})
 		if err == nil {
 			err = l.save(e, in)
 		}
@@ -274,7 +268,7 @@ func (l Launch) land(ctx context.Context, e task.Env, in *Integration, retry str
 				s.Integration = nil
 				return r.write(e)
 			}
-			if tip != in.From || r.Head != in.From {
+			if tip != in.From {
 				held = task.RunHead{Branch: r.Branch, Sha: r.Head}.Moved(e, r.Project, tip, "run "+retry)
 				return nil
 			}

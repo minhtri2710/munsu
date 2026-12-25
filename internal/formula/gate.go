@@ -292,11 +292,19 @@ func stale(run, step, why string) error {
 	return &refusal.Refusal{Why: fmt.Sprintf("step %s of run %s: %s", step, run, why), Step: "read the run again with munsu formula status " + run}
 }
 
+// leadOnly refuses a seat what only the lead does.
+func leadOnly(e task.Env, does string) error {
+	if e.Seat == "" {
+		return nil
+	}
+	return &refusal.Refusal{Why: fmt.Sprintf("only the lead %s, and %s/%s is a seat", does, e.Task, e.Seat), Step: task.Step(e.Up(), "ask %s")}
+}
+
 // decision runs f under the run lock on the approval step that awaits the lead, with the of
 // step's current attempt. Only the lead decides; a seat never does.
 func decision(e task.Env, run, step string, f func(r *Run, s *RunStep, o Attempt) error) error {
-	if e.Seat != "" {
-		return &refusal.Refusal{Why: fmt.Sprintf("only the lead approves a formula step, and %s/%s is a seat", e.Task, e.Seat), Step: task.Step(e.Up(), "ask %s")}
+	if err := leadOnly(e, "approves a formula step"); err != nil {
+		return err
 	}
 	return locked(e, run, func(r *Run) error {
 		if err := r.read(e); err != nil {

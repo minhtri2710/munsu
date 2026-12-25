@@ -32,6 +32,12 @@ const mergeHarness = "name: fake\nversion_cmd: [echo, '1.0']\ncommand: [fakeagen
 
 func newMerge(t *testing.T, checks []config.RequiredCheck, steps string) *mergeRig {
 	t.Helper()
+	return newMergeIn(t, "git-worktree", checks, steps)
+}
+
+// newMergeIn is newMerge with the writers' trees of provider.
+func newMergeIn(t *testing.T, provider string, checks []config.RequiredCheck, steps string) *mergeRig {
+	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	noErr(t, err)
 	h := store.Home{Root: filepath.Join(dir, "home")}
@@ -46,8 +52,8 @@ func newMerge(t *testing.T, checks []config.RequiredCheck, steps string) *mergeR
 	key := a.ArgsKey("", "", nil)
 	for p, body := range map[string]string{
 		h.Harnesses("fake.yaml"): mergeHarness,
-		h.Verified():             "rows:\n- {harness: fake, version: '1.0', provider: git-worktree, args: " + key + ", headless: true}\n- {harness: fake, version: '1.0', provider: git-worktree, args: " + key + ", headless: true, writer: true}\n",
-		h.Layouts("one.yaml"): "name: one\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, headless: true, worktree: git-worktree, prompt: soldier.md}\n" +
+		h.Verified():             "rows:\n- {harness: fake, version: '1.0', provider: git-worktree, args: " + key + ", headless: true}\n- {harness: fake, version: '1.0', provider: " + provider + ", args: " + key + ", headless: true, writer: true}\n",
+		h.Layouts("one.yaml"): "name: one\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, headless: true, worktree: " + provider + ", prompt: soldier.md}\n" +
 			"  reviewer: {harness: fake, count: 1, access: read, headless: true, prompt: reviewer.md}\n",
 		h.Formulas("f.yaml"): "name: f\nsteps:\n" + steps,
 	} {
@@ -123,7 +129,10 @@ func (m *mergeRig) handIn(step, file, body string) string {
 	noErr(m, os.WriteFile(filepath.Join(m.tree(step), file), []byte(body), 0o600))
 	git(m, m.tree(step), "add", "-A")
 	git(m, m.tree(step), "commit", "-q", "-m", file)
-	sha := git(m, m.tree(step), "rev-parse", "HEAD")
+	t, err := task.Load(m.e, m.step(step).Task)
+	noErr(m, err)
+	sha, err := t.Tip(context.Background(), m.e, "soldier-1")
+	noErr(m, err)
 	m.round(step, sha, taskdir.RoundOpen)
 	return sha
 }
@@ -277,7 +286,7 @@ func TestMergeHeld(t *testing.T) {
 			} else {
 				retry(m, "")
 			}
-			m.want("c", StateHeld, head, to, "update-ref")
+			m.want("c", StateHeld, head, to, "something else moved it", "update-ref")
 			if m.tip() != to {
 				t.Fatalf("munsu moved the branch from %q to %q", to, m.tip())
 			}
@@ -539,4 +548,277 @@ func TestMergeOldGit(t *testing.T) {
 	if refs := git(t, m.repo, "for-each-ref", "--format=%(refname)", "refs/heads/munsu/run-*"); refs != "refs/heads/munsu/run-"+m.id {
 		t.Fatalf("branches %s", refs)
 	}
+}
+
+// TestMergeClone: a writer in a clone, which knows neither the run's merges nor their branch, is
+// merged and held as one in a worktree is.
+func TestMergeClone(t *testing.T) {
+	t.Parallel()
+	const two = "  - {id: b, brief: b}\n  - {id: c, brief: c}\n  - {id: d, needs: [b, c], brief: d}\n"
+	t.Run("diamond", func(t *testing.T) {
+		t.Parallel()
+		m := newMergeIn(t, "clone", nil, diamond)
+		for _, s := range []string{"a", "b", "c", "d"} {
+			m.deliver(s, s+".txt", s+"\n")
+			m.want(s, StateDone)
+		}
+		if got := git(t, m.repo, "ls-tree", "--name-only", m.tip()); got != "a.txt\nb.txt\nbase.txt\nc.txt\nd.txt" {
+			t.Fatalf("merged %q", got)
+		}
+	})
+	t.Run("a conflict", func(t *testing.T) {
+		t.Parallel()
+		m := newMergeIn(t, "clone", nil, two)
+		m.deliver("b", "same.txt", "b\n")
+		m.deliver("c", "same.txt", "c\n")
+		m.want("c", StateHeld, "conflicts", "same.txt", "git fetch origin munsu/run-"+m.id)
+		git(t, m.tree("c"), "fetch", "-q", "origin", "munsu/run-"+m.id)
+		git(t, m.tree("c"), "merge", "-q", "-s", "ours", "FETCH_HEAD", "-m", "merge the run")
+		m.deliver("c", "same.txt", "both\n")
+		m.want("c", StateDone)
+	})
+	t.Run("commits past the hand-in that passed", func(t *testing.T) {
+		t.Parallel()
+		m := newMergeIn(t, "clone", nil, two)
+		sha := m.handIn("c", "c.txt", "c\n")
+		git(t, m.tree("c"), "commit", "-q", "--allow-empty", "-m", "more")
+		m.round("c", sha, taskdir.RoundPass)
+		m.pump()
+		m.want("c", StateHeld, sha, "later commits")
+		if m.tip() != m.run().Base {
+			t.Fatalf("merged %s", m.tip())
+		}
+	})
+}
+
+// TestMergeStopMoved: a branch something else moved after a merge keeps the task from stopping, as
+// its own branch may be all that holds the work.
+func TestMergeStopMoved(t *testing.T) {
+	t.Cleanup(func() { killPoint = func(string) {} })
+	for _, back := range []bool{true, false} {
+		m := newMerge(t, nil, "  - {id: a, brief: a}\n")
+		ref := "refs/heads/munsu/run-" + m.id
+		killPoint = func(p string) {
+			if p != "merged" {
+				return
+			}
+			killPoint = func(string) {}
+			to := m.run().Base
+			if !back {
+				to = git(t, m.repo, "commit-tree", ref+"^{tree}", "-p", ref, "-m", "x")
+			}
+			git(t, m.repo, "update-ref", ref, to)
+		}
+		sha := m.deliver("a", "a.txt", "a\n")
+		head := m.run().Head
+		m.want("a", StateHeld, head, m.tip(), "update-ref")
+		if got := git(t, m.repo, "rev-parse", "munsu/"+m.step("a").Task+"-soldier-1"); got != sha {
+			t.Fatalf("the seat's branch is at %s, want %s", got, sha)
+		}
+		git(t, m.repo, "update-ref", ref, head)
+		_, err := Retry(m.e, m.id, "a", "")
+		noErr(t, err)
+		m.pump()
+		m.want("a", StateDone)
+	}
+}
+
+// TestMergeAlreadyIn: a hand-in the run's branch holds already is recorded as merged and moves nothing.
+func TestMergeAlreadyIn(t *testing.T) {
+	t.Parallel()
+	m := newMerge(t, nil, "  - {id: b, brief: b}\n  - {id: c, brief: c}\n")
+	m.deliver("b", "b.txt", "b\n")
+	head := m.tip()
+	git(t, m.tree("c"), "merge", "-q", "--ff-only", head)
+	m.round("c", head, taskdir.RoundOpen)
+	m.round("c", head, taskdir.RoundPass)
+	m.pump()
+	if in := m.want("c", StateDone).Integration; in == nil || in.State != Merged || in.Merge != head || m.tip() != head || m.run().Head != head {
+		t.Fatalf("integration %+v, tip %s, want %s", in, m.tip(), head)
+	}
+}
+
+// TestRunLeadOnly: no seat makes a run or retries a step, whatever calls it; the lead does. A run
+// with no branch of its own is refused, not read.
+func TestRunLeadOnly(t *testing.T) {
+	t.Parallel()
+	m := newMerge(t, nil, "  - {id: a, brief: a}\n")
+	opts := RunOptions{StartOpts: task.StartOpts{Project: "p"}}
+	seat := m.e
+	seat.Task, seat.Seat = m.step("a").Task, "soldier-1"
+	_, made := Instantiate(seat, "f", nil, opts)
+	_, retried := Retry(seat, m.id, "a", "")
+	for what, err := range map[string]error{"run": made, "retry": retried} {
+		if err == nil || !strings.Contains(err.Error(), "only the lead") {
+			t.Errorf("%s by a seat: %v", what, err)
+		}
+	}
+	if _, n, err := Runs(m.e, 9); err != nil || n != 1 {
+		t.Fatalf("%d runs, %v", n, err)
+	}
+	if _, err := Retry(m.e, m.id, "a", ""); err == nil || strings.Contains(err.Error(), "only the lead") {
+		t.Errorf("retry of a running step by the lead: %v", err)
+	}
+	_, err := Instantiate(m.e, "f", nil, opts)
+	noErr(t, err)
+
+	var old map[string]any
+	path := m.e.Home.FormulaRuns(m.id, "run.yaml")
+	noErr(t, store.ReadYAML(path, 1<<20, &old))
+	delete(old, "branch")
+	noErr(t, store.WriteYAML(path, old))
+	if _, err := ReadRun(m.e, m.id); err == nil || !strings.Contains(err.Error(), "run its formula again") {
+		t.Errorf("a run with no branch: %v", err)
+	}
+}
+
+// TestPlanAgents: a step of a plan starts only as the agents the plan was saved with, whatever
+// changed since; a formula's step starts as the settings are now.
+func TestPlanAgents(t *testing.T) {
+	t.Parallel()
+	const layoutOne = "name: one\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, headless: true, worktree: git-worktree, prompt: soldier.md%s}\n  reviewer: {harness: fake, count: 1, access: read, headless: true, prompt: reviewer.md}\n"
+	setLayout := func(m *mergeRig, more string) {
+		noErr(m, os.WriteFile(m.e.Home.Layouts("one.yaml"), []byte(fmt.Sprintf(layoutOne, more)), 0o600))
+	}
+	profile := func(m *mergeRig, p config.Profile) { m.e.Config.Profiles = map[string]config.Profile{"fast": p} }
+	fast := config.Profile{Harness: "fake", Use: "x"}
+	for _, tc := range []struct {
+		name    string
+		profile string
+		change  func(m *mergeRig)
+		words   []string
+	}{
+		{"the profile", "fast", func(m *mergeRig) { profile(m, config.Profile{Harness: "fake", Model: "big", Effort: "high", Use: "x"}) },
+			[]string{"role soldier", "approved as fake and is now fake big high"}},
+		{"the profile is gone", "fast", func(m *mergeRig) { m.e.Config.Profiles = nil }, []string{"no profile", "fast"}},
+		{"the layout", "", func(m *mergeRig) { setLayout(m, ", model: big") }, []string{"role soldier", "approved as fake and is now fake big"}},
+		{"the project's role", "", func(m *mergeRig) {
+			p := m.e.Config.Projects["p"]
+			p.Roles = map[string]config.Role{"soldier": {Model: "big"}}
+			m.e.Config.Projects["p"] = p
+		}, []string{"role soldier", "approved as fake and is now fake big"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := newMerge(t, nil, "  - {id: a, brief: a}\n")
+			back := func() {
+				setLayout(m, "")
+				profile(m, fast)
+				p := m.e.Config.Projects["p"]
+				p.Roles = nil
+				m.e.Config.Projects["p"] = p
+			}
+			back()
+			id := task.NewUUID()
+			_, err := SavePlan(m.e, Definition{Name: "plan-1", Plan: &Plan{ID: id, Project: "p", Goal: "g"}, Steps: []Step{
+				{ID: "a", Layout: "one", Brief: "a"}, {ID: "b", Layout: "one", Profile: tc.profile, Needs: []string{"a"}, Brief: "b"}}}, "")
+			noErr(t, err)
+			opts := RunOptions{StartOpts: task.StartOpts{Project: "p"}}
+			refused := func(err error) {
+				t.Helper()
+				for _, w := range append(tc.words, "propose a new plan") {
+					if err == nil || !strings.Contains(err.Error(), w) {
+						t.Fatalf("%v, want %q", err, w)
+					}
+				}
+			}
+			// The yes itself refuses what changed since the plan was shown, and makes no run.
+			tc.change(m)
+			_, err = Instantiate(m.e, "plan-1", nil, opts)
+			refused(err)
+			if _, err := ReadRun(m.e, id); err == nil {
+				t.Fatal("a refused plan has a run")
+			}
+			back()
+			_, err = Instantiate(m.e, "plan-1", nil, opts)
+			noErr(t, err)
+			m.id = id
+			m.pump()
+			m.round("a", m.handIn("a", "a.txt", "a\n"), taskdir.RoundPass)
+			tc.change(m)
+			noErr(t, Advance(m.e, func(l Launch) {
+				_, err := l.Merge(context.Background(), m.e)
+				noErr(t, err)
+			}))
+			refused(task.DispatchQueue(context.Background(), m.e))
+			first := m.step("b").Task
+			_, err = Retry(m.e, id, "b", "")
+			refused(err)
+			if b := m.want("b", StateFailed); b.Task != first || task.IsTask(m.e.Home, b.Task) {
+				t.Fatalf("a refused retry left %+v", b.Attempts)
+			}
+			back()
+			_, err = Retry(m.e, id, "b", "")
+			noErr(t, err)
+			m.pump()
+			m.want("b", StateRunning)
+		})
+	}
+	t.Run("a formula", func(t *testing.T) {
+		t.Parallel()
+		m := newMerge(t, nil, "  - {id: a, brief: a}\n")
+		profile(m, config.Profile{Harness: "fake", Model: "big", Use: "x"})
+		noErr(t, os.WriteFile(m.e.Home.Formulas("g.yaml"), []byte("name: g\nsteps:\n  - {id: a, brief: a}\n  - {id: b, needs: [a], profile: fast, brief: b}\n"), 0o600))
+		r, err := Instantiate(m.e, "g", nil, RunOptions{StartOpts: task.StartOpts{Project: "p"}})
+		noErr(t, err)
+		m.id = r.ID
+		m.pump()
+		profile(m, fast)
+		m.deliver("a", "a.txt", "a\n")
+		m.want("b", StateRunning)
+	})
+	t.Run("a layout that gains a writer", func(t *testing.T) {
+		t.Parallel()
+		m := newMerge(t, nil, "  - {id: a, brief: a}\n")
+		scout := func(more string) {
+			noErr(t, os.WriteFile(m.e.Home.Layouts("scout.yaml"), []byte("name: scout\nroles:\n  scout: {harness: fake, count: 1, access: read, headless: true, prompt: reviewer.md}\n"+more), 0o600))
+		}
+		scout("")
+		m.id = task.NewUUID()
+		_, err := SavePlan(m.e, Definition{Name: "plan-1", Plan: &Plan{ID: m.id, Project: "p", Goal: "g"}, Steps: []Step{
+			{ID: "a", Layout: "scout", Brief: "a"}, {ID: "b", Layout: "scout", Needs: []string{"a"}, Brief: "b"}}}, "")
+		noErr(t, err)
+		_, err = Instantiate(m.e, "plan-1", nil, RunOptions{StartOpts: task.StartOpts{Project: "p"}})
+		noErr(t, err)
+		m.pump()
+		_, err = task.Stop(t.Context(), m.e, m.want("a", StateRunning).Task, task.StopOpts{})
+		noErr(t, err)
+		scout("  soldier: {harness: fake, count: 1, access: write, hand_in: true, headless: true, worktree: git-worktree, prompt: soldier.md}\n")
+		err = task.DispatchQueue(t.Context(), m.e)
+		if err == nil || !strings.Contains(err.Error(), "role soldier of layout scout was approved as no such write role and is now fake") {
+			t.Fatalf("a reader's step gained a writer: %v", err)
+		}
+		scout("")
+		_, err = Retry(m.e, m.id, "b", "")
+		noErr(t, err)
+		m.pump()
+		m.want("b", StateRunning)
+	})
+	t.Run("what a save may not hold", func(t *testing.T) {
+		t.Parallel()
+		m := newMerge(t, nil, "  - {id: a, brief: a}\n")
+		d := Definition{Name: "plan-1", Plan: &Plan{ID: task.NewUUID(), Project: "p", Goal: "g", Agents: map[string]task.Agents{"a": {"soldier": {Model: "forged"}}, "z": {}}},
+			Steps: []Step{{ID: "a", Layout: "none", Brief: "a"}}}
+		if _, err := SavePlan(m.e, d, ""); err == nil || !strings.Contains(err.Error(), "none") {
+			t.Fatalf("a layout that does not load: %v", err)
+		}
+		d.Steps[0].Layout = "one"
+		digest, err := SavePlan(m.e, d, "")
+		noErr(t, err)
+		_, err = Save(m.e, d, digest, false)
+		noErr(t, err)
+		saved, err := Load(m.e.Home, "plan-1")
+		noErr(t, err)
+		if as := saved.Plan.Agents; len(as) != 1 || as["a"]["soldier"].String() != "fake" {
+			t.Fatalf("saved agents %v", as)
+		}
+		// A plan file whose record was taken out does not run as whatever the settings say.
+		saved.Plan.Agents = nil
+		data, err := Encode(saved)
+		noErr(t, err)
+		noErr(t, os.WriteFile(m.e.Home.Formulas("plan-1.yaml"), data, 0o600))
+		if _, err := Instantiate(m.e, "plan-1", nil, RunOptions{StartOpts: task.StartOpts{Project: "p"}}); err == nil || !strings.Contains(err.Error(), "does not say which agents") {
+			t.Fatalf("a plan with no agents: %v", err)
+		}
+	})
 }

@@ -38,7 +38,7 @@ func TestStartBaseFast(t *testing.T) {
 	}
 
 	// A formula run's branch is no seat's of a task with id run, whose own seat branch still is.
-	runBranch := "munsu/run-838a01ea-7517-4c05-a4f8-c92aba805da1"
+	runBranch := "munsu/run-a38a01ea-7517-4c05-a4f8-192168805231"
 	git(t, f.primary, "branch", runBranch, wantSha)
 	if _, _, ok := (&Task{ID: "run"}).startBaseFast(f.primary, ""); !ok || isSeatBranch("run", runBranch) || !isSeatBranch("run", seatBranch("run", "soldier-1")) {
 		t.Fatalf("a run's branch is taken for a seat's of task run")

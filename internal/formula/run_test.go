@@ -207,14 +207,18 @@ func TestSettleTransitions(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		attempt Attempt
+		drop    *Dropped
 		want    string
 	}{
-		{"gate outcome with no commit", Attempt{N: 1, Task: "r.plan", UUID: "u-plan", Outcome: OutcomeApproved}, "not bound"},
-		{"gate outcome of another kind", Attempt{N: 1, Task: "r.plan", UUID: "u-plan", Sha: sha, Outcome: OutcomePass}, "has outcome"},
-		{"misnumbered attempt", Attempt{N: 2, Task: "r.plan", UUID: "u-plan", Sha: sha, Outcome: OutcomeApproved}, "is numbered"},
-		{"bound gate outcome", Attempt{N: 1, Task: "r.plan", UUID: "u-plan", Sha: sha, Outcome: OutcomeApproved}, ""},
+		{"gate outcome with no commit", Attempt{N: 1, Task: "r.plan", UUID: "u-plan", Outcome: OutcomeApproved}, nil, "not bound"},
+		{"gate outcome of another kind", Attempt{N: 1, Task: "r.plan", UUID: "u-plan", Sha: sha, Outcome: OutcomePass}, nil, "has outcome"},
+		{"misnumbered attempt", Attempt{N: 2, Task: "r.plan", UUID: "u-plan", Sha: sha, Outcome: OutcomeApproved}, nil, "is numbered"},
+		{"bound gate outcome", Attempt{N: 1, Task: "r.plan", UUID: "u-plan", Sha: sha, Outcome: OutcomeApproved}, nil, ""},
+		{"drop of another attempt", Attempt{N: 1, Task: "r.plan", UUID: "u-plan", Sha: sha, Outcome: OutcomeRejected}, &Dropped{UUID: "u-other", Sha: sha}, "invalid drop"},
+		{"drop of no commit", Attempt{N: 1, Task: "r.plan", UUID: "u-plan", Sha: sha, Outcome: OutcomeRejected}, &Dropped{UUID: "u-plan", Sha: "HEAD"}, "invalid drop"},
+		{"bound drop", Attempt{N: 1, Task: "r.plan", UUID: "u-plan", Sha: sha, Outcome: OutcomeRejected}, &Dropped{UUID: "u-plan", Sha: sha}, ""},
 	} {
-		r := Run{Steps: []RunStep{{Step: graph[0], Attempts: task1("plan")}, {Step: graph[1], Attempts: []Attempt{tc.attempt}}}}
+		r := Run{Steps: []RunStep{{Step: graph[0], Dropped: tc.drop, Attempts: task1("plan")}, {Step: graph[1], Attempts: []Attempt{tc.attempt}}}}
 		err := r.settle(func(task.TaskRef) task.QueueProgress { return task.QueueProgress{State: task.QueueDone} }, handin, nil)
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
@@ -279,7 +283,7 @@ func TestInstantiate(t *testing.T) {
 		// A save redefines no run, and a run form opened before it is refused.
 		changed := current
 		changed.Steps = []Step{{ID: "other", Brief: "new"}}
-		_, err = Save(h, changed, current.Digest, true)
+		_, err = Save(e, changed, current.Digest, true)
 		noErr(t, err)
 		if err := run(id, tc.digest); !errors.Is(err, ErrRunExists) {
 			t.Fatalf("replay after a save: %v", err)
@@ -336,11 +340,11 @@ func TestInstantiateProfiles(t *testing.T) {
 		}
 		return r
 	}
-	digest, err := Save(h, d, "", false)
+	digest, err := Save(e, d, "", false)
 	noErr(t, err)
 	run("slow")
 	d.Steps = d.Steps[:4]
-	_, err = Save(h, d, digest, false)
+	_, err = Save(e, d, digest, false)
 	noErr(t, err)
 	r := run("")
 	if r.Steps[0].Harness != "" || r.Steps[1].Harness != "fake" {
@@ -352,8 +356,13 @@ func TestInstantiateProfiles(t *testing.T) {
 		t.Errorf("queued %+v, want profile fast and none", q)
 	}
 	d.Name, d.Plan = "plan-1", &Plan{ID: task.NewUUID(), Project: "app", Goal: "g"}
-	_, err = SavePlan(h, d, "")
+	_, err = SavePlan(e, d, "")
 	noErr(t, err)
+	saved, err := Load(h, d.Name)
+	noErr(t, err)
+	if as := saved.Plan.Agents; len(as) != 2 || as["a"]["writer"].String() != "fake pm" || as["b"]["writer"].Harness != nil {
+		t.Errorf("the plan holds agents %v, want fast's for a and an open harness for b", as)
+	}
 	fakePass(t, h, "")
 	run("--profile fast")
 	if _, n, err := Runs(e, 1); err != nil || n != 1 {

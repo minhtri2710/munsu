@@ -309,10 +309,10 @@ func (t *Task) deliverWith(ctx context.Context, e Env, name string, now time.Tim
 // alone refuses to deliver a step of a formula run by itself: munsu merges it into the run's branch,
 // and its own commits hold the steps before it.
 func (t *Task) alone() error {
-	run, _, ok := strings.Cut(t.Workflow, "/")
-	if !ok {
+	if t.Workflow == "" {
 		return nil
 	}
+	run, _, _ := strings.Cut(t.Workflow, "/")
 	return &refusal.Refusal{Why: fmt.Sprintf("task %s is a step of formula run %s, which munsu merges into the run's branch and never delivers by itself", t.ID, run),
 		Step: "see the run and its branch with munsu formula status " + run}
 }

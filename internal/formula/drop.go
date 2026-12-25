@@ -94,6 +94,7 @@ func (r *Run) drop(e task.Env) (dropped bool, unlock func(), err error) {
 		return false, unlock, nil
 	}
 	killPoint("refused")
+	// Never waits: r's lock is held, and land takes a task's flock before it.
 	lk, err := store.TryLockTasks(e.Home, ids)
 	if gone := new(store.NoTask); errors.Is(err, syscall.EWOULDBLOCK) || errors.As(err, &gone) {
 		return false, unlock, nil
@@ -104,6 +105,7 @@ func (r *Run) drop(e task.Env) (dropped bool, unlock func(), err error) {
 	if err := r.read(e); err != nil {
 		return false, unlock, err
 	}
+	killPoint("judged")
 	at := time.Now().UTC().Truncate(time.Second)
 	for i := range r.Steps {
 		if o := r.refused(&r.Steps[i]); o != nil && slices.Contains(ids, o.Task) {

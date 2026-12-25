@@ -223,16 +223,19 @@ func TestDeliveryRetryAndRepin(t *testing.T) {
 		t.Fatalf("after re-pin: %+v, want SHA=%s Complete=true", st, sha2)
 	}
 
-	// A step of a formula run is never delivered by itself, though a round and its checks pass it.
-	noErr(t, os.WriteFile(filepath.Join(d, "task.yaml"), []byte("id: repin\nuuid: u-repin\nproject: p\nplugins: [deliverer]\nworkflow: run/build\n"), 0o600))
-	noErr(t, store.WriteYAML(filepath.Join(d, "delivery", "deliverer.yaml"), &delivery{SHA: sha2}))
-	_, rerr := RetryDelivery(context.Background(), f.e, "repin", "deliverer")
-	noErr(t, store.WriteYAML(filepath.Join(d, "delivery", "deliverer.yaml"), &delivery{SHA: sha2}))
-	noErr(t, DispatchDelivery(context.Background(), f.e, nil, now.Add(time.Hour)))
-	st = delivery{}
-	noErr(t, store.ReadYAML(filepath.Join(d, "delivery", "deliverer.yaml"), 4<<10, &st))
-	if rerr == nil || !strings.Contains(rerr.Error(), "munsu formula status run") || st.Complete || !strings.Contains(st.Status, "step of formula run run") {
-		t.Fatalf("a run's step: retry %v, poll %+v", rerr, st)
+	// A step of a formula run is never delivered by itself, though a round and its checks pass it,
+	// nor is a task whose workflow names no step.
+	for _, wf := range []string{"run/build", "run"} {
+		noErr(t, os.WriteFile(filepath.Join(d, "task.yaml"), []byte("id: repin\nuuid: u-repin\nproject: p\nplugins: [deliverer]\nworkflow: "+wf+"\n"), 0o600))
+		noErr(t, store.WriteYAML(filepath.Join(d, "delivery", "deliverer.yaml"), &delivery{SHA: sha2}))
+		_, rerr := RetryDelivery(context.Background(), f.e, "repin", "deliverer")
+		noErr(t, store.WriteYAML(filepath.Join(d, "delivery", "deliverer.yaml"), &delivery{SHA: sha2}))
+		noErr(t, DispatchDelivery(context.Background(), f.e, nil, now.Add(time.Hour)))
+		st = delivery{}
+		noErr(t, store.ReadYAML(filepath.Join(d, "delivery", "deliverer.yaml"), 4<<10, &st))
+		if rerr == nil || !strings.Contains(rerr.Error(), "munsu formula status run") || st.Complete || !strings.Contains(st.Status, "step of formula run run") {
+			t.Fatalf("workflow %s: retry %v, poll %+v", wf, rerr, st)
+		}
 	}
 	noErr(t, os.WriteFile(filepath.Join(d, "task.yaml"), []byte("id: repin\nuuid: u-repin\nproject: p\nplugins: [deliverer]\n"), 0o600))
 

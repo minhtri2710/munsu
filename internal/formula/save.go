@@ -18,6 +18,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -53,29 +54,54 @@ func (e *LossError) Error() string {
 // Saves through munsu take turns on a lock of the formulas dir. A text editor does not take it:
 // a new formula still never replaces a file, but a write made outside munsu between the digest
 // check and the rename of an edit is overwritten. The plan block of the file stays as it is.
-func Save(h store.Home, d Definition, opened string, confirmed bool) (string, error) {
-	return save(h, d, opened, confirmed, func(old *Plan) bool {
+func Save(e task.Env, d Definition, opened string, confirmed bool) (string, error) {
+	return save(e, d, opened, confirmed, func(old *Plan) bool {
 		return old == nil && d.Plan == nil || old != nil && d.Plan != nil && old.same(d.Plan) && old.Goal == d.Plan.Goal
 	})
 }
 
-// SavePlan is Save of a plan munsu makes, or revises with its id, project and seat kept.
-func SavePlan(h store.Home, d Definition, opened string) (string, error) {
-	return save(h, d, opened, false, func(old *Plan) bool {
+// SavePlan is Save of a plan munsu makes, or revises with its id and project kept.
+func SavePlan(e task.Env, d Definition, opened string) (string, error) {
+	return save(e, d, opened, false, func(old *Plan) bool {
 		return d.Plan != nil && (opened == "" || old != nil && old.same(d.Plan))
 	})
 }
 
+// Shown is d with the agents its steps would start now, if it is a plan.
+func (d Definition) Shown(e task.Env) (Definition, error) {
+	if d.Plan == nil {
+		return d, nil
+	}
+	p := *d.Plan
+	p.Agents = map[string]task.Agents{}
+	for _, s := range d.Steps {
+		if s.kind() != KindTask {
+			continue
+		}
+		as, err := task.StartOpts{Project: p.Project, Layout: s.Layout, Profile: s.Profile}.StepAgents(e)
+		if err != nil {
+			return d, fmt.Errorf("step %q: %w", s.ID, err)
+		}
+		p.Agents[s.ID] = as
+	}
+	d.Plan = &p
+	return d, nil
+}
+
 // save writes d if may accepts its plan block over old, that of the file it replaces.
-func save(h store.Home, d Definition, opened string, confirmed bool, may func(old *Plan) bool) (string, error) {
+func save(e task.Env, d Definition, opened string, confirmed bool, may func(old *Plan) bool) (string, error) {
 	if err := validName(d.Name); err != nil {
 		return "", err
 	}
-	d = d.canonical()
+	h, d := e.Home, d.canonical()
 	file := d.Name + ".yaml"
 	path := h.Formulas(file)
 	if err := d.validate(d.Name); err != nil {
 		return "", fmt.Errorf("%s: %w", path, err)
+	}
+	d, err := d.Shown(e)
+	if err != nil {
+		return "", err
 	}
 	data, err := Encode(d)
 	if err != nil {
