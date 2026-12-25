@@ -107,6 +107,23 @@ func TestReport(t *testing.T) {
 		s.Merge == nil || s.Merge.Sha != sha2 || s.Merge.Conflicts.Quoted[0] != "a.go" || strings.Contains(string(b), "abc123") || strings.Contains(string(b), `"conflicts":["`) {
 		t.Fatalf("held step: %+v in %s", s, b)
 	}
+	// As many conflicts as a merge keeps may not be all; another attempt's merge is not this one's.
+	for len(held.Steps[0].Integration.Conflicts) < conflictsKept {
+		held.Steps[0].Integration.Conflicts = append(held.Steps[0].Integration.Conflicts, "b.go")
+	}
+	noErr(t, store.WriteYAML(h.FormulaRuns(held.ID, "run.yaml"), held))
+	rep, err = Report(ctx, e, held.ID)
+	noErr(t, err)
+	if c := rep.Steps[0].Merge.Conflicts; c.Count != conflictsKept || !c.Cut {
+		t.Fatalf("conflicts at the bound: %+v", c)
+	}
+	held.Steps[0].Integration.UUID = "u0"
+	noErr(t, store.WriteYAML(h.FormulaRuns(held.ID, "run.yaml"), held))
+	rep, err = Report(ctx, e, held.ID)
+	noErr(t, err)
+	if s := rep.Steps[0]; s.Merge != nil || strings.Contains(string(mustJSON(t, rep)), "integration") {
+		t.Fatalf("another attempt's merge shown: %+v", s.Merge)
+	}
 
 	// 300 KiB of reasons, a long summary and many paths stay within the step's bounds, and
 	// within the room the run leaves the step.

@@ -22,6 +22,8 @@ const (
 	errorCap   = 2 << 10
 	unreadCap  = 512
 	pathsShown = 50
+	// conflictsKept is how many conflicting paths worktree.MergeTree keeps of a merge.
+	conflictsKept = 20
 )
 
 // Quoted is text a seat or the repository wrote, with terminal controls and what reads as a
@@ -53,7 +55,8 @@ type StepReport struct {
 	Sha    string        `json:"sha,omitempty"`
 	Error  *Quoted       `json:"error,omitempty"`
 	Repair *RepairReport `json:"repair_status,omitempty"`
-	// Merge is the step's integration into the run's branch; its sha is the commit made.
+	// Merge is the current attempt's integration into the run's branch: its sha is the reviewed
+	// hand-in, its merge the commit made, where the work is in the branch.
 	Merge   *MergeReport         `json:"integration,omitempty"`
 	Summary *Quoted              `json:"summary,omitempty"`
 	Reasons []Quoted             `json:"reasons,omitempty"`
@@ -75,7 +78,8 @@ type RepairReport struct {
 }
 
 // MergeReport is an Integration whose conflicts, paths of the repository, and error, which can
-// hold paths and a check's output, are quoted.
+// hold paths and a check's output, are quoted. Conflicts counts the paths kept, cut when there
+// may be more.
 type MergeReport struct {
 	Sha       string     `json:"sha"`
 	By        Kind       `json:"by"`
@@ -116,11 +120,13 @@ func Report(ctx context.Context, e task.Env, id string) (*RunReport, error) {
 			v.quote(rec, reportCap/len(r.Steps))
 		}
 		v.Error = cut(task.Quote(s.Error), errorCap)
-		if in := s.Integration; in != nil {
+		// A retry's new attempt keeps the old one's integration until its own hand-in is merged.
+		v.Integration = nil
+		if in := s.Integration; in != nil && in.UUID == s.uuid() {
 			v.Merge = &MergeReport{Sha: in.Sha, By: in.By, From: in.From, Merge: in.Merge, State: in.State, Error: cut(task.Quote(in.Error), errorCap), At: in.At}
 			if n := len(in.Conflicts); n > 0 {
-				v.Merge.Conflicts = &Files{Count: n, Quoted: []string{}, Cut: n > pathsShown}
-				for _, p := range in.Conflicts[:min(n, pathsShown)] {
+				v.Merge.Conflicts = &Files{Count: n, Quoted: []string{}, Cut: n >= conflictsKept}
+				for _, p := range in.Conflicts {
 					v.Merge.Conflicts.Quoted = append(v.Merge.Conflicts.Quoted, task.Quote(p))
 				}
 			}
