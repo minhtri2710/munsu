@@ -60,3 +60,56 @@ test("the workspace lists a live task's agents over one stream", async ({ page, 
   if (info.project.name === "phone") await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(agent(page, info, id, "soldier-1")).toHaveCount(0);
 });
+
+// Serve can drop a window's stream before the browser sees it end: its next list of views gets a 404.
+test("a view opened on a stream serve has dropped comes live on a new one", async ({ page, rig, allowed }, info) => {
+  const id = "dropped." + info.project.name, chat = rig.base + "/tasks/" + id + "/seats/soldier-1/chat";
+  rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
+  await page.addInitScript(() => {
+    window.conns = [];
+    window.EventSource = class extends EventSource {
+      constructor(url) {
+        super(url);
+        this.addEventListener("conn", () => window.conns.push(performance.now()));
+      }
+    };
+  });
+  let refuse = 0, held = null, made = 0, seen = 0;
+  allowed.push(/status of 404 \(Not Found\) \(http:\S+\/ui\/events\/[A-Z0-9]+\)$/);
+  page.on("response", (r) => { if (r.status() === 404) seen++; });
+  await page.route("**/ui/events/*", async (route) => {
+    if (!refuse || !route.request().postDataJSON().channels.length) return route.continue();
+    refuse--;
+    made++;
+    await held;
+    return route.fulfill({ status: 404, json: {} });
+  });
+  const live = page.locator(".log .redacted"), conns = () => page.evaluate(() => window.conns);
+  await openHome(page, rig);
+  refuse = 1;
+  await page.goto(chat);
+  await expect(live).toBeVisible();
+  expect((await conns()).length, "streams after one 404").toBe(2);
+
+  // Refused again, it waits twice as long.
+  refuse = 2;
+  await page.goto(chat);
+  await expect(live).toBeVisible();
+  const at = await conns();
+  expect(at.length, "streams after two 404s").toBe(3);
+  expect(at[2] - at[1]).toBeGreaterThanOrEqual(1000);
+
+  // The answer for an old stream leaves the newer one alone.
+  let release;
+  held = new Promise((r) => (release = r));
+  refuse = 1;
+  await page.goto(chat);
+  await expect.poll(() => made).toBe(4);
+  await page.evaluate(() => { for (const e of ["offline", "online"]) window.dispatchEvent(new Event(e)); });
+  await expect.poll(async () => (await conns()).length).toBe(2);
+  release();
+  await expect(live).toBeVisible();
+  expect((await conns()).length, "streams after a late 404").toBe(2);
+  expect(seen, "404s that the test did not make").toBe(made);
+  rig.munsu("stop", id, "--discard");
+});

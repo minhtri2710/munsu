@@ -122,6 +122,14 @@ function later() {
   timer = setTimeout(connect, Math.min(15000, 500 * 2 ** retry++));
 }
 
+// lost ends stream es, unless a newer one took its place, and opens another after asking whether the
+// device is still paired, which neither a failed event stream nor a 404 says.
+async function lost(es) {
+  if (source !== es) return;
+  drop("waiting");
+  if ((await api("/ui/tree")).status !== 401) later();
+}
+
 function connect() {
   if (source || left || feed.end || !navigator.onLine) return;
   const es = source = new EventSource("/ui/events");
@@ -129,7 +137,7 @@ function connect() {
     const first = JSON.parse(m.data);
     if (!check(first.principal)) return;
     conn = first.conn;
-    rev = retry = 0;
+    rev = 0;
     changed({ state: "live" });
     post();
   });
@@ -149,13 +157,8 @@ function connect() {
     changed({ end: why });
     drop("ended");
   });
-  // The browser would reconnect to the same stream by itself; this one opens a new one instead,
-  // after asking whether the device is still paired, which a failed event stream does not say.
-  es.addEventListener("error", async () => {
-    if (source !== es) return;
-    drop("waiting");
-    if ((await api("/ui/tree")).status !== 401) later();
-  });
+  // The browser would reconnect to the same stream by itself; this one opens a new one instead.
+  es.addEventListener("error", () => lost(es));
 }
 
 async function post() {
@@ -165,10 +168,14 @@ async function post() {
   await null;
   while (dirty && conn) {
     dirty = false;
-    const to = conn;
+    const to = conn, es = source;
     const list = [...channels].filter(([, c]) => !c.over).map(([key, c]) => ({ key, ...c.params }));
     const res = await api("/ui/events/" + to, { json: { rev: ++rev, channels: list } });
-    if (res.status === 0 && conn === to) {
+    // Only an accepted list ends the back-off: serve may open streams and know none of them.
+    if (res.ok) retry = 0;
+    // Serve no longer has this stream, though the browser may not have seen it end.
+    else if (res.status === 404) lost(es);
+    else if (res.status === 0 && conn === to) {
       dirty = true;
       await new Promise((r) => setTimeout(r, 1000));
     }
