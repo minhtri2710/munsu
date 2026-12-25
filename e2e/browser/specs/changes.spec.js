@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect, openHome, checkView } from "../fixtures.js";
+import { tab } from "../workspace.js";
 
 const formulaYAML = `name: wfchanges
 steps:
@@ -137,8 +138,12 @@ test("the changes panel shows a hand-in and decides it", async ({ page, rig }, i
   await expect(panel).toContainText("stopped");
   await expect(panel).not.toContainText("uncommitted");
   await checkView(page, info, "changes-stopped");
-  await page.goto(handin + "?uuid=" + uuid + "&file=notes.txt");
-  await expect(diff.locator(".ln.a")).toHaveText(["1+one", "2+<i>two</i>"]);
+  // The tab without the run stays open beside it, with the same lines.
+  const pinned = handin + "?uuid=" + uuid + "&file=notes.txt";
+  await page.goto(pinned);
+  const opened = phone ? tab(page) : page.locator("#" + (await page.locator(".pane.focused [role=tab][aria-selected=true]").getAttribute("aria-controls")));
+  await expect(opened.getByLabel("Diff of notes.txt").locator(".ln.a")).toHaveText(["1+one", "2+<i>two</i>"]);
+  await expect(page).toHaveURL(pinned);
 });
 
 // The panel shows the sha a person last asked for: a hand-in's link opened again brings its sha
