@@ -15,6 +15,9 @@ templ editorForm(v editorView) {
 		<fieldset id="editor-fields">
 			// Enter in a field submits the first button, which only takes the fields in.
 			<button type="submit" name="do" value="apply" hidden>Update</button>
+			// ui/graph.js presses this for a drag or a key.
+			<button type="submit" name="do" value="apply" data-press hidden></button>
+			<input type="hidden" name="undo"/>
 			<input type="hidden" name="draft" value={ v.Draft }/>
 			<input type="hidden" name="opened" value={ v.Opened }/>
 			<input type="hidden" name="previewed" value={ v.Previewed }/>
@@ -51,9 +54,13 @@ templ editorForm(v editorView) {
 					<p class="note" data-note>{ n }</p>
 				}
 			</section>
-			<section class="panel" aria-labelledby="graph-h">
+			<div class="split">
+			<section class="panel split-main" aria-labelledby="graph-h">
 				<h2 id="graph-h">Steps <span class="muted">{ strconv.Itoa(len(v.Def.Steps)) }</span></h2>
 				@diagram(v.Diagram, true)
+				if v.Diagram.Omitted == "" {
+					<p class="muted" data-hint role="status">Drag from the dot under a box to another box to connect them, or to disconnect two that are. Needs, in the step's own form, does the same.</p>
+				}
 				if v.Diagram.Omitted != "" {
 					// Without boxes, these choose a step.
 					<div class="actions picks">
@@ -70,11 +77,13 @@ templ editorForm(v editorView) {
 				<div class="actions">
 					<button id="add-step" type="submit" name="do" value="add">Add step</button>
 					<button id="apply" type="submit" name="do" value="apply" class="quiet">Update diagram</button>
+					<button id="undo" type="submit" name="do" value="undo" class="quiet" data-undo disabled>Undo</button>
 				</div>
 			</section>
 			if v.Sel < len(v.Def.Steps) {
 				@stepFields(v)
 			}
+			</div>
 			@varFields(v)
 			<section class="panel" aria-labelledby="save-h">
 				<h2 id="save-h">Save</h2>
@@ -115,7 +124,7 @@ templ options(cs []choice) {
 templ stepFields(v editorView) {
 	{{ st := v.Def.Steps[v.Sel] }}
 	{{ task := kindName(st) == "task" }}
-	<section class="panel" aria-labelledby="step-h" data-editing={ st.ID }>
+	<section class="panel split-side" aria-labelledby="step-h" data-editing={ st.ID }>
 		<h2 id="step-h">Step { st.ID }</h2>
 		if v.ErrStep == st.ID && v.Invalid != "" {
 			<p class="note warn" role="alert">{ v.Invalid }</p>
@@ -278,7 +287,7 @@ templ diagram(v diagramView, edit bool) {
 				for _, n := range v.Nodes {
 					<foreignObject x={ itoa(n.X) } y={ itoa(n.Y) } width={ itoa(boxW) } height={ itoa(boxH) }>
 						if edit {
-							<button id={ "box-" + itoa(n.Index) } type="submit" name="do" value={ "pick:" + itoa(n.Index) } class={ "dg-box", templ.KV("dg-picked", n.Picked), templ.KV("dg-error", n.Broken) } title={ n.Label } aria-label={ n.Label } aria-current={ strconv.FormatBool(n.Picked) } data-box={ n.ID }>
+							<button id={ "box-" + itoa(n.Index) } type="submit" name="do" value={ "pick:" + itoa(n.Index) } class={ "dg-box", templ.KV("dg-picked", n.Picked), templ.KV("dg-error", n.Broken) } title={ n.Label } aria-label={ n.Label } aria-current={ strconv.FormatBool(n.Picked) } data-box={ n.ID } data-at={ itoa(n.Index) }>
 								<span class="dg-id">{ n.ID }</span>
 								<span class="dg-sub">{ n.Sub }</span>
 							</button>
@@ -289,6 +298,14 @@ templ diagram(v diagramView, edit bool) {
 							</a>
 						}
 					</foreignObject>
+				}
+				if edit {
+					for _, n := range v.Nodes {
+						// HTML, since touch-action does nothing on a shape inside an SVG.
+						<foreignObject x={ itoa(n.X + boxW/2 - 22) } y={ itoa(n.Y + boxH - 10) } width="44" height="44">
+							<div class="dg-dot" data-dot data-at={ itoa(n.Index) } aria-hidden="true"></div>
+						</foreignObject>
+					}
 				}
 			</svg>
 		</div>

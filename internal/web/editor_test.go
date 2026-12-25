@@ -157,6 +157,35 @@ func TestWorkflowEditor(t *testing.T) {
 		t.Fatalf("renamed %+v", d)
 	}
 
+	// Connecting two steps is one post, by index; again it disconnects them, and a cycle is refused by
+	// a drag and by the form alike. The earlier draft is what an undo goes back to.
+	was := editorFields(t, body).Get("draft")
+	post("connect:2:3", nil, 200, "fix now waits on ship")
+	joined := editorFields(t, body).Get("draft")
+	post("connect:3:0", nil, 400, "would close a cycle: build waits on fix waits on check-it waits on build.")
+	post("pick:0", nil, 200)
+	post("apply", url.Values{"need": {"fix"}, "brief": {"kept"}}, 400, "would close a cycle", "kept")
+	post("connect:0:9", nil, 400, "no such step")
+	post("undo", url.Values{"undo": {`{"x":1}`}}, 400, "no earlier draft")
+	get("/workflows/edit/flow", 200)
+	post("undo", url.Values{"undo": {joined}, "brief": {"typed"}}, 200, "Unsaved changes")
+	if got := editorFields(t, body).Get("draft"); got != joined {
+		t.Fatalf("undo: %s, want %s", got, joined)
+	}
+	post("connect:2:3", nil, 200, "fix no longer waits on ship")
+	if got := editorFields(t, body).Get("draft"); got != was {
+		t.Fatalf("disconnected: %s, want %s", got, was)
+	}
+	post("connect:0:1", nil, 200, "check-it no longer waits on build")
+	if draftIn(t, body).Steps[1].Of != "" {
+		t.Fatal("still gates build")
+	}
+	post("connect:0:1", nil, 200)
+	if d := draftIn(t, body).Steps[1]; d.Of != "build" || len(d.Needs) != 0 {
+		t.Fatalf("gate connected as %+v", d)
+	}
+	post("pick:1", nil, 200)
+
 	// Removing a step others name says how they change, and only then changes them.
 	post("remove", nil, 200, "ship no longer needs check-it", "ship loses its condition")
 	if len(draftIn(t, body).Steps) != 4 {

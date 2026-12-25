@@ -99,3 +99,32 @@ func Layout(steps []Step) Graph {
 	g.Depth = len(widths)
 	return g
 }
+
+// Chain is the ids from the step from back to the step to, each waiting on the next, nil when from
+// does not wait on to. With one, making to wait on from would close a cycle.
+func Chain(steps []Step, from, to string) []string {
+	byID := make(map[string]Step, len(steps))
+	for _, s := range steps {
+		if _, ok := byID[s.ID]; !ok {
+			byID[s.ID] = s
+		}
+	}
+	seen := map[string]bool{}
+	var walk func(string) []string
+	walk = func(id string) []string {
+		if id == to {
+			return []string{id}
+		}
+		if seen[id] {
+			return nil
+		}
+		seen[id] = true
+		for _, next := range byID[id].edges() {
+			if rest := walk(next); rest != nil {
+				return append([]string{id}, rest...)
+			}
+		}
+		return nil
+	}
+	return walk(from)
+}
