@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
@@ -424,7 +425,7 @@ func createStart(ctx context.Context, e Env, o StartOpts, p *startPlan, council 
 	if pid, _, ok := strings.Cut(t.Parent, "/"); ok {
 		chain = []string{pid, t.ID}
 	} else if o.queued == nil {
-		if t.Lead, err = adopt(p.host); err != nil {
+		if t.Lead, err = e.adopt(p.host); err != nil {
 			return nil, err
 		}
 	}
@@ -866,7 +867,7 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 		return nil, err
 	}
 	if t.Parent == "" {
-		if t.Lead, err = adopt(host); err == nil {
+		if t.Lead, err = e.adopt(host); err == nil {
 			err = t.save()
 		}
 		if err != nil {
@@ -1303,13 +1304,16 @@ func noLivePass(adapters []*harness.Adapter, known []string, o StartOpts) error 
 }
 
 // adopt returns the caller's pane address, or the zero Addr when it runs in no pane or there is
-// no host: the lead is then inbox-only.
-func adopt(host pane.Host) (pane.Addr, error) {
+// no host: the lead is then inbox-only. A host that could not say is warned of.
+func (e Env) adopt(host pane.Host) (pane.Addr, error) {
 	if host == nil {
 		return pane.Addr{}, nil
 	}
 	a, err := host.Adopt()
 	if errors.Is(err, pane.ErrNoPane) {
+		if err != pane.ErrNoPane {
+			e.warn("the lead's pane: " + esc.OneLine(redact(err.Error())))
+		}
 		return pane.Addr{}, nil
 	}
 	return a, err

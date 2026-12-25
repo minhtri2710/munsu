@@ -689,7 +689,7 @@ func AdoptLead(e Env, project string, layouts []string) (string, error) {
 			host = h
 		}
 	}
-	lead, err := adopt(host)
+	lead, err := e.adopt(host)
 	return lead.String(), err
 }
 
@@ -827,7 +827,7 @@ func queueStart(e Env, t *Task, o StartOpts, resolvedHarness string, force bool)
 			if err != nil {
 				return nil, err
 			}
-			if k.Lead, err = adopt(host); err != nil {
+			if k.Lead, err = e.adopt(host); err != nil {
 				return nil, err
 			}
 			t.Lead = k.Lead
