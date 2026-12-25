@@ -685,6 +685,11 @@ func (r *Run) advance(e task.Env) error {
 		}
 		withdrawn = true
 	}
+	// A retry of the lead's added its attempt before this pass.
+	fresh := slices.ContainsFunc(r.Steps, func(s RunStep) bool {
+		a, ok := s.current()
+		return ok && s.kind() == KindTask && !a.Queued && !a.Withdrawn
+	})
 	var batch []task.QueueTask
 	for _, s := range r.Steps {
 		a, ok := s.current()
@@ -692,7 +697,7 @@ func (r *Run) advance(e task.Env) error {
 			continue
 		}
 		// An attempt queued and not started is given again, so a need retried since is its after.
-		if a.Queued && !(added && !s.last.Absent && (s.last.State == task.QueuePending || s.last.State == task.QueueBlocked)) {
+		if a.Queued && !(fresh && !s.last.Absent && (s.last.State == task.QueuePending || s.last.State == task.QueueBlocked)) {
 			continue
 		}
 		k := task.QueueTask{TaskRef: task.TaskRef{ID: a.Task, UUID: a.UUID}, Brief: s.Brief, Layout: s.Layout, Profile: s.Profile, Harness: s.Harness, Workflow: r.ID + "/" + s.ID}
