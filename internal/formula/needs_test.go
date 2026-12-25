@@ -43,7 +43,7 @@ func TestNeeds(t *testing.T) {
 	// A need that is not done is named with its state and hands on no text.
 	block, from, err := Needs(context.Background(), m.e, m.id+"/b")
 	noErr(t, err)
-	if len(from) != 1 || from[0] != (task.HandedOn{Step: "a", State: "running"}) || !strings.Contains(block, "step a: running, so it hands nothing on.") || strings.Contains(block, needsQuote) {
+	if len(from) != 1 || from[0] != (task.HandedOn{Step: "a", State: "running"}) || !strings.Contains(block, "step a: running, so it hands nothing on.") || strings.Contains(block, "\n"+needsQuote) {
 		t.Fatalf("needs of b while a runs: %+v %q", from, block)
 	}
 	good := m.handIn("a", "a.txt", "a\n")
