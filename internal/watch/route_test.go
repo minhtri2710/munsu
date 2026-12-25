@@ -3570,7 +3570,7 @@ func TestPlanRequest(t *testing.T) {
 	ask := func(id, seat, body string) string {
 		t.Helper()
 		n++
-		name := fmt.Sprintf("0b0c3f5e-1d2a-4c3b-8e4f-%012d.yaml", n)
+		name := fmt.Sprintf("%08x-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml", n)
 		noErr(t, os.WriteFile(filepath.Join(f.sd(id, seat).ReqIn(), name), []byte("kind: plan\n"+body), 0o600))
 		f.files()
 		f.w.jobs.Wait()
@@ -3611,5 +3611,24 @@ func TestPlanRequest(t *testing.T) {
 	}
 	if _, n, err := formula.Runs(f.e, 1); err != nil || n != 1 {
 		t.Fatalf("%d runs, %v", n, err)
+	}
+	// The Human switches supervisors: the id is free after a stop, and the new seat, another
+	// run of the task under another layout, neither revises nor runs the old one's plan.
+	r = ask("sup-p", "planner-1", write)
+	old, digest, _ := strings.Cut(strings.TrimPrefix(r, "planned "), " digest ")
+	if _, err := task.Stop(context.Background(), f.e, "sup-p", task.StopOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	noErr(t, os.WriteFile(f.e.Home.Layouts("chief.yaml"), []byte("name: chief\nstanding: true\nroles:\n  chief: {harness: fake, count: 1, access: none, prompt: soldier.md, can_plan: true}\n"), 0o600))
+	if next := f.start("sup-p", "chief"); next.UUID == sup.UUID {
+		t.Fatal("the new supervisor has the old one's uuid")
+	}
+	for _, body := range []string{"do: run\nname: " + old + "\ndigest: " + digest + "\n", write + "name: " + old + "\ndigest: " + digest + "\n"} {
+		if r := ask("sup-p", "chief-1", body); !strings.HasPrefix(r, "refused: ") || !strings.Contains(r, "earlier run of this task") {
+			t.Fatalf("the new seat on the old plan answered %q", r)
+		}
+	}
+	if _, err := formula.Instantiate(f.e, old, nil, formula.RunOptions{Digest: digest, StartOpts: task.StartOpts{Project: "p"}}); err != nil {
+		t.Fatalf("the lead's run of the old seat's plan: %v", err)
 	}
 }

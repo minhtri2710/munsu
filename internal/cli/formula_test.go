@@ -129,6 +129,11 @@ func TestPlan(t *testing.T) {
 	if code := r.run("formula", "list"); code != 0 || !strings.Contains(r.out.String(), `"project": "app"`) || !strings.Contains(r.out.String(), `"goal": "ship it"`) {
 		t.Fatalf("list: exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
+	write(t, r.h.Formulas("plan-broken.yaml"), []byte("name: other\nsteps: []\n"))
+	if code := r.run("formula", "list"); code != 0 || !strings.Contains(r.out.String(), `"name": "plan-broken",`) || !strings.Contains(r.out.String(), `"error": `) {
+		t.Fatalf("list with a file that does not load: exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
+	noErr(t, os.Remove(r.h.Formulas("plan-broken.yaml")))
 	code, revised := plan(strings.Replace(steps, "test it", "check it", 1), "--project", "app", "--name", made["name"], "--digest", made["digest"])
 	if code != 0 || revised["name"] != made["name"] || revised["digest"] == made["digest"] {
 		t.Fatalf("revision: exit %d, %v: %s", code, revised, r.err.String())

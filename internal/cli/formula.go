@@ -141,20 +141,28 @@ munsu formula retry 838a01ea-7517-4c05-a4f8-c92aba805da1 build`, run, retry, dec
 				}
 				// A plan is listed with its project and goal, which tell it from a formula to reuse.
 				type listed struct {
-					Name string        `json:"name"`
-					Plan *formula.Plan `json:"plan,omitempty"`
+					Name  string        `json:"name"`
+					Plan  *formula.Plan `json:"plan,omitempty"`
+					Error string        `json:"error,omitempty"`
 				}
 				list := []listed{}
 				for _, name := range names {
-					d, _ := formula.Load(a.e.Home, name)
-					list = append(list, listed{name, d.Plan})
+					l := listed{Name: name}
+					if d, err := formula.Load(a.e.Home, name); err != nil {
+						l.Error = esc.OneLine(err.Error())
+					} else {
+						l.Plan = d.Plan
+					}
+					list = append(list, l)
 				}
 				a.emit(list, func(w io.Writer) {
 					if len(list) == 0 {
 						fmt.Fprintln(w, "No formulas in", a.e.Home.Formulas())
 					}
 					for _, l := range list {
-						if l.Plan != nil {
+						if l.Error != "" {
+							l.Name += "  does not load: " + l.Error
+						} else if l.Plan != nil {
 							l.Name += fmt.Sprintf("  plan for %s: %s", esc.OneLine(l.Plan.Project), esc.Ends(esc.OneLine(l.Plan.Goal), 80, 0))
 						}
 						fmt.Fprintln(w, l.Name)

@@ -263,7 +263,7 @@ type Facts interface {
 func (l *Layout) Validate(f Facts) error {
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
-	var handIn, writers, readers int
+	var handIn, writers, readers, planners int
 	for _, name := range l.roleNames() {
 		r := l.Roles[name]
 		if !roleRE().MatchString(name) {
@@ -368,6 +368,11 @@ func (l *Layout) Validate(f Facts) error {
 		}
 		if r.CanPlan && (!l.Standing || r.Count != 1 || r.CanStart) {
 			bad("role %s: can_plan needs a standing layout, count 1 and no can_start", name)
+		}
+		if r.CanPlan {
+			if planners++; planners == 2 {
+				bad("role %s: a second can_plan role; a layout has one planning seat", name)
+			}
 		}
 		if len(r.CanManage) > 0 && !r.CanStart {
 			bad("role %s: can_manage needs can_start", name)
