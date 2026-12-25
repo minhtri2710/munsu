@@ -1104,6 +1104,10 @@ func (k queuedStart) harnessStep() string {
 	return step
 }
 
+// ErrNeedAgain is StepNeeds' of a step whose need has a new attempt to come: it stays queued, and its
+// run queues it behind that one.
+var ErrNeedAgain = errors.New("a step it needs starts again")
+
 // DispatchQueue starts one eligible task. The watcher holds watch.lock; Starting coordinates
 // cancellation and lets the next watcher reconcile an interrupted launch by UUID.
 func DispatchQueue(ctx context.Context, e Env) error {
@@ -1164,7 +1168,7 @@ func DispatchQueue(ctx context.Context, e Env) error {
 			q[i].BudgetWait = wait(launchErr)
 			launchErr = nil
 		}
-		if launchErr != nil && !errors.Is(launchErr, errQueueCapacity) && !errors.Is(launchErr, errHostBusy) && ctx.Err() == nil {
+		if launchErr != nil && !errors.Is(launchErr, errQueueCapacity) && !errors.Is(launchErr, ErrNeedAgain) && !errors.Is(launchErr, errHostBusy) && ctx.Err() == nil {
 			q[i].Failure = strings.TrimSpace(launchErr.Error())
 			failed = true
 		}

@@ -36,6 +36,9 @@ func Needs(ctx context.Context, e task.Env, workflow string) (string, []task.Han
 	var needs []RunStep
 	for _, id := range r.Steps[i].Needs {
 		if n := r.Steps[stepIndex(r.Steps, id)]; n.kind() == KindTask {
+			if a, _ := n.current(); a.Replaced != nil {
+				return "", nil, fmt.Errorf("step %q: %w", id, task.ErrNeedAgain)
+			}
 			needs = append(needs, n)
 		}
 	}
