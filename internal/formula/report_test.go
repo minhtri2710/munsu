@@ -124,6 +124,11 @@ func TestReport(t *testing.T) {
 	if s := rep.Steps[0]; s.Merge != nil || strings.Contains(string(mustJSON(t, rep)), "integration") {
 		t.Fatalf("another attempt's merge shown: %+v", s.Merge)
 	}
+	// A repair's note can hold a refusal's or git's words: quoted, like the step's error.
+	held.Steps[0].Repairing = &RepairStatus{Used: 1, Max: 2, State: RepairEnded, Note: "refused\x1b[31m token=abc123def456"}
+	if b := string(mustJSON(t, held.report(ctx, e))); !strings.Contains(b, `"note":{"quoted":"refused`) || strings.Contains(b, "abc123") || strings.Contains(b, `\u001b`) {
+		t.Fatalf("repair note: %s", b)
+	}
 
 	// 300 KiB of reasons, a long summary and many paths stay within the step's bounds, and
 	// within the room the run leaves the step.

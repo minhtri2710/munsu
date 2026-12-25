@@ -111,4 +111,28 @@ func TestNeeds(t *testing.T) {
 	if u.states() != "done running" || !strings.Contains(string(bb), "step a: done. munsu merged no hand-in of it.\n"+needsClose) {
 		t.Fatalf("%s, brief %q", u.states(), bb)
 	}
+	// Only a merge of the need's current attempt that ended hands a commit on; a need whose task
+	// is another project's is refused.
+	set := func(f func(r *Run)) (string, error) {
+		noErr(t, locked(u.e, u.id, func(r *Run) error {
+			f(r)
+			return r.write(u.e)
+		}))
+		block, _, err := Needs(context.Background(), u.e, u.id+"/b")
+		return block, err
+	}
+	ua := u.step("a")
+	own := Integration{UUID: ua.uuid(), Sha: u.run().Base, By: KindReview, From: u.run().Base, Merge: u.run().Base, State: Merged}
+	for name, change := range map[string]func(*Integration){"another attempt's": func(i *Integration) { i.UUID = task.NewUUID() }, "an unended": func(i *Integration) { i.State = Checking }} {
+		block, err := set(func(r *Run) { i := own; change(&i); r.Steps[0].Integration = &i })
+		if err != nil || !strings.Contains(block, "munsu merged no hand-in of it") {
+			t.Fatalf("%s merge handed on: %v %q", name, err, block)
+		}
+	}
+	if block, err := set(func(r *Run) { i := own; r.Steps[0].Integration = &i }); err != nil || !strings.Contains(block, "is in this run's branch as "+own.Merge) {
+		t.Fatalf("the attempt's own merge: %v %q", err, block)
+	}
+	if _, err := set(func(r *Run) { r.Project = "other" }); err == nil || !strings.Contains(err.Error(), "not the run's other") {
+		t.Fatalf("a need of another project: %v", err)
+	}
 }
