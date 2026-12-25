@@ -1515,7 +1515,7 @@ func (t *Task) verify(e Env, fell map[string]string, readers bool) error {
 			if err != nil {
 				return refusal.Lead("role "+name+": ", err, "")
 			}
-			warn, fail := a.Check(v, ver, t.passKey(e, a, name), t.verifyCmd(e, h, ln, t.Layout.Roles[name].Headless))
+			warn, fail := a.Check(v, ver, t.passKey(e, a, name), t.verifyCmd(name, h, ln, t.Layout.Roles[name].Headless))
 			if fail != nil {
 				return &refusal.Refusal{Why: "role " + name + ": " + fail.Note, Step: fail.Next(), Cause: fail}
 			}
