@@ -89,18 +89,21 @@ func FindRun(e Env, id, uuid string) (FoundRun, error) {
 	return r, nil
 }
 
-// creating reports whether a start of id is writing its task now, staged or at its dir.
+// creating reports whether a start of id is writing its task now, staged or at its dir. It looks
+// in the order the start's dir moves, so a move between the looks is not missed.
 func creating(e Env, id string) (bool, error) {
-	if !IsTask(e.Home, id) {
-		if held, err := starting(e.Home, id); held || err != nil {
-			return held, err
-		}
-	}
 	staged, err := filepath.Glob(filepath.Join(e.Home.Tasks(), stagePrefix(id)+"*"))
 	if err != nil {
 		return false, err
 	}
-	return slices.ContainsFunc(staged, func(d string) bool { return !isAbandonedCreating(e, d) }), nil
+	if slices.ContainsFunc(staged, func(d string) bool { return !isAbandonedCreating(e, d) }) {
+		return true, nil
+	}
+	e.Sys.hook(betweenCreatingLooks)
+	if IsTask(e.Home, id) {
+		return false, nil
+	}
+	return starting(e.Home, id)
 }
 
 // LiveTasks counts the live tasks max_tasks limits.

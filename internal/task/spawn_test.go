@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -600,13 +601,43 @@ func TestReclaimAbandonedCreatingDir(t *testing.T) {
 		id.Program = strings.Repeat("x", proc.MaxProgram)
 		return id, err
 	}
-	made, err := makeStartDir(f.e, &Task{ID: "long1", dir: taskdir.Dir(long)}, StartOpts{})
+	run := NewUUID()
+	if r, err := FindRun(f.e, "long1", run); err != nil || r.State != RunAbsent {
+		t.Fatalf("FindRun with no start = %+v, %v; want absent", r, err)
+	}
+	// A start's dir is held from the moment it is at its id: no reader takes it for a stray.
+	published := false
+	once(f.e.Sys, afterStartDir, func() {
+		published = true
+		names, serr := strays(f.e)
+		if _, err := Load(f.e, "long1"); !errors.As(err, new(*store.NoTask)) || serr != nil || slices.Contains(names, "long1") {
+			t.Errorf("as the start's dir appears: Load %v, strays %v, %v; want no task and no stray", err, names, serr)
+		}
+	})
+	made, held, err := makeStartDir(f.e, &Task{ID: "long1", dir: taskdir.Dir(long)}, StartOpts{})
 	noErr(t, err)
 	made.Close()
+	// A start whose dir moves from its stage to its id while munsu looks is still seen.
+	stage := f.e.Home.Tasks(stagePrefix("long1") + "1")
+	noErr(t, os.Rename(long, stage))
+	move := sync.OnceFunc(func() { noErr(t, os.Rename(stage, long)) })
+	at(f.e.Sys, betweenCreatingLooks, move)
+	if r, err := FindRun(f.e, "long1", run); err != nil || r.State != RunStarting {
+		t.Errorf("FindRun as the start's dir moves to its id = %+v, %v; want starting", r, err)
+	}
+	move()
+	store.Unflock(held)
+	if !published {
+		t.Fatal("the start's dir was never seen at its id")
+	}
 	if isAbandonedCreating(f.e, long) {
 		t.Fatal("isAbandonedCreating returned true for a live owner with a MaxProgram command")
 	}
 	f.e.Sys.probe = func(int) (proc.Ident, error) { return proc.Ident{}, proc.ErrNoProcess }
+	// One no start holds, its owner dead, stays a stray until it is reclaimed.
+	if _, err := Load(f.e, "long1"); err == nil || !strings.Contains(err.Error(), "is not a task") {
+		t.Fatalf("Load of a dead start's dir = %v, want not a task", err)
+	}
 	if !reclaimCreating(f.e, long) {
 		t.Fatal("reclaimCreating kept a dead owner's marker for a MaxProgram command")
 	}

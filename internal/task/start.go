@@ -455,7 +455,7 @@ func createStart(ctx context.Context, e Env, o StartOpts, p *startPlan, council 
 	if err := os.MkdirAll(e.Home.Tasks(), 0o700); err != nil {
 		return nil, err
 	}
-	made, err := makeStartDir(e, t, o)
+	made, held, err := makeStartDir(e, t, o)
 	if err != nil {
 		return nil, err
 	}
@@ -468,12 +468,7 @@ func createStart(ctx context.Context, e Env, o StartOpts, p *startPlan, council 
 			store.WakeWatch(e.Home)
 		}
 	}()
-	lk, err := store.LockTasks(e.Home, []string{t.ID})
-	if err != nil {
-		undo()
-		return nil, err
-	}
-	defer lk.Unlock()
+	defer store.Unflock(held)
 	e.Sys.hook(beforeSeatClaim)
 	release, err := t.markSpawning(t.Layout.Seats()...)
 	if err != nil {
