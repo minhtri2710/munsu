@@ -608,6 +608,9 @@ type formulaRow struct {
 	Edit bool
 }
 
+// briefOpen is the longest brief, in bytes, the page of a new run shows unfolded.
+const briefOpen = 800
+
 type workflowForm struct {
 	Definition           formula.Definition
 	ID, Project, Harness string
@@ -640,6 +643,9 @@ func (s *server) newWorkflow(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) workflowForm(w http.ResponseWriter, r *http.Request, e task.Env, d formula.Definition, id string, status int, problem *outcome) {
 	v := workflowForm{Definition: d, ID: id, Projects: slices.Sorted(maps.Keys(e.Config.Projects)), Project: field(r, "project"), Harness: field(r, "harness"), Error: problem}
+	if d.Plan != nil {
+		v.Projects = []string{d.Plan.Project} // it runs in no other
+	}
 	for _, key := range slices.Sorted(maps.Keys(d.Vars)) {
 		def := d.Vars[key].Default
 		value := r.PostForm.Get("var." + key)

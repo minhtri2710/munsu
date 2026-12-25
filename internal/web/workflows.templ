@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
@@ -349,25 +350,58 @@ templ workflowState(v workflowView) {
 
 templ workflowFormPage(v workflowForm) {
 	@shell("Run "+v.Definition.Name) {
+		if v.Definition.Plan != nil {
+			<section class="panel" data-goal>
+				<h2>Goal</h2>
+				<p class="msg-text">{ task.Quote(v.Definition.Plan.Goal) }</p>
+			</section>
+		}
 		<section class="panel">
 			<h2>Steps</h2>
 			<ol class="rows">
 				for _, st := range v.Definition.Steps {
 					<li class="row">
 						<strong>{ st.ID }</strong> { cmpOr(string(st.Kind),"task") }
+						if st.Kind == formula.KindApproval {
+							<span class="pill pill-warn">waits for your decision</span>
+						}
 						<dl class="task-meta">
 							if st.Of!="" {
 								<div><dt>gates</dt><dd>{ st.Of }</dd></div>
 							}
 							if len(st.Needs)>0 {
-								<div><dt>needs</dt><dd>{ strings.Join(st.Needs,", ") }</dd></div>
+								<div>
+									<dt>needs</dt>
+									<dd>
+										{ strings.Join(st.Needs,", ") }
+										if st.Join == formula.JoinAny {
+											(any)
+										}
+									</dd>
+								</div>
 							}
 							if st.When!=nil {
 								<div><dt>when</dt><dd>{ st.When.Step+" is "+string(st.When.Outcome) }</dd></div>
 							}
-							<div><dt>repairs</dt><dd>{ strconv.Itoa(st.Repair) }</dd></div>
-							<div><dt>retries</dt><dd>{ strconv.Itoa(st.Retry) }</dd></div>
+							if st.Layout != "" {
+								<div><dt>layout</dt><dd>{ task.Quote(st.Layout) }</dd></div>
+							}
+							if st.Profile != "" {
+								<div><dt>profile</dt><dd>{ st.Profile }</dd></div>
+							}
+							if st.Repair > 0 {
+								<div><dt>repairs</dt><dd>up to { strconv.Itoa(st.Repair) }</dd></div>
+							}
+							if st.Retry > 0 {
+								<div><dt>retries</dt><dd>up to { strconv.Itoa(st.Retry) }</dd></div>
+							}
 						</dl>
+						if st.Brief != "" {
+							<details class="brief" open?={ len(st.Brief) <= briefOpen }>
+								<summary>Brief of { st.ID }</summary>
+								<pre class="msg-text" tabindex="0">{ task.Quote(st.Brief) }</pre>
+							</details>
+						}
 					</li>
 				}
 			</ol>

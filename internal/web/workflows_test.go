@@ -211,6 +211,26 @@ func TestWorkflows(t *testing.T) {
 	if _, list := do(t, browser, r.srv, call{"GET", "/workflows", nil, nil}); !strings.Contains(list, create) || !strings.Contains(list, "broken:") || strings.Contains(list, "/new/broken") {
 		t.Fatalf("formula list %s", list)
 	}
+	// The page a plan is started from shows what is approved: the digest it posts is of that text.
+	const key = "ghp_0123456789abcdefghij"
+	hostile := "ship <b>it</b> \\e[31m" + key
+	noErr(t, os.WriteFile(r.h.Formulas("plan-2.yaml"), []byte("name: plan-2\nplan: {id: "+task.NewUUID()+", project: zed, goal: \"the goal: "+hostile+"\"}\nsteps:\n"+
+		"  - {id: a, brief: \"short: "+hostile+"\", layout: solo, profile: fast}\n  - {id: b, needs: [a], brief: \""+strings.Repeat("long ", briefOpen/5)+hostile+"\"}\n  - {id: ok, kind: approval, of: a}\n"), 0o600))
+	d2, err := formula.Load(r.h, "plan-2")
+	noErr(t, err)
+	_, planPage := do(t, browser, r.srv, call{"GET", "/workflows/new/plan-2", nil, nil})
+	for _, want := range []string{"the goal: ship &lt;b&gt;it&lt;/b&gt; [redacted]</p>", "<details class=\"brief\" open><summary>Brief of a</summary>", "short: ship &lt;b&gt;it&lt;/b&gt; [redacted]</pre>",
+		"<details class=\"brief\"><summary>Brief of b</summary>", "long ship &lt;b&gt;", "<dt>layout</dt><dd>solo<", "<dt>profile</dt><dd>fast<", "waits for your decision", "value=\"" + d2.Digest + "\"", "<option value=\"zed\">"} {
+		if !strings.Contains(planPage, want) {
+			t.Errorf("the page of a plan lacks %q: %s", want, planPage)
+		}
+	}
+	for _, no := range []string{key, "\x1b", "<b>", "<dt>repairs", "<dt>retries", "<option value=\"app\""} {
+		if strings.Contains(planPage, no) {
+			t.Errorf("the page of a plan has %q: %s", no, planPage)
+		}
+	}
+	noErr(t, os.Remove(r.h.Formulas("plan-2.yaml")))
 	_, pageBody := do(t, browser, r.srv, call{"GET", create, nil, nil})
 	id, digest := hiddenField(t, pageBody, "id"), hiddenField(t, pageBody, "digest")
 	if !strings.Contains(pageBody, "alpha") || !strings.Contains(pageBody, "required") {
