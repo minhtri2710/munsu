@@ -179,7 +179,7 @@ func TestBrokenConfigViews(t *testing.T) {
 		{Step: formula.Step{ID: "go", Kind: formula.KindApproval, Of: "build", Needs: []string{"test"}}},
 	}})
 	var run formula.RunReport
-	if code := r.run("formula", "status", runID, "--json"); code != 0 || !strings.Contains(r.err.String(), "warning: config.yaml") || json.Unmarshal(r.out.Bytes(), &run) != nil || run.ID != runID || len(run.Steps) != 3 || run.Steps[0].Repairing == nil || *run.Steps[0].Repairing != (formula.RepairStatus{Used: 1, Max: 2, State: formula.RepairWaiting, Note: run.Steps[0].Repairing.Note}) || !strings.Contains(run.Steps[0].Repairing.Note, "cannot be judged") || run.Steps[1].State != formula.StateRunning || run.Steps[1].Outcome != "" || run.Steps[1].Error == nil || !strings.Contains(run.Steps[1].Error.Quoted, "config.yaml") {
+	if code := r.run("formula", "status", runID, "--json"); code != 0 || !strings.Contains(r.err.String(), "warning: config.yaml") || json.Unmarshal(r.out.Bytes(), &run) != nil || run.ID != runID || len(run.Steps) != 3 || run.Steps[0].Repair == nil || run.Steps[0].Repair.Note == nil || *run.Steps[0].Repair != (formula.RepairReport{Used: 1, Max: 2, State: formula.RepairWaiting, Note: run.Steps[0].Repair.Note}) || !strings.Contains(run.Steps[0].Repair.Note.Quoted, "cannot be judged") || strings.Contains(r.out.String(), `"note": "`) || run.Steps[1].State != formula.StateRunning || run.Steps[1].Outcome != "" || run.Steps[1].Error == nil || !strings.Contains(run.Steps[1].Error.Quoted, "config.yaml") {
 		t.Errorf("formula status exit %d: %s %s", code, r.out.String(), r.err.String())
 	}
 	r.a.tty = true

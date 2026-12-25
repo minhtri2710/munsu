@@ -51,6 +51,7 @@ type StepReport struct {
 	RunStep
 	Sha     string               `json:"sha,omitempty"`
 	Error   *Quoted              `json:"error,omitempty"`
+	Repair  *RepairReport        `json:"repair_status,omitempty"`
 	Summary *Quoted              `json:"summary,omitempty"`
 	Reasons []Quoted             `json:"reasons,omitempty"`
 	Checks  []task.CheckEvidence `json:"checks,omitempty"`
@@ -59,6 +60,15 @@ type StepReport struct {
 	// Unread is what munsu could not read of the attempt, each with the error it got.
 	Unread []Quoted `json:"unread,omitempty"`
 	Next   []Next   `json:"next,omitempty"`
+}
+
+// RepairReport is a RepairStatus whose note, which can hold a reader's finding, is quoted.
+type RepairReport struct {
+	Used  int     `json:"used"`
+	Max   int     `json:"max"`
+	Sha   string  `json:"sha,omitempty"`
+	State string  `json:"state,omitempty"`
+	Note  *Quoted `json:"note,omitempty"`
 }
 
 // RunReport is a run as munsu formula status gives it to its lead.
@@ -90,6 +100,9 @@ func Report(ctx context.Context, e task.Env, id string) (*RunReport, error) {
 			v.quote(rec, reportCap/len(r.Steps))
 		}
 		v.Error = cut(task.Quote(s.Error), errorCap)
+		if p := s.Repairing; p != nil {
+			v.Repair = &RepairReport{p.Used, p.Max, p.Sha, p.State, cut(task.Quote(p.Note), errorCap)}
+		}
 		out.Steps[i] = v
 	}
 	return out, nil
