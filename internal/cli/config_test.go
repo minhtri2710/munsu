@@ -543,12 +543,14 @@ func TestConfigShowGolden(t *testing.T) {
 	}
 }
 
-// TestConfigShowNoRings: a 0 the file holds is set, not absent.
-func TestConfigShowNoRings(t *testing.T) {
+// TestConfigShowLimits: a limit the file holds is set, also a run_rings of 0, which is not absent.
+func TestConfigShowLimits(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
-	write(t, r.h.Config(), []byte("defaults: {run_rings: 0}\n"))
-	if code := r.run("config", "show"); code != 0 || !strings.Contains(strings.Join(strings.Fields(r.out.String()), ""), `"run_rings":{"value":0,"source":"set"}`) {
+	write(t, r.h.Config(), []byte("defaults: {run_rings: 0}\nmax_run_tasks: 3\n"))
+	code := r.run("config", "show")
+	out := strings.Join(strings.Fields(r.out.String()), "")
+	if code != 0 || !strings.Contains(out, `"run_rings":{"value":0,"source":"set"}`) || !strings.Contains(out, `"max_run_tasks":{"value":3,"source":"set"}`) {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
 }
