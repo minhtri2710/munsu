@@ -360,7 +360,7 @@ func TestInstantiateProfiles(t *testing.T) {
 	noErr(t, err)
 	saved, err := Load(h, d.Name)
 	noErr(t, err)
-	if as := saved.Plan.Agents; len(as) != 2 || as["a"]["writer"].String() != "fake pm" || as["b"]["writer"].Harness != nil {
+	if as := saved.Plan.Agents; len(as) != 2 || as["a"]["writer"].String() != "fake, model pm" || as["b"]["writer"].Harness != nil {
 		t.Errorf("the plan holds agents %v, want fast's for a and an open harness for b", as)
 	}
 	fakePass(t, h, "")

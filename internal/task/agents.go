@@ -21,7 +21,17 @@ type Agent struct {
 }
 
 func (a Agent) String() string {
-	return strings.Join(slices.DeleteFunc([]string{cmp.Or(strings.Join(a.Harness, " or "), "the harness of the start"), a.Model, a.Effort}, func(s string) bool { return s == "" }), " ")
+	s := cmp.Or(strings.Join(a.Harness, " or "), "the harness of the start")
+	for _, p := range [][2]string{{"model", a.Model}, {"effort", a.Effort}} {
+		if p[1] != "" {
+			s += ", " + p[0] + " " + p[1]
+		}
+	}
+	return s
+}
+
+func (a Agent) is(b Agent) bool {
+	return slices.Equal(a.Harness, b.Harness) && a.Model == b.Model && a.Effort == b.Effort
 }
 
 // Agents is the Agent of each write role of a layout. A plan's step holds those the Human was
@@ -53,6 +63,9 @@ func agentsOf(l *layout.Layout) Agents {
 	return out
 }
 
+// ErrAgents is a start refused as the agents of its plan changed.
+var ErrAgents = errors.New("the plan's agents changed")
+
 // hold refuses l, or err in its place, where it does not run the agents of a.
 func (a Agents) hold(l *layout.Layout, err error) error {
 	var why []string
@@ -71,13 +84,14 @@ func (a Agents) hold(l *layout.Layout, err error) error {
 			return "no such write role"
 		}
 		for _, role := range slices.Sorted(maps.Keys(all)) {
-			if was, is := say(a, role), say(now, role); was != is {
-				why = append(why, fmt.Sprintf("role %s of layout %s was approved as %s and is now %s", role, l.Name, was, is))
+			was, had := a[role]
+			if is, has := now[role]; had != has || !was.is(is) {
+				why = append(why, fmt.Sprintf("role %s of layout %s was approved as %q and is now %q", role, l.Name, say(a, role), say(now, role)))
 			}
 		}
 	}
 	if len(why) == 0 {
 		return nil
 	}
-	return &refusal.Refusal{Why: "the plan's agents changed: " + strings.Join(why, "; "), Step: "put the settings in config.yaml or the layout back and start or retry it again, or propose a new plan"}
+	return &refusal.Refusal{Cause: ErrAgents, Why: ErrAgents.Error() + ": " + strings.Join(why, "; "), Step: "put the settings in config.yaml or the layout back and start or retry it again, or propose a new plan"}
 }

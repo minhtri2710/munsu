@@ -264,6 +264,10 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 		if !ok {
 			opts.Layout, opts.Profile = s.Layout, s.Profile
 			h, err = opts.ResolveLayoutHarness(e, "munsu formula run", check)
+			if c := (*refusal.Refusal)(nil); errors.Is(err, task.ErrAgents) && errors.As(err, &c) {
+				// The plan has no run yet, so it can still be revised.
+				c.Step = fmt.Sprintf("put the settings in config.yaml or the layout back, or have the plan show the agents of now with munsu plan --name %s --digest %s and its steps, then ask again", name, d.Digest)
+			}
 			if err != nil {
 				return nil, fmt.Errorf("step %q: %w", s.ID, err)
 			}

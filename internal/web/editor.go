@@ -258,7 +258,7 @@ func (s *server) saveDraft(w http.ResponseWriter, r *http.Request, e task.Env, v
 		return status
 	}
 	if v.Previewed != shown {
-		v.Result = &outcome{Kind: kindRefused, Title: "Not saved yet", Why: "the draft changed since its preview", Step: "check the YAML below, then save"}
+		v.Result = &outcome{Kind: kindRefused, Title: "Not saved yet", Why: "the draft or the settings changed since its preview", Step: "check the YAML below, then save"}
 		return http.StatusConflict
 	}
 	digest, err := formula.Save(e, v.Def, v.Opened, confirmed)

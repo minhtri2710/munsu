@@ -689,14 +689,14 @@ func TestPlanAgents(t *testing.T) {
 		words   []string
 	}{
 		{"the profile", "fast", func(m *mergeRig) { profile(m, config.Profile{Harness: "fake", Model: "big", Effort: "high", Use: "x"}) },
-			[]string{"role soldier", "approved as fake and is now fake big high"}},
+			[]string{"role soldier", "approved as \"fake\" and is now \"fake, model big, effort high\""}},
 		{"the profile is gone", "fast", func(m *mergeRig) { m.e.Config.Profiles = nil }, []string{"no profile", "fast"}},
-		{"the layout", "", func(m *mergeRig) { setLayout(m, ", model: big") }, []string{"role soldier", "approved as fake and is now fake big"}},
+		{"the layout", "", func(m *mergeRig) { setLayout(m, ", model: big") }, []string{"role soldier", "approved as \"fake\" and is now \"fake, model big\""}},
 		{"the project's role", "", func(m *mergeRig) {
 			p := m.e.Config.Projects["p"]
 			p.Roles = map[string]config.Role{"soldier": {Model: "big"}}
 			m.e.Config.Projects["p"] = p
-		}, []string{"role soldier", "approved as fake and is now fake big"}},
+		}, []string{"role soldier", "approved as \"fake\" and is now \"fake, model big\""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -714,9 +714,9 @@ func TestPlanAgents(t *testing.T) {
 				{ID: "a", Layout: "one", Brief: "a"}, {ID: "b", Layout: "one", Profile: tc.profile, Needs: []string{"a"}, Brief: "b"}}}, "")
 			noErr(t, err)
 			opts := RunOptions{StartOpts: task.StartOpts{Project: "p"}}
-			refused := func(err error) {
+			refused := func(err error, step string) {
 				t.Helper()
-				for _, w := range append(tc.words, "propose a new plan") {
+				for _, w := range append(tc.words, step) {
 					if err == nil || !strings.Contains(err.Error(), w) {
 						t.Fatalf("%v, want %q", err, w)
 					}
@@ -725,7 +725,7 @@ func TestPlanAgents(t *testing.T) {
 			// The yes itself refuses what changed since the plan was shown, and makes no run.
 			tc.change(m)
 			_, err = Instantiate(m.e, "plan-1", nil, opts)
-			refused(err)
+			refused(err, "munsu plan --name plan-1 --digest ")
 			if _, err := ReadRun(m.e, id); err == nil {
 				t.Fatal("a refused plan has a run")
 			}
@@ -740,10 +740,10 @@ func TestPlanAgents(t *testing.T) {
 				_, err := l.Merge(context.Background(), m.e)
 				noErr(t, err)
 			}))
-			refused(task.DispatchQueue(context.Background(), m.e))
+			refused(task.DispatchQueue(context.Background(), m.e), "propose a new plan")
 			first := m.step("b").Task
 			_, err = Retry(m.e, id, "b", "")
-			refused(err)
+			refused(err, "propose a new plan")
 			if b := m.want("b", StateFailed); b.Task != first || task.IsTask(m.e.Home, b.Task) {
 				t.Fatalf("a refused retry left %+v", b.Attempts)
 			}
@@ -785,7 +785,7 @@ func TestPlanAgents(t *testing.T) {
 		noErr(t, err)
 		scout("  soldier: {harness: fake, count: 1, access: write, hand_in: true, headless: true, worktree: git-worktree, prompt: soldier.md}\n")
 		err = task.DispatchQueue(t.Context(), m.e)
-		if err == nil || !strings.Contains(err.Error(), "role soldier of layout scout was approved as no such write role and is now fake") {
+		if err == nil || !strings.Contains(err.Error(), "role soldier of layout scout was approved as \"no such write role\" and is now \"fake\"") {
 			t.Fatalf("a reader's step gained a writer: %v", err)
 		}
 		scout("")
