@@ -76,6 +76,7 @@ func TestConfig(t *testing.T) {
 		{"profile without harness refused", "profiles: {fast: {use: small edits}}", "profiles.fast: harness must name a harness"},
 		{"profile without use refused", "profiles: {fast: {harness: claude}}", "profiles.fast: use must say when to pick it"},
 		{"profile with a two-line use refused", "profiles: {fast: {harness: claude, use: \"a\\nb\"}}", "profiles.fast: use must say when to pick it"},
+		{"profile with a text-direction mark in use refused", "profiles: {fast: {harness: claude, use: \"a\\u202Eb\"}}", "profiles.fast: use holds U+202E"},
 		{"profile with a bad model refused", "profiles: {fast: {harness: claude, model: 'a b', use: x}}", "profiles.fast: model and effort must match"},
 		{"profile with a bad name refused", "profiles: {Fast: {harness: claude, use: x}}", "profiles.Fast: its name must match"},
 		{"unknown profile key refused", "profiles: {fast: {harness: claude, use: x, when: y}}", "when is not a key in a profile"},

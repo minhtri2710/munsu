@@ -162,7 +162,7 @@ func (l *lazyRegexp) String() string            { return l.pat }
 
 var (
 	roleRE   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^` + taskdir.RolePattern + `$`) })
-	TokenRE  = &lazyRegexp{pat: `^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,63}$`, re: sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,63}$`) })}
+	TokenRE  = &lazyRegexp{pat: config.TokenPattern, re: sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(config.TokenPattern) })}
 	reserved = []string{lead, "munsu"}
 	verbs    = []Verb{VerbReview, VerbRestart, VerbStop}
 )
@@ -503,20 +503,26 @@ func (l *Layout) Apply(c *config.Config, project string) *Layout {
 
 // Profile is l with every write role run as profile name of config.yaml: its harness, and its
 // model and effort, which replace the role's own even when the profile sets none. Read roles keep
-// theirs, so a step does not choose who reviews it.
-func (l *Layout) Profile(name string, p config.Profile) *Layout {
+// theirs, so a step does not choose who reviews it. A write role with args of its own is
+// refused: they were written for the layout's harness and may hold limits, so they are neither
+// passed to another harness nor dropped.
+func (l *Layout) Profile(name string, p config.Profile) (*Layout, error) {
 	applied := *l
 	applied.Roles = maps.Clone(l.Roles)
-	for rn, r := range applied.Roles {
+	for _, rn := range l.roleNames() {
+		r := applied.Roles[rn]
 		if r.Access != AccessWrite {
 			continue
+		}
+		if len(r.Args) > 0 {
+			return nil, &refusal.Refusal{Why: fmt.Sprintf("profile %s cannot run role %s of layout %s, which sets args %q", name, rn, l.Name, r.Args), Step: "name a layout whose write roles set no args, or drop the profile"}
 		}
 		from := "profiles." + name
 		r.Harness, r.Model, r.Effort = config.Names{p.Harness}, p.Model, p.Effort
 		r.HarnessFrom, r.ModelFrom, r.EffortFrom = from, from, from
 		applied.Roles[rn] = r
 	}
-	return &applied
+	return &applied, nil
 }
 
 func (l *Layout) Slots() int {

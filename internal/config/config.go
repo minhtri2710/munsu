@@ -15,10 +15,10 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
@@ -66,13 +66,15 @@ type Profile struct {
 	Use                    string `yaml:",omitempty"`
 }
 
-// MaxUse bounds a profile's use note.
-const MaxUse = 200
+// maxUse bounds a profile's use note.
+const maxUse = 200
+
+// TokenPattern is the form of a harness name, a model and an effort.
+const TokenPattern = `^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,63}$`
 
 var (
-	// ProfileRE is the form of a profile's name.
-	ProfileRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`) })
-	tokenRE   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,63}$`) })
+	profileRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`) })
+	tokenRE   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(TokenPattern) })
 )
 
 func (p Profile) check() string {
@@ -81,8 +83,11 @@ func (p Profile) check() string {
 		return "harness must name a harness"
 	case p.Model != "" && !tokenRE().MatchString(p.Model), p.Effort != "" && !tokenRE().MatchString(p.Effort):
 		return "model and effort must match " + tokenRE().String()
-	case strings.TrimSpace(p.Use) == "" || len(p.Use) > MaxUse || strings.ContainsFunc(p.Use, unicode.IsControl):
-		return fmt.Sprintf("use must say when to pick it, in one line of at most %d bytes", MaxUse)
+	case strings.TrimSpace(p.Use) == "" || len(p.Use) > maxUse || strings.ContainsAny(p.Use, "\n\t"):
+		return fmt.Sprintf("use must say when to pick it, in one line of at most %d bytes", maxUse)
+	}
+	if r, ok := esc.Hidden(p.Use); ok {
+		return fmt.Sprintf("use holds %U, a character that does not show; retype the note", r)
 	}
 	return ""
 }
@@ -282,8 +287,8 @@ func Parse(h store.Home, data []byte) (*Config, error) {
 	}
 	for name, p := range c.Profiles {
 		why := p.check()
-		if !ProfileRE().MatchString(name) {
-			why = "its name must match " + ProfileRE().String()
+		if !profileRE().MatchString(name) {
+			why = "its name must match " + profileRE().String()
 		}
 		if why != "" {
 			return nil, badConfig{fmt.Errorf("%s: profiles.%s: %s", h.Config(), name, why), true}

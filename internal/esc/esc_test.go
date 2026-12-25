@@ -43,6 +43,17 @@ func TestStrip(t *testing.T) {
 	}
 }
 
+func TestHidden(t *testing.T) {
+	for in, want := range map[string]rune{
+		"plain text\n\twith both": 0, "caf\u00e9 \u4e2d": 0,
+		"a\x1b[31m": 0x1b, "a\u009bb": 0x9b, "a\u202eb": 0x202e, "a\u200bb": 0x200b, "a\xffb": utf8.RuneError,
+	} {
+		if got, ok := Hidden(in); got != want || ok != (want != 0) {
+			t.Errorf("Hidden(%q) = %U, %v; want %U", in, got, ok, want)
+		}
+	}
+}
+
 func FuzzStrip(f *testing.F) {
 	for in := range stripCases {
 		f.Add(in)

@@ -146,7 +146,9 @@ func Verify(ctx context.Context, e Env, project, layoutName, profile, h string, 
 	}
 	l = l.Apply(e.Config, project)
 	if profile != "" {
-		l = l.Profile(profile, prof)
+		if l, err = l.Profile(profile, prof); err != nil {
+			return nil, err
+		}
 	}
 	if errs := LayoutErrors(e, l); len(errs) > 0 {
 		e.warn(fmt.Sprintf("layout %s does not validate, so munsu start refuses it: %s", l.Name, strings.Join(errs, "; ")))
