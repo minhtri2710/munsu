@@ -176,7 +176,7 @@ func TestWorkflowEditor(t *testing.T) {
 	if got := editorFields(t, body).Get("draft"); got != was {
 		t.Fatalf("disconnected: %s, want %s", got, was)
 	}
-	post("connect:0:1", nil, 200, "check-it no longer waits on build")
+	post("connect:0:1", nil, 200, "check-it no longer waits on build", "check-it loses its gate target")
 	if draftIn(t, body).Steps[1].Of != "" {
 		t.Fatal("still gates build")
 	}
@@ -184,6 +184,9 @@ func TestWorkflowEditor(t *testing.T) {
 	if d := draftIn(t, body).Steps[1]; d.Of != "build" || len(d.Needs) != 0 {
 		t.Fatalf("gate connected as %+v", d)
 	}
+	connected := editorFields(t, body).Get("draft")
+	post("connect:1:2", nil, 200, "ship no longer waits on check-it", "ship loses its condition")
+	post("undo", url.Values{"draft": {connected}}, 200)
 	post("pick:1", nil, 200)
 
 	// Removing a step others name says how they change, and only then changes them.

@@ -449,8 +449,8 @@ func (v *editorView) connect(from, to string) bool {
 	}
 	st, id := &v.Def.Steps[j], v.Def.Steps[i].ID
 	if slices.Contains(st.Needs, id) || st.Of == id {
+		v.Sel, v.Notes = j, append(append(v.Notes, st.ID+" no longer waits on "+id+"."), unlinkEffects(*st, id)...)
 		unlink(st, id)
-		v.Sel, v.Notes = j, append(v.Notes, st.ID+" no longer waits on "+id+".")
 		return true
 	}
 	if loop := v.loop(id, st.ID); loop != "" {
@@ -464,6 +464,20 @@ func (v *editorView) connect(from, to string) bool {
 	}
 	v.Sel, v.Notes = j, append(v.Notes, st.ID+" now waits on "+id+".")
 	return true
+}
+
+// unlinkEffects says what unlink takes from st besides its wait on the step id.
+func unlinkEffects(st formula.Step, id string) (out []string) {
+	if st.Join == formula.JoinAny && len(st.Needs) == 2 && slices.Contains(st.Needs, id) {
+		out = append(out, st.ID+" no longer joins any.")
+	}
+	if st.When != nil && st.When.Step == id {
+		out = append(out, st.ID+" loses its condition and runs whatever the outcome.")
+	}
+	if st.Of == id {
+		out = append(out, st.ID+" loses its gate target; choose another task before saving.")
+	}
+	return out
 }
 
 // unlink drops every reference of st to the step id.
@@ -565,18 +579,9 @@ func removalEffects(steps []formula.Step, i int) []string {
 			continue
 		}
 		if slices.Contains(st.Needs, id) {
-			note := st.ID + " no longer needs " + id
-			if st.Join == formula.JoinAny && len(st.Needs) == 2 {
-				note += " and no longer joins any"
-			}
-			out = append(out, note+".")
+			out = append(out, st.ID+" no longer needs "+id+".")
 		}
-		if st.When != nil && st.When.Step == id {
-			out = append(out, st.ID+" loses its condition and runs whatever the outcome.")
-		}
-		if st.Of == id {
-			out = append(out, st.ID+" loses its gate target; choose another task before saving.")
-		}
+		out = append(out, unlinkEffects(st, id)...)
 	}
 	return out
 }
