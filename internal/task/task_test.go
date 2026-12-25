@@ -1742,7 +1742,7 @@ func TestSeatInboxTaskID(t *testing.T) {
 			os.WriteFile(filepath.Join(in, "m1"), []byte("from: munsu\n\nnotice"), 0o600)
 			e := f.e
 			e.Task, e.Seat = tc.id, "soldier-1"
-			msgs, err := Inbox(e, "", false, false)
+			msgs, err := Inbox(e, "", "", false, false)
 			want(t, err, strings.ReplaceAll(tc.err, "HOME", f.e.Home.Root))
 			_, aerr := os.Lstat(filepath.Join(dir, "seats", "soldier-1", "rw", "ack", "m1"))
 			if read := len(msgs) == 1 && aerr == nil; read != (tc.err == "") {

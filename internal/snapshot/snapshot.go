@@ -80,7 +80,7 @@ type Task struct {
 	// Newest is the file name of the newest unacked message to the lead of a live task.
 	Newest string `json:"-"`
 	// UnackedNext is where the lead's unacked mail is, which a lead with no pane is never rung
-	// for: munsu inbox <id>, or a stopped task's record lead inbox.
+	// for: munsu inbox <id>, with the --uuid of a stopped run.
 	UnackedNext string `json:"unacked_next,omitempty"`
 	// InboxError is why the lead's inbox cannot be read, which may hold more than Unacked.
 	InboxError string `json:"inbox_error,omitempty"`
@@ -619,7 +619,7 @@ func stoppedView(r *task.Record, compact bool) Task {
 		v.Older = olderList(r.Older)
 	}
 	if v.Unacked > 0 {
-		v.UnackedNext = "its lead mail is in " + r.SeatDir("lead").Inbox() + "/"
+		v.UnackedNext = task.StoppedInbox(r.ID, r.UUID)
 	}
 	var serr error
 	rs, err := r.Task.Dir().Rounds()

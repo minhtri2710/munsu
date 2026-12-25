@@ -191,7 +191,7 @@ func TestConversationMail(t *testing.T) {
 	if out := page(); strings.Count(out, `"ack":`) != 1 || !strings.Contains(out, `"ack":"`+id+`"`) {
 		t.Errorf("unacked mail to the lead: %s", out)
 	}
-	_, err = Ack(f.e, "t1", []string{id})
+	_, err = Ack(f.e, "t1", "", []string{id})
 	noErr(t, err)
 	if after, err := c.Stamp(f.e, "t1", "soldier-1", ""); err != nil || after == before || strings.Contains(page(), `"ack":`) {
 		t.Errorf("acked mail to the lead: %v, stamp moved %t: %s", err, after != before, page())

@@ -860,9 +860,10 @@ func noMessage(timeout time.Duration, keep string) error {
 func (a *app) inboxCmd() *cobra.Command {
 	var all, wait, compact, peek bool
 	var ack []string
+	var uuid string
 	var timeout time.Duration
 	c := &cobra.Command{Use: "inbox [<id>]", Short: "Print and ack messages",
-		Long: "Print and ack messages: in a seat its own inbox, else the lead's of every live task, or with <id> of that task alone.", Args: args(0, 1), Annotations: opens(openWarn), GroupID: "seat",
+		Long: "Print and ack messages: in a seat its own inbox, else the lead's of every live task, or with <id> of that task alone. A stopped task's lead mail is read and acked with the --uuid munsu ls names for it.", Args: args(0, 1), Annotations: opens(openWarn), GroupID: "seat",
 		Example: `munsu inbox
 munsu inbox fix.login --all
 # wait for a message: ` + ui.Dur(inboxWait) + ` by default
@@ -874,13 +875,23 @@ munsu inbox --wait --peek --compact
 munsu inbox --ack ID --ack ID`,
 		RunE: func(c *cobra.Command, as []string) error {
 			id := strings.Join(as, "")
+			if c.Flags().Changed("uuid") {
+				if uuid == "" {
+					return errors.New("--uuid is empty; take the uuid of a run from munsu ls --json")
+				}
+				for _, f := range []string{"wait", "timeout"} {
+					if c.Flags().Changed(f) {
+						return fmt.Errorf("--uuid takes no --%s, as a stopped run gets no more mail to wait for; wait on a live task with munsu inbox <id> --wait", f)
+					}
+				}
+			}
 			if c.Flags().Changed("ack") {
 				for _, f := range []string{"peek", "all", "wait", "timeout", "compact"} {
 					if c.Flags().Changed(f) {
 						return fmt.Errorf("--ack takes no --%s; run munsu inbox --ack ID, one --ack per message", f)
 					}
 				}
-				done, err := task.Ack(a.e, id, ack)
+				done, err := task.Ack(a.e, id, uuid, ack)
 				if err != nil && len(done) == 0 {
 					return err
 				}
@@ -925,7 +936,7 @@ munsu inbox --ack ID --ack ID`,
 					return noMessage(timeout, again+" --wait")
 				}
 			} else {
-				msgs, err = task.Inbox(a.e, id, all, peek)
+				msgs, err = task.Inbox(a.e, id, uuid, all, peek)
 			}
 			if err != nil && len(msgs) == 0 {
 				return err
@@ -946,6 +957,7 @@ munsu inbox --ack ID --ack ID`,
 	c.Flags().DurationVar(&timeout, "timeout", inboxWait, "with --wait, give up after this long, a duration with a unit such as 30s or 5m, and exit 3")
 	c.Flags().BoolVar(&compact, "compact", false, "print each message's text whole with its frame as one word, and a path only for a cut preview")
 	c.Flags().BoolVar(&peek, "peek", false, "print without acking, each message with the id --ack takes")
+	c.Flags().StringVar(&uuid, "uuid", "", "read or ack the lead mail of the run of <id> with this uuid, live or stopped")
 	c.Flags().StringArrayVar(&ack, "ack", nil, "ack the message with this id from --peek; repeat for more, and an id acked already is no error")
 	return c
 }

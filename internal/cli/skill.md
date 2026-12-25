@@ -177,7 +177,7 @@ when its file is already in `~/.munsu/prompts/`.
 
 ## Watch
 
-`munsu ls` shows each task's seats, rounds, status lines and unacked mail, `queued` mail a `send` left that a stopped watcher has not routed yet, and one line naming each stopped record that holds unacked lead mail, of any age and even when its id is live again, with its stop time and the lead inbox to read, where a message with no file of its name in the `ack/` dir beside the inbox is unacked; the line stays until `munsu gc` removes the record, as reading the files acks nothing (`stopped_mail` in `--json`: `task`, `at`, `path`, `unacked`).
+`munsu ls` shows each task's seats, rounds, status lines and unacked mail, `queued` mail a `send` left that a stopped watcher has not routed yet, and one line naming each stopped record that holds unacked lead mail, of any age and even when its id is live again, with its stop time and the `munsu inbox <id> --uuid U` that reads and acks it; the line stays until that mail is acked or `munsu gc` removes the record, and reading the files acks nothing (`stopped_mail` in `--json`: `task`, `at`, `uuid`, `path`, `unacked`).
 `munsu dashboard` is that view live on a terminal, for the Human, of live tasks only, so a stopped task is not shown; its keys run attach, send,
 review, restart and stop, `x` only a spawned seat or a done task from its row, and `munsu help dashboard` lists them. Its capture
 pane ends, as `munsu ls <id>/<seat>` does, with why a seat has no capture and a dead seat's step, then a headless seat's activity.
@@ -317,7 +317,7 @@ restart the readers that have not voted, since `munsu review` ends that round at
 its silent readers absent.
 `munsu ls <id>` of a stopped task reads its record: why it stopped, its rounds, and each seat
 that ran with its last status; `munsu ls <id>/<seat>`, with or without `--transcript`, reads
-that seat's saved capture or transcript there. `munsu inbox <id>` of a stopped task refuses and names its record: the lead's mail is in the record's `seats/lead/inbox/`, and a `send` that raced the stop is not delivered, but the record keeps it.
+that seat's saved capture or transcript there. `munsu inbox <id>` of a stopped task refuses and names `munsu inbox <id> --uuid U`, which reads and acks the lead mail of that one run, with `--peek`, `--all` and `--ack ID` as for a live task but no `--wait`, also when a later task holds the id. A `send` that raced the stop is not delivered, but the record keeps it.
 `munsu start <id>` without a brief resumes a live task (a stopped id needs a brief), so `--project` is ignored.
 `munsu gc` removes the state of tasks stopped more than {{.GCOlder}} ago, the default `--older`;
 `--older D` takes a Go duration, such as `720h` or `90m`; `d` and `w` are refused. It removes the

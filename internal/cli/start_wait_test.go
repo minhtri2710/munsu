@@ -126,7 +126,7 @@ func (r *rig) failWait(t *testing.T, how string) {
 		if how == "timeout" {
 			return nil, task.ErrNoMessage
 		}
-		msgs, err := task.Inbox(e, id, false, false)
+		msgs, err := task.Inbox(e, id, "", false, false)
 		if err != nil || how == "read" {
 			return msgs, cmp.Or(err, errors.New("read failed"))
 		}

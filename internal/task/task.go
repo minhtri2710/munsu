@@ -114,8 +114,11 @@ const (
 	beforeParentLock
 	// beforeEntryWrite is between the mkdir of an index entry's dir and the entry's write.
 	beforeEntryWrite
-	// beforeUnindex is before each index entry removeDoneIndex removes.
+	// beforeUnindex is before each index entry removeDoneIndex removes, and before the last ack in
+	// a record clears its mail entry.
 	beforeUnindex
+	// beforeRecordLock is between an ack's open of a record's dir and its flock.
+	beforeRecordLock
 )
 
 func OS() *Sys {

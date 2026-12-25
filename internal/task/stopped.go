@@ -384,7 +384,12 @@ func syncDoneMailIndex(e Env, id, dir string) {
 	if mail, err := rec.UnackedMail(taskdir.Lead); len(mail) > 0 || err != nil {
 		MarkDoneMailIndex(e, recName)
 	} else {
+		e.Sys.hook(beforeUnindex)
 		ClearDoneMailIndex(e, recName)
+		// A notice Post linked since the read may have marked the entry before the clear.
+		if mail, err := rec.UnackedMail(taskdir.Lead); len(mail) > 0 || err != nil {
+			MarkDoneMailIndex(e, recName)
+		}
 	}
 }
 
@@ -685,7 +690,44 @@ func (r *Record) mailNotice() error {
 	if r.Why != "" {
 		why = " (" + r.Why + ")"
 	}
-	return &refusal.Refusal{Why: fmt.Sprintf("task %s stopped%s", r.ID, why), Step: "its lead mail is in " + r.SeatDir(taskdir.Lead).Inbox() + "/"}
+	return &refusal.Refusal{Why: fmt.Sprintf("task %s stopped%s", r.ID, why), Step: "read its lead mail with " + StoppedInbox(r.ID, r.UUID)}
+}
+
+// StoppedInbox is the command that reads and acks the lead mail of the stopped run uuid of id.
+func StoppedInbox(id, uuid string) string { return "munsu inbox " + id + " --uuid " + uuid }
+
+// holdRecord takes the flock of the record dir a lead's ack writes in, and does nothing for a live
+// task's dir. A delivery hook holds that flock while it runs, and gc while it moves the record
+// away, so a dir no longer at its path once the flock is held is one gc took.
+func holdRecord(e Env, id string, dir taskdir.Dir) (release func(), err error) {
+	if filepath.Dir(string(dir)) != e.Home.Done() {
+		return func() {}, nil
+	}
+	f, err := store.LockFile(syscall.LOCK_EX|syscall.LOCK_NB, func() (*os.File, error) {
+		f, err := os.OpenFile(string(dir), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
+		e.Sys.hook(beforeRecordLock)
+		return f, err
+	})
+	if err == nil {
+		var held, there fs.FileInfo
+		if held, err = f.Stat(); err == nil {
+			there, err = os.Lstat(string(dir))
+		}
+		if err == nil && !os.SameFile(held, there) {
+			err = fs.ErrNotExist
+		}
+		if err == nil {
+			return func() { store.Unflock(f) }, nil
+		}
+		store.Unflock(f)
+	}
+	switch {
+	case errors.Is(err, syscall.EWOULDBLOCK):
+		err = &refusal.Refusal{Why: fmt.Sprintf("the record of stopped task %s is in use by a delivery hook, munsu gc or another ack, so nothing was acked", id), Step: "try again shortly"}
+	case errors.Is(err, fs.ErrNotExist):
+		err = &refusal.Refusal{Why: fmt.Sprintf("munsu gc removed the record of stopped task %s, so nothing was acked", id), Step: "list the stopped mail left with munsu ls"}
+	}
+	return nil, err
 }
 
 // CouncilNotice keys t's council notice and names the dirs it sits in and the lead acks it in:
