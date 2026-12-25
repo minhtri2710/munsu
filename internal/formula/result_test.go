@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
@@ -45,6 +46,14 @@ func TestApproveRun(t *testing.T) {
 	seat.Task, seat.Seat = m.step("a").Task, "soldier-1"
 	m.refused(m.approve(seat, head), "only the lead")
 	m.refused(m.approve(m.e, head[:12]), head)
+	projects := m.e.Config.Projects
+	m.e.Config.Projects = map[string]config.Project{}
+	m.refused(m.approve(m.e, head), "not in config.yaml")
+	_, err := m.run().MergeCommand(t.Context(), m.e)
+	m.refused(err, "not in config.yaml")
+	_, err = Changes(t.Context(), m.e, m.id)
+	m.refused(err, "not in config.yaml")
+	m.e.Config.Projects = projects
 	git(t, m.repo, "update-ref", "refs/heads/"+m.run().Branch, m.run().Base)
 	m.refused(m.approve(m.e, head), "update-ref")
 	git(t, m.repo, "update-ref", "refs/heads/"+m.run().Branch, head)

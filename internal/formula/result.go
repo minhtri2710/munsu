@@ -37,6 +37,9 @@ func ApproveRun(ctx context.Context, e task.Env, id, sha string) (*Run, error) {
 		default:
 			return &refusal.Refusal{Why: fmt.Sprintf("formula run %s is %s, and only the result of one that is awaiting is approved", id, st), Step: "run munsu formula status " + id}
 		}
+		if err := r.known(e); err != nil {
+			return err
+		}
 		tip, err := r.branch().Tip(ctx, e)
 		if err != nil {
 			return err
@@ -80,6 +83,9 @@ func (r *Run) MergeCommand(ctx context.Context, e task.Env) (m MergeCommand, err
 			}
 			note("the work of step %s is NOT in the result: %s ended %s on %s%s", s.ID, d.Gate, d.Outcome, d.Sha, runs)
 		}
+	}
+	if err := r.known(e); err != nil {
+		return m, err
 	}
 	p, err := r.branch().Primary(ctx, e, r.BaseBranch, r.Head)
 	if err != nil {
@@ -151,5 +157,9 @@ func result(e task.Env, id string) (*Run, error) {
 	if err := leadOnly(e, "reads a run's changes"); err != nil {
 		return nil, err
 	}
-	return ReadRun(e, id)
+	r, err := ReadRun(e, id)
+	if err != nil {
+		return nil, err
+	}
+	return r, r.known(e)
 }

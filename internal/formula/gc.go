@@ -153,8 +153,8 @@ func (r *Run) collectable(ctx context.Context, e task.Env, keep func(step, why s
 			}
 		}
 	}
-	if e.Config.Projects[r.Project].Path == "" {
-		return keep("add the project to config.yaml again", "its project %s is not in config.yaml, so what its branch holds is not known", task.Quote(r.Project))
+	if err := r.known(e); err != nil {
+		return err
 	}
 	b := r.branch()
 	p, err := b.Primary(ctx, e, r.BaseBranch, r.Head)
