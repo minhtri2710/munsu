@@ -134,3 +134,30 @@ func TestTellKilled(t *testing.T) {
 		t.Fatalf("the ended run is still active: %v", err)
 	}
 }
+
+// TestMarksRepair: a repair keeps quiet of what waits on its own step alone, and of that only while
+// it can still turn it.
+func TestMarksRepair(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		p    RepairStatus
+		want []string
+	}{
+		{RepairStatus{State: RepairRunning}, nil},
+		{RepairStatus{State: RepairWaiting}, nil},
+		{RepairStatus{State: RepairWaiting, stuck: true}, []string{"the repair of step a, attempt 1 cannot be judged", "step ship blocked", "step last blocked"}},
+		{RepairStatus{State: RepairEnded}, []string{"step ship blocked", "step last blocked"}},
+	} {
+		r := Run{Steps: []RunStep{
+			{Step: Step{ID: "a"}, Attempts: []Attempt{{N: 1}}, State: StateRunning, Repairing: &tc.p},
+			{Step: Step{ID: "rv", Kind: KindReview, Of: "a"}, State: StateDone, Outcome: OutcomeFail},
+			{Step: Step{ID: "ship", Needs: []string{"rv"}}, State: StateBlocked},
+			{Step: Step{ID: "last", Needs: []string{"ship"}}, State: StateBlocked},
+			{Step: Step{ID: "b"}, Attempts: []Attempt{{N: 2}}, State: StateFailed},
+			{Step: Step{ID: "c", Needs: []string{"b"}}, State: StateBlocked},
+		}}
+		if got, want := r.marks(), append(tc.want, "step b failed, attempt 2", "step c blocked"); !slices.Equal(got, want) {
+			t.Errorf("%+v: told %q, want %q", tc.p, got, want)
+		}
+	}
+}
