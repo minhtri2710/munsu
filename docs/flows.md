@@ -57,7 +57,7 @@ steps:
   - {id: summarize, needs: [implement, document], brief: 'Summarize the change for ${topic}.'}
 ```
 
-With `app` initialized and its harnesses verified, set that project's `worktree: git-worktree` so the two writers can run in parallel. Start the watcher if it isn't running, then try:
+With `app` initialized and its harnesses verified, set that project's `worktree: git-worktree`, or name a layout whose write roles set it: a run refuses a step whose writer works in the primary checkout, a standing layout, and a gate on a layout with no hand-in. Start the watcher if it isn't running, then try:
 
 ```sh
 munsu formula run diamond --project app --var topic=checkout

@@ -218,9 +218,17 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 	for _, s := range steps {
 		r.Steps = append(r.Steps, RunStep{Step: s})
 	}
+	handsIn := map[string]bool{}
 	for i, s := range steps {
 		if s.kind() != KindTask {
 			continue
+		}
+		l, err := task.RunLayout(e, opts.Project, s.Layout)
+		if err != nil {
+			return nil, fmt.Errorf("step %q: %w", s.ID, err)
+		}
+		for _, role := range l.Roles {
+			handsIn[s.ID] = handsIn[s.ID] || role.HandIn
 		}
 		h, ok := harnesses[s.Layout]
 		if !ok {
@@ -240,6 +248,11 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 			if err := task.RepairLayout(e, opts.Project, s.Layout); err != nil {
 				return nil, fmt.Errorf("step %q: %w", s.ID, err)
 			}
+		}
+	}
+	for _, s := range steps {
+		if s.kind().gate() && !handsIn[s.Of] {
+			return nil, &refusal.Refusal{Why: fmt.Sprintf("step %q gates step %q, whose layout has no hand-in role, so there is no commit to judge", s.ID, s.Of), Step: "drop the gate, or name a layout with a hand-in role on the step"}
 		}
 	}
 	if r.Lead, err = task.AdoptLead(e, r.Project, layouts); err != nil {
