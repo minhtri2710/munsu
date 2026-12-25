@@ -58,11 +58,8 @@ func (w *watcher) handins(t *task.Task, s string) {
 			continue
 		}
 		var h taskdir.Answer
-		err := store.ReadYAML(p, 1<<20, &h)
-		if err == nil && h.Result != "" {
-			w.record(t, p, h)
-			continue
-		}
+		// The seat wrote the file, so a result in it is an unknown field, never munsu's answer.
+		err := store.ReadYAML(p, 1<<20, &h.Handin)
 		role, _ := t.Layout.SeatRole(s)
 		r := t.Layout.Roles[role]
 		if err == nil {

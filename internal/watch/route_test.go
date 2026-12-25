@@ -223,6 +223,10 @@ func TestHandinRefusals(t *testing.T) {
 			f.writeDone("t1", "soldier-1", taskdir.Handin{Sha: sha, Body: strings.Repeat("x", taskdir.MaxBody)})
 			return "soldier-1"
 		}, "ok"},
+		{"a result the seat wrote itself", func(f *fixture) string {
+			noErr(f.t, store.WriteYAML(f.sd("t1", "soldier-1").Done(), taskdir.Answer{Handin: taskdir.Handin{Sha: f.handIn("t1"), Body: "x"}, Result: "ok"}))
+			return "soldier-1"
+		}, "refused: *field result not found"},
 		{"done is a symlink", func(f *fixture) string {
 			f.handIn("t1")
 			p := f.sd("t1", "soldier-1").Done()
