@@ -197,3 +197,26 @@ func TestMarksRepair(t *testing.T) {
 		}
 	}
 }
+
+// TestRepairActing: munsu acts on a repair that is due, waits or runs, unless it waits for the lead.
+func TestRepairActing(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		p    *RepairStatus
+		want bool
+	}{
+		{nil, false},
+		{&RepairStatus{}, false},
+		{&RepairStatus{State: RepairDue}, true},
+		{&RepairStatus{State: RepairWaiting}, true},
+		{&RepairStatus{State: RepairWaiting, stuck: true}, false},
+		{&RepairStatus{State: RepairWaiting, onHold: true}, false},
+		{&RepairStatus{State: RepairRunning}, true},
+		{&RepairStatus{State: RepairEnded}, false},
+		{&RepairStatus{State: RepairPassed}, false},
+	} {
+		if got := tc.p.Acting(); got != tc.want {
+			t.Errorf("%+v: acting %v, want %v", tc.p, got, tc.want)
+		}
+	}
+}
