@@ -107,17 +107,19 @@ func TestRingGuards(t *testing.T) {
 	for _, tc := range []struct {
 		// lines is the screen, nil is idle; change is the screen 5s in, before lines again at 10s.
 		// bare: the host cannot ring its lead; noClaim: rung/ is a file; gone: the task leads no
-		// pane 5s in, then this one again at 10s; stop: the task stops during the last read.
-		row, held, logged          string
-		lines, change              []string
-		readErr, ringErr           error
-		bare, noClaim, gone, stop  bool
-		tasks, ring, claims, reads int
+		// pane 5s in, then this one again at 10s; early: one more read, 9s in; stop: the task stops
+		// during the last read.
+		row, held, logged                string
+		lines, change                    []string
+		readErr, ringErr                 error
+		bare, noClaim, gone, early, stop bool
+		tasks, ring, claims, reads       int
 	}{
 		{row: "an empty composer read 10s apart", tasks: 1, ring: 1, claims: 1, reads: 2},
 		{row: "two tasks led from one pane", tasks: 2, ring: 1, claims: 2, reads: 2},
 		{row: "the screen changes inside the 10s", change: []string{"ok again", "> "}, tasks: 1, ring: 1, claims: 1, reads: 4},
 		{row: "a draft typed and cleared inside the 10s", change: []string{"ok", "> keep me"}, tasks: 1, ring: 1, claims: 1, reads: 4},
+		{row: "the same screen 9s after the first read, then at 10s", early: true, tasks: 1, ring: 1, claims: 1, reads: 3},
 		{row: "the pane led by no task inside the 10s", gone: true, tasks: 1, ring: 1, claims: 1, reads: 3},
 		{row: "held", held: "herdr reads its agent working", tasks: 1, reads: 2},
 		{row: "a read error, logged once", readErr: errors.New("herdr down"), tasks: 1, reads: 2, logged: "read the lead's pane of task t1"},
@@ -170,7 +172,15 @@ func TestRingGuards(t *testing.T) {
 					t.Fatalf("rings %v 10s after the first read, 5s after the change; want none", f.host.rings)
 				}
 			}
-			f.clock = f.clock.Add(10 * time.Second)
+			wait := 10 * time.Second
+			if tc.early {
+				f.clock, wait = f.clock.Add(9*time.Second), time.Second
+				f.files()
+				if _, err := os.Lstat(filepath.Join(f.sd("t1", "lead").Rung(), "m1")); err == nil || len(f.host.rings) != 0 || lh.reads != 2 {
+					t.Fatalf("9s after the first read: rings %v, claimed %v, %d reads; want no ring and no claim after two reads", f.host.rings, err == nil, lh.reads)
+				}
+			}
+			f.clock = f.clock.Add(wait)
 			if tc.stop {
 				lh.onRead = func() { f.stopped("t1") }
 			}
@@ -186,7 +196,7 @@ func TestRingGuards(t *testing.T) {
 				len(logged) != map[bool]int{true: 1}[tc.logged != ""] || tc.logged != "" && !strings.Contains(logged[0], tc.logged) {
 				t.Fatalf("rings %v, %d claims, %d reads, notifies %v, logs %q", f.host.rings, claims, lh.reads, f.host.notifies, f.logs)
 			}
-			if tc.ring == 0 || tc.tasks > 1 || tc.change != nil || tc.gone {
+			if tc.ring == 0 || tc.tasks > 1 || tc.change != nil || tc.gone || tc.early {
 				return
 			}
 			for range 30 {

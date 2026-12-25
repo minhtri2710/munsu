@@ -13,6 +13,10 @@
       "value": "solo",
       "source": "set"
     },
+    "run_rings": {
+      "value": 5,
+      "source": "default"
+    },
     "roles": {
       "reviewer": {
         "harness": [

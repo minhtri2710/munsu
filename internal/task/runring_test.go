@@ -130,6 +130,32 @@ func TestRunRings(t *testing.T) {
 			t.Fatalf("rings once it is there: %+v, %v", rs, err)
 		}
 	})
+	t.Run("mail acked at the limit without a read", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		one := 1
+		f.e.Config.Defaults.RunRings = &one
+		id := NewUUID()
+		noErr(t, os.MkdirAll(f.e.Home.FormulaRuns(id), 0o700))
+		noErr(t, TellRun(f.e, id, "app", "lead:%1", 1, "x"))
+		rs, err := RunRings(f.e)
+		if noErr(t, err); len(rs) != 1 {
+			t.Fatalf("rings %+v", rs)
+		}
+		noErr(t, rs[0].Claim(f.e))
+		quiet := func(want int) {
+			t.Helper()
+			if fs, err := QuietRuns(f.e); err != nil || len(fs) != want {
+				t.Fatalf("quiet runs %+v, %v; want %d", fs, err, want)
+			}
+		}
+		quiet(1)
+		msgs, err := LookInbox(f.e, "", "", false)
+		noErr(t, err)
+		_, err = Ack(f.e, "", "", []string{msgs[0].ID})
+		noErr(t, err)
+		quiet(0)
+	})
 	t.Run("a run led from no pane", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)

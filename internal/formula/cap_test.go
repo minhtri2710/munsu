@@ -51,4 +51,12 @@ func TestRunCap(t *testing.T) {
 	noErr(t, os.WriteFile(p, was, 0o600))
 	m.pump()
 	m.want("b", StateRunning)
+
+	// Another run has slots of its own.
+	m.e.Config.MaxRunTasks = 1
+	r, err := Instantiate(m.e, "f", nil, RunOptions{StartOpts: task.StartOpts{Project: "p"}})
+	noErr(t, err)
+	m.id = r.ID
+	m.pump()
+	m.want("a", StateRunning)
 }

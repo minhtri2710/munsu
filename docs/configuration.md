@@ -34,6 +34,10 @@ If a headless turn hangs, inspect `munsu ls <id> --spend` and let the watcher en
 
 `max_tasks` (16 unless set) is how many live tasks this home may have, and `max_run_tasks` (8 unless set) how many of them one formula run may have. Both are top-level keys; a formula or plan sets neither. A step over `max_run_tasks` stays queued without failing, and other runs and tasks go on; `munsu queue` and `munsu formula status` name the steps that hold the slots. A slot is held until the step's task is stopped, also while it waits for you, while it is repaired, or when it was dropped and its task still runs. A new attempt needs a slot of its own.
 
+## Rings of a formula run
+
+`defaults.run_rings` (5 unless set) is how many rings in a row for one formula run its lead may leave unread before munsu rings no more for it; its mail is still written. `0` rings never, and a negative value is refused. See [what the lead is told](flows.md#what-the-lead-is-told).
+
 ## Schedules
 
 The [workbench](workbench.md#schedules) can add, pause, resume, run and remove schedules.

@@ -4,6 +4,7 @@
 │ host           tmux                      [set]                               │
 │ worktree       direct                    [default]                           │
 │ layout         solo                      [set]                               │
+│ run rings      5 (left unread)           [default]                           │
 │ role reviewer  pi, claude · effort high  [set]                               │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Top level ──────────────────────────────────────────────────────────────────╮

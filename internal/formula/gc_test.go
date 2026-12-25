@@ -126,6 +126,15 @@ func TestGC(t *testing.T) {
 	if c := m.gc(true); c.Unacked != 2 || m.tip() != head || m.rings() != 2 {
 		t.Fatalf("dry: %+v, branch at %s, %d rings", c, m.tip(), m.rings())
 	}
+	// The plan file of that name of another run stays.
+	formula, err := os.ReadFile(m.e.Home.Formulas("f.yaml"))
+	noErr(t, err)
+	noErr(t, os.WriteFile(m.e.Home.Formulas("f.yaml"), append(slices.Clone(formula), "plan: {id: "+other+", project: p, goal: g}\n"...), 0o600))
+	noErr(t, m.run().dropPlan(m.e))
+	if _, err := os.Lstat(m.e.Home.Formulas("f.yaml")); err != nil {
+		t.Fatalf("another run's plan went: %v", err)
+	}
+	noErr(t, os.WriteFile(m.e.Home.Formulas("f.yaml"), formula, 0o600))
 	main := git(t, m.repo, "rev-parse", "main")
 	m.gc(false)
 	records(1, false)
