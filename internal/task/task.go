@@ -100,6 +100,8 @@ const (
 	beforeStart
 	// beforeHeldLook is between isStray's look for task.yaml and its look for a holder.
 	beforeHeldLook
+	// betweenCreatingLooks is between creating's look at the staged dirs and its look at tasks/<id>.
+	betweenCreatingLooks
 	// afterStartDir is right after makeStartDir's rename puts a start's dir at tasks/<id>.
 	afterStartDir
 	// beforeSeatClaim is after a create's task flock and before it claims its seats.

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -600,6 +601,10 @@ func TestReclaimAbandonedCreatingDir(t *testing.T) {
 		id.Program = strings.Repeat("x", proc.MaxProgram)
 		return id, err
 	}
+	run := NewUUID()
+	if r, err := FindRun(f.e, "long1", run); err != nil || r.State != RunAbsent {
+		t.Fatalf("FindRun with no start = %+v, %v; want absent", r, err)
+	}
 	// A start's dir is held from the moment it is at its id: no reader takes it for a stray.
 	published := false
 	once(f.e.Sys, afterStartDir, func() {
@@ -612,6 +617,15 @@ func TestReclaimAbandonedCreatingDir(t *testing.T) {
 	made, held, err := makeStartDir(f.e, &Task{ID: "long1", dir: taskdir.Dir(long)}, StartOpts{})
 	noErr(t, err)
 	made.Close()
+	// A start whose dir moves from its stage to its id while munsu looks is still seen.
+	stage := f.e.Home.Tasks(stagePrefix("long1") + "1")
+	noErr(t, os.Rename(long, stage))
+	move := sync.OnceFunc(func() { noErr(t, os.Rename(stage, long)) })
+	at(f.e.Sys, betweenCreatingLooks, move)
+	if r, err := FindRun(f.e, "long1", run); err != nil || r.State != RunStarting {
+		t.Errorf("FindRun as the start's dir moves to its id = %+v, %v; want starting", r, err)
+	}
+	move()
 	store.Unflock(held)
 	if !published {
 		t.Fatal("the start's dir was never seen at its id")
