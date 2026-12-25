@@ -199,6 +199,14 @@ func TestPlan(t *testing.T) {
 	if _, err := SavePlan(h, edited, digest); !errors.Is(err, ErrPlanRan) {
 		t.Fatalf("revision after the run: %v", err)
 	}
+	again := edited
+	again.Name = "plan-2"
+	if _, err := SavePlan(h, again, ""); !errors.Is(err, ErrPlanRan) {
+		t.Fatalf("a new plan under the run's ID: %v", err)
+	}
+	if _, err := SavePlan(h, edited, ""); !errors.Is(err, ErrExists) {
+		t.Fatalf("a replayed write after the run: %v", err)
+	}
 }
 
 func TestSaveFollowsNoLink(t *testing.T) {

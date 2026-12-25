@@ -117,8 +117,13 @@ func save(h store.Home, d Definition, opened string, confirmed bool, may func(ol
 
 	block := &refusal.Refusal{Why: "a save cannot add, change or remove the plan block of formula " + d.Name, Step: "propose a new plan, or save the steps as a formula with no plan block"}
 	if opened == "" {
-		if _, err := rt.Lstat(file); errors.Is(err, fs.ErrNotExist) && !may(nil) {
-			return "", block
+		if _, err := rt.Lstat(file); errors.Is(err, fs.ErrNotExist) {
+			if !may(nil) {
+				return "", block
+			}
+			if err := d.ran(h); err != nil {
+				return "", err
+			}
 		}
 		err := store.WriteFileExclAt(rt, file, data, 0o600)
 		if errors.Is(err, fs.ErrExist) {
@@ -146,12 +151,8 @@ func save(h store.Home, d Definition, opened string, confirmed bool, may func(ol
 	if !may(was.Plan) {
 		return "", block
 	}
-	if p := was.Plan; p != nil {
-		if _, err := os.Lstat(h.FormulaRuns(p.ID, "run.yaml")); err == nil {
-			return "", &refusal.Refusal{Why: fmt.Sprintf("plan %s already has its run %s", d.Name, p.ID), Step: "propose a new plan for the change", Cause: ErrPlanRan}
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return "", err
-		}
+	if err := was.ran(h); err != nil {
+		return "", err
 	}
 	if loss := losses(old); loss != nil && !confirmed {
 		return "", loss
@@ -164,6 +165,20 @@ func save(h store.Home, d Definition, opened string, confirmed bool, may func(ol
 		return "", err
 	}
 	return digestOf(data), nil
+}
+
+// ran refuses a save of plan d once the run its id names exists.
+func (d Definition) ran(h store.Home) error {
+	if d.Plan == nil {
+		return nil
+	}
+	_, err := os.Lstat(h.FormulaRuns(d.Plan.ID, "run.yaml"))
+	if err == nil {
+		return &refusal.Refusal{Why: fmt.Sprintf("plan %s already has its run %s", d.Name, d.Plan.ID), Step: "propose a new plan for the change", Cause: ErrPlanRan}
+	} else if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 func digestOf(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
