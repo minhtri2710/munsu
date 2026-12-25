@@ -81,6 +81,10 @@ type RunStep struct {
 	drops    bool
 	decided  Outcome
 	launch   *Launch
+	// SeatFailed is the failed seat a held step waits on, nil for one held for its merge.
+	SeatFailed *task.SeatFailure `yaml:"-" json:"-"`
+	// roundsUp is the hand-in a held step waits on the lead for at its max_rounds, "" for none.
+	roundsUp string
 }
 
 // Attempt is one try of a step. Task and UUID name the task it ran, or for a gate the task of its
@@ -112,7 +116,8 @@ const (
 	StatePending State = "pending"
 	// StateRunning is a task that runs or has a stop apply pending, or a gate awaiting its outcome.
 	StateRunning State = "running"
-	// StateHeld is a task whose passed hand-in munsu could not merge or stop, and Error says why.
+	// StateHeld is a task whose passed hand-in munsu could not merge or stop, or that waits on a
+	// seat whose harness failed, and Error says why.
 	StateHeld   State = "held"
 	StateDone   State = "done"
 	StateFailed State = "failed"
@@ -517,7 +522,45 @@ func (r *Run) read(e task.Env) error {
 	}
 	r.repairs(e)
 	r.merges(e)
+	r.failures(e)
 	return nil
+}
+
+// planRounds is the max_rounds of a plan's step whose layout sets none.
+const planRounds = 3
+
+// failures holds each running task step that waits on the lead: on a seat whose harness reported
+// a failed turn, until it starts it again, or at its max_rounds, until it allows one more.
+func (r *Run) failures(e task.Env) {
+	for i := range r.Steps {
+		s := &r.Steps[i]
+		s.SeatFailed, s.roundsUp = nil, ""
+		// One with a launch is about to be merged or repaired, as when the Human approved a hand-in
+		// its review failed, and waits on nobody, as does one whose attempt was given up.
+		if s.kind() != KindTask || s.State != StateRunning || s.launch != nil || s.replacing() {
+			continue
+		}
+		switch f, err := task.StepFailure(e, task.TaskRef{ID: s.Task, UUID: s.uuid()}); {
+		case err != nil:
+			s.Error = cmp.Or(s.Error, err.Error())
+		case f != nil:
+			s.State, s.Error, s.SeatFailed = StateHeld, f.Why, f
+		default:
+			t, err := task.LoadAs(e, s.Task, s.uuid())
+			if err == nil {
+				err = t.RoundsUp()
+			}
+			if errors.Is(err, task.ErrRounds) {
+				// RoundsUp read that hand-in to refuse.
+				if sha, herr := t.HandInSha(); herr == nil {
+					s.State, s.roundsUp = StateHeld, sha
+				}
+			}
+			if err != nil {
+				s.Error = cmp.Or(s.Error, err.Error())
+			}
+		}
+	}
 }
 
 // write saves r, whose run lock the caller holds.
@@ -675,6 +718,11 @@ func (r *Run) advance(e task.Env) error {
 		}
 		withdrawn = true
 	}
+	// A retry of the lead's added its attempt before this pass.
+	fresh := slices.ContainsFunc(r.Steps, func(s RunStep) bool {
+		a, ok := s.current()
+		return ok && s.kind() == KindTask && !a.Queued && !a.Withdrawn
+	})
 	var batch []task.QueueTask
 	for _, s := range r.Steps {
 		a, ok := s.current()
@@ -682,10 +730,13 @@ func (r *Run) advance(e task.Env) error {
 			continue
 		}
 		// An attempt queued and not started is given again, so a need retried since is its after.
-		if a.Queued && !(added && !s.last.Absent && (s.last.State == task.QueuePending || s.last.State == task.QueueBlocked)) {
+		if a.Queued && !(fresh && !s.last.Absent && (s.last.State == task.QueuePending || s.last.State == task.QueueBlocked)) {
 			continue
 		}
 		k := task.QueueTask{TaskRef: task.TaskRef{ID: a.Task, UUID: a.UUID}, Brief: r.brief(e, &s), Layout: s.Layout, Profile: s.Profile, Harness: s.Harness, Workflow: r.ID + "/" + s.ID}
+		if r.Asked == "" {
+			k.MaxRounds = planRounds
+		}
 		for _, id := range s.Needs {
 			if n := r.Steps[stepIndex(r.Steps, id)]; n.kind() == KindTask && n.State != StateSkipped && n.State != StateDropped {
 				if na, ok := n.current(); ok {
@@ -794,11 +845,20 @@ func (s *RunStep) again(e task.Env, prefix string, i int) error {
 	return nil
 }
 
-// CheckRetry reports whether the lead can replace the current attempt.
+// waits is whether s is held for the lead to judge its live attempt: on a failed seat, or at its
+// max_rounds.
+func (s *RunStep) waits() bool {
+	return s.State == StateHeld && (s.SeatFailed != nil || s.roundsUp != "")
+}
+
+// CheckRetry reports whether a retry of s needs nothing given up: its attempt ended, or its merge
+// or its stop is tried again.
 func (s RunStep) CheckRetry() error {
 	switch {
 	case s.kind() != KindTask:
 		return fmt.Errorf("step %q is a %s step; retry the task step %q it gates", s.ID, s.kind(), s.Of)
+	case s.waits():
+		return fmt.Errorf("step %q keeps its attempt: %s", s.ID, s.Error)
 	case s.State == StateHeld || s.State == StateDropped && s.Dropped.Error != "":
 		return nil
 	case s.State != StateFailed:
@@ -813,11 +873,25 @@ func (s RunStep) CheckRetry() error {
 }
 
 // Retry starts a new attempt of the task step step of run id, whose current attempt failed for
-// good or is gone, as a cancel leaves it; one that is held keeps its attempt and is merged again. An attempt that may still act, or whose end cannot be
-// read, is never replaced. A profile, unless "", is what the new attempt and later ones run as.
+// good or is gone, as a cancel leaves it. One held for its merge keeps its attempt and is merged
+// again; one that waits on the lead has its live attempt, which attempt must name, replaced. Any
+// other that may still act, or whose end cannot be read, is refused. A profile, unless "", is what
+// the new attempt and later ones run as.
 func Retry(e task.Env, id, step, attempt, profile string) (*Run, error) {
 	if err := leadOnly(e, "retries a step"); err != nil {
 		return nil, err
+	}
+	r, err := ReadRun(e, id)
+	if err != nil {
+		return nil, err
+	}
+	if i := stepIndex(r.Steps, step); i >= 0 && r.Steps[i].waits() {
+		return replace(e, id, step, attempt, profile, func(s *RunStep) error {
+			if !s.waits() {
+				return fmt.Errorf("step %q is %s and waits on nobody; refresh the run", step, s.State)
+			}
+			return nil
+		})
 	}
 	as, err := reprofile(e, id, step, profile)
 	if err != nil {
@@ -1165,14 +1239,27 @@ func (s *RunStep) block(why string) { s.State, s.Error = StateBlocked, why }
 // State is the run's: running while a step may still move, failed once none may and one
 // failed or was blocked, or a gate ended its other outcome with no step branching on it; else
 // done.
+// fails is whether s fails r by itself: a failed task, or a gate's other outcome no step takes.
+func (r *Run) fails(s RunStep) bool {
+	return s.State == StateFailed || s.State == StateDone && s.kind().gate() && s.Outcome != outcomes[s.kind()][0] && !r.branches(s.ID, s.Outcome)
+}
+
+// Failed are the ids of the steps that fail r, without those they block.
+func (r *Run) Failed() (ids []string) {
+	for _, s := range r.Steps {
+		if r.fails(s) {
+			ids = append(ids, s.ID)
+		}
+	}
+	return ids
+}
+
 func (r *Run) State() State {
 	bad := false
 	for _, s := range r.Steps {
 		switch s.State {
-		case StateFailed, StateBlocked:
-			bad = true
-		case StateDone:
-			bad = bad || s.kind().gate() && s.Outcome != outcomes[s.kind()][0] && !r.branches(s.ID, s.Outcome)
+		case StateFailed, StateBlocked, StateDone:
+			bad = bad || s.State == StateBlocked || r.fails(s)
 		case StateSkipped:
 		case StateDropped:
 			if s.stopsDropped() {

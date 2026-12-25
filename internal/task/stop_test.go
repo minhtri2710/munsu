@@ -1796,8 +1796,15 @@ func TestStopReusedID(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	var last string
+	spans := map[string]Span{}
 	for i := range 2 {
 		tk := f.mustStart("t1")
+		live, err := SpanOf(f.e, "t1", tk.UUID)
+		noErr(t, err)
+		if live.Start.IsZero() || !live.End.IsZero() || live.Harness == "" {
+			t.Fatalf("span of the live run %+v, want a start, a harness and no end", live)
+		}
+		spans[tk.UUID] = live
 		// Records of t1 at this second and the next, as an earlier stop of t1 in it leaves.
 		// The clock is read once: two reads that straddle a second would leave a gap.
 		now := time.Now().UTC().Unix()
@@ -1811,6 +1818,32 @@ func TestStopReusedID(t *testing.T) {
 			t.Fatalf("stop %d left t1 live: %v", i+1, err)
 		}
 		last = tk.UUID
+	}
+	for uuid, live := range spans {
+		if sp, err := SpanOf(f.e, "t1", uuid); err != nil || !sp.Start.Equal(live.Start) || sp.End.IsZero() {
+			t.Errorf("span of stopped run %s is %+v, %v, want the start %v and an end", uuid, sp, err, live.Start)
+		}
+	}
+	// The harness is the writer's, whichever seat launched first; with no hand-in role, the first's.
+	for handsIn, want := range map[bool]Span{true: {Harness: "writes"}, false: {Harness: "reads", First: true}} {
+		tk := f.mustStart(fmt.Sprintf("h%v", handsIn))
+		for name, r := range tk.Layout.Roles {
+			r.HandIn = r.HandIn && handsIn
+			tk.Layout.Roles[name] = r
+		}
+		noErr(t, tk.dir.WriteYAML(tk.dir.LayoutYAML(), tk.Layout))
+		noErr(t, tk.dir.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), taskdir.Seat{Role: "soldier", Harness: "writes", Gen: 1}))
+		noErr(t, os.Remove(tk.dir.Events()))
+		for _, ev := range []taskdir.Event{{Kind: taskdir.EventTaskStarted}, {Kind: taskdir.EventSeatLaunched, Seat: "reviewer-1", Harness: "reads"}} {
+			_, err := tk.dir.AppendEvent(ev)
+			noErr(t, err)
+		}
+		if sp, err := SpanOf(f.e, tk.ID, tk.UUID); err != nil || sp.Harness != want.Harness || sp.First != want.First || sp.Start.IsZero() {
+			t.Errorf("a hand-in role %v: span %+v, %v", handsIn, sp, err)
+		}
+	}
+	if sp, err := SpanOf(f.e, "t1", NewUUID()); sp != (Span{}) || err != nil {
+		t.Errorf("a run that never was has span %+v, %v", sp, err)
 	}
 	r, err := Stopped(f.e, "t1")
 	if err != nil || r.UUID != last {

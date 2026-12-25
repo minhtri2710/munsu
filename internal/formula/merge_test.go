@@ -2,7 +2,9 @@ package formula
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,15 +30,15 @@ type mergeRig struct {
 	id   string
 }
 
-const mergeHarness = "name: fake\nversion_cmd: [echo, '1.0']\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\nprompt_arg: ['{prompt}']\nheadless: {args: [--print], format: claude-stream-json}\n"
+const mergeHarness = "name: fake\nversion_cmd: [echo, '1.0']\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\nmodel: [--model, '{model}']\nprompt_arg: ['{prompt}']\nheadless: {args: [--print], format: claude-stream-json}\n"
 
 func newMerge(t *testing.T, checks []config.RequiredCheck, steps string) *mergeRig {
 	t.Helper()
-	return newMergeIn(t, "git-worktree", checks, steps)
+	return newMergeIn(t, "git-worktree", "", checks, steps)
 }
 
-// newMergeIn is newMerge with the writers' trees of provider.
-func newMergeIn(t *testing.T, provider string, checks []config.RequiredCheck, steps string) *mergeRig {
+// newMergeIn is newMerge with the writers' trees of provider and more in its layout.
+func newMergeIn(t *testing.T, provider, more string, checks []config.RequiredCheck, steps string) *mergeRig {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	noErr(t, err)
@@ -54,7 +56,7 @@ func newMergeIn(t *testing.T, provider string, checks []config.RequiredCheck, st
 		h.Harnesses("fake.yaml"): mergeHarness,
 		h.Verified():             "rows:\n- {harness: fake, version: '1.0', provider: git-worktree, args: " + key + ", headless: true}\n- {harness: fake, version: '1.0', provider: " + provider + ", args: " + key + ", headless: true, writer: true}\n",
 		h.Layouts("one.yaml"): "name: one\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, headless: true, worktree: " + provider + ", prompt: soldier.md}\n" +
-			"  reviewer: {harness: fake, count: 1, access: read, headless: true, prompt: reviewer.md}\n",
+			"  reviewer: {harness: fake, count: 1, access: read, headless: true, prompt: reviewer.md}\n" + more,
 		h.Formulas("f.yaml"): "name: f\nsteps:\n" + steps,
 	} {
 		noErr(t, os.MkdirAll(filepath.Dir(p), 0o700))
@@ -499,6 +501,190 @@ func TestStepStart(t *testing.T) {
 }
 
 // TestMergeNoHandIn: a step whose layout hands nothing in is done once stopped, and merges nothing.
+// TestStepSeatFailed: a step whose writer or reader met a provider's error is held until that seat
+// starts again, with munsu's words for a known kind and the provider's for another. It is never
+// retried, no reader's failure is a verdict, and what is handed in is not held. A model it cannot
+// use ends with a new attempt on another.
+func TestStepSeatFailed(t *testing.T) {
+	t.Parallel()
+	m := newMerge(t, nil, "  - {id: a, brief: a}\n  - {id: b, needs: [a], brief: b}\n")
+	// fail ends seat's run gen as its collect and its exit notice leave it.
+	fail := func(seat, class string, kept bool) {
+		t.Helper()
+		sd := m.dir("a").Seat(seat)
+		st, _, err := sd.ReadSeat()
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if st == nil || st.Role == "" {
+			st = &taskdir.Seat{Role: "reviewer", Harness: "fake", Gen: 1}
+		}
+		st.Collected, st.Failure = st.Gen, &taskdir.Failure{Gen: st.Gen, Class: class, Text: "said the provider\n" + strings.Repeat("x", 400)}
+		noErr(t, os.MkdirAll(filepath.Dir(sd.SeatYAML()), 0o700))
+		noErr(t, m.dir("a").WriteYAML(sd.SeatYAML(), st))
+		if kept {
+			noErr(t, sd.KeepExit(st.Gen, taskdir.ExitedOwn))
+		}
+	}
+	fail("soldier-1", harness.FailedLimit, false)
+	m.want("a", StateRunning)
+	if _, err := Retry(m.e, m.id, "a", m.uuid("a"), ""); err == nil || m.step("a").Attempts[0].Replaced != nil {
+		t.Fatalf("a running step that waits on nobody was given up: %v", err)
+	}
+	fail("soldier-1", harness.FailedLimit, true)
+	s := m.want("a", StateHeld, "/soldier-1: ", "wait until it ends", "munsu restart "+m.step("a").Task+"/soldier-1")
+	// The report names the restart of that seat at that generation, and none where it would not help.
+	next := func() []Next {
+		t.Helper()
+		rep, err := Report(context.Background(), m.e, m.id)
+		noErr(t, err)
+		return rep.Steps[0].Next
+	}
+	if n := next(); len(n) != 1 || n[0] != (Next{"munsu restart " + s.Task + "/soldier-1 --uuid " + s.uuid() + " --gen 1", false}) {
+		t.Fatalf("next of a failed seat: %+v", n)
+	}
+	if _, err := Retry(m.e, m.id, "a", "", ""); s.SeatFailed.Seat != "soldier-1" || s.SeatFailed.Gen != 1 || strings.Contains(s.Error, "provider") || err == nil || len(m.step("a").Attempts) != 1 {
+		t.Fatalf("held as %q, retry %v", s.Error, err)
+	}
+	fail("soldier-1", harness.FailedUnknown, true)
+	if _, said, _ := strings.Cut(m.want("a", StateHeld).Error, "It said: "); said != "said the provider "+strings.Repeat("x", 300-len("said the provider ")) {
+		t.Fatalf("the provider's words are %q", said)
+	}
+	fail("soldier-1", harness.FailedModel, true)
+	m.want("a", StateHeld, "munsu formula retry "+m.id+" a --attempt "+s.uuid()+" --profile P")
+	if n := next(); len(n) != 0 {
+		t.Fatalf("next of a model the seat cannot use: %+v", n)
+	}
+	var ad harness.Adapter
+	noErr(t, store.DecodeYAML([]byte(mergeHarness), &ad))
+	for p, edit := range map[string][2]string{
+		m.e.Home.Layouts("one.yaml"): {"write, hand_in", "write, model: m2, hand_in"},
+		m.e.Home.Verified():          {"rows:\n", "rows:\n- {harness: fake, version: '1.0', provider: git-worktree, args: " + ad.ArgsKey("m2", "", nil) + ", headless: true, writer: true}\n"},
+	} {
+		b, err := os.ReadFile(p)
+		noErr(t, err)
+		noErr(t, os.WriteFile(p, []byte(strings.Replace(string(b), edit[0], edit[1], 1)), 0o600))
+	}
+	kept := m.handIn("a", "kept.txt", "k\n")
+	fail("soldier-1", harness.FailedModel, true)
+	_, err := Retry(m.e, m.id, "a", s.uuid(), "")
+	noErr(t, err)
+	// Its seat's failure no longer holds it.
+	m.want("a", StateRunning, "then starts a new attempt")
+	m.pump()
+	s = m.want("a", StateRunning)
+	if b := s.Attempts[0].Replaced.Branches; len(b) != 1 || git(t, m.repo, "rev-parse", b[0]) != kept {
+		t.Fatalf("kept %v, want one at %s", b, kept)
+	}
+	if tk, err := task.Load(m.e, s.Task); err != nil || tk.Layout.Roles["soldier"].Model != "m2" || len(s.Attempts) != 2 {
+		t.Fatalf("attempts %+v, %v", s.Attempts, err)
+	}
+	fail("soldier-1", harness.FailedBilling, true)
+	m.want("a", StateHeld)
+	noErr(t, task.Restart(context.Background(), m.e, s.Task, "soldier-1", false, "", ""))
+	m.want("a", StateRunning)
+	// The restarted run's end is its own, not the failure of the run before it.
+	noErr(t, m.dir("a").Seat("soldier-1").KeepExit(2, taskdir.ExitedOwn))
+	m.want("a", StateRunning)
+
+	sha := m.handIn("a", "a.txt", "a\n")
+	fail("reviewer-1.r1", harness.FailedLogin, true)
+	m.want("a", StateHeld, "/reviewer-1.r1: ", "log in")
+	if rs, err := m.dir("a").Rounds(); err != nil || rs[len(rs)-1].Outcome != taskdir.RoundOpen {
+		t.Fatalf("rounds %+v, %v", rs, err)
+	}
+	fail("reviewer-1.r1", harness.FailedModel, true)
+	if s := m.want("a", StateHeld, "in its layout, then munsu formula retry "+m.id+" a --attempt "+m.uuid("a")+" starts"); strings.Contains(s.Error, "--profile") {
+		t.Fatalf("a profile is named for a reader: %s", s.Error)
+	}
+	rd := m.dir("a").Seat("reviewer-1.r1")
+	gone, _, err := rd.ReadSeat()
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	for _, retired := range []bool{true, false} {
+		gone.Retired = retired
+		noErr(t, m.dir("a").WriteYAML(rd.SeatYAML(), gone))
+		m.want("a", map[bool]State{true: StateRunning, false: StateHeld}[retired])
+	}
+	noErr(t, m.dir("a").Seat("reviewer-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass}))
+	m.want("a", StateRunning)
+	fail("soldier-1", harness.FailedLimit, true)
+	m.want("a", StateHeld, "/soldier-1: ")
+	st, _, err := m.dir("a").Seat("soldier-1").ReadSeat()
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		noErr(t, err)
+	}
+	in := m.dir("a").Seat("soldier-1").AnsweredHandin()
+	noErr(t, os.MkdirAll(in, 0o700))
+	noErr(t, m.dir("a").WriteYAML(filepath.Join(in, "h1"), taskdir.Answer{Handin: taskdir.Handin{Sha: sha, Gen: st.Gen}, Result: "ok"}))
+	m.want("a", StateRunning)
+	m.round("a", sha, taskdir.RoundPass)
+	m.pump()
+	m.want("a", StateDone)
+	m.want("b", StateRunning)
+}
+
+// TestStepRoundsUp: a plan's step stops at three failed hand-ins and is held until the lead
+// allows one more; a formula's has no limit its layout does not set.
+func TestStepRoundsUp(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, plan, layout string
+		held               int
+	}{
+		{"a plan", "plan: {id: 838a01ea-7517-4c05-a4f8-c92aba805da1, project: p, goal: g}\n", "", 3},
+		{"a plan whose layout sets it", "plan: {id: 838a01ea-7517-4c05-a4f8-c92aba805da1, project: p, goal: g}\n", "limits: {max_rounds: 1}\n", 1},
+		{"a formula", "", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := newMergeIn(t, "git-worktree", tc.layout, nil, "  - {id: a, brief: a}\n  - {id: b, needs: [a], brief: b}\n"+tc.plan)
+			var sha string
+			for n := 1; n <= 4; n++ {
+				m.want("a", StateRunning)
+				sha = m.handIn("a", fmt.Sprint(n), "x\n")
+				m.round("a", sha, taskdir.RoundFail)
+				if n == tc.held {
+					break
+				}
+			}
+			if tc.held == 0 {
+				m.want("a", StateRunning)
+				return
+			}
+			s := m.want("a", StateHeld, "max_rounds", "munsu review "+m.step("a").Task+" --one-more "+sha)
+			if _, err := Retry(m.e, m.id, "a", "", ""); err == nil {
+				t.Fatal("a step at its max_rounds was retried")
+			}
+			rep, err := Report(context.Background(), m.e, m.id)
+			noErr(t, err)
+			if n := rep.Steps[0].Next; len(n) != 1 || n[0] != (Next{"munsu review " + s.Task + " --one-more " + sha, false}) {
+				t.Fatalf("next at max_rounds: %+v", n)
+			}
+			m.pump()
+			m.want("b", StatePending)
+			noErr(t, task.OneMore(m.e, s.Task, sha))
+			m.want("a", StateRunning)
+			m.deliver("a", "last", "x\n")
+			m.want("a", StateDone)
+		})
+	}
+}
+
+// TestApprovedAtMaxRounds: a hand-in the Human approved is merged though its review used up the
+// rounds, and its step is not shown as held meanwhile.
+func TestApprovedAtMaxRounds(t *testing.T) {
+	t.Parallel()
+	m := newMergeIn(t, "git-worktree", "limits: {max_rounds: 1}\n", nil, "  - {id: a, brief: a}\n  - {id: go, kind: approval, of: a}\n")
+	m.round("a", m.handIn("a", "a.txt", "a\n"), taskdir.RoundFail)
+	m.want("a", StateHeld, "max_rounds")
+	m.decide("go", true)
+	m.want("a", StateRunning)
+	m.pump()
+	m.want("a", StateDone)
+}
+
 func TestMergeNoHandIn(t *testing.T) {
 	t.Parallel()
 	m := newMerge(t, nil, "  - {id: a, brief: a}\n")
@@ -557,7 +743,7 @@ func TestMergeClone(t *testing.T) {
 	const two = "  - {id: b, brief: b}\n  - {id: c, brief: c}\n  - {id: d, needs: [b, c], brief: d}\n"
 	t.Run("diamond", func(t *testing.T) {
 		t.Parallel()
-		m := newMergeIn(t, "clone", nil, diamond)
+		m := newMergeIn(t, "clone", "", nil, diamond)
 		for _, s := range []string{"a", "b", "c", "d"} {
 			m.deliver(s, s+".txt", s+"\n")
 			m.want(s, StateDone)
@@ -568,7 +754,7 @@ func TestMergeClone(t *testing.T) {
 	})
 	t.Run("a conflict", func(t *testing.T) {
 		t.Parallel()
-		m := newMergeIn(t, "clone", nil, two)
+		m := newMergeIn(t, "clone", "", nil, two)
 		m.deliver("b", "same.txt", "b\n")
 		m.deliver("c", "same.txt", "c\n")
 		m.want("c", StateHeld, "conflicts", "same.txt", "git fetch origin munsu/run-"+m.id)
@@ -579,7 +765,7 @@ func TestMergeClone(t *testing.T) {
 	})
 	t.Run("commits past the hand-in that passed", func(t *testing.T) {
 		t.Parallel()
-		m := newMergeIn(t, "clone", nil, two)
+		m := newMergeIn(t, "clone", "", nil, two)
 		sha := m.handIn("c", "c.txt", "c\n")
 		git(t, m.tree("c"), "commit", "-q", "--allow-empty", "-m", "more")
 		m.round("c", sha, taskdir.RoundPass)

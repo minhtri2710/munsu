@@ -480,6 +480,20 @@ func TestTaskActions(t *testing.T) {
 		}, func() call { return call{"GET", "/tasks/fix.login", map[string]string{"HX-Request": "true"}, nil} }, 200,
 			[]string{"id=\"task-state\"", "data-live", "data-round=\"1\"", "FAIL", "data-reader=\"" + reader + "\"", "id=\"" + domID("dismiss", r.sha, reader) + "\"", short(r.sha), "Round 1 failed", "dismiss it"},
 			[]string{"<!doctype html>", "data-events="}},
+		{"a run at its max_rounds offers one more", func() {
+			tk := live()
+			tk.Layout.Limits.MaxRounds = 1
+			noErr(t, tk.Dir().WriteYAML(tk.Dir().LayoutYAML(), tk.Layout))
+		}, func() call { return call{"GET", "/tasks/fix.login", hx, nil} }, 200,
+			[]string{"name=\"one-more\" value=\"" + r.sha + "\"", "Allow one more round", "rounds are used up"}, []string{"Open a review round"}},
+		{"one more on another sha is refused", nil, func() call {
+			return call{"POST", "/tasks/fix.login/review", hx, url.Values{"uuid": {uuid()}, "one-more": {zero}}}
+		}, 409, []string{">Why<", "not " + zero}, []string{"One more round allowed"}},
+		{"one more on the hand-in shown is allowed", nil, func() call {
+			return call{"POST", "/tasks/fix.login/review", hx, url.Values{"uuid": {uuid()}, "one-more": {r.sha}}}
+		}, 200, []string{"One more round allowed", short(r.sha)}, nil},
+		{"the page offers a review again", nil, func() call { return call{"GET", "/tasks/fix.login", hx, nil} }, 200,
+			[]string{"Open a review round", "Round 1 failed"}, []string{"one-more"}},
 		{"dismiss that names no run is 400", nil, func() call {
 			return call{"POST", "/tasks/fix.login/dismiss", hx, url.Values{"seat": {reader}, "sha": {r.sha}, "reason": {"the retry is intended"}}}
 		}, 400, []string{"names the run"}, []string{"FAIL dismissed"}},

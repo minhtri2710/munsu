@@ -124,6 +124,11 @@ func Report(ctx context.Context, e task.Env, id string) (*RunReport, error) {
 	if err != nil {
 		return nil, err
 	}
+	return r.report(ctx, e), nil
+}
+
+// report is r as read, with what its steps' tasks hold.
+func (r *Run) report(ctx context.Context, e task.Env) *RunReport {
 	out := &RunReport{Run: r, State: r.State(), Steps: make([]StepReport, len(r.Steps))}
 	for i, s := range r.Steps {
 		v := StepReport{RunStep: s, Sha: s.Sha, Next: s.next(r.ID)}
@@ -161,7 +166,7 @@ func Report(ctx context.Context, e task.Env, id string) (*RunReport, error) {
 		}
 		out.Merge = &m
 	}
-	return out, nil
+	return out
 }
 
 // cut is s quoted, its first n bytes up to a rune's start when it is longer; nil for no text.
@@ -227,7 +232,13 @@ func (s RunStep) next(run string) []Next {
 		}
 		return c
 	}
-	switch {
+	switch f := s.SeatFailed; {
+	case s.roundsUp != "":
+		return []Next{{"munsu review " + task.ShellArg(s.Task) + " --one-more " + s.roundsUp, false}}
+	case f != nil && !f.Restarts():
+		return nil
+	case f != nil:
+		return []Next{{"munsu restart " + task.ShellArg(s.Task+"/"+f.Seat) + " --uuid " + s.uuid() + " --gen " + strconv.Itoa(f.Gen), false}}
 	case s.kind() == KindTask && s.CheckRetry() == nil:
 		return []Next{{cmd("retry", "--attempt", s.uuid()), false}}
 	case s.kind() == KindApproval && s.awaits(run) == nil:

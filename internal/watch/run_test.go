@@ -23,8 +23,10 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/schedule"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -219,6 +221,94 @@ func TestRunBeatsFirst(t *testing.T) {
 			}
 		})
 	})
+}
+
+type reachHost struct {
+	*fakeHost
+	reach func() error
+}
+
+func (h reachHost) Can() pane.Caps { return pane.Caps{Reach: h.reach} }
+
+// The beat says what the watcher's own process found of each host, whatever another process
+// finds, and a host that does not answer holds up neither the beat nor the other hosts.
+func TestRunReach(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	// A job that holds mu does not hold up what the beat reads.
+	got := make(chan struct{})
+	f.w.mu.Lock()
+	go func() { f.w.reached(); close(got) }()
+	select {
+	case <-got:
+	case <-time.After(5 * time.Second):
+		t.Error("the beat's read of the hosts waits for mu")
+	}
+	f.w.mu.Unlock()
+	c := *f.e.Config
+	c.Projects = map[string]config.Project{}
+	for _, n := range []string{"rex", "herdr", "tmux", "fake"} {
+		c.Projects[n] = config.Project{Path: f.primary, Host: n}
+	}
+	noErr(t, store.WriteYAML(f.e.Home.Config(), &c))
+	var logs bytes.Buffer
+	f.sys.log = log.New(&logs, "", 0)
+	asked := 0
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		f.sys.now, f.sys.sleep = time.Now, time.Sleep
+		f.e.Host = func(name string) (pane.Host, error) {
+			switch name {
+			case "rex":
+				return nil, &refusal.Refusal{Why: "rex needs a server", Step: "run it from Rex"}
+			case "herdr":
+				return reachHost{f.host, func() error { <-release; return nil }}, nil
+			}
+			if asked++; asked == 3 {
+				return nil, &refusal.Refusal{Why: "tmux is too old", Step: "update it"}
+			}
+			return nil, fmt.Errorf("open /private/sock, try %d", asked)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { _, err := run(ctx, f.e, f.sys, false); done <- err }()
+		free := sync.OnceFunc(func() { close(release) })
+		defer func() { free(); cancel(); noErr(t, <-done) }()
+		read := func() beat.Beat {
+			b, err := beat.ReadBeat(f.e.Home)
+			noErr(t, err)
+			return b
+		}
+		time.Sleep(3 * filePoll)
+		b := read()
+		if h, ok := b.Host("rex", time.Now()); !ok || h.Why != "rex needs a server" || h.Step != "run it from Rex" {
+			t.Errorf("rex reads %+v, %v; want its refusal and step", h, ok)
+		}
+		if h, ok := b.Host("rex", b.Hosts["rex"].At.Add(beat.StaleAfter+1)); ok {
+			t.Errorf("an old result reads as known: %+v", h)
+		}
+		if h, ok := b.Host("tmux", time.Now()); !ok || h.Why == "" || strings.Contains(h.Why+h.Step, "/private") {
+			t.Errorf("tmux reads %+v, %v; want a why without the path", h, ok)
+		}
+		if _, ok := b.Hosts["fake"]; ok {
+			t.Error("the beat names a host munsu does not know")
+		}
+		time.Sleep(2 * panePoll)
+		if late := read(); !late.Time.After(b.Time.Add(panePoll)) {
+			t.Errorf("the beat stayed at %v while herdr did not answer", late.Time)
+		} else if h, ok := late.Host("herdr", time.Now()); ok {
+			t.Errorf("herdr reads %+v before it answered", h)
+		}
+		free()
+		time.Sleep(panePoll)
+		if h, ok := read().Host("herdr", time.Now()); !ok || h.Why != "" {
+			t.Errorf("herdr reads %+v, %v once it answered; want reached", h, ok)
+		}
+	})
+	// Its failures, each with a text of its own, are logged once before its refusal and once after.
+	if n := strings.Count(logs.String(), "/private/sock"); asked < 4 || n != 2 {
+		t.Errorf("tmux, asked %d times, has %d failures logged; want 2", asked, n)
+	}
 }
 
 // It is not parallel: Run logs through the default logger.

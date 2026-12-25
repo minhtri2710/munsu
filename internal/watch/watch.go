@@ -22,9 +22,11 @@ import (
 	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/schedule"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -82,6 +84,9 @@ type watcher struct {
 	sent        map[string][]time.Time  // each seat's capped sends in the last minute
 	shown       map[string]string       // each seat's sidebar value last sent, by seenKey
 	needs       map[string]string       // each host's sidebar count last sent, by host
+	hmu         sync.Mutex              // guards hosts and hostsNew, so the beat waits for no job that holds mu
+	hosts       map[string]beat.Host    // each pane host in use, as reach last found it
+	hostsNew    bool                    // hosts says something the last beat did not
 	noted       string                  // watch.needs as last read or written
 	posted      time.Time               // the mtime of the last notice posted
 	unsent      []unsent                // each notice whose write failed, in order
@@ -131,7 +136,7 @@ type watcher struct {
 
 func newWatcher(ctx context.Context, e task.Env, s *sys) *watcher {
 	w := &watcher{ctx: ctx, e: e, sys: s, log: func(line string) { s.log.Print(line) }, logged: map[key]string{}, bells: map[string]*bell{},
-		undel: map[string]time.Time{}, backs: map[string]*backoff{}, budgetWaits: map[string]*task.BudgetWait{}, seen: map[string]*seen{}, leads: map[[2]string]leadQuiet{}, sent: map[string][]time.Time{}, shown: map[string]string{}, needs: map[string]string{},
+		undel: map[string]time.Time{}, backs: map[string]*backoff{}, budgetWaits: map[string]*task.BudgetWait{}, seen: map[string]*seen{}, leads: map[[2]string]leadQuiet{}, sent: map[string][]time.Time{}, shown: map[string]string{}, needs: map[string]string{}, hosts: map[string]beat.Host{},
 		jobs: &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}, busy: map[key]bool{}, owed: map[string]bool{}, starting: map[string]int{}, gcAt: map[string]time.Time{}, recovered: map[string]string{}, blocked: map[string]time.Time{}, uuids: map[string]string{},
 		taskSnap: map[string]memoTask{}, seatSnap: map[string]seatCache{}, refused: map[string]string{}, memo: newMemo(), born: s.now(),
 		wall: s.now().Round(0), awake: s.awake(), paid: map[string]paidRound{}}
@@ -390,10 +395,12 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 			if beating {
 				w.panes()
 				w.schedules()
+				w.reach()
 			}
 		}
-		if ready := loaded && b.Ready.IsZero(); beating || ready {
-			b.Time = s.now()
+		hosts, fresh := w.reached()
+		if ready := loaded && b.Ready.IsZero(); beating || ready || fresh {
+			b.Time, b.Hosts = s.now(), hosts
 			if ready {
 				b.Ready = b.Time
 			}
@@ -431,6 +438,59 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 			s.sleep(filePoll)
 		}
 	}
+}
+
+// reach asks each pane host a project uses to answer, each on a queue of its own, so a slow one
+// holds up neither the beat nor a poll. The beat keeps a refusal's text alone: any other error may
+// hold a path, so only the log has it. A name munsu does not know is left out, which bounds the beat.
+func (w *watcher) reach() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	used := map[string]bool{}
+	for p := range w.e.Config.Projects {
+		if n := w.e.Config.Host(p); slices.Contains(pane.Hosts, n) {
+			used[n] = true
+		}
+	}
+	w.hmu.Lock()
+	maps.DeleteFunc(w.hosts, func(n string, _ beat.Host) bool { return !used[n] })
+	w.hmu.Unlock()
+	for n := range used {
+		w.job("reach "+n, key{"reach", n}, func() {
+			open := w.e.Host
+			var err error
+			w.off(func() {
+				var h pane.Host
+				if h, err = open(n); err == nil && h.Can().Reach != nil {
+					err = h.Can().Reach()
+				}
+			})
+			got, k := beat.Host{At: w.sys.now()}, key{"reach", n}
+			if r, ok := errors.AsType[*refusal.Refusal](err); ok || err == nil {
+				if ok {
+					got.Why, got.Step = r.Why, r.Step
+				}
+				delete(w.logged, k)
+			} else {
+				got.Why, got.Step = "pane host "+n+" cannot be used", "read the watcher's log"
+				w.once("", k, "pane host "+n+": "+err.Error())
+			}
+			w.hmu.Lock()
+			defer w.hmu.Unlock()
+			old, ok := w.hosts[n]
+			w.hostsNew = w.hostsNew || !ok || old.Why != got.Why || old.Step != got.Step
+			w.hosts[n] = got
+		})
+	}
+}
+
+// reached is what reach found, and whether the last beat lacks it.
+func (w *watcher) reached() (map[string]beat.Host, bool) {
+	w.hmu.Lock()
+	defer w.hmu.Unlock()
+	fresh := w.hostsNew
+	w.hostsNew = false
+	return maps.Clone(w.hosts), fresh
 }
 
 // exclusive takes lk's flock without blocking. A LOCK_SH that holds beside a refused LOCK_EX

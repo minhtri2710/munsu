@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -370,7 +371,9 @@ func (w *watcher) finish(t *task.Task, s string, st *taskdir.Seat) {
 		}
 	}
 	why := "its reply opens with no verdict"
-	if perr != nil {
+	if f := st.Failed(); f != nil {
+		why = task.FailedWhy(f)
+	} else if perr != nil {
 		why = "its output cannot be read: " + perr.Error()
 	}
 	w.headlessEnd(t, s, st, why, t.HeadlessTail(s, data))
@@ -395,6 +398,9 @@ func (w *watcher) written(t *task.Task, s string, st *taskdir.Seat, id proc.Iden
 	case why == "":
 		w.keep(t, s, st.Gen, taskdir.ExitedOwn)
 	default:
+		if f := st.Failed(); f != nil {
+			why += "; " + task.FailedWhy(f)
+		}
 		w.headlessEnd(t, s, st, why, t.HeadlessTail(s, data))
 	}
 }
@@ -406,9 +412,9 @@ func (w *watcher) pending(t *task.Task, s string) bool {
 	return err != nil && !errors.Is(err, fs.ErrNotExist) || len(ents) > 0 || exists(w.seatDir(t, s).Done())
 }
 
-// headlessEnd tells the lead why headless seat s's run ended, with the end of its output, then
-// keeps the end, as a pane seat's exit: an end whose notice is not written yet is not kept, so a
-// later pass, or the next watcher, tells it. A reader the round counts absent now is only kept.
+// headlessEnd tells the lead why headless seat s's run ended, with the end of its output or, for
+// a failed turn, the words of its harness, then keeps the end, as a pane seat's exit: an end
+// whose notice is not written yet is not kept, so a later pass, or the next watcher, tells it. A reader the round counts absent now is only kept.
 func (w *watcher) headlessEnd(t *task.Task, s string, st *taskdir.Seat, why string, tail []string) {
 	reader := t.Layout.Roles[st.Role].Access == layout.AccessRead
 	if reader && w.overdue(t) {
@@ -420,6 +426,9 @@ func (w *watcher) headlessEnd(t *task.Task, s string, st *taskdir.Seat, why stri
 	tag, what := seatTag(t, s), "verdict"
 	if !reader {
 		what = "hand-in"
+	}
+	if f := st.Failed(); f != nil {
+		tail = strings.Split(f.Text, "\n")
 	}
 	text := fmt.Sprintf("headless seat %s ended with no %s: %s.", tag, what, why) + task.Evidence(tail) + "\n" + w.e.RestartStep(t, s, "Restart it with munsu restart "+tag)
 	k := t.NoticeKey(task.NoticeExit, s, st.Gen)

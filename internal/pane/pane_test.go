@@ -22,6 +22,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/desktop"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/testwait"
 	"go.yaml.in/yaml/v3"
@@ -95,7 +96,7 @@ const tmuxBin = "/opt/tmux bin/tmux"
 // host error would. Each host also lists an untagged pane.
 func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[string]string, probe func(int) (proc.Ident, error)) (Host, *fake) {
 	f := &fake{}
-	d := deps{f.run, probe, func(k string) string { return env[k] }, func() time.Time { return start }, probe, nil}
+	d := deps{f.run, probe, func(k string) string { return env[k] }, func() time.Time { return start }, probe, nil, nil}
 	if kind == "tmux" {
 		f.reply = func(a []string) (string, error) {
 			switch a[3] {
@@ -419,7 +420,7 @@ func TestHostStates(t *testing.T) {
 	}
 	for _, r := range rows {
 		f := &fake{reply: r.reply}
-		d := deps{f.run, func(int) (proc.Ident, error) { return live, nil }, func(string) string { return "" }, func() time.Time { return start }, nil, nil}
+		d := deps{f.run, func(int) (proc.Ident, error) { return live, nil }, func(string) string { return "" }, func() time.Time { return start }, nil, nil, nil}
 		herdrRec, rexRec := owns(t, "herdr", "w9"), owns(t, "rex", "s9")
 		if strings.Contains(r.name, "unrecorded") {
 			herdrRec.path, rexRec.path = filepath.Join(t.TempDir(), "herdr.yaml"), filepath.Join(t.TempDir(), "rex.yaml")
@@ -1366,14 +1367,16 @@ func TestPaneRecordOwner(t *testing.T) {
 func TestAdopt(t *testing.T) {
 	sock := "/tmp/tmux-501/default"
 	inTmux := map[string]string{"TMUX": sock + ",123,0", "TMUX_PANE": "%3"}
+	// The caller runs below pid 77 alone.
+	within := func(pid int) (bool, error) { return pid == 77, nil }
 	for _, existing := range []string{"", "ab12"} {
 		f := &fake{reply: func(a []string) (string, error) {
-			if a[3] == "show-options" {
-				return existing + "\n", nil
+			if a[3] == "display-message" {
+				return "77 " + existing + "\n", nil
 			}
 			return "", nil
 		}}
-		tag, err := (&tmux{deps: deps{run: f.run, env: func(k string) string { return inTmux[k] }}, bin: tmuxBin}).Adopt()
+		tag, err := (&tmux{deps: deps{run: f.run, within: within, env: func(k string) string { return inTmux[k] }}, bin: tmuxBin}).Adopt()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1389,11 +1392,44 @@ func TestAdopt(t *testing.T) {
 			t.Errorf("existing %q: last call %q", existing, set)
 		}
 	}
-	h := &herdr{deps: deps{env: func(k string) string { return map[string]string{"HERDR_PANE_ID": "w1:p4"}[k] }}}
-	tag, err := h.Adopt()
-	if tag != LeadAddr("w1:p4") || err != nil {
-		t.Errorf("herdr Adopt = %q, %v", tag, err)
+	// The env names a live pane on each host, as a daemon started in one hands it on: only the pane
+	// above the caller is its own, and an unproven one is left untagged. A pid or a process table
+	// that cannot be read proves nothing.
+	named := map[string]string{"TMUX": sock + ",123,0", "TMUX_PANE": "%3", "HERDR_PANE_ID": "w1:p4", "REX_BLOCK": "block:b4"}
+	for _, c := range []struct {
+		name, pid string
+		table     error
+		own       bool
+	}{{"the caller's pane", "77", nil, true}, {"another live pane", "78", nil, false}, {"a pane with no pid", "", nil, false}, {"no process table", "77", errors.New("ps"), false}} {
+		f := &fake{reply: func(a []string) (string, error) {
+			pid := cmp.Or(c.pid, "null")
+			switch {
+			case slices.Contains(a, "display-message"):
+				return c.pid + " \n", nil
+			case slices.Contains(a, "process-info"):
+				return `{"result":{"process_info":{"shell_pid":` + pid + `}}}`, nil
+			case slices.Contains(a, "inspect"):
+				return `{"session_id":"s9","block":{"block_id":"block:b4"}}`, nil
+			case slices.Contains(a, "process") && c.pid == "":
+				return "{}", nil
+			case slices.Contains(a, "process"):
+				return `{"child":{"pid":` + pid + `}}`, nil
+			}
+			return "", nil
+		}}
+		d := deps{run: f.run, env: func(k string) string { return named[k] }, within: func(pid int) (bool, error) { return pid == 77 && c.table == nil, c.table }}
+		for _, h := range []Host{&tmux{deps: d, bin: tmuxBin}, &herdr{deps: d}, &rex{deps: d, server: rexSrv}} {
+			f.calls = nil
+			at, err := h.Adopt()
+			if c.own != (err == nil && at.lead) || !c.own && (!errors.Is(err, ErrNoPane) || !at.IsZero()) {
+				t.Errorf("%s: %T Adopt = %q, %v", c.name, h, at, err)
+			}
+			if set := slices.ContainsFunc(f.calls, func(a []string) bool { return slices.Contains(a, "set-option") }); set && !c.own {
+				t.Errorf("%s: %T tagged it: %q", c.name, h, f.calls)
+			}
+		}
 	}
+	tag := LeadAddr("w1:p4")
 	// task.yaml records an address as its text, a lead's as "lead:<id>", and reads it back; an
 	// empty one is left out.
 	type rec struct {
@@ -1415,14 +1451,21 @@ func TestAdopt(t *testing.T) {
 	// rex adopts the block REX_BLOCK names only once its server answers with that block's id: an
 	// id it does not know, or a short name it resolves to another id, leaves the lead inbox-only.
 	for blk, want := range map[string]Addr{"block:b4": LeadAddr("block:b4"), "block:gone": {}, "b4": {}} {
+		calls := [][]string{rexArgs("block", "inspect", blk, "--json")}
+		if blk != "block:gone" {
+			calls = append(calls, rexCall("block:b4", "process"))
+		}
 		f := &fake{reply: func(a []string) (string, error) {
+			if a[5] == "call" {
+				return `{"child":{"pid":77}}`, nil
+			}
 			if a[6] == "block:gone" {
 				return "", failed("rex -S", 3, `Error: block target "block:gone" not found`)
 			}
-			return `{"block":{"block_id":"block:` + strings.TrimPrefix(a[6], "block:") + `"}}`, nil
+			return `{"session_id":"s9","block":{"block_id":"block:` + strings.TrimPrefix(a[6], "block:") + `"}}`, nil
 		}}
-		tag, err := (&rex{deps: deps{run: f.run, env: func(string) string { return blk }}, server: rexSrv}).Adopt()
-		if tag != want || want.IsZero() != errors.Is(err, ErrNoPane) || !reflect.DeepEqual(f.calls, [][]string{rexArgs("block", "inspect", blk, "--json")}) {
+		tag, err := (&rex{deps: deps{run: f.run, within: within, env: func(string) string { return blk }}, server: rexSrv}).Adopt()
+		if tag != want || want.IsZero() != errors.Is(err, ErrNoPane) || !reflect.DeepEqual(f.calls, calls) {
 			t.Errorf("rex Adopt with REX_BLOCK %q = %q, %v after %q; want %q", blk, tag, err, f.calls, want)
 		}
 	}
@@ -1488,6 +1531,32 @@ func TestNewRefusals(t *testing.T) {
 				t.Fatalf("New(%q) = %v; ErrNotInstalled only for a missing binary", r.host, err)
 			}
 		})
+	}
+}
+
+func TestReach(t *testing.T) {
+	for _, r := range []struct {
+		host, stderr, step string
+		want               []string
+	}{
+		{"rex", "", "", rexArgs("ls", "--json")},
+		{"rex", "Error: dial " + rexSrv + ": connection refused", "start Rex", rexArgs("ls", "--json")},
+		{"herdr", "", "", []string{"herdr", "workspace", "list"}},
+		{"herdr", "no server at /h/herdr.sock", "start herdr", []string{"herdr", "workspace", "list"}},
+	} {
+		f := &fake{reply: func([]string) (string, error) {
+			if r.stderr != "" {
+				return "", failed(r.host, 1, r.stderr)
+			}
+			return "{}", nil
+		}}
+		h := map[string]Host{"rex": &rex{deps: deps{run: f.run}, server: rexSrv}, "herdr": &herdr{deps: deps{run: f.run}}}[r.host]
+		err := h.Can().Reach()
+		rf, _ := errors.AsType[*refusal.Refusal](err)
+		if (err == nil) != (r.step == "") || err != nil && (rf == nil || !strings.Contains(rf.Step, r.step) || strings.Contains(err.Error(), "/h/")) ||
+			!reflect.DeepEqual(f.calls, [][]string{r.want}) {
+			t.Errorf("%s answering %q: Reach = %v after %q", r.host, r.stderr, err, f.calls)
+		}
 	}
 }
 

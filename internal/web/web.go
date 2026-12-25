@@ -63,6 +63,7 @@ type server struct {
 	access accessCache
 	hub    hub
 	tree   treeCache
+	spans  spanCache
 	// channels are the live views a workspace window can open, by kind.
 	channels map[string]opener
 }

@@ -17,10 +17,12 @@ import (
 )
 
 // reject decides the approval step of m against the hand-in it awaits.
-func (m *mergeRig) reject(step string) {
+func (m *mergeRig) reject(step string) { m.Helper(); m.decide(step, false) }
+
+func (m *mergeRig) decide(step string, approve bool) {
 	m.Helper()
 	s := m.step(step)
-	p, err := Request(m.e, Ask{Run: m.id, Step: step, Task: s.Task, Sha: s.Sha, Revision: len(s.Attempts)}, time.Now)
+	p, err := Request(m.e, Ask{Run: m.id, Step: step, Task: s.Task, Sha: s.Sha, Revision: len(s.Attempts), Approve: approve}, time.Now)
 	noErr(m, err)
 	_, err = Confirm(m.e, m.id, step, p.ID, time.Now)
 	noErr(m, err)
@@ -137,10 +139,10 @@ func TestDropOutcomes(t *testing.T) {
 }
 
 // TestDropStopRefused: a dropped task whose tree holds uncommitted work goes on, and says so, until
-// a retry stops it.
+// a retry stops it. At its max_rounds too it is dropped, not held for one more.
 func TestDropStopRefused(t *testing.T) {
 	t.Parallel()
-	m := newMerge(t, nil, reviewed+"  - {id: any, needs: [a, fix], join: any, brief: any}\n")
+	m := newMergeIn(t, "git-worktree", "limits: {max_rounds: 1}\n", nil, reviewed+"  - {id: any, needs: [a, fix], join: any, brief: any}\n")
 	a, tree := m.step("a").Task, m.tree("a")
 	sha := m.handIn("a", "a.txt", "a\n")
 	noErr(t, os.WriteFile(filepath.Join(tree, "a.txt"), []byte("later\n"), 0o600))
@@ -172,7 +174,7 @@ func TestDropDetached(t *testing.T) {
 	for _, provider := range []string{"git-worktree", "clone"} {
 		t.Run(provider, func(t *testing.T) {
 			t.Parallel()
-			m := newMergeIn(t, provider, nil, reviewed)
+			m := newMergeIn(t, provider, "", nil, reviewed)
 			a, tree := m.step("a").Task, m.tree("a")
 			sha := m.handIn("a", "a.txt", "a\n")
 			git(t, tree, "checkout", "-q", "--detach")

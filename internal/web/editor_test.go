@@ -123,7 +123,20 @@ func TestWorkflowEditor(t *testing.T) {
 	post("var-add", url.Values{"newvar": {"bad name"}}, 400, "No variable added")
 	post("var-add", url.Values{"newvar": {"topic"}}, 200)
 	post("pick:1", url.Values{"default-0": {"a b"}}, 200)
-	post("apply", url.Values{"stepid": {"review"}, "kind": {"review"}, "brief": {"stray"}}, 200, "no brief; dropped from review")
+	if strings.Contains(body, "name=\"profile\"") {
+		t.Error("a profile is asked for and config.yaml has none")
+	}
+	cfg, err := os.ReadFile(r.h.Config())
+	noErr(t, err)
+	noErr(t, os.WriteFile(r.h.Config(), append(cfg, "profiles:\n  cheap: {harness: fake, use: \"small <edits>\"}\n"...), 0o600))
+	post("apply", nil, 200, "<option value=\"cheap\">cheap: fake · small &lt;edits&gt;</option>")
+	post("apply", url.Values{"profile": {"cheap"}}, 200, "<option value=\"cheap\" selected>")
+	if got := draftIn(t, body).Steps[1].Profile; got != "cheap" {
+		t.Errorf("the draft has profile %q, want cheap", got)
+	}
+	noErr(t, os.WriteFile(r.h.Config(), cfg, 0o600))
+	post("apply", nil, 200, "<option value=\"cheap\" selected>")
+	post("apply", url.Values{"stepid": {"review"}, "kind": {"review"}, "brief": {"stray"}}, 200, "no brief, profile; dropped from review")
 	post("apply", url.Values{"of": {"build"}}, 200)
 	post("pick:2", nil, 200)
 	post("apply", url.Values{"stepid": {"ship"}, "when": {"review|pass"}, "brief": {"ship it"}}, 200, "ship now needs review")
@@ -156,6 +169,38 @@ func TestWorkflowEditor(t *testing.T) {
 	if d.Steps[2].When.Step != "check-it" || d.Steps[3].Needs[0] != "check-it" || d.Steps[0].Brief != hostile {
 		t.Fatalf("renamed %+v", d)
 	}
+
+	// Connecting two steps is one post, by index; again it disconnects them, and a cycle is refused by
+	// a drag and by the form alike. The earlier draft is what an undo goes back to.
+	was := editorFields(t, body).Get("draft")
+	post("connect:2:3", nil, 200, "fix now waits on ship")
+	joined := editorFields(t, body).Get("draft")
+	post("connect:3:0", nil, 400, "would close a cycle: build waits on fix waits on check-it waits on build.")
+	post("pick:0", nil, 200)
+	post("apply", url.Values{"need": {"fix"}, "brief": {"kept"}}, 400, "would close a cycle", "kept")
+	post("connect:0:9", nil, 400, "no such step")
+	post("undo", url.Values{"draft": {`{"x":1}`}}, 400, "the draft did not read")
+	get("/workflows/edit/flow", 200)
+	post("undo", url.Values{"draft": {joined}, "brief": {"typed"}}, 200, "Unsaved changes")
+	if got := editorFields(t, body).Get("draft"); got != joined {
+		t.Fatalf("undo: %s, want %s", got, joined)
+	}
+	post("connect:2:3", nil, 200, "fix no longer waits on ship")
+	if got := editorFields(t, body).Get("draft"); got != was {
+		t.Fatalf("disconnected: %s, want %s", got, was)
+	}
+	post("connect:0:1", nil, 200, "check-it no longer waits on build", "check-it loses its gate target")
+	if draftIn(t, body).Steps[1].Of != "" {
+		t.Fatal("still gates build")
+	}
+	post("connect:0:1", nil, 200)
+	if d := draftIn(t, body).Steps[1]; d.Of != "build" || len(d.Needs) != 0 {
+		t.Fatalf("gate connected as %+v", d)
+	}
+	connected := editorFields(t, body).Get("draft")
+	post("connect:1:2", nil, 200, "ship no longer waits on check-it", "ship loses its condition")
+	post("undo", url.Values{"draft": {connected}}, 200)
+	post("pick:1", nil, 200)
 
 	// Removing a step others name says how they change, and only then changes them.
 	post("remove", nil, 200, "ship no longer needs check-it", "ship loses its condition")

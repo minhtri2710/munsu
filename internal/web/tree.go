@@ -134,6 +134,7 @@ type treeCache struct {
 	mu   sync.Mutex
 	at   time.Time
 	data json.RawMessage
+	runs []treeRun
 	mail mailLines
 }
 
@@ -176,17 +177,23 @@ func (l *mailLines) keep(live []treeRun) {
 
 // treeJSON is the tree, read again when the last read is older than age.
 func (s *server) treeJSON(age time.Duration) json.RawMessage {
+	data, _ := s.treeRead(age)
+	return data
+}
+
+func (s *server) treeRead(age time.Duration) (json.RawMessage, []treeRun) {
 	s.tree.mu.Lock()
 	defer s.tree.mu.Unlock()
 	if s.tree.data == nil || time.Since(s.tree.at) >= age {
-		b, err := json.Marshal(s.readTree())
+		v := s.readTree()
+		b, err := json.Marshal(v)
 		if err != nil {
 			s.cfg.Log.Printf("web: tree: %v", err)
 			b, _ = json.Marshal(emptyTree("the tree cannot be read; see the munsu serve logs"))
 		}
-		s.tree.data, s.tree.at = b, time.Now()
+		s.tree.data, s.tree.runs, s.tree.at = b, v.Runs, time.Now()
 	}
-	return s.tree.data
+	return s.tree.data, s.tree.runs
 }
 
 // treePage is the tree as it is now.
@@ -266,7 +273,7 @@ func (s *server) runsOf(e task.Env, cards []card, runs []formula.Listed, runsErr
 		}
 		for _, d := range workflowOf(l.Run, "").Decisions {
 			awaiting++
-			decide[d.UUID] = "step " + d.Step + " of a workflow awaits your decision on " + short(d.Sha)
+			decide[d.UUID] = decideNeed(d)
 		}
 	}
 	reports := turnReports(e)
@@ -281,6 +288,12 @@ func (s *server) runsOf(e task.Env, cards []card, runs []formula.Listed, runsErr
 	s.tree.mail.keep(out)
 	return out, awaiting, note
 }
+
+func decideNeed(d decisionForm) string {
+	return "step " + d.Step + " of a workflow awaits your decision on " + short(d.Sha)
+}
+
+func unreviewedNeed(sha string) string { return "hand-in " + short(sha) + " is unreviewed" }
 
 // namesOf is the workflow tasks' names by uuid, of the runs that read.
 func namesOf(runs []formula.Listed) map[string]string {
@@ -412,7 +425,7 @@ func (s *server) runNeeds(t snapshot.Task, exited []string) (out []string, lead 
 		out = append(out, "your inbox of it cannot be read")
 	}
 	if t.Unreviewed != "" {
-		out = append(out, "hand-in "+short(t.Unreviewed)+" is unreviewed")
+		out = append(out, unreviewedNeed(t.Unreviewed))
 	}
 	return out, lead
 }

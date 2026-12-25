@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -51,10 +52,16 @@ type Proc struct {
 type table interface {
 	probe(pid int) (Ident, error)
 	procs() (map[int]Proc, error)
-	ancestry(pid int) ([]string, error)
+	// ancestry is pid and the processes above it, nearest first, as far as they can be seen.
+	ancestry(pid int) ([]ancestor, error)
 	loadAvg() ([]byte, error)
 	// tpgid is the foreground process group of pid's controlling terminal, 0 or less with none.
 	tpgid(pid int) (int, error)
+}
+
+type ancestor struct {
+	pid int
+	cmd string
 }
 
 const psWait = 10 * time.Second
@@ -98,7 +105,21 @@ func Foreground(pid int) (Ident, error) {
 	return bounded(sys.probe(g))
 }
 
-func Ancestry() ([]string, error) { return sys.ancestry(os.Getppid()) }
+func Ancestry() ([]string, error) {
+	above, err := sys.ancestry(os.Getppid())
+	var cmds []string
+	for _, a := range above {
+		cmds = append(cmds, a.cmd)
+	}
+	return cmds, err
+}
+
+// Within reports whether this process is pid or runs below it. A chain cut short, as by a parent
+// that exited or a pid namespace, proves nothing past the cut, so it reads false.
+func Within(pid int) (bool, error) {
+	chain, err := sys.ancestry(os.Getpid())
+	return pid > 0 && slices.ContainsFunc(chain, func(a ancestor) bool { return a.pid == pid }), err
+}
 
 // LoadAvg reads the 1-minute load average: /proc/loadavg on linux, vm.loadavg elsewhere.
 func LoadAvg() (float64, error) {
@@ -150,7 +171,7 @@ func (t psTable) procs() (map[int]Proc, error) {
 	return ps, nil
 }
 
-func (t psTable) ancestry(pid int) ([]string, error) {
+func (t psTable) ancestry(pid int) ([]ancestor, error) {
 	out, err := output(t.wait, "ps", "-A", "-ww", "-o", "pid=,ppid=,command=")
 	if err != nil {
 		return nil, fmt.Errorf("read process table: %w", err)
@@ -187,7 +208,7 @@ func output(wait time.Duration, name string, args ...string) ([]byte, error) {
 	return out, err
 }
 
-func ancestry(pid int, out []byte) []string {
+func ancestry(pid int, out []byte) []ancestor {
 	type proc struct {
 		ppid int
 		cmd  string
@@ -204,17 +225,17 @@ func ancestry(pid int, out []byte) []string {
 			procs[p] = proc{pp, strings.Join(f[2:], " ")}
 		}
 	}
-	var cmds []string
+	var above []ancestor
 	for seen := map[int]bool{}; !seen[pid]; {
 		p, ok := procs[pid]
 		if !ok {
 			break
 		}
 		seen[pid] = true
-		cmds = append(cmds, p.cmd)
+		above = append(above, ancestor{pid, p.cmd})
 		pid = p.ppid
 	}
-	return cmds
+	return above
 }
 
 func parsePS(pid int, out []byte) (Ident, error) {

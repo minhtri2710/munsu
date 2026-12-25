@@ -165,6 +165,9 @@ type Seat struct {
 	// Collecting is set while generation Gen's collect has not yet counted it: its
 	// headless.completed event, if one was appended, lies past byte Offset of the journal.
 	Collecting *Collecting `yaml:"collecting,omitempty"`
+	// Failure is the failed turn the harness reported at the end of headless generation
+	// Failure.Gen, set by its collect, so it is the seat's only while Gen is.
+	Failure *Failure `yaml:"failure,omitempty"`
 	// Launch records a pre-launch intent or uncertain launch outcome for generation Gen, so a
 	// crash between persisting intent and writing ident still fails closed on spend and recovery.
 	Launch *Launch `yaml:"launch,omitempty"`
@@ -174,6 +177,22 @@ type Seat struct {
 	Fork *Fork `yaml:"fork,omitempty"`
 	// Rewinds are the seat's rewinds, oldest first.
 	Rewinds []Rewind `yaml:"rewinds,omitempty"`
+}
+
+// Failure is a failed turn: its harness.RunFailed class, and Text, the harness's or provider's
+// words, stripped, redacted and cut.
+type Failure struct {
+	Gen   int    `yaml:"gen"`
+	Class string `yaml:"class"`
+	Text  string `yaml:"text"`
+}
+
+// Failed is the failure of the seat's own generation, or nil.
+func (s *Seat) Failed() *Failure {
+	if s.Failure != nil && s.Failure.Gen == s.Gen {
+		return s.Failure
+	}
+	return nil
 }
 
 // Rewind is one munsu rewind: the seat went from conversation From to Session, a copy of it that

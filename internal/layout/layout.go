@@ -91,6 +91,9 @@ type Limits struct {
 	// plus output tokens: once a cap is reached no new review round opens. 0 is no cap.
 	MaxCostUSD float64 `yaml:"max_cost_usd,omitempty"`
 	MaxTokens  int64   `yaml:"max_tokens,omitempty"`
+	// MaxRounds is how many hand-ins may end their review FAIL before no new round opens until
+	// the lead allows one more. 0 is no limit.
+	MaxRounds int `yaml:"max_rounds,omitempty"`
 }
 
 type Watch struct {
@@ -390,6 +393,9 @@ func (l *Layout) Validate(f Facts) error {
 	}
 	if l.Limits.MaxSeats < 0 || l.Limits.MaxDepth < 0 {
 		bad("max_seats and max_depth must not be negative")
+	}
+	if l.Limits.MaxRounds < 0 {
+		bad("max_rounds must not be negative; 0 or leaving it out is no limit")
 	}
 	if c := l.Limits.MaxCostUSD; c < 0 || math.IsNaN(c) || math.IsInf(c, 0) || l.Limits.MaxTokens < 0 {
 		bad("max_cost_usd and max_tokens must be finite and not negative; 0 or leaving one out is no cap")

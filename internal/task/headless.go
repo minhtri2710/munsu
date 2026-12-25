@@ -1,6 +1,7 @@
 package task
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
@@ -34,6 +36,13 @@ func (t *Task) Headless(seat string) bool {
 // headless seat runs as munsu's own process, which no pane host starts, reads or ends.
 func (t *Task) PaneRoles() bool {
 	return slices.ContainsFunc(slices.Collect(maps.Values(t.Layout.Roles)), func(r layout.Role) bool { return !r.Headless })
+}
+
+// LayoutInPane is PaneRoles of a task of project not yet made, on layout name or, with "", the
+// project's own. A layout that does not load is left to the start, which refuses it.
+func (e Env) LayoutInPane(project, name string) bool {
+	l, err := layout.Load(cmp.Or(name, e.Config.Layout(project)), e.Home.Layouts())
+	return err == nil && (&Task{Layout: l}).PaneRoles()
 }
 
 func (t *Task) InPane(seats ...string) bool {
@@ -185,15 +194,87 @@ func (t *Task) ReplyHandin(name string, res harness.Result) (taskdir.Handin, boo
 	if err != nil || r.Access != layout.AccessRead || !ok {
 		return taskdir.Handin{}, false
 	}
-	return taskdir.Handin{Verdict: string(v), Body: capBody(res.Text)}, true
+	return taskdir.Handin{Verdict: string(v), Body: capText(res.Text, taskdir.MaxBody)}, true
 }
 
-// capBody cuts text to taskdir.MaxBody at a rune start.
-func capBody(text string) string {
-	if len(text) <= taskdir.MaxBody {
+// failureCap bounds what a seat's record keeps of a failed turn's words.
+const failureCap = 2 << 10
+
+// FailedWhy says in munsu's words alone what failed run f met and what the Human does next.
+func FailedWhy(f *taskdir.Failure) string {
+	return "its harness reported a failed turn, " + map[string]string{
+		harness.FailedLogin:   "a refused login: log in to the harness again",
+		harness.FailedBilling: "a billing problem: pay or change the account",
+		harness.FailedLimit:   "a rate, usage or load limit: wait until it ends",
+		harness.FailedModel:   "a model it cannot use, which a restart keeps: it needs a new start with a layout or profile that names another",
+		harness.FailedUnknown: "of no kind munsu knows: read its output",
+	}[f.Class]
+}
+
+// SeatFailure is a seat's failed turn at generation Gen, and Why a step waits for the Human on it.
+type SeatFailure struct {
+	Seat string
+	Gen  int
+	// Class is the harness's kind of failure.
+	Class string
+	Why   string
+}
+
+// Restarts is whether starting the seat again can end the failure: it keeps its model, so not
+// one it cannot use.
+func (f *SeatFailure) Restarts() bool { return f.Class != harness.FailedModel }
+
+// StepFailure is the failed turn of a headless seat whose hand-in, or verdict in the open round,
+// run ref still lacks, with what the Human does about it; nil for none. Why is munsu's words, and
+// the provider's only for a failure of no known kind.
+func StepFailure(e Env, ref TaskRef) (*SeatFailure, error) {
+	t, err := LoadAs(e, ref.ID, ref.UUID)
+	if err != nil {
+		return nil, err
+	}
+	seats, err := t.seats()
+	for _, name := range seats {
+		st, serr := t.seat(name)
+		if serr != nil || st.Retired || st.Failed() == nil {
+			continue
+		}
+		role := t.Layout.Roles[st.Role]
+		// Until its end is kept, what the run handed in may not be read yet.
+		ended, xerr := t.SeatDir(name).ExitWhy(st.Gen)
+		if err = cmp.Or(err, xerr); ended == "" || !role.HandIn && role.Access != layout.AccessRead || t.ReaderFinal(name, st) {
+			continue
+		}
+		if role.HandIn {
+			if why, werr := t.WriterEnd(name, st.Gen, proc.Ident{}, time.Time{}); why == "" {
+				err = cmp.Or(err, werr)
+				continue
+			}
+		}
+		f, tag := st.Failed(), t.ID+"/"+name
+		why := tag + ": " + FailedWhy(f)
+		if run, step, ok := strings.Cut(t.Workflow, "/"); ok && f.Class == harness.FailedModel {
+			// A profile is for the write roles only.
+			do, flag := "", " --profile P, a profile of config.yaml,"
+			if role.Access == layout.AccessRead {
+				do, flag = "name another model in its layout, then ", ""
+			}
+			why += fmt.Sprintf(": %smunsu formula retry %s %s --attempt %s%s starts a new attempt and keeps this one's branch", do, run, ShellArg(step), t.UUID, flag)
+		} else {
+			why += "; then munsu restart " + tag
+		}
+		if f.Class == harness.FailedUnknown {
+			why += ". It said: " + capText(esc.OneLine(f.Text), 300)
+		}
+		return &SeatFailure{Seat: name, Gen: f.Gen, Class: f.Class, Why: why}, nil
+	}
+	return nil, err
+}
+
+// capText cuts text to n bytes at a rune start.
+func capText(text string, n int) string {
+	if len(text) <= n {
 		return text
 	}
-	n := taskdir.MaxBody
 	for n > 0 && !utf8.RuneStart(text[n]) {
 		n--
 	}
@@ -416,6 +497,9 @@ func (t *Task) Collect(e Env, name string, st *taskdir.Seat) (res harness.Result
 	}
 	st.Usage = taskdir.Sum(st.Usage, &u)
 	st.Collected, st.Collecting = st.Gen, nil
+	if f, ok := errors.AsType[harness.RunFailed](perr); ok {
+		st.Failure = &taskdir.Failure{Gen: st.Gen, Class: f.Class(), Text: capText(redact(esc.Strip(f.Error())), failureCap)}
+	}
 	return res, data, perr, t.dir.WriteYAML(sd.SeatYAML(), st)
 }
 

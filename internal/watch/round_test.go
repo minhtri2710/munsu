@@ -493,6 +493,77 @@ func TestReviewBlocks(t *testing.T) {
 
 // TestReviewOnDemand: a review_on_demand hand-in opens no round and is unreviewed, not PASS, until
 // munsu review opens one on it, after its writer ended too; nothing past it opens one by itself.
+// TestMaxRounds: once max_rounds hand-ins ended FAIL the next waits, unchecked and told once, until
+// the lead, no seat, allows one more on the hand-in there is.
+func TestMaxRounds(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	noErr(t, os.WriteFile(f.e.Home.Layouts("capped.yaml"), []byte(strings.Replace(duo, "name: duo", "name: capped", 1)+"limits: {max_rounds: 2}\n"), 0o600))
+	f.start("t1", "capped")
+	runs := f.path("check-runs")
+	p := f.e.Config.Projects["p"]
+	p.RequiredChecks = []config.RequiredCheck{{Name: "count", Command: []string{"sh", "-c", "echo x >> " + runs}}}
+	f.e.Config.Projects["p"] = p
+	fail := func(n int) (sha string) {
+		t.Helper()
+		f.clock = f.clock.Add(time.Minute)
+		sha = f.handIn("t1")
+		f.files()
+		f.vote("t1", fmt.Sprintf("reviewer-1.r%d", n), "FAIL")
+		f.vote("t1", fmt.Sprintf("reviewer-2.r%d", n), "PASS")
+		f.files()
+		if rs, err := f.dir("t1").Rounds(); err != nil || len(rs) != n || rs[n-1] != (taskdir.Round{N: n, Sha: sha, Outcome: taskdir.RoundFail}) {
+			t.Fatalf("rounds %+v, %v; logs %q", rs, err, f.logs)
+		}
+		return sha
+	}
+	told := func(kind string) (n int) {
+		for _, name := range f.inbox("t1", "lead") {
+			if b := f.read(filepath.Join(f.sd("t1", "lead").Inbox(), name)); strings.HasPrefix(name, kind) && strings.Contains(b, "--one-more") {
+				n++
+			}
+		}
+		return n
+	}
+	first := fail(1)
+	if err := task.OneMore(f.e, "t1", first); err == nil || told("decide") != 0 {
+		t.Fatalf("one more under the limit: %v, told %d", err, told("decide"))
+	}
+	second := fail(2)
+	if told("decide") != 1 {
+		t.Fatalf("the last FAIL's notice names no way on: %v", f.inbox("t1", "lead"))
+	}
+	f.clock = f.clock.Add(time.Minute)
+	third := f.handIn("t1")
+	for range 3 {
+		f.files()
+	}
+	rs, err := f.dir("t1").Rounds()
+	if err != nil || len(rs) != 2 || told("close") != 1 || strings.Count(f.read(runs), "x") != 2 {
+		t.Fatalf("rounds %+v, %v, told %d, checks %q", rs, err, told("close"), f.read(runs))
+	}
+	if err := task.OneMore(f.e, "t1", rs[0].Sha); !strings.Contains(fmt.Sprint(err), "not "+rs[0].Sha) {
+		t.Fatalf("one more on an older hand-in: %v", err)
+	}
+	if err := task.OneMore(f.seatEnv("t1", "soldier-1"), "t1", second); !strings.Contains(fmt.Sprint(err), "only the lead") {
+		t.Fatalf("one more by a seat: %v", err)
+	}
+	noErr(t, task.OneMore(f.e, "t1", second))
+	if err := task.OneMore(f.e, "t1", second); err == nil {
+		t.Fatal("one hand-in gave two rounds")
+	}
+	f.files()
+	if rs, err = f.dir("t1").Rounds(); err != nil || len(rs) != 3 || rs[2] != (taskdir.Round{N: 3, Sha: third, Outcome: taskdir.RoundOpen}) {
+		t.Fatalf("rounds %+v, %v; logs %q", rs, err, f.logs)
+	}
+	f.vote("t1", "reviewer-1.r3", "FAIL")
+	f.vote("t1", "reviewer-2.r3", "PASS")
+	f.files()
+	if told("decide") != 2 || f.load("t1").RoundsUp() == nil {
+		t.Fatalf("one more round allowed more than one; told %d", told("decide"))
+	}
+}
+
 func TestReviewOnDemand(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

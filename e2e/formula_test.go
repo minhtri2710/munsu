@@ -130,9 +130,11 @@ func TestFormulaDiamond(t *testing.T) {
 			if tc.state == "done" {
 				cmd := exec.Command("/bin/sh", append([]string{caller, r.path("bin", "munsu")}, append(args, "--json")...)...)
 				cmd.Env, cmd.Dir = r.env, r.repo
-				out, err := cmd.CombinedOutput()
+				var warned strings.Builder
+				cmd.Stderr = &warned
+				out, err := cmd.Output()
 				if err != nil {
-					t.Fatalf("formula run from fake: %v\n%s", err, out)
+					t.Fatalf("formula run from fake: %v\n%s%s", err, out, warned.String())
 				}
 				f = decode(string(out))
 			} else {

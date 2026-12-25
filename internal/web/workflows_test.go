@@ -4,9 +4,13 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/minhtri2710/munsu/internal/beat"
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -160,6 +164,24 @@ func TestWorkflows(t *testing.T) {
 	if bad := unsafeIDs(body); len(bad) > 0 {
 		t.Errorf("run page ids %v", bad)
 	}
+	// What a step's task does now: its time and agent, what waits on the Human, and the way there.
+	noErr(t, os.MkdirAll(string(d.Seat("writer-1")), 0o700))
+	noErr(t, store.WriteYAML(d.Seat("writer-1").SeatYAML(), taskdir.Seat{Role: "writer", Harness: "fake", Gen: 1}))
+	for _, ev := range []taskdir.Event{{Kind: taskdir.EventTaskStarted, Time: time.Now().Add(-125 * time.Minute)}, {Kind: taskdir.EventSeatLaunched, Seat: "writer-1", Harness: "fake"}} {
+		_, err := d.AppendEvent(ev)
+		noErr(t, err)
+	}
+	do(t, browser, r.srv, call{"GET", "/ui/tree", nil, nil})
+	_, body = do(t, browser, r.srv, call{"GET", page, nil, nil})
+	for _, want := range []string{"aria-label=\"build, task, needs you, fake · 2h 5m\"", "data-need=\"build\"", "href=\"/tasks/build.1/seats/writer-1/chat\">writer-1 exited</a>",
+		"href=\"/tasks/build.1/seats/writer-1/terminal\"", "href=\"/tasks/build.1/handin/" + sha + "?uuid=u1\" aria-label=\"Changes of build\"", "aria-label=\"go, approval, done approved\""} {
+		if !strings.Contains(body, want) {
+			t.Errorf("run page of a live step lacks %q: %s", want, body)
+		}
+	}
+	if strings.Contains(body, "awaits your decision on") {
+		t.Error("the build step repeats what its approval step says")
+	}
 	fix := repairing(t, r.h)
 	if _, body := do(t, browser, r.srv, call{"GET", "/workflows/" + fix.ID, nil, nil}); !strings.Contains(body, "data-repair>1 of 2 used, due: a repair is in progress or was interrupted<") {
 		t.Errorf("run page lacks the repair: %s", body)
@@ -171,6 +193,10 @@ func TestWorkflows(t *testing.T) {
 	definition := "name: ship\nvars: {topic: {}, tag: {default: alpha}}\nsteps: [{id: build, brief: 'Build ${topic} [${tag}]'}, {id: ok, kind: approval, of: build}]\n"
 	noErr(t, os.WriteFile(path, []byte(definition), 0600))
 	noErr(t, os.WriteFile(r.h.Formulas("broken.yaml"), []byte("["), 0600))
+	noErr(t, os.WriteFile(r.h.Formulas("plan-1.yaml"), []byte("name: plan-1\nplan: {id: 838a01ea-7517-4c05-a4f8-c92aba805da1, project: app, goal: 'fix <it>'}\nsteps: [{id: build, brief: b}, {id: ok, kind: approval, of: build}]\n"), 0600))
+	if _, list := do(t, browser, r.srv, call{"GET", "/workflows", nil, nil}); !strings.Contains(list[max(0, strings.Index(list, "data-plans")):], "Run plan-1</a> <p>fix &lt;it&gt;</p>") || strings.Count(list, "Run plan-1") != 1 {
+		t.Fatalf("plans are not listed apart: %s", list)
+	}
 	if _, list := do(t, browser, r.srv, call{"GET", "/workflows", nil, nil}); !strings.Contains(list, create) || !strings.Contains(list, "broken:") || strings.Contains(list, "/new/broken") {
 		t.Fatalf("formula list %s", list)
 	}
@@ -233,6 +259,37 @@ func TestWorkflows(t *testing.T) {
 	noErr(t, task.CancelQueued(e, created.Steps[0].Task))
 	_, failed := do(t, browser, r.srv, call{"GET", "/workflows/" + id, nil, nil})
 	attempt := hiddenField(t, failed, "attempt")
+	// serve reaches the project's pane host here; the watcher, which starts the step, does not.
+	cfg, err = os.ReadFile(r.h.Config())
+	noErr(t, err)
+	noErr(t, os.WriteFile(r.h.Config(), append(cfg, "    host: rex\n"...), 0o600))
+	r.up(t)
+	b, err := beat.ReadBeat(r.h)
+	noErr(t, err)
+	noErr(t, os.MkdirAll(r.h.Layouts(), 0o700))
+	noErr(t, os.WriteFile(r.h.Layouts("quiet.yaml"), []byte("name: quiet\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md, headless: true, worktree: git-worktree}\n"), 0o600))
+	e.Config, err = config.Load(r.h)
+	noErr(t, err)
+	refused := beat.Host{At: b.Time, Why: "no rex for the watcher", Step: "start it there"}
+	old := refused
+	old.At = b.Time.Add(-beat.StaleAfter - time.Second)
+	for _, tc := range []struct {
+		name, layout string
+		host         beat.Host
+		warns        bool
+	}{
+		{"a host that answered", "", beat.Host{At: b.Time}, false},
+		{"an old refusal", "", old, false},
+		{"a refusal, all steps headless", "quiet", refused, false},
+		{"a refusal, a step in a pane", "", refused, true},
+	} {
+		b.Hosts = map[string]beat.Host{"rex": tc.host}
+		noErr(t, store.WriteYAML(r.h.WatchBeat(), b))
+		run := &formula.Run{Project: "app", Steps: []formula.RunStep{{Step: formula.Step{ID: "build", Layout: tc.layout}}}}
+		if got := queuedWorkflow(e, &warnings{}, run, "").Warnings; (len(got) > 0) != tc.warns {
+			t.Errorf("%s: warnings %q", tc.name, got)
+		}
+	}
 	for _, tc := range []struct {
 		attempt string
 		code    int
@@ -240,6 +297,9 @@ func TestWorkflows(t *testing.T) {
 		res, out := do(t, browser, r.srv, call{"POST", retry, hx, url.Values{"attempt": {tc.attempt}}})
 		if res.StatusCode != tc.code {
 			t.Fatalf("retry want %d got %d %s", tc.code, res.StatusCode, out)
+		}
+		if tc.code == 200 && !strings.Contains(out, "no rex for the watcher; start it there") {
+			t.Errorf("the retry does not say what the watcher found: %s", out)
 		}
 	}
 }
@@ -251,4 +311,55 @@ func hiddenField(t *testing.T, body, name string) string {
 		t.Fatalf("missing %s in %s", name, body)
 	}
 	return m[1]
+}
+
+// TestStepsNowSettled: the tree may be older than the run, so what it says of a step that has
+// ended since never covers the run's own state.
+func TestStepsNowSettled(t *testing.T) {
+	s := &server{}
+	s.tree.data, s.tree.at = []byte("{}"), time.Now().Add(time.Hour)
+	s.tree.runs = []treeRun{{ID: "build.1", UUID: "u1", Live: true, Needs: []string{"writer-1 exited"}}}
+	for state, needs := range map[formula.State]int{formula.StateRunning: 1, formula.StateFailed: 0} {
+		v := workflowView{Tone: "bad", Steps: []stepView{{ID: "build", Kind: string(formula.KindTask), State: string(state), Shown: string(state), Task: "build.1", uuid: "u1"}}}
+		s.stepsNow(task.Env{Home: store.Home{Root: t.TempDir()}}, &v)
+		if len(v.Needs) != needs || (v.Tone == "warn") != (needs == 1) || (v.Steps[0].Shown == "needs you") != (needs == 1) {
+			t.Errorf("%s step: %+v, want %d needs", state, v, needs)
+		}
+	}
+	// A run that ended keeps its span though its record is gone; a live one is read each time.
+	ended := task.Span{Start: time.Now().Add(-3 * time.Hour), End: time.Now(), Harness: "fake", First: true}
+	s.spans.m = map[string]task.Span{"u9": ended}
+	sv := workflowView{Steps: []stepView{{ID: "look", Kind: string(formula.KindTask), State: "done", Task: "look.1", uuid: "u9"}}}
+	s.stepsNow(task.Env{Home: store.Home{Root: t.TempDir()}}, &sv)
+	if sv.Steps[0].Took != "3h 0m" || sv.Steps[0].Harness != "first agent fake" {
+		t.Errorf("ended step: %+v", sv.Steps[0])
+	}
+	// A held step says itself what it waits for.
+	v := workflowOf(&formula.Run{Steps: []formula.RunStep{{Step: formula.Step{ID: "build"}, State: formula.StateHeld, Error: "it\nconflicts"}}}, "")
+	if len(v.Needs) != 1 || v.Needs[0].Step != "build" || v.Needs[0].Text != "it conflicts" || v.Tone != "warn" || v.Steps[0].Shown != "needs you" || v.Steps[0].Tone != "warn" {
+		t.Errorf("held step: %+v", v)
+	}
+	// What munsu merged, could not merge or dropped of a run, and which steps fail it.
+	sha, merge := strings.Repeat("a", 40), strings.Repeat("d", 40)
+	at := []formula.Attempt{{N: 1, Task: "t.1", UUID: "u1"}}
+	run := &formula.Run{Branch: "munsu/run-1", Base: sha, Head: merge, Steps: []formula.RunStep{
+		{Step: formula.Step{ID: "ok"}, State: formula.StateDone, Attempts: at, Integration: &formula.Integration{UUID: "u1", Sha: sha, Merge: merge, State: formula.Merged}},
+		{Step: formula.Step{ID: "clash"}, State: formula.StateHeld, Attempts: at, Error: "it conflicts", Integration: &formula.Integration{UUID: "u1", Sha: sha, State: formula.Merging, Conflicts: []string{"a<b>\x1b[31m.go"}, Error: "it conflicts"}},
+		{Step: formula.Step{ID: "again"}, State: formula.StateRunning, Error: "then starts a new attempt", Attempts: at, Integration: &formula.Integration{UUID: "u0", Sha: sha, Merge: merge, State: formula.Merged}},
+		{Step: formula.Step{ID: "gone"}, State: formula.StateDropped, Task: "t.1", Attempts: at, Error: "its task still runs", Dropped: &formula.Dropped{UUID: "u1", Sha: sha, Gate: "rv", Outcome: formula.OutcomeFail, Error: "dirty"}},
+		{Step: formula.Step{ID: "bad"}, State: formula.StateFailed},
+		{Step: formula.Step{ID: "after"}, State: formula.StateBlocked},
+	}}
+	var out strings.Builder
+	v = workflowOf(run, "")
+	noErr(t, workflowState(v).Render(t.Context(), &out))
+	for _, want := range []string{"munsu/run-1", "title=\"" + merge + "\" data-head>ddddddd<", "data-merge>merged as <span class=\"mono\" title=\"" + merge + "\">ddddddd<", "data-merge>not merged <",
+		"<span class=\"mono\">a&lt;b&gt;.go</span>", "data-dropped>rv ended fail: dropped, its work is not in this run&#39;s branch<", "/tasks/t.1/handin/" + sha, "data-need=\"gone\"", "<p class=\"note\">then starts a new attempt</p>", "href=\"#step-bad\">bad</a>"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("run page lacks %q: %s", want, out.String())
+		}
+	}
+	if v.Steps[2].Merge != "" || v.Steps[2].Shown != "running" || !slices.Equal(v.Failed, []string{"bad"}) {
+		t.Errorf("an old attempt's merge %q, failed %q", v.Steps[2].Merge, v.Failed)
+	}
 }

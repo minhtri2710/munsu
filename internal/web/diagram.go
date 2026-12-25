@@ -31,6 +31,8 @@ type diagramView struct {
 type diagramNode struct {
 	X, Y, Index int
 	ID, Sub     string
+	// Run is the agent and the time of a step that started, "" for any other.
+	Run string
 	// Label is the box's accessible name, in full.
 	Label, Tone    string
 	Picked, Broken bool

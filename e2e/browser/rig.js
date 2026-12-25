@@ -19,7 +19,7 @@ const layoutYAML = `name: webloop
 roles:
   soldier:  {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}
   reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}
-limits: {max_seats: 2}
+limits: {max_seats: 2, max_rounds: 1}
 review_on_demand: true
 watch: {silent_after: 20m, review_timeout: 45m}
 `;

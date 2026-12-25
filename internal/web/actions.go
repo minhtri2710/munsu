@@ -328,7 +328,7 @@ func (s *server) stopConfirm(w http.ResponseWriter, r *http.Request) {
 	s.respond(w, r, http.StatusOK, title, back, o)
 }
 
-// review is munsu review <id>.
+// review is munsu review <id>, or with one-more, its --one-more.
 func (s *server) review(w http.ResponseWriter, r *http.Request) {
 	id, ok := s.taskID(w, r)
 	if !ok {
@@ -349,6 +349,15 @@ func (s *server) review(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e.Run = uuid
+	if sha := field(r, "one-more"); sha != "" {
+		if err := task.OneMore(e, id, sha); err != nil {
+			s.fail(w, r, title, back, err, ws)
+			return
+		}
+		s.respond(w, r, http.StatusOK, title, back, outcome{Kind: kindDone, Title: "One more round allowed", Warnings: ws.all(),
+			Lines: []line{{Text: "it runs on " + short(sha) + " if that waits for one, else on the next hand-in"}}})
+		return
+	}
 	n, sup, err := task.Review(context.WithoutCancel(r.Context()), e, id, "")
 	if err != nil && n == 0 {
 		status, o := s.classify(r, title, err)

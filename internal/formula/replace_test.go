@@ -191,6 +191,43 @@ func TestReplaceStopRefused(t *testing.T) {
 	}
 }
 
+// TestReplaceAtMaxRounds: the lead can give a step at its max_rounds to another profile. It is then
+// no longer held for its rounds, and a stop refused after that can be tried again.
+func TestReplaceAtMaxRounds(t *testing.T) {
+	t.Parallel()
+	m := newMergeIn(t, "git-worktree", "limits: {max_rounds: 1}\n", nil, "  - {id: a, brief: a}\n  - {id: b, needs: [a], brief: b}\n  - {id: c, brief: c}\n")
+	m.e.Config.Profiles = map[string]config.Profile{"fast": {Harness: "fake", Use: "x"}}
+	sha := m.handIn("a", "a.txt", "a\n")
+	m.round("a", sha, taskdir.RoundFail)
+	m.want("a", StateHeld, "max_rounds")
+	m.round("c", m.handIn("c", "c.txt", "c\n"), taskdir.RoundFail)
+	_, err := Retry(m.e, m.id, "c", m.uuid("c"), "")
+	noErr(t, err)
+	for _, refused := range []bool{true, false} {
+		_, err := Retry(m.e, m.id, "a", m.uuid("a"), "fast")
+		noErr(t, err)
+		// Of two given up at once, the watcher's next job is for one only.
+		m.want("a", StateRunning, "then starts a new attempt")
+		if refused {
+			m.want("c", StateRunning, "then starts a new attempt")
+		}
+		dirty := filepath.Join(m.tree("a"), "dirty.txt")
+		if refused {
+			noErr(t, os.WriteFile(dirty, []byte("x"), 0o600))
+		}
+		m.pump()
+		if refused {
+			m.want("a", StateHeld, "its task still runs")
+			noErr(t, os.Remove(dirty))
+		}
+	}
+	s := m.want("a", StateRunning)
+	if len(s.Attempts) != 2 || s.Profile != "fast" || git(t, m.repo, "rev-parse", s.Attempts[0].Replaced.Branches[0]) != sha {
+		t.Fatalf("attempts %+v, profile %q", s.Attempts, s.Profile)
+	}
+	m.want("b", StatePending)
+}
+
 // TestReplaceRaces: an attempt that ended or was followed by another between the trial and the
 // write is left alone, and a merge claimed just before the write moves nothing. The trial holds no
 // lock of the run, which land takes after the task's: a retry in between would wait for ever.
@@ -223,7 +260,15 @@ func TestReplaceRaces(t *testing.T) {
 			t.Fatalf("attempts %+v", s.Attempts)
 		}
 	}
-	m := newMerge(t, nil, "  - {id: a, brief: a}\n")
+	// One allowed another round meanwhile waits on nobody.
+	m := newMergeIn(t, "git-worktree", "limits: {max_rounds: 1}\n", nil, "  - {id: a, brief: a}\n")
+	sha := m.handIn("a", "a.txt", "a\n")
+	m.round("a", sha, taskdir.RoundFail)
+	at("tried", func() { noErr(t, task.OneMore(m.e, m.step("a").Task, sha)) })
+	if _, err := Retry(m.e, m.id, "a", m.uuid("a"), ""); err == nil || !strings.Contains(err.Error(), "waits on nobody") || m.step("a").Attempts[0].Replaced != nil {
+		t.Fatalf("an attempt that goes on was given up: %v", err)
+	}
+	m = newMerge(t, nil, "  - {id: a, brief: a}\n")
 	at("claimed", func() {
 		noErr(t, locked(m.e, m.id, func(r *Run) error {
 			noErr(t, r.read(m.e))

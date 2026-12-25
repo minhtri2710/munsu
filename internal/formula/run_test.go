@@ -653,6 +653,7 @@ func TestAdvance(t *testing.T) {
 			{"retry used up", 0, failLaunch, false, "", 2},
 			{"discard is never retried on its own", 2, func(t *testing.T, f fixture, ref task.TaskRef) { finish(t, f, ref, task.StopDiscard) }, false, "", 2},
 			{"cancel is retried only by hand", 2, func(t *testing.T, f fixture, ref task.TaskRef) { noErr(t, task.CancelQueued(f.e, ref.ID)) }, false, "", 2},
+			{"cancel is retried by hand before a pass saw it", 2, func(t *testing.T, f fixture, ref task.TaskRef) { noErr(t, task.CancelQueued(f.e, ref.ID)) }, false, "", 2},
 			{"unknown end is never replaced", 2, func(t *testing.T, f fixture, ref task.TaskRef) {
 				noErr(t, task.Withdraw(f.e, ref))
 				noErr(t, task.IndexDone(f.e, ref.ID+".1"))
@@ -665,7 +666,14 @@ func TestAdvance(t *testing.T) {
 				advance(t, f)
 				first, ship := f.ref("build"), f.ref("ship")
 				tc.end(t, f, first)
-				r := advance(t, f)
+				var r *Run
+				if strings.HasSuffix(tc.name, "before a pass saw it") {
+					var err error
+					r, err = ReadRun(f.e, f.r.ID)
+					noErr(t, err)
+				} else {
+					r = advance(t, f)
+				}
 				next := f.ref("build")
 				if (next != first) != tc.again {
 					t.Fatalf("retried %v, want %v: %s", next != first, tc.again, states(r))

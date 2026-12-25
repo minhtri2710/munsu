@@ -15,21 +15,14 @@ templ workflowsPage(v workflowsView) {
 				if len(v.Formulas)==0 {
 					<p class="muted">No formulas in this home.</p>
 				}
-				<ul class="rows">
-					for _, f := range v.Formulas {
-						<li class="row">
-							if f.Err!="" {
-								<p class="note warn">{ f.Name + ": " + f.Err }</p>
-							} else {
-								<a class="task-id link" href={ templ.SafeURL("/workflows/new/" + f.Name) }>Run { f.Name }</a>
-							}
-							if f.Edit {
-								<p class="links"><a class="link" href={ templ.SafeURL("/workflows/edit/" + f.Name) }>Edit { f.Name }</a></p>
-							}
-						</li>
-					}
-				</ul>
+				@formulaRows(v.Formulas)
 			</section>
+			if len(v.Plans) > 0 {
+				<section class="panel" data-plans>
+					<h2>Plans</h2>
+					@formulaRows(v.Plans)
+				</section>
+			}
 			<p class="muted shown-of" role="status">
 				Formula runs: { strconv.Itoa(len(v.Runs)) }
 				if v.Total > len(v.Runs) {
@@ -73,6 +66,26 @@ templ workflowsPage(v workflowsView) {
 	}
 }
 
+templ formulaRows(rows []formulaRow) {
+	<ul class="rows">
+		for _, f := range rows {
+			<li class="row">
+				if f.Err != "" {
+					<p class="note warn">{ f.Name + ": " + f.Err }</p>
+				} else {
+					<a class="task-id link" href={ templ.SafeURL("/workflows/new/" + f.Name) }>Run { f.Name }</a>
+				}
+				if f.Goal != "" {
+					<p>{ f.Goal }</p>
+				}
+				if f.Edit {
+					<p class="links"><a class="link" href={ templ.SafeURL("/workflows/edit/" + f.Name) }>Edit { f.Name }</a></p>
+				}
+			</li>
+		}
+	</ul>
+}
+
 // workflowPage is one run: the decisions it awaits from the lead, then its steps as a graph of
 // needs, branches and gates, with each step's attempt, hand-in, why it waits and what runs next.
 templ workflowPage(v workflowView) {
@@ -104,18 +117,35 @@ templ workflowState(v workflowView) {
 				<span class={ "pill", "pill-" + v.Tone } data-run-state={ v.State }>
 					if len(v.Decisions) > 0 {
 						awaiting you
+					} else if len(v.Needs) > 0 {
+						needs you
 					} else {
 						{ v.State }
 					}
 				</span>
+				if len(v.Failed) > 0 {
+					<span class="muted" data-failed>
+						failed:
+						for _, id := range v.Failed {
+							{ " " }<a class="link" href={ templ.SafeURL("#step-" + id) }>{ id }</a>
+						}
+					</span>
+				}
 			</div>
 			<dl class="task-meta">
 				<div><dt>run</dt><dd class="mono">{ v.ID }</dd></div>
 				<div><dt>project</dt><dd>{ v.Project }</dd></div>
 				<div><dt>steps</dt><dd>{ strconv.Itoa(len(v.Steps)) }</dd></div>
+				<div><dt>branch</dt><dd class="mono">{ v.Branch }</dd></div>
+				if v.Head != "" {
+					<div><dt>at</dt><dd class="mono" title={ v.Head } data-head>{ short(v.Head) }</dd></div>
+				}
 			</dl>
 			if v.Note != "" {
 				<p class="note warn">{ v.Note }</p>
+			}
+			for _, n := range v.Needs {
+				<p class="note warn" data-need={ n.Step }><strong>{ n.Step }</strong> <a class="link" href={ templ.SafeURL(n.Href) }>{ n.Text }</a></p>
 			}
 		</div>
 		<section class="panel" aria-labelledby="decide-h">
@@ -183,6 +213,9 @@ templ workflowState(v workflowView) {
 							if s.Attempt != "" {
 								<div><dt>attempt</dt><dd>{ s.Attempt }</dd></div>
 							}
+							if s.Took != "" {
+								<div><dt>time</dt><dd data-took>{ s.Took }</dd></div>
+							}
 							if s.Repair != "" {
 								<div><dt>repair</dt><dd data-repair>{ s.Repair }</dd></div>
 							}
@@ -192,7 +225,28 @@ templ workflowState(v workflowView) {
 							if s.Sha != "" {
 								<div><dt>hand-in</dt><dd><a class="link mono" title={ s.Sha } href={ templ.SafeURL(s.Handin) }>{ short(s.Sha) }</a></dd></div>
 							}
+							if s.Merge != "" {
+								<div><dt>run branch</dt><dd data-merge>{ s.Merge } <span class="mono" title={ s.MergeSha }>{ short(s.MergeSha) }</span></dd></div>
+							}
 						</dl>
+						if s.Dropped != "" {
+							<p class="note" data-dropped>{ s.Dropped }</p>
+						}
+						if len(s.Conflicts) > 0 {
+							<p class="note warn" data-conflicts>Conflicts in <span class="mono">{ strings.Join(s.Conflicts, ", ") }</span></p>
+						}
+						for _, a := range s.Agents {
+							<p class="links" data-agent={ a.Name }>
+								<span>{ a.Name } · { a.Harness } · { a.Label }</span>
+								<a class="link" href={ templ.SafeURL(a.Chat) } aria-label={ "Conversation of " + a.Name }>Conversation</a>
+								if a.Terminal != "" {
+									<a class="link" href={ templ.SafeURL(a.Terminal) } aria-label={ "Terminal of " + a.Name }>Terminal</a>
+								}
+							</p>
+						}
+						if s.Changes != "" {
+							<p class="links"><a class="link" href={ templ.SafeURL(s.Changes) } aria-label={ "Changes of " + s.ID }>Changes</a></p>
+						}
 						if s.Why != "" {
 							<p class={ "note", templ.KV("warn", s.Warn) }>{ s.Why }</p>
 						}

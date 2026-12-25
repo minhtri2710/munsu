@@ -239,24 +239,34 @@ func TestAncestry(t *testing.T) {
 	}
 	for _, c := range []struct {
 		pid  int
-		want []string
+		want []ancestor
 	}{
-		{41, []string{"/bin/zsh -c munsu start", "/Users/u/.local/bin/claude --resume x", "/sbin/launchd"}},
-		{50, []string{"loop"}},
+		{41, []ancestor{{41, "/bin/zsh -c munsu start"}, {40, "/Users/u/.local/bin/claude --resume x"}, {1, "/sbin/launchd"}}},
+		{50, []ancestor{{50, "loop"}}},
 		{99, nil},
 	} {
 		if got := ancestry(c.pid, table); !slices.Equal(got, c.want) {
-			t.Errorf("ancestry(%d) = %q, want %q", c.pid, got, c.want)
+			t.Errorf("ancestry(%d) = %v, want %v", c.pid, got, c.want)
 		}
 		if got, err := (procTable{root, readStat}).ancestry(c.pid); err != nil || !slices.Equal(got, c.want) {
-			t.Errorf("procfs ancestry(%d) = %q, %v; want %q", c.pid, got, err, c.want)
+			t.Errorf("procfs ancestry(%d) = %v, %v; want %v", c.pid, got, err, c.want)
 		}
 	}
-	if got, err := (procTable{root, readStat}).ancestry(60); err != nil || !slices.Equal(got, []string{"[kthreadd]"}) {
-		t.Errorf("procfs ancestry(60) = %q, %v; want [kthreadd]", got, err)
+	if got, err := (procTable{root, readStat}).ancestry(60); err != nil || !slices.Equal(got, []ancestor{{60, "[kthreadd]"}}) {
+		t.Errorf("procfs ancestry(60) = %v, %v; want [kthreadd]", got, err)
 	}
 	if cmds, err := Ancestry(); err != nil || len(cmds) == 0 {
 		t.Fatalf("Ancestry() = %q, %v", cmds, err)
+	}
+	child := exec.Command("sleep", "60")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { child.Process.Kill(); child.Wait() }()
+	for pid, want := range map[int]bool{os.Getpid(): true, os.Getppid(): true, child.Process.Pid: false, 0: false} {
+		if got, err := Within(pid); err != nil || got != want {
+			t.Errorf("Within(%d) = %v, %v; want %v", pid, got, err, want)
+		}
 	}
 }
 

@@ -447,6 +447,7 @@ func TestRexLive(t *testing.T) {
 	}
 	host, err := pane.New("rex", munsuOf(home))
 	noErr(t, err)
+	reaches(t, host, "rex", home, "REX_SERVER", "unix://"+filepath.Join(root, "none.sock"))
 	const a, b, d = "live/a", "live/b", "live/d"
 	type block struct {
 		BlockID string `json:"block_id"`

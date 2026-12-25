@@ -72,7 +72,7 @@ the workbench.
 | `/tasks/{id}/seats/{seat}/terminal` | A seat's terminal |
 | `/inbox`, `/tasks/{id}/inbox`, `/tasks/{id}/seats/{seat}/inbox` | Mail |
 | `/tasks/{id}/handin/{sha}` | A task with its [Changes panel](#changes-panel) at that hand-in; `?file=` opens a file's diff |
-| `/workflows`, `/workflows/new/{name}`, `/workflows/{id}` | Formulas, a new run and one run |
+| `/workflows`, `/workflows/new/{name}`, `/workflows/{id}` | Formulas and plans, a new run, and one run: the steps that fail it, its branch, what is merged, held or dropped, and each step's time and writer |
 | `/workflows/create`, `/workflows/edit/{name}` | The workflow editor |
 | `/reviews`, `/agents` | Runs with a hand-in; the seats of live runs |
 | `/activity`, `/cost`, `/search` | Events of every run; spend and budgets; text search |
@@ -135,9 +135,14 @@ error instead.
 **New workflow** and **Edit** open the editor on a formula in `~/.munsu/formulas`. The diagram
 has a box for each step, an arrow from each step another waits on, a dashed arrow from a gate's
 target and a label on each branch. Choose a box to edit that step: its id, kind, gate target,
-brief, layout, needs, join, condition, trigger, retry and repair. Steps and variables can be
+brief, layout, agent profile when `config.yaml` has any, needs, join, condition, trigger, retry and repair. Steps and variables can be
 added and removed. Renaming a step renames it where others name it; removing one asks first and
 says what changes in the steps that name it.
+
+Drag from the dot under a box to another box to have the second wait on the first, or, when it does
+already, to disconnect them. **Needs** in the step's form does the same without a drag. A link that
+would close a cycle is refused at once, naming the loop. **Undo** (`Ctrl Z` or `⌘ Z` outside a field)
+goes back a change, up to 100 while the page is open, and `Delete` on a box asks to remove its step.
 
 The draft lives only in the page. **Preview YAML** shows the file a save would write, and
 **Save** writes that and nothing else, after the checks a run makes. A save is refused, with the
@@ -154,13 +159,17 @@ Limits:
   are written out in full; the editor warns and saves only once you confirm.
 - Saves through munsu take turns, but a text editor does not take part: a write it makes in the
   moment between munsu's last check and its replacing the file is overwritten.
-- There is no drag and drop, and box positions are not stored; munsu lays the diagram out.
+- Box positions are not stored; munsu lays the diagram out.
 - A workflow cannot be deleted or renamed from the browser, and layouts are not edited there.
 - Over 3000 links between steps, the diagram is left out; the editor then lists a button for
   each step, and the run page keeps its list.
 
 **Open run** shows the same diagram, taken from the steps the run started with and coloured and
-labelled by each step's state, then the steps, their tasks and any approval awaiting a decision. **Retry**
+labelled by each step's state, then the steps, their tasks and any approval awaiting a decision. A
+step that started shows its agent and the time from its start to its stop, or to now. While its task
+is live, the step links to each agent's **Conversation** and **Terminal** and, once it handed in, to its **Changes**; a
+headless agent has no terminal. A step whose task waits on you reads **needs you**, and the top of the
+page says why and links there. **Retry**
 queues another attempt of a failed task step only if the attempt shown can still be replaced.
 Runs and retries wait in the queue if the watcher is not ready; the page warns you.
 
@@ -213,7 +222,7 @@ watcher that is not running, a config that does not load), and:
 - **Rounds**: each round's sha (a link to its [hand-in](#changes-panel)), outcome and each reader's
   verdict and reasons. A FAIL that is on the latest round of a live task, not yet dismissed, has a
   **Dismiss** form (`munsu dismiss <id>/<reader> --sha SHA [--finding F] -m REASON`).
-- **Open a review round**: `munsu review <id>`.
+- **Open a review round**: `munsu review <id>`; at the task's `max_rounds`, **Allow one more round**: `munsu review <id> --one-more <sha>`.
 - **Preview stop**: `munsu stop <id> --dry-run`, or with **drop unmerged work** checked
   `munsu stop <id> --discard --dry-run`. It lists what the stop would stop and delete and offers a
   confirm form that stops that run, by its uuid. If the id names another run by then, the stop is

@@ -264,7 +264,14 @@ func (r *rex) Alive(a Addr, id proc.Ident) proc.State {
 	return check(b.pid, err, id, r.probe)
 }
 
-func (r *rex) Can() Caps { return Caps{ReadJoined: r.readJoined, Type: r.typeIn, View: r.view} }
+func (r *rex) reach() error {
+	_, err := r.rx("ls", "--json")
+	return unreached("the Rex server REX_SERVER names does not answer", "start Rex, then run munsu from one of its terminals", err)
+}
+
+func (r *rex) Can() Caps {
+	return Caps{Reach: r.reach, ReadJoined: r.readJoined, Type: r.typeIn, View: r.view}
+}
 
 // typeIn sends input through rex send's stdin. Rex replaces bytes that are not UTF-8, so those
 // type nothing; and it discards, without an error, what is sent to a dead block.
@@ -598,22 +605,18 @@ func (r *rex) attach(a Addr, id proc.Ident) ([][]string, error) {
 		r.argv("do", "session.select", "session_id="+b.session, "window_id="+b.window)}, nil
 }
 
-// Adopt takes the block REX_BLOCK names, once this server says it is that block; one it does not
-// know, as from another server's terminal, leaves the lead inbox-only.
+// Adopt takes the block REX_BLOCK names, once this server says it is that block and munsu runs in
+// it; one it does not know, as from another server's terminal, leaves the lead inbox-only.
 func (r *rex) Adopt() (Addr, error) {
 	blk := r.env("REX_BLOCK")
 	if blk == "" {
 		return Addr{}, ErrNoPane
 	}
-	in, err := rjson[struct {
-		Block rinfo `json:"block"`
-	}](r, "block", "inspect", blk, "--json")
-	switch {
-	case gone(err):
-		return Addr{}, ErrNoPane
-	case err != nil:
+	b, err := r.proven(LeadAddr(blk), proc.Ident{})
+	if err := r.inside(b.pid, err); err != nil {
 		return Addr{}, err
-	case in.Block.BlockID != blk:
+	}
+	if b.id != blk {
 		return Addr{}, ErrNoPane
 	}
 	return LeadAddr(blk), nil

@@ -343,6 +343,9 @@ func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) str
 	if l.Limits.MaxSeats > 0 || l.Limits.MaxDepth > 0 {
 		limits = append(limits, [3]string{"max depth", strconv.Itoa(l.MaxDepth()), src(l.Limits.MaxDepth != 0)})
 	}
+	if l.Limits.MaxRounds > 0 {
+		limits = append(limits, [3]string{"max rounds", strconv.Itoa(l.Limits.MaxRounds), src(true)})
+	}
 	cells := []ui.Cell{a.panel("Limits", limits, &short), a.panel("Watch", [][3]string{
 		{"silent after", ui.Dur(l.Watch.SilentAfter), src(l.Watch.SilentAfter != layout.DefaultSilentAfter)},
 		{"review timeout", ui.Dur(l.Watch.ReviewTimeout), src(l.Watch.ReviewTimeout != layout.DefaultReviewTimeout)},

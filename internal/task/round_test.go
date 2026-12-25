@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
@@ -31,6 +32,30 @@ func TestTally(t *testing.T) {
 	} {
 		if got := Tally(tc.council, tc.n, tc.p, tc.f, tc.in); got != tc.want {
 			t.Errorf("council %v N=%d P=%d F=%d in=%d: %q, want %q", tc.council, tc.n, tc.p, tc.f, tc.in, got, tc.want)
+		}
+	}
+}
+
+// TestRoundsUp: only hand-ins whose round ended FAIL count toward max_rounds, each once.
+func TestRoundsUp(t *testing.T) {
+	const F, S, P, O = taskdir.RoundFail, taskdir.RoundStalled, taskdir.RoundPass, taskdir.RoundOpen
+	for _, tc := range []struct {
+		name string
+		max  int
+		more []string
+		rs   []taskdir.Round
+		up   bool
+	}{
+		{"no limit", 0, nil, []taskdir.Round{{N: 1, Sha: "a", Outcome: F}, {N: 2, Sha: "b", Outcome: F}}, false},
+		{"at it", 2, nil, []taskdir.Round{{N: 1, Sha: "a", Outcome: F}, {N: 2, Sha: "b", Outcome: F}}, true},
+		{"the same hand-in twice", 2, nil, []taskdir.Round{{N: 1, Sha: "a", Outcome: F}, {N: 2, Sha: "a", Outcome: F}}, false},
+		{"stalled, passed and open", 2, nil, []taskdir.Round{{N: 1, Sha: "a", Outcome: F}, {N: 2, Sha: "b", Outcome: S}, {N: 3, Sha: "c", Outcome: P}, {N: 4, Sha: "d", Outcome: O}}, false},
+		{"one more", 1, []string{"a"}, []taskdir.Round{{N: 1, Sha: "a", Outcome: F}}, false},
+		{"one more used", 1, []string{"a"}, []taskdir.Round{{N: 1, Sha: "a", Outcome: F}, {N: 2, Sha: "b", Outcome: F}}, true},
+	} {
+		tk := &Task{ID: "t1", dir: taskdir.Dir(t.TempDir()), Layout: &layout.Layout{Limits: layout.Limits{MaxRounds: tc.max}}, MoreRounds: tc.more}
+		if err := tk.roundsUp(tc.rs); errors.Is(err, ErrRounds) != tc.up || !tc.up && err != nil {
+			t.Errorf("%s: %v, want up %v", tc.name, err, tc.up)
 		}
 	}
 }
