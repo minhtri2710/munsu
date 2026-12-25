@@ -48,8 +48,10 @@ type detailView struct {
 	ID, UUID, State, Project, Layout, Lead, Parent string
 	// Pin is the run the page was asked for by uuid, "" for the live task or its newest record;
 	// the page's own links and refresh keep it.
-	Pin        string
-	Live       bool
+	Pin  string
+	Live bool
+	// Mail is whether a stopped run holds lead mail that is not acked, or may.
+	Mail       bool
 	Unreviewed string
 	// HandedIn is the latest hand-in the watcher took, "" for none.
 	HandedIn string
@@ -141,6 +143,7 @@ func (s *server) view(e task.Env, cfgErr error, id, pin string) (detailView, err
 		Live: t.State == "live", Unreviewed: t.Unreviewed}
 	if t.Stopped != nil {
 		dir = taskdir.Dir(t.Stopped.Path)
+		v.Mail = t.Unacked > 0 || t.InboxError != ""
 		note := "stopped " + whenAt(t.Stopped.At)
 		if t.Stopped.Why != "" {
 			note += " (" + t.Stopped.Why + ")"
@@ -307,6 +310,15 @@ func stateTrigger(live bool) string {
 
 // Href is the page's own path, the run it pins kept.
 func (v detailView) Href() string { return pinned("/tasks/"+url.PathEscape(v.ID), v.Pin) }
+
+// Inbox is the lead inbox the page shows: a live task's, or that of the stopped run it is of.
+func (v detailView) Inbox() string {
+	uuid := v.UUID
+	if v.Live {
+		uuid = ""
+	}
+	return pinned("/tasks/"+v.ID+"/inbox", uuid)
+}
 
 // Handin is the path of the page's hand-in sha, of the run it pins.
 func (v detailView) Handin(sha string) string {

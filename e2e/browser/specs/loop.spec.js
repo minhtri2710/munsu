@@ -3,6 +3,7 @@
 // the key bar, send the seat a message it reads, read the hand-in's diff and checks, open a
 // review round, dismiss its FAIL, then preview a --discard stop and stop.
 import fs from "node:fs";
+import path from "node:path";
 import { test, expect, openHome, mark, checkView } from "../fixtures.js";
 import { openPage, openTask, tab, task } from "../workspace.js";
 
@@ -212,6 +213,10 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   await expect(tab(page).locator("[id$=__inbox-outcome]")).not.toContainText(":lead:");
   await openTask(page, info, id);
 
+  // Mail the lead has not read when the run stops.
+  const left = path.join(rig.munsuHome, "tasks", id, "seats", "lead", "inbox", "11111111-1111-4111-8111-111111111111");
+  fs.writeFileSync(left, "from: soldier-1\nto: lead\n\nread me later\n", { mode: 0o600 });
+
   // Stop: preview with --discard, then stop for real; the page shows the stopped record.
   const stop = await mark(page);
   await tab(page).getByText("drop unmerged work").click();
@@ -248,6 +253,22 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   await expect(page).toHaveURL(/\?uuid=/);
   await expect(tab(page).locator("[id$=__task-state] .pill").first()).toHaveText("stopped");
   await expect(tab(page).locator("form.send-form")).toHaveCount(0);
+
+  // It holds the mail the lead left, and the tree's note leads there until the last ack.
+  const later = tab(page).locator(".msg").filter({ hasText: "read me later" }), note = page.getByRole("button", { name: new RegExp("^" + id.replace(".", "\\.") + " \\(\\d+\\)$") });
+  await expect(later).toBeVisible();
+  await checkView(page, info, "stopped-mail");
+  if (info.project.name === "phone") await page.getByRole("button", { name: "Back", exact: true }).click();
+  await note.click();
+  await expect(page).toHaveURL(/\?uuid=/);
+  await later.getByRole("button", { name: "Ack", exact: true }).click();
+  await expect(tab(page).locator("[id$=__inbox-outcome]")).toContainText("Acked 1 message");
+  await expect(later).toHaveCount(0);
+  const rest = tab(page).getByRole("button", { name: /^Ack/ });
+  if (await rest.count()) await rest.first().click();
+  await expect(tab(page).locator("[id$=__inbox]")).toContainText("No unacked messages");
+  if (info.project.name === "phone") await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(note).toHaveCount(0);
 });
 
 // A stop from the CLI reaches an open task page live: the pill, the actions and a stop preview

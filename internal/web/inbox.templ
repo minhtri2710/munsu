@@ -10,22 +10,25 @@ templ inboxPage(v inboxView) {
 		}
 		<div id="inbox-outcome" class="outcome-slot" aria-live="polite"></div>
 		@inboxSection(v)
-		<div data-live-only>
-			@sendForm(v.SendTo, v.Seats)
-		</div>
+		if !v.Stopped {
+			<div data-live-only>
+				@sendForm(v.SendTo, v.Seats)
+			</div>
+		}
 	}
 }
 
 // inboxSection is the inbox list, which refreshes every few seconds and after an action, and
 // keeps refreshing after a read that failed, shown in its place, until the task is gone; then
-// data-ended tells ui/page.js to drop the page's live-only forms.
+// data-ended tells ui/page.js to drop the page's live-only forms. A stopped run's changes only by an
+// ack, so it asks for no more than that.
 templ inboxSection(v inboxView) {
 	if v.Ended {
 		<section id="inbox" class="panel inbox" aria-labelledby="inbox-h" data-ended>
 			@inboxBody(v)
 		</section>
 	} else {
-		<section id="inbox" class="panel inbox" aria-labelledby="inbox-h" hx-get={ v.Self } hx-trigger="every 5s, journal from:body delay:300ms" hx-swap="outerHTML">
+		<section id="inbox" class="panel inbox" aria-labelledby="inbox-h" hx-get={ v.Self } hx-trigger={ inboxTrigger(v.Stopped) } hx-swap="outerHTML">
 			@inboxBody(v)
 		</section>
 	}
@@ -67,6 +70,7 @@ templ inboxBody(v inboxView) {
 		if ids := v.Unacked(); len(ids) > 1 {
 			<form class="actions" method="post" action="/inbox/ack" hx-post="/inbox/ack" hx-target="#inbox-outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
 				<input type="hidden" name="task" value={ v.Task }/>
+				<input type="hidden" name="uuid" value={ v.UUID }/>
 				for _, id := range ids {
 					<input type="hidden" name="id" value={ id }/>
 				}
@@ -81,7 +85,7 @@ templ inboxBody(v inboxView) {
 						<span class={ "pill", "pill-" + kindTone(m.Kind) }>{ m.Kind }</span>
 						if v.Task == "" {
 							<a class="link mono" href={ templ.SafeURL("/tasks/" + m.Task) }>{ m.Task }</a>
-						} else if v.Seat == "" && m.Task != "" {
+						} else if v.Seat == "" && m.Task != "" && !v.Stopped {
 							<a class="link msg-open" href={ templ.SafeURL("/tasks/" + m.Task) }>Act on the task page</a>
 						}
 						if m.Acked {
@@ -90,6 +94,7 @@ templ inboxBody(v inboxView) {
 						if v.Seat == "" && !m.Acked && m.ID != "" {
 							<form class="msg-ack" method="post" action="/inbox/ack" hx-post="/inbox/ack" hx-target="#inbox-outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
 								<input type="hidden" name="task" value={ v.Task }/>
+								<input type="hidden" name="uuid" value={ v.UUID }/>
 								<input type="hidden" name="id" value={ m.ID }/>
 								<button type="submit" class="quiet">Ack</button>
 							</form>

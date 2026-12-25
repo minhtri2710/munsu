@@ -164,11 +164,9 @@ type boardView struct {
 	Watcher, WatcherNote, WatcherStep string
 	Stats                             statView
 	// Other is what waits that is of no live task.
-	Other []string
-	// StoppedLine says which stopped runs hold unacked mail and how to read it, StoppedShort
-	// which alone; both "" for none.
-	StoppedLine, StoppedShort string
-	Lanes                     []laneView
+	Other       []string
+	StoppedMail []heldMail
+	Lanes       []laneView
 	// Cards is every card, unfiltered, which the filtered counts are of.
 	Cards               []card
 	Filters             filters
@@ -324,10 +322,7 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 			said.Skipped = append(said.Skipped, k)
 		}
 	}
-	for _, n := range snapshot.Needs(snapshot.Snapshot{StoppedMail: snap.StoppedMail}) {
-		v.StoppedLine = n.Line
-	}
-	v.StoppedShort = stoppedShort(snap.StoppedMail)
+	v.StoppedMail = heldMails(snap.StoppedMail)
 	for _, n := range snapshot.Needs(said) {
 		// What a live task waits for is in Runs.
 		if n.Task == "" {
@@ -704,18 +699,21 @@ func laneTitle(key string) string {
 // oneLine is s on one line, as a card shows an error.
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// stoppedShort names the stopped runs that hold unacked lead mail, "" for none.
-func stoppedShort(held []task.Gone) string {
-	if len(held) == 0 {
-		return ""
-	}
-	names := make([]string, len(held))
+// heldMail is a stopped run that holds unacked lead mail, and the way to it.
+type heldMail struct {
+	Text  string `json:"text"`
+	Href  string `json:"href"`
+	Title string `json:"title"`
+}
+
+func heldMails(held []task.Gone) []heldMail {
+	out := make([]heldMail, len(held))
 	for i, g := range held {
 		n := strconv.Itoa(g.Unacked)
 		if g.Unreadable != "" {
 			n += ", maybe more"
 		}
-		names[i] = g.Task + " (" + n + ")"
+		out[i] = heldMail{g.Task + " (" + n + ")", pinned("/tasks/"+url.PathEscape(g.Task), g.UUID), "stopped " + whenAt(g.At)}
 	}
-	return "Stopped tasks hold unacked mail: " + strings.Join(names, ", ")
+	return out
 }

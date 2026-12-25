@@ -45,8 +45,8 @@ type treeView struct {
 	Error   string      `json:"error,omitempty"`
 	Watcher treeWatcher `json:"watcher"`
 	Notes   []string    `json:"notes"`
-	// Mail names the stopped runs that hold unacked mail, "" for none; the overview says more.
-	Mail     string        `json:"mail"`
+	// Mail is the stopped runs that hold unacked mail.
+	Mail     []heldMail    `json:"mail"`
 	Projects []string      `json:"projects"`
 	Runs     []treeRun     `json:"runs"`
 	Stopped  []treeStopped `json:"stopped"`
@@ -60,7 +60,7 @@ type treeView struct {
 // emptyTree is a tree of nothing. Its lists, and a run's, are never null, which the browser would
 // have to tell from empty.
 func emptyTree(why string) treeView {
-	return treeView{Error: why, Notes: []string{}, Projects: []string{}, Runs: []treeRun{}, Stopped: []treeStopped{}}
+	return treeView{Error: why, Notes: []string{}, Mail: []heldMail{}, Projects: []string{}, Runs: []treeRun{}, Stopped: []treeStopped{}}
 }
 
 type treeWatcher struct {
@@ -237,7 +237,7 @@ func (s *server) readTree() treeView {
 			out.Notes = append(out.Notes, n)
 		}
 	}
-	out.Notes, out.Mail = append(out.Notes, v.Other...), v.StoppedShort
+	out.Notes, out.Mail = append(out.Notes, v.Other...), v.StoppedMail
 	out.Runs, out.Awaiting = append(out.Runs, v.Runs...), v.Awaiting
 	if v.RunsNote != "" {
 		out.Notes = append(out.Notes, v.RunsNote)

@@ -325,6 +325,27 @@ func TestOverviewWaiting(t *testing.T) {
 		t.Fatalf("start: %d %s", res.StatusCode, body)
 	}
 	const none = "Nothing waits on you"
+	var inbox, run string
+	hx := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin", "HX-Request": "true"}
+	get := func(path string) call { return call{"GET", path, hx, nil} }
+	say := func(c call, code int, want, not []string) (body string) {
+		t.Helper()
+		res, body := do(t, browser, r.srv, c)
+		for _, w := range want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s %s lacks %q: %s", c.method, c.path, w, body)
+			}
+		}
+		for _, n := range not {
+			if strings.Contains(body, n) {
+				t.Errorf("%s %s has %q: %s", c.method, c.path, n, body)
+			}
+		}
+		if res.StatusCode != code {
+			t.Errorf("%s %s: %d, want %d: %s", c.method, c.path, res.StatusCode, code, body)
+		}
+		return body
+	}
 	for _, c := range []struct {
 		name string
 		set  func()
@@ -340,30 +361,52 @@ func TestOverviewWaiting(t *testing.T) {
 		{"only a stopped run's mail", func() {
 			noErr(t, os.Remove(r.h.FormulaRuns()))
 			// As the watcher delivers a seat's mail to the lead.
-			inbox := filepath.Join(r.h.Tasks("fix.login"), "seats", "lead", "inbox")
+			inbox = filepath.Join(r.h.Tasks("fix.login"), "seats", "lead", "inbox")
 			noErr(t, os.MkdirAll(inbox, 0o700))
 			noErr(t, os.WriteFile(filepath.Join(inbox, "11111111-1111-4111-8111-111111111111"), []byte("from: soldier-1\nto: lead\n\nread me\n"), 0o600))
 			tk, err := task.Load(task.Env{Home: r.h}, "fix.login")
 			noErr(t, err)
+			run = tk.UUID
 			if res, body := do(t, browser, r.srv, call{"POST", "/tasks/fix.login/stop", same, url.Values{"uuid": {tk.UUID}, "discard": {"1"}}}); res.StatusCode != 200 {
 				t.Fatalf("stop: %d %s", res.StatusCode, body)
 			}
-			_, tree := do(t, browser, r.srv, call{"GET", "/ui/tree", nil, nil})
-			if !strings.Contains(tree, `"mail":"Stopped tasks hold unacked mail: fix.login (1)"`) || strings.Contains(tree, "--uuid") {
-				t.Errorf("tree mail: %s", tree)
+			say(get("/ui/tree"), 200, []string{`"mail":[{"text":"fix.login (1)","href":"/tasks/fix.login?uuid=` + run + `"`}, nil)
+			// The run's page has the section, and so has the newest record's; an open page's refresh, which
+			// names no run, says the way there.
+			for _, path := range []string{"/tasks/fix.login?uuid=" + run, "/tasks/fix.login"} {
+				say(call{"GET", path, nil, nil}, 200, []string{"hx-get=\"/tasks/fix.login/inbox?uuid=" + run + "\""}, []string{"action=\"/send\""})
 			}
+			say(get("/tasks/fix.login/inbox"), 200, []string{"data-ended", "href=\"/tasks/fix.login?uuid=" + run + "\""}, []string{"read me"})
+			say(get("/tasks/fix.login/inbox?uuid="+run), 200, []string{"read me", "name=\"uuid\" value=\"" + run + "\"", "inbox?all=1&amp;uuid=" + run}, []string{"every 5s", "Act on the task page"})
+			say(call{"GET", "/tasks/fix.login/inbox?uuid=" + run, nil, nil}, 200, []string{"read me"}, []string{"action=\"/send\""})
+			say(get("/tasks/fix.login/inbox?uuid="+task.NewUUID()), 409, []string{"has no run"}, []string{"read me", "every 5s"})
 			local := regexp.MustCompile(`(?:"at":"|"state":"stopped |stopped )\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [+-]\d\d:\d\d`)
 			for _, path := range []string{"/ui/tree", "/ui/runs/fix.login?uuid=" + tk.UUID, "/tasks/fix.login?uuid=" + tk.UUID} {
 				if _, body := do(t, browser, r.srv, call{"GET", path, nil, nil}); !local.MatchString(body) {
 					t.Errorf("%s does not say in local time when the run stopped: %s", path, body)
 				}
 			}
-		}, []string{"data-stopped-mail", "--uuid"}, false},
+		}, []string{"data-stopped-mail", "href=\"/tasks/fix.login?uuid={run}\"", ">fix.login (1)<"}, false},
+		{"that mail acked, by its run alone", func() {
+			// A later task has the id, and mail of its own.
+			if res, body := do(t, browser, r.srv, call{"POST", "/tasks", same, url.Values{"id": {"fix.login"}, "project": {"app"}, "brief": {"again"}, "harness": {"fake"}}}); res.StatusCode != 201 {
+				t.Fatalf("start: %d %s", res.StatusCode, body)
+			}
+			ack := func(uuid string) call {
+				return call{"POST", "/inbox/ack", hx, url.Values{"task": {"fix.login"}, "uuid": {uuid}, "id": {run + ":lead:11111111-1111-4111-8111-111111111111"}}}
+			}
+			say(ack(""), 409, []string{"Refused"}, nil)
+			say(ack(task.NewUUID()), 409, []string{"has no run"}, nil)
+			say(ack(run), 200, []string{"Acked 1 message", "read me"}, nil)
+			say(get("/ui/tree"), 200, []string{`"mail":[]`}, nil)
+			say(get("/tasks/fix.login/inbox?uuid="+run), 200, []string{"No unacked messages"}, []string{"read me"})
+			say(call{"GET", "/tasks/fix.login?uuid=" + run, nil, nil}, 200, nil, []string{"id=\"inbox\""})
+		}, nil, true},
 	} {
 		c.set()
 		_, body := do(t, browser, r.srv, call{"GET", "/", nil, nil})
 		for _, w := range c.want {
-			if !strings.Contains(body, w) {
+			if w = strings.ReplaceAll(w, "{run}", run); !strings.Contains(body, w) {
 				t.Errorf("%s: the overview lacks %q", c.name, w)
 			}
 		}

@@ -28,9 +28,13 @@ type msgRow struct {
 // with Seat set a seat's inbox, which the workbench only reads.
 type inboxView struct {
 	Task, Seat, Title string
-	All               bool
-	Msgs              []msgRow
-	Warnings          []string
+	// UUID is the run of Task the page was asked for, "" for the live one. Stopped is set once that
+	// run is not live: its mail can be read and acked, and no more comes.
+	UUID     string
+	Stopped  bool
+	All      bool
+	Msgs     []msgRow
+	Warnings []string
 	// Self is the page's own path with its query, which the inbox fragment refreshes from;
 	// Toggle flips whether acked messages show.
 	Self, Toggle string
@@ -88,18 +92,34 @@ func msgRows(msgs []task.Message, lead bool) []msgRow {
 	return rows
 }
 
-// inboxPaths are a page's path and its flip of ?all; all includes acked messages.
-func inboxPaths(path string, all bool) (self, toggle string) {
-	if all {
-		return path + "?all=1", path
+// inboxPaths are a page's path, of run uuid when it is set, and its flip of ?all; all includes
+// acked messages.
+func inboxPaths(path, uuid string, all bool) (self, toggle string) {
+	q := url.Values{"all": {"1"}}
+	if uuid != "" {
+		q.Set("uuid", uuid)
 	}
-	return path, path + "?all=1"
+	self, toggle = pinned(path, uuid), path+"?"+q.Encode()
+	if all {
+		return toggle, self
+	}
+	return self, toggle
+}
+
+// inboxTrigger is when an inbox refreshes: by itself too while its task is live.
+func inboxTrigger(stopped bool) string {
+	const journal = "journal from:body delay:300ms"
+	if stopped {
+		return journal
+	}
+	return "every 5s, " + journal
 }
 
 // leadInbox is munsu inbox [<id>] --peek [--all]: the lead's mail of task {id}, or of every live
-// task at /inbox. Viewing acks nothing; an ack is its own action.
+// task at /inbox. ?uuid= reads that run of id, live or stopped. Viewing acks nothing; an ack is its
+// own action.
 func (s *server) leadInbox(w http.ResponseWriter, r *http.Request) {
-	id, path := "", "/inbox"
+	id, uuid, path := "", r.URL.Query().Get("uuid"), "/inbox"
 	if r.PathValue("id") != "" {
 		var ok bool
 		if id, ok = s.taskID(w, r); !ok {
@@ -109,23 +129,27 @@ func (s *server) leadInbox(w http.ResponseWriter, r *http.Request) {
 	}
 	title, back := "Inbox", "/"
 	if id != "" {
-		title, back = "Inbox of "+id, "/tasks/"+id
+		title, back = "Inbox of "+id, pinned("/tasks/"+id, uuid)
 	}
 	all := r.URL.Query().Get("all") != ""
-	v := inboxView{Task: id, Title: title, All: all}
-	v.Self, v.Toggle = inboxPaths(path, all)
+	v := inboxView{Task: id, UUID: uuid, Title: title, All: all}
+	v.Self, v.Toggle = inboxPaths(path, uuid, all)
 	ws := &warnings{}
 	e, ok := s.inboxEnv(w, r, v, back, ws)
 	if !ok {
 		return
 	}
-	msgs, err := task.Inbox(e, id, "", all, true)
+	if uuid != "" {
+		t, err := task.Load(e, id)
+		v.Stopped = err != nil || t.UUID != uuid
+	}
+	msgs, err := task.Inbox(e, id, uuid, all, true)
 	if err != nil {
 		s.inboxFail(w, r, e, v, back, err, ws)
 		return
 	}
 	v.Msgs = msgRows(msgs, true)
-	if id != "" {
+	if id != "" && !v.Stopped {
 		v.SendTo, v.Seats = s.addresses(e, id, ws)
 	}
 	v.Warnings = ws.all()
@@ -147,7 +171,7 @@ func (s *server) seatInbox(w http.ResponseWriter, r *http.Request) {
 	title, back := "Inbox of "+tag, "/tasks/"+id
 	all := r.URL.Query().Get("all") != ""
 	v := inboxView{Task: id, Seat: seat, Title: title, All: all}
-	v.Self, v.Toggle = inboxPaths("/tasks/"+id+"/seats/"+url.PathEscape(seat)+"/inbox", all)
+	v.Self, v.Toggle = inboxPaths("/tasks/"+id+"/seats/"+url.PathEscape(seat)+"/inbox", "", all)
 	ws := &warnings{}
 	e, ok := s.inboxEnv(w, r, v, back, ws)
 	if !ok {
@@ -224,17 +248,17 @@ func soleWriter(t *task.Task) (to string) {
 	return to
 }
 
-// ack is munsu inbox [<id>] --ack ID...: the lead acks messages its inbox listed, in the lead box
-// of the posted task, or of any live task.
+// ack is munsu inbox [<id> [--uuid U]] --ack ID...: the lead acks messages its inbox listed, in the
+// lead box of the posted task or run, or of any live task.
 func (s *server) ack(w http.ResponseWriter, r *http.Request) {
 	const title = "Ack messages"
 	back := "/inbox"
 	if !s.form(w, r, title, back) {
 		return
 	}
-	id, ids := field(r, "task"), r.PostForm["id"]
+	id, uuid, ids := field(r, "task"), field(r, "uuid"), r.PostForm["id"]
 	if id != "" {
-		back = "/tasks/" + id + "/inbox"
+		back = pinned("/tasks/"+id+"/inbox", uuid)
 		var rf *refusal.Refusal
 		if err := task.ValidateID(id); errors.As(err, &rf) {
 			s.respond(w, r, http.StatusBadRequest, title, "/inbox", bad(rf.Why, rf.Step))
@@ -252,12 +276,12 @@ func (s *server) ack(w http.ResponseWriter, r *http.Request) {
 	}
 	// The lines name each message as the inbox showed it, by sender and first line, not by its id.
 	shown := map[string]string{}
-	if msgs, err := task.Inbox(e, id, "", true, true); err == nil {
+	if msgs, err := task.Inbox(e, id, uuid, true, true); err == nil {
 		for _, m := range msgRows(msgs, true) {
 			shown[m.ID] = m.Summary()
 		}
 	}
-	done, err := task.Ack(e, id, "", ids)
+	done, err := task.Ack(e, id, uuid, ids)
 	var lines []line
 	for _, d := range done {
 		text := "acked"
@@ -340,12 +364,12 @@ func (s *server) inboxEnv(w http.ResponseWriter, r *http.Request, v inboxView, b
 
 // inboxFail renders why an inbox read failed.
 func (s *server) inboxFail(w http.ResponseWriter, r *http.Request, e task.Env, v inboxView, back string, err error, ws *warnings) {
-	if v.Task != "" && r.Header.Get("HX-Request") != "" && s.starting(w, v.Task, "", err) {
+	if v.Task != "" && r.Header.Get("HX-Request") != "" && s.starting(w, v.Task, v.UUID, err) {
 		return
 	}
 	status, o := s.msgClassify(r, v.Title, err)
 	o.Warnings = ws.all()
-	if v.Task != "" {
+	if v.Task != "" && v.UUID == "" {
 		_, lerr := task.Load(e, v.Task)
 		v.Ended = errors.As(lerr, new(*store.NoTask))
 	}
@@ -354,6 +378,11 @@ func (s *server) inboxFail(w http.ResponseWriter, r *http.Request, e task.Env, v
 		// terminal's way to the mail is the path munsu names.
 		o.Kind, o.Title = kindDone, v.Task+" stopped"
 		o.Hint = "this inbox takes no more mail; the task page keeps the task's record, read-only"
+		if rec, _ := task.Stopped(e, v.Task); rec != nil {
+			if mail, _ := rec.UnackedMail(taskdir.Lead); len(mail) > 0 {
+				o.Link, o.LinkText = pinned("/tasks/"+v.Task, rec.UUID), "Read "+task.Count(len(mail), "unacked message")
+			}
+		}
 		if r.Header.Get("HX-Request") != "" {
 			// The refresh of an open page asked for no more than this news.
 			status = http.StatusOK

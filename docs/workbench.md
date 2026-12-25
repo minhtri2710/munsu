@@ -221,7 +221,8 @@ watcher that is not running, a config that does not load), and:
 - **Journal**: the live event journal (`events.jsonl`), followed over the window's
   event stream with the events of `GET /v1/tasks/{id}/events` (see
   [Task events](api.md#task-events)). The page's state section reloads when an event arrives. A stopped task's page shows its record read-only.
-- The task's lead inbox and a send form (see [Mail](#mail)).
+- The task's lead inbox and a send form (see [Mail](#mail)). A stopped run that holds unacked lead mail
+  keeps the inbox, without the form.
 
 Action results show in the page, not as a new one, with the status the CLI's outcome maps to:
 `400` for a form that is incomplete or does not parse, `404` for an unknown task, `409` for a
@@ -342,7 +343,9 @@ input is delivered.
 `/inbox` lists the lead's mail across live tasks, and `/tasks/{id}/inbox` that of one task, as
 `munsu inbox --peek`: viewing acks nothing, and the section refreshes every 5 seconds and on journal
 events. **Ack** acks one message, here or beside **Reply** in the agent's conversation, and **Ack all
-shown** the ones listed (`munsu inbox --ack`). The
+shown** the ones listed (`munsu inbox --ack`). With `?uuid=` the task's inbox is that run's, live or
+stopped (`munsu inbox <id> --uuid U`). The task tree and the overview link each stopped run that holds
+unacked mail to its page. The
 seat inbox (`/tasks/{id}/seats/{seat}/inbox`) is read-only: the workbench never acks a seat's mail.
 The send form is `munsu send <to> TEXT [--steer]` with the same routing and 256 KiB cap;
 **Check route** is its `--dry-run`. The result notes a dead seat, a hold, and a watcher that is not
