@@ -590,3 +590,35 @@ func TestMergeClone(t *testing.T) {
 		}
 	})
 }
+
+// TestMergeStopMoved: a branch something else moved after a merge keeps the task from stopping, as
+// its own branch may be all that holds the work.
+func TestMergeStopMoved(t *testing.T) {
+	t.Cleanup(func() { killPoint = func(string) {} })
+	for _, back := range []bool{true, false} {
+		m := newMerge(t, nil, "  - {id: a, brief: a}\n")
+		ref := "refs/heads/munsu/run-" + m.id
+		killPoint = func(p string) {
+			if p != "merged" {
+				return
+			}
+			killPoint = func(string) {}
+			to := m.run().Base
+			if !back {
+				to = git(t, m.repo, "commit-tree", ref+"^{tree}", "-p", ref, "-m", "x")
+			}
+			git(t, m.repo, "update-ref", ref, to)
+		}
+		sha := m.deliver("a", "a.txt", "a\n")
+		head := m.run().Head
+		m.want("a", StateHeld, head, m.tip(), "update-ref")
+		if got := git(t, m.repo, "rev-parse", "munsu/"+m.step("a").Task+"-soldier-1"); got != sha {
+			t.Fatalf("the seat's branch is at %s, want %s", got, sha)
+		}
+		git(t, m.repo, "update-ref", ref, head)
+		_, err := Retry(m.e, m.id, "a", "")
+		noErr(t, err)
+		m.pump()
+		m.want("a", StateDone)
+	}
+}
