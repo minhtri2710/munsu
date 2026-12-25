@@ -104,6 +104,18 @@ func TestParse(t *testing.T) {
 	}
 }
 
+// A project whose writers work in its primary needs no config change for a plan: the built-in
+// isolated gives the writer a tree of its own, and a layout that leaves it in the primary is
+// refused with isolated among those that fit.
+func TestParseDirectProject(t *testing.T) {
+	e := env(t)
+	e.Config.Projects["prim"] = config.Project{Path: e.Home.Root, Worktree: "direct"}
+	_, err := Parse(e, "prim", []byte("steps: [{id: a, brief: x, layout: isolated}]\n"))
+	want(t, err, "")
+	_, err = Parse(e, "prim", []byte("steps: [{id: a, brief: x, layout: team}]\n"))
+	want(t, err, "works in the primary checkout of project prim…name one of…isolated")
+}
+
 func TestWrite(t *testing.T) {
 	e := env(t)
 	h := e.Home
