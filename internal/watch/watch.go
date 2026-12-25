@@ -465,14 +465,15 @@ func (w *watcher) reach() {
 					err = h.Can().Reach()
 				}
 			})
-			got := beat.Host{At: w.sys.now()}
-			if r, ok := errors.AsType[*refusal.Refusal](err); ok {
-				got.Why, got.Step = r.Why, r.Step
-			} else if err != nil {
-				got.Why, got.Step = "pane host "+n+" cannot be used", "read the watcher's log"
-				w.once("", key{"reach", n}, "pane host "+n+": "+err.Error())
+			got, k := beat.Host{At: w.sys.now()}, key{"reach", n}
+			if r, ok := errors.AsType[*refusal.Refusal](err); ok || err == nil {
+				if ok {
+					got.Why, got.Step = r.Why, r.Step
+				}
+				delete(w.logged, k)
 			} else {
-				delete(w.logged, key{"reach", n})
+				got.Why, got.Step = "pane host "+n+" cannot be used", "read the watcher's log"
+				w.once("", k, "pane host "+n+": "+err.Error())
 			}
 			w.hmu.Lock()
 			defer w.hmu.Unlock()

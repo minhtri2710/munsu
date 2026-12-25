@@ -253,7 +253,7 @@ func TestRunReach(t *testing.T) {
 	noErr(t, store.WriteYAML(f.e.Home.Config(), &c))
 	var logs bytes.Buffer
 	f.sys.log = log.New(&logs, "", 0)
-	failed := 0
+	asked := 0
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		f.sys.now, f.sys.sleep = time.Now, time.Sleep
@@ -264,8 +264,10 @@ func TestRunReach(t *testing.T) {
 			case "herdr":
 				return reachHost{f.host, func() error { <-release; return nil }}, nil
 			}
-			failed++
-			return nil, fmt.Errorf("open /private/sock, try %d", failed)
+			if asked++; asked == 3 {
+				return nil, &refusal.Refusal{Why: "tmux is too old", Step: "update it"}
+			}
+			return nil, fmt.Errorf("open /private/sock, try %d", asked)
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
@@ -303,8 +305,9 @@ func TestRunReach(t *testing.T) {
 			t.Errorf("herdr reads %+v, %v once it answered; want reached", h, ok)
 		}
 	})
-	if n := strings.Count(logs.String(), "/private/sock"); failed < 2 || n != 1 {
-		t.Errorf("%d failures, each with its own text, logged %d times; want once", failed, n)
+	// Its failures, each with a text of its own, are logged once before its refusal and once after.
+	if n := strings.Count(logs.String(), "/private/sock"); asked < 4 || n != 2 {
+		t.Errorf("tmux, asked %d times, has %d failures logged; want 2", asked, n)
 	}
 }
 
