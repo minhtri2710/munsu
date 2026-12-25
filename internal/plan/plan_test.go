@@ -72,7 +72,7 @@ func TestParse(t *testing.T) {
 		{"a name beside the steps", "name: mine\n" + steps(1), "do not read as a plan…name"},
 		{"anchor and alias", "steps: [{id: a, brief: &b x}, {id: c, brief: *b}]\n", "line 1 uses a YAML anchor, alias or merge key"},
 		{"merge key", "steps:\n- {id: a, brief: x}\n- {<<: {brief: x}, id: c}\n", "anchor, alias or merge key"},
-		{"second document", steps(1) + "---\n" + steps(1), "second YAML document"},
+		{"second document", steps(1) + "---\n" + steps(1), "a second document follows"},
 		{"a variable", "steps: [{id: a, brief: \"run ${cmd}\"}]\n", `step "a": brief holds ${`},
 		{"a dollar", "steps: [{id: a, brief: \"costs $5 {x}\"}]\n", ""},
 		{"escape sequence in a brief", "steps: [{id: a, brief: \"x\\e[31m\"}]\n", `step "a": brief holds U+001B`},

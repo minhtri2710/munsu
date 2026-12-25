@@ -7,7 +7,6 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"slices"
@@ -70,9 +69,6 @@ func Parse(e task.Env, project string, text []byte) ([]formula.Step, error) {
 	var doc yaml.Node
 	if err := dec.Decode(&doc); err != nil {
 		return nil, refuse(form, "the steps are not YAML: %v", err)
-	}
-	if dec.Decode(&yaml.Node{}) != io.EOF {
-		return nil, refuse(form, "the steps hold a second YAML document")
 	}
 	if n := shared(&doc); n != nil {
 		return nil, refuse("write each value out where it is used", "line %d uses a YAML anchor, alias or merge key", n.Line)
