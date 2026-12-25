@@ -247,6 +247,15 @@ func TestInstantiate(t *testing.T) {
 		if err := run(id, tc.digest); !errors.Is(err, ErrRunExists) {
 			t.Fatalf("replay after a save: %v", err)
 		}
+		for _, o := range []struct {
+			project, harness string
+			vars             []string
+		}{{"other", "fake", nil}, {"app", "other", nil}, {"app", "fake", []string{"topic=x"}}} {
+			_, err := Instantiate(e, "ship", o.vars, RunOptions{StartOpts: task.StartOpts{Project: o.project, Harness: o.harness}, ID: id, Digest: tc.digest})
+			if err == nil || errors.Is(err, ErrRunExists) || !strings.Contains(err.Error(), id+" exists and was made with another") {
+				t.Fatalf("the run's ID asked with %+v: %v", o, err)
+			}
+		}
 		kept, err := ReadRun(e, id)
 		noErr(t, err)
 		if !reflect.DeepEqual(kept.Steps, runs[0].Run.Steps) {

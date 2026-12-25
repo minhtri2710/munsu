@@ -30,6 +30,9 @@ type Run struct {
 	Project string `yaml:"project" json:"project"`
 	// Digest is of the definition the run was made from, which a replay of its ID must name.
 	Digest string `yaml:"digest" json:"digest"`
+	// Asked is of the project, harness and variables a formula was run with, "" for a plan, which
+	// is one run whoever asks. A replay must name the same.
+	Asked string `yaml:"asked,omitempty" json:"-"`
 	// Lead is the pane the run's tasks report to, adopted when the run was made.
 	Lead  string    `yaml:"lead,omitempty" json:"-"`
 	Steps []RunStep `yaml:"steps" json:"steps"`
@@ -164,7 +167,7 @@ type RunOptions struct {
 // Instantiate makes a run of formula name and queues the task steps that need no branch, as one
 // batch whose after order is the steps' needs; the watcher queues the rest as they are selected.
 func Instantiate(e task.Env, name string, assignments []string, opts RunOptions) (*Run, error) {
-	id := opts.ID
+	id, asked := opts.ID, askedOf(assignments, opts)
 	if id == "" {
 		id = task.NewUUID()
 	} else {
@@ -177,7 +180,7 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 			if err != nil {
 				return nil, err
 			}
-			err = replayed(e, id, opts.Digest)
+			err = replayed(e, id, opts.Digest, asked)
 			store.Unflock(lk)
 			if err != nil {
 				return nil, err
@@ -207,6 +210,9 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 		return nil, fmt.Errorf("no project %q in config.yaml; pass --project with a project munsu init recorded", opts.Project)
 	}
 	r := &Run{ID: id, Formula: name, Project: opts.Project, Digest: d.Digest}
+	if d.Plan == nil {
+		r.Asked = asked
+	}
 	harnesses := make(map[string]string)
 	var layouts []string
 	for _, s := range steps {
@@ -250,7 +256,7 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 		return nil, err
 	}
 	defer store.Unflock(lk)
-	if err := replayed(e, id, d.Digest); err != nil {
+	if err := replayed(e, id, d.Digest, r.Asked); err != nil {
 		return nil, err
 	}
 	if d.Plan != nil {
@@ -317,9 +323,15 @@ func (d Definition) allows(opts RunOptions) error {
 // killPoint lets tests end a process between two writes.
 var killPoint = func(string) {}
 
+// askedOf is a digest of what opts and assignments ask of a formula, whatever the order of the
+// variables.
+func askedOf(assignments []string, opts RunOptions) string {
+	return digestOf(fmt.Appendf(nil, "%q", append([]string{opts.Project, opts.Harness}, slices.Sorted(slices.Values(assignments))...)))
+}
+
 // replayed is nil when no run id exists, ErrRunExists when it was made from the definition digest
-// names, and else ErrChanged. The caller holds the run lock.
-func replayed(e task.Env, id, digest string) error {
+// names and asked for the same, and else a refusal. The caller holds the run lock.
+func replayed(e task.Env, id, digest, asked string) error {
 	var r Run
 	switch err := store.ReadYAML(e.Home.FormulaRuns(id, "run.yaml"), 32<<20, &r); {
 	case errors.Is(err, fs.ErrNotExist):
@@ -328,6 +340,8 @@ func replayed(e task.Env, id, digest string) error {
 		return err
 	case r.Digest != digest:
 		return fmt.Errorf("formula run %s exists and was made from another definition: %w", id, ErrChanged)
+	case r.Asked != "" && r.Asked != asked:
+		return &refusal.Refusal{Why: "formula run " + id + " exists and was made with another project, harness or variables", Step: "see it with munsu formula status " + id + ", or run the formula again for a new run"}
 	}
 	return fmt.Errorf("%w: %s", ErrRunExists, id)
 }
