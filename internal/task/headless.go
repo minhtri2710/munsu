@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
@@ -193,15 +194,28 @@ func (t *Task) ReplyHandin(name string, res harness.Result) (taskdir.Handin, boo
 	if err != nil || r.Access != layout.AccessRead || !ok {
 		return taskdir.Handin{}, false
 	}
-	return taskdir.Handin{Verdict: string(v), Body: capBody(res.Text)}, true
+	return taskdir.Handin{Verdict: string(v), Body: capText(res.Text, taskdir.MaxBody)}, true
 }
 
-// capBody cuts text to taskdir.MaxBody at a rune start.
-func capBody(text string) string {
-	if len(text) <= taskdir.MaxBody {
+// failureCap bounds what a seat's record keeps of a failed turn's words.
+const failureCap = 2 << 10
+
+// FailedWhy says in munsu's words alone what failed run f met and what the Human does next.
+func FailedWhy(f *taskdir.Failure) string {
+	return "its harness reported a failed turn, " + map[string]string{
+		harness.FailedLogin:   "a refused login: log in to the harness again",
+		harness.FailedBilling: "a billing problem: pay or change the account",
+		harness.FailedLimit:   "a rate, usage or load limit: wait until it ends",
+		harness.FailedModel:   "a model it cannot use: pick another model",
+		harness.FailedUnknown: "of no kind munsu knows: read its output",
+	}[f.Class]
+}
+
+// capText cuts text to n bytes at a rune start.
+func capText(text string, n int) string {
+	if len(text) <= n {
 		return text
 	}
-	n := taskdir.MaxBody
 	for n > 0 && !utf8.RuneStart(text[n]) {
 		n--
 	}
@@ -423,7 +437,10 @@ func (t *Task) Collect(e Env, name string, st *taskdir.Seat) (res harness.Result
 		return res, data, perr, err
 	}
 	st.Usage = taskdir.Sum(st.Usage, &u)
-	st.Collected, st.Collecting = st.Gen, nil
+	st.Collected, st.Collecting, st.Failure = st.Gen, nil, nil
+	if f, ok := errors.AsType[harness.RunFailed](perr); ok {
+		st.Failure = &taskdir.Failure{Gen: st.Gen, Class: f.Class(), Text: capText(redact(esc.Strip(f.Error())), failureCap)}
+	}
 	return res, data, perr, t.dir.WriteYAML(sd.SeatYAML(), st)
 }
 

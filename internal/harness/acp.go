@@ -233,7 +233,7 @@ func (c *acpClient) call(method string, params, result any) (err error) {
 		case m.Method != "":
 			c.update(m)
 		case string(m.ID) == id && m.Error != nil:
-			return fmt.Errorf("%s failed: %s (%d)", method, m.Error.Message, m.Error.Code)
+			return RunFailed{Text: fmt.Sprintf("%s failed: %s (%d)", method, m.Error.Message, m.Error.Code)}
 		case string(m.ID) == id:
 			if err := json.Unmarshal(m.Result, result); err != nil {
 				return fmt.Errorf("the agent's answer to %s is malformed: %w", method, err)
@@ -352,6 +352,7 @@ func ACPLine(res Result, err error) []byte {
 	l := struct {
 		Type       string   `json:"type"`
 		IsError    bool     `json:"is_error,omitempty"`
+		AgentError bool     `json:"agent_error,omitempty"`
 		Result     string   `json:"result"`
 		Cost       float64  `json:"total_cost_usd"`
 		Usage      usage    `json:"usage"`
@@ -366,6 +367,7 @@ func ACPLine(res Result, err error) []byte {
 	}
 	if err != nil {
 		l.IsError, l.Result = true, err.Error()
+		_, l.AgentError = errors.AsType[RunFailed](err)
 	}
 	b, _ := json.Marshal(l)
 	return append(b, '\n')
