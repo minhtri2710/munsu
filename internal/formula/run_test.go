@@ -207,14 +207,18 @@ func TestSettleTransitions(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		attempt Attempt
+		drop    *Dropped
 		want    string
 	}{
-		{"gate outcome with no commit", Attempt{N: 1, Task: "r.plan", UUID: "u-plan", Outcome: OutcomeApproved}, "not bound"},
-		{"gate outcome of another kind", Attempt{N: 1, Task: "r.plan", UUID: "u-plan", Sha: sha, Outcome: OutcomePass}, "has outcome"},
-		{"misnumbered attempt", Attempt{N: 2, Task: "r.plan", UUID: "u-plan", Sha: sha, Outcome: OutcomeApproved}, "is numbered"},
-		{"bound gate outcome", Attempt{N: 1, Task: "r.plan", UUID: "u-plan", Sha: sha, Outcome: OutcomeApproved}, ""},
+		{"gate outcome with no commit", Attempt{N: 1, Task: "r.plan", UUID: "u-plan", Outcome: OutcomeApproved}, nil, "not bound"},
+		{"gate outcome of another kind", Attempt{N: 1, Task: "r.plan", UUID: "u-plan", Sha: sha, Outcome: OutcomePass}, nil, "has outcome"},
+		{"misnumbered attempt", Attempt{N: 2, Task: "r.plan", UUID: "u-plan", Sha: sha, Outcome: OutcomeApproved}, nil, "is numbered"},
+		{"bound gate outcome", Attempt{N: 1, Task: "r.plan", UUID: "u-plan", Sha: sha, Outcome: OutcomeApproved}, nil, ""},
+		{"drop of another attempt", Attempt{N: 1, Task: "r.plan", UUID: "u-plan", Sha: sha, Outcome: OutcomeRejected}, &Dropped{UUID: "u-other", Sha: sha}, "invalid drop"},
+		{"drop of no commit", Attempt{N: 1, Task: "r.plan", UUID: "u-plan", Sha: sha, Outcome: OutcomeRejected}, &Dropped{UUID: "u-plan", Sha: "HEAD"}, "invalid drop"},
+		{"bound drop", Attempt{N: 1, Task: "r.plan", UUID: "u-plan", Sha: sha, Outcome: OutcomeRejected}, &Dropped{UUID: "u-plan", Sha: sha}, ""},
 	} {
-		r := Run{Steps: []RunStep{{Step: graph[0], Attempts: task1("plan")}, {Step: graph[1], Attempts: []Attempt{tc.attempt}}}}
+		r := Run{Steps: []RunStep{{Step: graph[0], Dropped: tc.drop, Attempts: task1("plan")}, {Step: graph[1], Attempts: []Attempt{tc.attempt}}}}
 		err := r.settle(func(task.TaskRef) task.QueueProgress { return task.QueueProgress{State: task.QueueDone} }, handin, nil)
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)

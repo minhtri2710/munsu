@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/refusal"
@@ -297,11 +296,19 @@ func stale(run, step, why string) error {
 	return &refusal.Refusal{Why: fmt.Sprintf("step %s of run %s: %s", step, run, why), Step: "read the run again with munsu formula status " + run}
 }
 
+// leadOnly refuses a seat what only the lead does.
+func leadOnly(e task.Env, does string) error {
+	if e.Seat == "" {
+		return nil
+	}
+	return &refusal.Refusal{Why: fmt.Sprintf("only the lead %s, and %s/%s is a seat", does, e.Task, e.Seat), Step: task.Step(e.Up(), "ask %s")}
+}
+
 // decision runs f under the run lock on the approval step that awaits the lead, with the of
 // step's current attempt. Only the lead decides; a seat never does.
 func decision(e task.Env, run, step string, f func(r *Run, s *RunStep, o Attempt) error) error {
-	if e.Seat != "" {
-		return &refusal.Refusal{Why: fmt.Sprintf("only the lead approves a formula step, and %s/%s is a seat", e.Task, e.Seat), Step: task.Step(e.Up(), "ask %s")}
+	if err := leadOnly(e, "approves a formula step"); err != nil {
+		return err
 	}
 	return locked(e, run, func(r *Run) error {
 		if err := r.read(e); err != nil {
@@ -312,68 +319,25 @@ func decision(e task.Env, run, step string, f func(r *Run, s *RunStep, o Attempt
 			return &refusal.Refusal{Why: fmt.Sprintf("formula run %s has no step %q", run, step), Step: "read the run again with munsu formula status " + run}
 		}
 		s := &r.Steps[i]
-		switch {
-		case s.kind() != KindApproval:
-			return stale(run, step, fmt.Sprintf("it is a %s step; only an approval step is decided", s.kind()))
-		case len(s.Attempts) >= maxDecisions:
-			return stale(run, step, fmt.Sprintf("it holds %d decisions, its most; retry its task step %s", maxDecisions, s.Of))
-		case s.State != StateRunning:
-			return stale(run, step, fmt.Sprintf("it is %s, not awaiting a decision", s.State))
-		case s.Sha == "":
-			return stale(run, step, s.Error)
+		if err := s.awaits(run); err != nil {
+			return err
 		}
 		o, _ := r.Steps[stepIndex(r.Steps, s.Of)].current()
 		return f(r, s, o)
 	})
 }
 
-// DeliveryGate is task.Env.WorkflowGate: a delivery of t at sha goes on only while t is its
-// step's current attempt and each gate step on that step passed or approved sha itself, and a
-// check or review gate's records still pass it.
-func DeliveryGate(e task.Env, t *task.Task, sha string) error {
-	id, step, ok := strings.Cut(t.Workflow, "/")
-	refuse := func(why string) error {
-		return &refusal.Refusal{Why: fmt.Sprintf("task %s is not delivered: %s", t.ID, why), Step: "munsu formula status " + id + " names what it waits on"}
-	}
-	if !ok {
-		return refuse(fmt.Sprintf("its workflow %q names no run and step", t.Workflow))
-	}
-	r, err := ReadRun(e, id)
-	if err != nil {
-		return refuse(err.Error())
-	}
-	i := stepIndex(r.Steps, step)
-	if i < 0 {
-		return refuse(fmt.Sprintf("formula run %s has no step %q", id, step))
-	}
-	if a, ok := r.Steps[i].current(); !ok || a.Task != t.ID || a.UUID != t.UUID {
-		return refuse(fmt.Sprintf("it is not the current attempt of step %s", step))
-	}
-	var gates []string
-	for _, g := range r.Steps {
-		if g.Of != step || !g.kind().gate() {
-			continue
-		}
-		gates = append(gates, g.ID)
-		a, _ := g.current()
-		switch {
-		case g.State != StateDone:
-			if a.Outcome == OutcomePass && g.Sha == a.Sha {
-				return refuse(fmt.Sprintf("gate %s no longer passes %s: %s", g.ID, sha, g.Error))
-			}
-			return refuse(fmt.Sprintf("gate %s is %s", g.ID, g.State))
-		case g.Outcome != outcomes[g.kind()][0]:
-			return refuse(fmt.Sprintf("gate %s ended %s", g.ID, g.Outcome))
-		case a.Sha != sha:
-			return refuse(fmt.Sprintf("gate %s judged %s, not %s", g.ID, a.Sha, sha))
-		case g.kind() != KindApproval:
-			if o, why := judge(e, g.kind(), t, sha); o != OutcomePass {
-				return refuse(fmt.Sprintf("gate %s no longer passes %s: %s", g.ID, sha, why))
-			}
-		}
-	}
-	if len(gates) == 0 {
-		return refuse(fmt.Sprintf("step %s has no gate", step))
+// awaits is why step s of run awaits no decision of the lead, nil when it awaits one.
+func (s RunStep) awaits(run string) error {
+	switch {
+	case s.kind() != KindApproval:
+		return stale(run, s.ID, fmt.Sprintf("it is a %s step; only an approval step is decided", s.kind()))
+	case len(s.Attempts) >= maxDecisions:
+		return stale(run, s.ID, fmt.Sprintf("it holds %d decisions, its most; retry its task step %s", maxDecisions, s.Of))
+	case s.State != StateRunning:
+		return stale(run, s.ID, fmt.Sprintf("it is %s, not awaiting a decision", s.State))
+	case s.Sha == "":
+		return stale(run, s.ID, s.Error)
 	}
 	return nil
 }

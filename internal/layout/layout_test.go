@@ -272,6 +272,9 @@ func TestBuiltins(t *testing.T) {
 			return writer(1)(l) && l.ReviewOnDemand && !l.Starts("reviewer") && l.Starts("soldier")
 		},
 		"council-review": writer(3),
+		"isolated": func(l *Layout) bool {
+			return writer(1)(l) && !l.ReviewOnDemand && l.Roles["soldier"].Worktree == "git-worktree"
+		},
 		"squad": func(l *Layout) bool {
 			return slices.Equal(l.Seats(), []string{"sergeant-1", "soldier-1"}) && l.Slots() == 5 && l.Limits == (Limits{MaxSeats: 8, MaxDepth: 1}) &&
 				l.Roles["sergeant"].HandIn && l.Roles["soldier"].Worktree == ""

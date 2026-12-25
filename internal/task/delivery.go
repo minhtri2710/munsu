@@ -1,6 +1,7 @@
 package task
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -255,10 +257,7 @@ func (t *Task) deliverWith(ctx context.Context, e Env, name string, now time.Tim
 			return err
 		}
 	}
-	cerr := t.CheckGate(e, state.SHA)
-	if cerr == nil {
-		cerr = t.workflowGate(e, state.SHA)
-	}
+	cerr := cmp.Or(t.alone(), t.CheckGate(e, state.SHA))
 	if cerr != nil {
 		state.Checked = now
 		state.Status = esc.OneLine(cerr.Error())
@@ -307,16 +306,15 @@ func (t *Task) deliverWith(ctx context.Context, e Env, name string, now time.Tim
 	return errors.Join(t.dir.WriteYAML(path, state), result.Failed)
 }
 
-// workflowGate refuses a delivery of t at sha that its formula run's gates do not let on, and
-// any delivery of a workflow task when no gate is there to judge it.
-func (t *Task) workflowGate(e Env, sha string) error {
+// alone refuses to deliver a step of a formula run by itself: munsu merges it into the run's branch,
+// and its own commits hold the steps before it.
+func (t *Task) alone() error {
 	if t.Workflow == "" {
 		return nil
 	}
-	if e.WorkflowGate == nil {
-		return &refusal.Refusal{Why: fmt.Sprintf("task %s is gated by formula run %s, which this munsu cannot read", t.ID, t.Workflow), Step: "deliver it from munsu, whose watcher reads formula runs"}
-	}
-	return e.WorkflowGate(e, t, sha)
+	run, _, _ := strings.Cut(t.Workflow, "/")
+	return &refusal.Refusal{Why: fmt.Sprintf("task %s is a step of formula run %s, which munsu merges into the run's branch and never delivers by itself", t.ID, run),
+		Step: "see the run and its branch with munsu formula status " + run}
 }
 
 // due is whether a poll of state is due at now; only a live task's poll may first pin its SHA.
@@ -450,10 +448,7 @@ func RetryDelivery(ctx context.Context, e Env, id, pluginName string) (DeliveryR
 			Step: fmt.Sprintf("resolve the review round for %s before retrying delivery", id),
 		}
 	}
-	if err := t.CheckGate(e, latest.Sha); err != nil {
-		return DeliveryRetryResult{}, err
-	}
-	if err := t.workflowGate(e, latest.Sha); err != nil {
+	if err := cmp.Or(t.alone(), t.CheckGate(e, latest.Sha)); err != nil {
 		return DeliveryRetryResult{}, err
 	}
 

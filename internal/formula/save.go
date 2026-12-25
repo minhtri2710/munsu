@@ -59,7 +59,7 @@ func Save(h store.Home, d Definition, opened string, confirmed bool) (string, er
 	})
 }
 
-// SavePlan is Save of a plan munsu makes, or revises with its id, project and seat kept.
+// SavePlan is Save of a plan munsu makes, or revises with its id and project kept.
 func SavePlan(h store.Home, d Definition, opened string) (string, error) {
 	return save(h, d, opened, false, func(old *Plan) bool {
 		return d.Plan != nil && (opened == "" || old != nil && old.same(d.Plan))

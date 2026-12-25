@@ -1,4 +1,4 @@
- munsu  layout list   10 layouts                                                
+ munsu  layout list   11 layouts                                                
 
 ╭──────────────────────────────────────────────────────────────────────────────╮
 │ NAME            SOURCE            WRITERS    HARNESSES      ROLES            │
@@ -9,6 +9,8 @@
 │ council-review  user, shadows     1          lead           reviewer,        │
 │                 built-in                                    soldier          │
 │ fleet           built-in          0          lead           captain          │
+│ isolated        built-in          1          lead           reviewer,        │
+│                                                             soldier          │
 │ mine            user              1          claude, omp,   r, w             │
 │                                              pi                              │
 │ scout           built-in          0          lead           scout            │

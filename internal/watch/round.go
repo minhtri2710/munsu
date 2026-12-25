@@ -280,13 +280,18 @@ func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, read
 	head := fmt.Sprintf("task %s round %d on %s: %s.", t.ID, rd.N, rd.Sha, out)
 	msg, passed := head, ""
 	if out == taskdir.RoundPass && hs != "" {
-		b, primary, moved := t.Branch(hs), w.e.Config.Projects[t.Project].Path, tip != "" && tip != rd.Sha && tip != tipUnknown
-		pinned := moved || tip == tipUnknown
+		b, moved := t.Branch(hs), tip != "" && tip != rd.Sha && tip != tipUnknown
 		passed = fmt.Sprintf("Branch %s at %s passed.", b, rd.Sha)
 		if moved {
 			passed = fmt.Sprintf("Branch %s passed at %s but is now at %s, not the passed sha.", b, rd.Sha, tip)
 		}
 		msg += " " + passed + "\n"
+	}
+	if run, step, ok := strings.Cut(t.Workflow, "/"); ok && out == taskdir.RoundPass && hs != "" {
+		msg += fmt.Sprintf("munsu merges it into the branch of run %s once every gate of step %s passes, then stops the task: do neither yourself. See munsu formula status %s.", run, step, run)
+	} else if out == taskdir.RoundPass && hs != "" {
+		b, primary, moved := t.Branch(hs), w.e.Config.Projects[t.Project].Path, tip != "" && tip != rd.Sha && tip != tipUnknown
+		pinned := moved || tip == tipUnknown
 		st, _, _ := w.seatDir(t, hs).ReadSeat()
 		integrate, stop := passSteps(t, rd, b, primary, st.Caps().InPrimary, pinned)
 		if t.Parent == "" && rd.Sha != t.BaseSha && slices.Contains(t.Plugins, "github-delivery") &&

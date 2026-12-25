@@ -288,7 +288,7 @@ func (t *Task) adoptVerified(e Env, a *harness.Adapter, role string) error {
 	if err != nil {
 		return refusal.Lead("harness "+a.Name+": ", err, "")
 	}
-	warn, fail := a.Check(v, ver, t.passKey(e, a, role), t.verifyCmd(e, a.Name, t.Layout.Name, false))
+	warn, fail := a.Check(v, ver, t.passKey(e, a, role), t.verifyCmd(role, a.Name, t.Layout.Name, false))
 	if fail != nil {
 		return &refusal.Refusal{Why: "harness " + a.Name + ": " + fail.Note, Step: fail.Next(), Cause: fail}
 	}

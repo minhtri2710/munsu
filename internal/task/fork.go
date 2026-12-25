@@ -47,8 +47,10 @@ type forkPlan struct {
 	layout              *layout.Layout
 	prompts             map[string][]byte
 	baseBranch, baseSha string
-	seat                string
-	record              *taskdir.Seat
+	// profile is the source's, whose applied layout the fork keeps.
+	profile string
+	seat    string
+	record  *taskdir.Seat
 }
 
 func unforkable(why string) error {
@@ -191,7 +193,7 @@ func (t *Task) forkPlan(ctx context.Context, e Env, name string, dryRun bool) (*
 		}
 	}
 	ly := *t.Layout
-	return &forkPlan{layout: &ly, prompts: prompts, baseBranch: t.BaseBranch, baseSha: t.BaseSha, seat: name,
+	return &forkPlan{layout: &ly, prompts: prompts, baseBranch: t.BaseBranch, baseSha: t.BaseSha, profile: t.Profile, seat: name,
 			record: &taskdir.Seat{Role: role, Harness: a.Name, Fork: rec}},
 		&Forking{From: from, Seat: name, Tip: rec.Tip, Uncommitted: len(dirty)}, nil
 }

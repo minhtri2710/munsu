@@ -202,7 +202,7 @@ munsu dashboard`,
 	})
 	root.AddCommand(a.initCmd(), a.startCmd(), a.spawnCmd(), a.sendCmd(), a.exchangeCmd(), a.inboxCmd(), a.doneCmd(), a.statusCmd(), a.reviewCmd(), a.evidenceCmd(), a.dismissCmd(), a.deliveryCmd(), a.restartCmd(), a.forkCmd(), a.rewindCmd(),
 		a.stopCmd(), a.queueCmd(), a.lsCmd(), a.machineCmd(), a.offerCmd(), a.dispatchCmd(), a.dashboardCmd(), a.attachCmd(), a.discoverCmd(), a.observeCmd(), a.adoptCmd(), a.viewCmd(), a.searchCmd(), a.watchCmd(), a.serveCmd(), a.deviceCmd(), a.mcpCmd(), a.serviceCmd(), a.layoutCmd(), a.harnessCmd(), a.pluginCmd(), a.doctorCmd(),
-		a.checkCmd(), a.gcCmd(), a.holdCmd(), a.releaseCmd(), a.inspectCmd(), a.configCmd(), a.skillCmd(), a.formulaCmd(), a.execSeatCmd(), a.pluginRunCmd(), a.scheduleCmd())
+		a.checkCmd(), a.gcCmd(), a.holdCmd(), a.releaseCmd(), a.inspectCmd(), a.configCmd(), a.skillCmd(), a.formulaCmd(), a.planCmd(), a.execSeatCmd(), a.pluginRunCmd(), a.scheduleCmd())
 	// cobra adds these at Execute; adding them here lets cobraCommands describe them.
 	root.InitDefaultHelpCmd()
 	root.InitDefaultCompletionCmd()
@@ -312,7 +312,7 @@ func (a *app) leadOnly(action string) error {
 
 func (a *app) env(h store.Home, c *config.Config) {
 	a.e = task.Env{Home: h, Config: c, Task: a.caller.task, Seat: a.caller.seat, Cwd: a.cwd, Environ: a.environ, Warn: a.warn, Sys: a.sys,
-		RunHead: formula.Head, WorkflowGate: formula.DeliveryGate}
+		RunHead: formula.Head, StepNeeds: formula.Needs}
 	if c != nil {
 		a.e.Plugins = plugin.Open(h, c, a.environ, a.runner)
 	}

@@ -136,7 +136,11 @@ func (r *Run) merges(e task.Env) {
 	for i := range r.Steps {
 		s := &r.Steps[i]
 		in := s.Integration
-		if in != nil && in.UUID == s.uuid() && in.Error == "" && (in.State != Merged || s.State == StateRunning) {
+		if s.stopsDropped() {
+			launch(s, s.Dropped.Sha)
+			return
+		}
+		if in != nil && s.Dropped == nil && in.UUID == s.uuid() && in.Error == "" && (in.State != Merged || s.State == StateRunning) {
 			// A hand-in after the merge is merged only once it passes too.
 			if sha, _ := r.handed(e, s); in.State != Merged || sha == in.Sha {
 				launch(s, in.Sha)
@@ -182,8 +186,12 @@ func (l Launch) Merge(ctx context.Context, e task.Env) (task.StopResult, error) 
 	defer store.Unflock(lk)
 	var r *Run
 	var in *Integration
+	dropped := false
 	err = l.step(e, func(at *Run, s *RunStep, a Attempt) error {
 		if s.launch == nil || *s.launch != l || ctx.Err() != nil {
+			return nil
+		}
+		if dropped = s.Dropped != nil; dropped {
 			return nil
 		}
 		r, in = at, s.Integration
@@ -198,6 +206,9 @@ func (l Launch) Merge(ctx context.Context, e task.Env) (task.StopResult, error) 
 		}
 		return nil
 	})
+	if dropped && err == nil {
+		return l.stopDropped(ctx, e)
+	}
 	if err != nil || in == nil {
 		return none, err
 	}
@@ -208,14 +219,8 @@ func (l Launch) Merge(ctx context.Context, e task.Env) (task.StopResult, error) 
 	case Checking:
 		return none, l.hold(e, in, &refusal.Refusal{Why: "munsu ended while the required checks ran on the merge of " + in.Sha, Step: "run them again with " + retry})
 	case Merging:
-		tip, err := r.branch().Tip(ctx, e)
-		if err == nil && tip != r.Head {
-			err = task.RunHead{Branch: r.Branch, Sha: r.Head}.Moved(e, r.Project, tip, "run "+retry)
-		}
-		if err == nil {
-			// What would keep the task from stopping after the merge keeps it from merging.
-			_, err = task.Stop(ctx, e, l.Task, task.StopOpts{UUID: l.UUID, Base: l.Sha, DryRun: true})
-		}
+		// What would keep the task from stopping after the merge keeps it from merging.
+		_, err = task.Stop(ctx, e, l.Task, task.StopOpts{UUID: l.UUID, Base: l.Sha, DryRun: true})
 		if err == nil {
 			err = l.save(e, in)
 		}
@@ -263,7 +268,7 @@ func (l Launch) land(ctx context.Context, e task.Env, in *Integration, retry str
 				s.Integration = nil
 				return r.write(e)
 			}
-			if tip != in.From || r.Head != in.From {
+			if tip != in.From {
 				held = task.RunHead{Branch: r.Branch, Sha: r.Head}.Moved(e, r.Project, tip, "run "+retry)
 				return nil
 			}

@@ -26,11 +26,10 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 	proj := e.Config.Projects[t.Project]
 	g := e.Git(proj.Path, proj.CacheEnv)
 	if p.base = cmp.Or(o.Base, "refs/heads/"+t.BaseBranch); o.Base == "" && t.Workflow != "" {
-		h, err := t.runHead(e)
-		if err != nil {
+		var err error
+		if p.base, err = t.atRunHead(ctx, e, g, again); err != nil {
 			return err
 		}
-		p.base = h.Sha
 	}
 	c := p.collectTips(ctx, e, g)
 	if len(c.open) == 0 {
@@ -82,6 +81,28 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 	}
 	why := strings.Join(append([]string{rule}, c.moved...), "; ")
 	return errors.Join(append([]error{&refusal.Refusal{Why: why, Step: strings.Join(steps, "; ")}}, c.bad...)...)
+}
+
+// atRunHead is the commit t's formula run recorded, while its branch is there: else what the run
+// merged may be on no branch, and the seats' are all that hold it. A merge can move both between
+// the two reads, so a difference is read again once.
+func (t *Task) atRunHead(ctx context.Context, e Env, g worktree.Git, again string) (string, error) {
+	for try := 0; ; try++ {
+		h, err := t.runHead(e)
+		if err != nil {
+			return "", err
+		}
+		tip, err := g.Run(ctx, "rev-parse", "--verify", "-q", "refs/heads/"+h.Branch)
+		if err != nil && !worktree.NoRef(err) {
+			return "", err
+		}
+		if tip != "" && (tip == h.Sha || tip == h.Next) {
+			return h.Sha, nil
+		}
+		if try > 0 {
+			return "", h.Moved(e, t.Project, tip, "run "+again)
+		}
+	}
 }
 
 // collected is what collectTips reads of the writers' branches and trees: open, the branches not in

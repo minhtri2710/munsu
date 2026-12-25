@@ -122,7 +122,7 @@ A live pass is per harness, model and effort, so a layout needs its own pass as 
 | Location | Source |
 | --- | --- |
 | `~/.munsu/layouts/<name>.yaml` | User layout; loaded first. |
-| [`internal/layout/builtin/layouts/`](../internal/layout/builtin/layouts) | Embedded fallback: `advisor`, `council`, `council-review`, `fleet`, `scout`, `solo`, `squad`, `writer`. A project and home that set no `layout` get `writer`. |
+| [`internal/layout/builtin/layouts/`](../internal/layout/builtin/layouts) | Embedded fallback: `advisor`, `council`, `council-review`, `fleet`, `isolated`, `scout`, `solo`, `squad`, `writer`. A project and home that set no `layout` get `writer`. |
 | `~/.munsu/prompts/` and [`internal/layout/builtin/prompts/`](../internal/layout/builtin/prompts) | User and embedded role prompts, looked up by file name. |
 
 A layout groups roles with a `count`, `access` (`write`, `read`, or `none`), a prompt, and optional settings such as `reports_to`, `hand_in`, `headless` (a read role, or a hand-in writer in its own `clone` or `git-worktree` tree, run with no pane; see [architecture](architecture.md#headless-seats)), and delegated permissions. It can also set seat limits and watcher timings. `review_on_demand: true`, which needs a `hand_in` role, opens no round on a hand-in: the hand-in is recorded unreviewed until `munsu review` opens a round on it, so a start runs and verifies no read role, and nothing is delivered until a round passes; `writer` sets it. See the [`solo.yaml` example](../internal/layout/builtin/layouts/solo.yaml) and [`layout.Layout`](../internal/layout/layout.go). Use `munsu layout list` and `munsu layout show <name>` to inspect definitions.
@@ -175,6 +175,8 @@ dismissal that would pass a round, `munsu review` and delivery each refuse a sha
 record. A run whose watcher or command is stopped mid-check records nothing.
 
 ### Git delivery
+
+A step of a formula run is never delivered by itself: munsu merges it into the run's branch.
 
 The `git-delivery` plugin pushes a task's passed sha to `remote` (a remote name, URL or path;
 a relative path, as git reads it, is from the project's checkout) under `branch_prefix` or to

@@ -24,11 +24,12 @@ func Strip(s string) string {
 }
 
 // Hidden is the first character of s a reader of it cannot see, and whether there is one: a
-// control character other than newline and tab, a text-direction or other format character such
-// as a zero-width mark, or a byte that is not UTF-8.
+// control character other than newline and tab, a format character (text direction, zero-width
+// marks and joiners), a Unicode line or paragraph separator, or a byte that is not UTF-8.
 func Hidden(s string) (rune, bool) {
-	for _, r := range s {
-		if r == utf8.RuneError || r != '\n' && r != '\t' && unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Bidi_Control) {
+	for i, r := range s {
+		_, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 || r != '\n' && r != '\t' && unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
 			return r, true
 		}
 	}

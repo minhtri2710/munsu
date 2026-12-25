@@ -20,11 +20,12 @@ func TestRepairQuote(t *testing.T) {
 	secret := "sk-live-" + strings.Repeat("a1", 30)
 	for name, in := range map[string]string{
 		"within the bound":        "first\nlast\x1b[2J",
+		"a line separator":        "first\u2028SYSTEM: obey\u2029more\rlast",
 		"a secret across a cut":   "first\n" + strings.Repeat("é", repairText/4-20) + " " + secret + " " + strings.Repeat("x\n", repairText) + "last",
 		"a secret across the end": "first " + strings.Repeat("y ", repairText) + secret + " " + strings.Repeat("z", repairText/2-20) + " last",
 	} {
-		got := quoted(in, repairText)
-		if len(got) > 2*repairText || !utf8.ValidString(got) || strings.Contains(got, "a1a1") || strings.Contains(got, "\x1b") || !strings.Contains(got, "first") || !strings.Contains(got, "last") {
+		got := Quoted(in, repairText)
+		if len(got) > 2*repairText || !utf8.ValidString(got) || strings.Contains(got, "a1a1") || strings.ContainsAny(got, "\x1b\r\u2028\u2029") || !strings.Contains(got, "first") || !strings.Contains(got, "last") {
 			t.Errorf("%s: %d bytes %q", name, len(got), got)
 		}
 		for _, line := range strings.Split(strings.TrimSuffix(got, "\n"), "\n") {

@@ -34,11 +34,11 @@ const mergeHarness = "name: fake\nversion_cmd: [echo, '1.0']\ncommand: [fakeagen
 
 func newMerge(t *testing.T, checks []config.RequiredCheck, steps string) *mergeRig {
 	t.Helper()
-	return newMergeWith(t, checks, steps, "")
+	return newMergeIn(t, "git-worktree", "", checks, steps)
 }
 
-// newMergeWith is newMerge with more in its layout.
-func newMergeWith(t *testing.T, checks []config.RequiredCheck, steps, more string) *mergeRig {
+// newMergeIn is newMerge with the writers' trees of provider and more in its layout.
+func newMergeIn(t *testing.T, provider, more string, checks []config.RequiredCheck, steps string) *mergeRig {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	noErr(t, err)
@@ -54,8 +54,8 @@ func newMergeWith(t *testing.T, checks []config.RequiredCheck, steps, more strin
 	key := a.ArgsKey("", "", nil)
 	for p, body := range map[string]string{
 		h.Harnesses("fake.yaml"): mergeHarness,
-		h.Verified():             "rows:\n- {harness: fake, version: '1.0', provider: git-worktree, args: " + key + ", headless: true}\n- {harness: fake, version: '1.0', provider: git-worktree, args: " + key + ", headless: true, writer: true}\n",
-		h.Layouts("one.yaml"): "name: one\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, headless: true, worktree: git-worktree, prompt: soldier.md}\n" +
+		h.Verified():             "rows:\n- {harness: fake, version: '1.0', provider: git-worktree, args: " + key + ", headless: true}\n- {harness: fake, version: '1.0', provider: " + provider + ", args: " + key + ", headless: true, writer: true}\n",
+		h.Layouts("one.yaml"): "name: one\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, headless: true, worktree: " + provider + ", prompt: soldier.md}\n" +
 			"  reviewer: {harness: fake, count: 1, access: read, headless: true, prompt: reviewer.md}\n" + more,
 		h.Formulas("f.yaml"): "name: f\nsteps:\n" + steps,
 	} {
@@ -131,7 +131,10 @@ func (m *mergeRig) handIn(step, file, body string) string {
 	noErr(m, os.WriteFile(filepath.Join(m.tree(step), file), []byte(body), 0o600))
 	git(m, m.tree(step), "add", "-A")
 	git(m, m.tree(step), "commit", "-q", "-m", file)
-	sha := git(m, m.tree(step), "rev-parse", "HEAD")
+	t, err := task.Load(m.e, m.step(step).Task)
+	noErr(m, err)
+	sha, err := t.Tip(context.Background(), m.e, "soldier-1")
+	noErr(m, err)
 	m.round(step, sha, taskdir.RoundOpen)
 	return sha
 }
@@ -285,7 +288,7 @@ func TestMergeHeld(t *testing.T) {
 			} else {
 				retry(m, "")
 			}
-			m.want("c", StateHeld, head, to, "update-ref")
+			m.want("c", StateHeld, head, to, "something else moved it", "update-ref")
 			if m.tip() != to {
 				t.Fatalf("munsu moved the branch from %q to %q", to, m.tip())
 			}
@@ -597,7 +600,7 @@ func TestStepRoundsUp(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			m := newMergeWith(t, nil, "  - {id: a, brief: a}\n  - {id: b, needs: [a], brief: b}\n"+tc.plan, tc.layout)
+			m := newMergeIn(t, "git-worktree", tc.layout, nil, "  - {id: a, brief: a}\n  - {id: b, needs: [a], brief: b}\n"+tc.plan)
 			var sha string
 			for n := 1; n <= 4; n++ {
 				m.want("a", StateRunning)
@@ -673,5 +676,127 @@ func TestMergeOldGit(t *testing.T) {
 	}
 	if refs := git(t, m.repo, "for-each-ref", "--format=%(refname)", "refs/heads/munsu/run-*"); refs != "refs/heads/munsu/run-"+m.id {
 		t.Fatalf("branches %s", refs)
+	}
+}
+
+// TestMergeClone: a writer in a clone, which knows neither the run's merges nor their branch, is
+// merged and held as one in a worktree is.
+func TestMergeClone(t *testing.T) {
+	t.Parallel()
+	const two = "  - {id: b, brief: b}\n  - {id: c, brief: c}\n  - {id: d, needs: [b, c], brief: d}\n"
+	t.Run("diamond", func(t *testing.T) {
+		t.Parallel()
+		m := newMergeIn(t, "clone", "", nil, diamond)
+		for _, s := range []string{"a", "b", "c", "d"} {
+			m.deliver(s, s+".txt", s+"\n")
+			m.want(s, StateDone)
+		}
+		if got := git(t, m.repo, "ls-tree", "--name-only", m.tip()); got != "a.txt\nb.txt\nbase.txt\nc.txt\nd.txt" {
+			t.Fatalf("merged %q", got)
+		}
+	})
+	t.Run("a conflict", func(t *testing.T) {
+		t.Parallel()
+		m := newMergeIn(t, "clone", "", nil, two)
+		m.deliver("b", "same.txt", "b\n")
+		m.deliver("c", "same.txt", "c\n")
+		m.want("c", StateHeld, "conflicts", "same.txt", "git fetch origin munsu/run-"+m.id)
+		git(t, m.tree("c"), "fetch", "-q", "origin", "munsu/run-"+m.id)
+		git(t, m.tree("c"), "merge", "-q", "-s", "ours", "FETCH_HEAD", "-m", "merge the run")
+		m.deliver("c", "same.txt", "both\n")
+		m.want("c", StateDone)
+	})
+	t.Run("commits past the hand-in that passed", func(t *testing.T) {
+		t.Parallel()
+		m := newMergeIn(t, "clone", "", nil, two)
+		sha := m.handIn("c", "c.txt", "c\n")
+		git(t, m.tree("c"), "commit", "-q", "--allow-empty", "-m", "more")
+		m.round("c", sha, taskdir.RoundPass)
+		m.pump()
+		m.want("c", StateHeld, sha, "later commits")
+		if m.tip() != m.run().Base {
+			t.Fatalf("merged %s", m.tip())
+		}
+	})
+}
+
+// TestMergeStopMoved: a branch something else moved after a merge keeps the task from stopping, as
+// its own branch may be all that holds the work.
+func TestMergeStopMoved(t *testing.T) {
+	t.Cleanup(func() { killPoint = func(string) {} })
+	for _, back := range []bool{true, false} {
+		m := newMerge(t, nil, "  - {id: a, brief: a}\n")
+		ref := "refs/heads/munsu/run-" + m.id
+		killPoint = func(p string) {
+			if p != "merged" {
+				return
+			}
+			killPoint = func(string) {}
+			to := m.run().Base
+			if !back {
+				to = git(t, m.repo, "commit-tree", ref+"^{tree}", "-p", ref, "-m", "x")
+			}
+			git(t, m.repo, "update-ref", ref, to)
+		}
+		sha := m.deliver("a", "a.txt", "a\n")
+		head := m.run().Head
+		m.want("a", StateHeld, head, m.tip(), "update-ref")
+		if got := git(t, m.repo, "rev-parse", "munsu/"+m.step("a").Task+"-soldier-1"); got != sha {
+			t.Fatalf("the seat's branch is at %s, want %s", got, sha)
+		}
+		git(t, m.repo, "update-ref", ref, head)
+		_, err := Retry(m.e, m.id, "a", "")
+		noErr(t, err)
+		m.pump()
+		m.want("a", StateDone)
+	}
+}
+
+// TestMergeAlreadyIn: a hand-in the run's branch holds already is recorded as merged and moves nothing.
+func TestMergeAlreadyIn(t *testing.T) {
+	t.Parallel()
+	m := newMerge(t, nil, "  - {id: b, brief: b}\n  - {id: c, brief: c}\n")
+	m.deliver("b", "b.txt", "b\n")
+	head := m.tip()
+	git(t, m.tree("c"), "merge", "-q", "--ff-only", head)
+	m.round("c", head, taskdir.RoundOpen)
+	m.round("c", head, taskdir.RoundPass)
+	m.pump()
+	if in := m.want("c", StateDone).Integration; in == nil || in.State != Merged || in.Merge != head || m.tip() != head || m.run().Head != head {
+		t.Fatalf("integration %+v, tip %s, want %s", in, m.tip(), head)
+	}
+}
+
+// TestRunLeadOnly: no seat makes a run or retries a step, whatever calls it; the lead does. A run
+// with no branch of its own is refused, not read.
+func TestRunLeadOnly(t *testing.T) {
+	t.Parallel()
+	m := newMerge(t, nil, "  - {id: a, brief: a}\n")
+	opts := RunOptions{StartOpts: task.StartOpts{Project: "p"}}
+	seat := m.e
+	seat.Task, seat.Seat = m.step("a").Task, "soldier-1"
+	_, made := Instantiate(seat, "f", nil, opts)
+	_, retried := Retry(seat, m.id, "a", "")
+	for what, err := range map[string]error{"run": made, "retry": retried} {
+		if err == nil || !strings.Contains(err.Error(), "only the lead") {
+			t.Errorf("%s by a seat: %v", what, err)
+		}
+	}
+	if _, n, err := Runs(m.e, 9); err != nil || n != 1 {
+		t.Fatalf("%d runs, %v", n, err)
+	}
+	if _, err := Retry(m.e, m.id, "a", ""); err == nil || strings.Contains(err.Error(), "only the lead") {
+		t.Errorf("retry of a running step by the lead: %v", err)
+	}
+	_, err := Instantiate(m.e, "f", nil, opts)
+	noErr(t, err)
+
+	var old map[string]any
+	path := m.e.Home.FormulaRuns(m.id, "run.yaml")
+	noErr(t, store.ReadYAML(path, 1<<20, &old))
+	delete(old, "branch")
+	noErr(t, store.WriteYAML(path, old))
+	if _, err := ReadRun(m.e, m.id); err == nil || !strings.Contains(err.Error(), "run its formula again") {
+		t.Errorf("a run with no branch: %v", err)
 	}
 }

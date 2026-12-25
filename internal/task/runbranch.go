@@ -61,6 +61,11 @@ func (b RunBranch) CheckedOut(ctx context.Context, e Env) (bool, error) {
 // merge before its checks run. conflicts are the paths that kept it from being made. id names the
 // task and again the command that merges once more.
 func (b RunBranch) Merge(ctx context.Context, e Env, from, sha, id, message, again string, made func(merge string) error) (conflicts []string, err error) {
+	t, err := Load(e, id)
+	if err != nil {
+		return nil, err
+	}
+	update, _ := t.HandinMerge(b.Name)
 	if err := os.MkdirAll(e.Home.Tmp(), 0o700); err != nil {
 		return nil, err
 	}
@@ -93,7 +98,7 @@ func (b RunBranch) Merge(ctx context.Context, e Env, from, sha, id, message, aga
 				conflicts = append(conflicts, Tail(c, 200))
 			}
 			return conflicts, &refusal.Refusal{Why: fmt.Sprintf("%s conflicts with %s in %s", sha, b.Name, strings.Join(conflicts, ", ")),
-				Step: fmt.Sprintf("have the writer of %s merge %s into its branch and hand in again with munsu done", id, b.Name)}
+				Step: fmt.Sprintf("have the writer of %s run %s, resolve it and hand in again with munsu done", id, update)}
 		}
 		if merge, err = g.Run(ctx, "commit-tree", tree, "-p", from, "-p", sha, "-m", message); err != nil {
 			return nil, err
@@ -109,7 +114,7 @@ func (b RunBranch) Merge(ctx context.Context, e Env, from, sha, id, message, aga
 	for _, c := range rec.Results {
 		if !c.OK {
 			return nil, &refusal.Refusal{Why: fmt.Sprintf("required check %s fails on %s merged with %s (exit %d): %s", c.Name, sha, b.Name, c.ExitCode, Tail(c.Output, 1000)),
-				Step: fmt.Sprintf("have the writer of %s merge %s into its branch, fix it and hand in again, or run the check again with %s", id, b.Name, again)}
+				Step: fmt.Sprintf("have the writer of %s run %s, fix it and hand in again, or run the check again with %s", id, update, again)}
 		}
 	}
 	if !rec.Passed {

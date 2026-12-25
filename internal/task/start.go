@@ -299,11 +299,11 @@ func planStart(e Env, o StartOpts) (*startPlan, error) {
 	t := &Task{ID: o.ID, UUID: cmp.Or(o.UUID, NewUUID()), Project: o.Project, Host: e.Config.Host(o.Project), Parent: o.parent, BudgetRun: o.budgetRun,
 		Plugins: e.Plugins.Active(o.Project)}
 	if o.queued != nil {
-		t.UUID, t.Host, t.Lead, t.Workflow = o.queued.UUID, o.queued.Host, o.queued.Lead, o.queued.Workflow
+		t.UUID, t.Host, t.Lead, t.Workflow, t.Handed = o.queued.UUID, o.queued.Host, o.queued.Lead, o.queued.Workflow, o.queued.handed
 	}
 	var err error
 	if o.fork != nil {
-		t.Layout = o.fork.layout
+		t.Layout, t.Profile = o.fork.layout, o.fork.profile
 	} else if t.Layout, err = o.newLayout(e); err != nil {
 		return nil, err
 	}
@@ -1550,7 +1550,7 @@ func (t *Task) verify(e Env, fell map[string]string, readers bool) error {
 			if err != nil {
 				return refusal.Lead("role "+name+": ", err, "")
 			}
-			warn, fail := a.Check(v, ver, t.passKey(e, a, name), t.verifyCmd(e, h, ln, t.Layout.Roles[name].Headless))
+			warn, fail := a.Check(v, ver, t.passKey(e, a, name), t.verifyCmd(name, h, ln, t.Layout.Roles[name].Headless))
 			if fail != nil {
 				return &refusal.Refusal{Why: "role " + name + ": " + fail.Note, Step: fail.Next(), Cause: fail}
 			}

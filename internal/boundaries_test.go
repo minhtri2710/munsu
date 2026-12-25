@@ -65,8 +65,10 @@ var layers = map[string][]string{
 	// Schedule actions refuse stale views with a why and a step.
 	"internal/schedule": {"internal/refusal", "internal/store", "internal/task"},
 	// formula runs workflows on the queue; its gates refuse with a why and a step (refusal).
-	"internal/formula": {"internal/refusal", "internal/store", "internal/task"},
-	"internal/api":     {"internal/beat", "internal/proc", "internal/refusal", "internal/store", "internal/task", "internal/taskdir"},
+	"internal/formula": {"internal/esc", "internal/refusal", "internal/store", "internal/task"},
+	// plan writes proposed steps as a formula file; its refusals carry a why and a step.
+	"internal/plan": {"internal/esc", "internal/formula", "internal/layout", "internal/refusal", "internal/store", "internal/task"},
+	"internal/api":  {"internal/beat", "internal/proc", "internal/refusal", "internal/store", "internal/task", "internal/taskdir"},
 	"internal/snapshot": {"internal/beat", "internal/esc", "internal/harness", "internal/layout", "internal/pane", "internal/plugin",
 		"internal/proc", "internal/store", "internal/task", "internal/taskdir", "internal/ui"},
 	"internal/dashboard": {"internal/esc", "internal/plugin", "internal/snapshot", "internal/store", "internal/task", "internal/ui"},
@@ -84,7 +86,7 @@ var layers = map[string][]string{
 		"internal/task", "internal/taskdir", "internal/worktree", "sdk"},
 	// The CLI is the composition root.
 	"internal/cli": {"internal/api", "internal/asset", "internal/beat", "internal/config", "internal/dashboard", "internal/device", "internal/esc",
-		"internal/formula", "internal/harness", "internal/layout", "internal/mcp", "internal/pane", "internal/plugin",
+		"internal/formula", "internal/harness", "internal/layout", "internal/mcp", "internal/pane", "internal/plan", "internal/plugin",
 		"internal/plugin/hook", "internal/proc", "internal/qr", "internal/refusal", "internal/schedule", "internal/service", "internal/snapshot",
 		"internal/store", "internal/task", "internal/taskdir", "internal/ui", "internal/watch", "internal/web", "internal/worktree", "sdk"},
 }

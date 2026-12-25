@@ -4,12 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/formula"
+	"github.com/minhtri2710/munsu/internal/plan"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
@@ -55,6 +58,8 @@ were skipped. A failed or blocked need blocks every step after it.`, Args: args(
 	run.Flags().StringVar(&opts.Project, "project", "", "project to run every step in")
 	run.Flags().StringVar(&opts.Harness, "harness", "", "harness for roles with no harness set")
 	run.Flags().StringArrayVar(&vars, "var", nil, "set a formula variable (name=value, repeatable)")
+	run.Flags().StringVar(&opts.Digest, "digest", "", "run only if the formula still has this digest, as munsu formula show printed it")
+	var attempt string
 	retry := &cobra.Command{Use: "retry <run-id> <step>", Short: "Start a new attempt of a failed task step",
 		Long: `Start a new attempt of the task step <step> of the run <run-id>, once its current attempt
 failed for good (its launch failed, or it stopped other than with munsu stop) or was cancelled.
@@ -65,7 +70,7 @@ N lets the watcher do this itself up to N times, but never for a cancel or a dis
 			if a.e.Seat != "" {
 				return errors.New("munsu formula retry runs outside a seat; " + task.Step(a.e.Up(), "ask %s"))
 			}
-			r, err := formula.Retry(a.e, as[0], as[1], "")
+			r, err := formula.Retry(a.e, as[0], as[1], attempt)
 			if err != nil {
 				return err
 			}
@@ -73,6 +78,7 @@ N lets the watcher do this itself up to N times, but never for a cancel or a dis
 			a.emitFormula(r)
 			return nil
 		}}
+	retry.Flags().StringVar(&attempt, "attempt", "", "retry only while this is the step's attempt, as munsu formula status named it")
 	decide := func(approve bool) *cobra.Command {
 		var ask formula.Ask
 		verb := map[bool]string{true: "approve", false: "reject"}[approve]
@@ -135,12 +141,33 @@ munsu formula retry 838a01ea-7517-4c05-a4f8-c92aba805da1 build`, run, retry, dec
 				if err != nil {
 					return err
 				}
-				a.emit(names, func(w io.Writer) {
-					if len(names) == 0 {
+				// A plan is listed with its project and goal, which tell it from a formula to reuse.
+				type listed struct {
+					Name  string        `json:"name"`
+					Plan  *formula.Plan `json:"plan,omitempty"`
+					Error string        `json:"error,omitempty"`
+				}
+				list := []listed{}
+				for _, name := range names {
+					l := listed{Name: name}
+					if d, err := formula.Load(a.e.Home, name); err != nil {
+						l.Error = esc.OneLine(err.Error())
+					} else {
+						l.Plan = d.Plan
+					}
+					list = append(list, l)
+				}
+				a.emit(list, func(w io.Writer) {
+					if len(list) == 0 {
 						fmt.Fprintln(w, "No formulas in", a.e.Home.Formulas())
 					}
-					for _, name := range names {
-						fmt.Fprintln(w, name)
+					for _, l := range list {
+						if l.Error != "" {
+							l.Name += "  does not load: " + l.Error
+						} else if l.Plan != nil {
+							l.Name += fmt.Sprintf("  plan for %s: %s", esc.OneLine(l.Plan.Project), esc.Ends(esc.OneLine(l.Plan.Goal), 80, 0))
+						}
+						fmt.Fprintln(w, l.Name)
 					}
 				})
 				return nil
@@ -156,23 +183,82 @@ munsu formula retry 838a01ea-7517-4c05-a4f8-c92aba805da1 build`, run, retry, dec
 				if err != nil {
 					return err
 				}
-				a.emit(d, func(w io.Writer) { fmt.Fprint(w, esc.Strip(string(b))) })
+				shown := struct {
+					formula.Definition
+					Digest string `json:"digest"`
+				}{d, d.Digest}
+				a.emit(shown, func(w io.Writer) { fmt.Fprintf(w, "%sdigest: %s\n", esc.Strip(string(b)), d.Digest) })
 				return nil
 			}},
 		&cobra.Command{Use: "status [<run-id>]", Short: "List recent runs, or show the steps and states of one", Long: "List the " + strconv.Itoa(runsShown) + " runs that changed last, newest first, or with <run-id> show the steps and states of one run.", Args: args(0, 1), Annotations: opens(openWarn),
 			Example: "munsu formula status\nmunsu formula status 838a01ea-7517-4c05-a4f8-c92aba805da1",
-			RunE: func(_ *cobra.Command, as []string) error {
+			RunE: func(c *cobra.Command, as []string) error {
 				if len(as) == 0 {
 					return a.formulaRuns()
 				}
-				r, err := formula.ReadRun(a.e, as[0])
+				r, err := formula.Report(c.Context(), a.e, as[0])
 				if err != nil {
 					return err
 				}
-				a.emitFormula(r)
+				a.emit(r, func(w io.Writer) { formulaText(w, r.Run) })
 				return nil
 			}})
 	c.GroupID = "task"
+	return c
+}
+
+func (a *app) planCmd() *cobra.Command {
+	var r plan.Request
+	var file string
+	c := &cobra.Command{Use: "plan -m GOAL --file PATH", Short: "Propose steps as a plan to read, approve and run once", GroupID: "task",
+		Long: `Write the steps in --file as a plan for GOAL: a formula file named plan-<id> that munsu formula show
+prints with its digest and munsu formula run <plan> --project P --digest D runs, once. The file holds
+only steps: [{id, needs, brief, layout, profile}]; each step is a task, needs name the steps it waits
+for, and steps with no path between them run side by side, each in a tree of its own. A layout is
+written by name, the project's default when left out; profile names one of config.yaml's profiles.
+Anything else in the file is refused, never dropped. --name with --digest revises that plan as it
+was read, until it has its run. Only the lead plans; a seat is refused.`, Args: args(0, 0),
+		Example: `munsu plan --project app -m "add rate limits" --file steps.yaml
+munsu plan --project app -m "add rate limits" --file - --name plan-1a2b3c4d --digest D`,
+		RunE: func(*cobra.Command, []string) error {
+			if a.e.Seat != "" {
+				return errors.New("munsu plan runs outside a seat; " + task.Step(a.e.Up(), "ask %s"))
+			}
+			in := io.Reader(a.in)
+			if file != "-" {
+				f, err := os.Open(file)
+				if err != nil {
+					return fmt.Errorf("--file %s: %w; pass a readable file, or - for stdin", file, errors.Unwrap(err))
+				}
+				defer f.Close()
+				in = f
+			}
+			text, err := io.ReadAll(io.LimitReader(in, plan.MaxText+1))
+			if err != nil {
+				return err
+			}
+			if _, ok := a.e.Config.Projects[r.Project]; !ok {
+				return &refusal.Refusal{Why: fmt.Sprintf("no project %q in config.yaml", r.Project), Step: "pass --project with a project munsu init recorded"}
+			}
+			r.ID, r.Text = task.NewUUID(), text
+			d, err := plan.Write(a.e, r)
+			if err != nil {
+				return err
+			}
+			next := fmt.Sprintf("munsu formula run %s --project %s --digest %s", d.Name, task.ShellArg(r.Project), d.Digest)
+			a.emit(map[string]string{"name": d.Name, "digest": d.Digest, "run": next}, func(w io.Writer) {
+				fmt.Fprintf(w, "%s digest %s\nRead it with munsu formula show %s; run it with %s\n", d.Name, d.Digest, d.Name, next)
+			})
+			return nil
+		}}
+	c.Flags().StringVar(&r.Project, "project", "", "project the plan is for (required)")
+	c.Flags().StringVarP(&r.Goal, "message", "m", "", "the goal the steps reach (required)")
+	c.Flags().StringVar(&file, "file", "", "read the steps from PATH, - for stdin (required)")
+	c.Flags().StringVar(&r.Name, "name", "", "revise this plan")
+	c.Flags().StringVar(&r.Digest, "digest", "", "the digest the plan to revise was read at")
+	_ = c.MarkFlagRequired("message")
+	_ = c.MarkFlagRequired("file")
+	c.MarkFlagsRequiredTogether("name", "digest")
 	return c
 }
 
@@ -226,48 +312,51 @@ func (a *app) emitFormula(r *formula.Run) {
 	a.emit(struct {
 		*formula.Run
 		State formula.State `json:"state"`
-	}{r, r.State()}, func(w io.Writer) {
-		fmt.Fprintf(w, "%s %s (%s): %s\n", r.ID, r.Formula, esc.OneLine(r.Project), r.State())
-		for _, s := range r.Steps {
-			fmt.Fprintf(w, "%s %s", s.ID, s.State)
-			if s.Outcome != "" {
-				fmt.Fprintf(w, " %s", s.Outcome)
-			}
-			if s.Task != "" {
-				fmt.Fprintf(w, " (%s", s.Task)
-				if a := len(s.Attempts); a > 1 && (s.Kind == "" || s.Kind == formula.KindTask) {
-					fmt.Fprintf(w, ", attempt %d", a)
-				}
-				fmt.Fprint(w, ")")
-			}
-			if s.Kind != "" && s.Kind != formula.KindTask {
-				fmt.Fprintf(w, " %s of %s", s.Kind, s.Of)
-				if s.Sha != "" {
-					fmt.Fprintf(w, " at %s revision %d", s.Sha, len(s.Attempts))
-				}
-			}
-			if p := s.Repairing; p != nil {
-				fmt.Fprintf(w, " repairs %d/%d", p.Used, p.Max)
-				if p.State != "" {
-					fmt.Fprintf(w, " %s", p.State)
-				}
-				if p.Note != "" {
-					fmt.Fprintf(w, ": %s", esc.OneLine(esc.Strip(p.Note)))
-				}
-			}
-			if len(s.Needs) != 0 {
-				fmt.Fprintf(w, " needs %s", strings.Join(s.Needs, ", "))
-				if s.Join == formula.JoinAny {
-					fmt.Fprint(w, " (any)")
-				}
-			}
-			if s.When != nil {
-				fmt.Fprintf(w, " when %s is %s", s.When.Step, s.When.Outcome)
-			}
-			if s.Error != "" {
-				fmt.Fprint(w, ": ", esc.OneLine(s.Error))
-			}
-			fmt.Fprintln(w)
+	}{r, r.State()}, func(w io.Writer) { formulaText(w, r) })
+}
+
+// formulaText prints r's steps and states, a line each.
+func formulaText(w io.Writer, r *formula.Run) {
+	fmt.Fprintf(w, "%s %s (%s): %s\n", r.ID, r.Formula, esc.OneLine(r.Project), r.State())
+	for _, s := range r.Steps {
+		fmt.Fprintf(w, "%s %s", s.ID, s.State)
+		if s.Outcome != "" {
+			fmt.Fprintf(w, " %s", s.Outcome)
 		}
-	})
+		if s.Task != "" {
+			fmt.Fprintf(w, " (%s", s.Task)
+			if a := len(s.Attempts); a > 1 && (s.Kind == "" || s.Kind == formula.KindTask) {
+				fmt.Fprintf(w, ", attempt %d", a)
+			}
+			fmt.Fprint(w, ")")
+		}
+		if s.Kind != "" && s.Kind != formula.KindTask {
+			fmt.Fprintf(w, " %s of %s", s.Kind, s.Of)
+			if s.Sha != "" {
+				fmt.Fprintf(w, " at %s revision %d", s.Sha, len(s.Attempts))
+			}
+		}
+		if p := s.Repairing; p != nil {
+			fmt.Fprintf(w, " repairs %d/%d", p.Used, p.Max)
+			if p.State != "" {
+				fmt.Fprintf(w, " %s", p.State)
+			}
+			if p.Note != "" {
+				fmt.Fprintf(w, ": %s", esc.OneLine(esc.Strip(p.Note)))
+			}
+		}
+		if len(s.Needs) != 0 {
+			fmt.Fprintf(w, " needs %s", strings.Join(s.Needs, ", "))
+			if s.Join == formula.JoinAny {
+				fmt.Fprint(w, " (any)")
+			}
+		}
+		if s.When != nil {
+			fmt.Fprintf(w, " when %s is %s", s.When.Step, s.When.Outcome)
+		}
+		if s.Error != "" {
+			fmt.Fprint(w, ": ", esc.OneLine(s.Error))
+		}
+		fmt.Fprintln(w)
+	}
 }

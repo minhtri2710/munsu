@@ -2,6 +2,7 @@ package task
 
 import (
 	"cmp"
+	"context"
 	"crypto/rand"
 	_ "embed"
 	"errors"
@@ -59,9 +60,11 @@ type Env struct {
 	Refused func(t *Task, r Routed)
 	// RunHead reads where formula run's branch stands; nil when this process reads no runs.
 	RunHead func(e Env, run string) (RunHead, error)
-	// WorkflowGate refuses a delivery of t at sha that the gates of t.Workflow do not let on.
-	WorkflowGate func(e Env, t *Task, sha string) error
-	Sys          *Sys
+	// StepNeeds is what the steps a task of formula run workflow, <run>/<step>, needs handed on
+	// to it: a block for the end of its brief, and where each part came from; nil when this
+	// process reads no runs.
+	StepNeeds func(ctx context.Context, e Env, workflow string) (string, []HandedOn, error)
+	Sys       *Sys
 }
 
 // Sys is what munsu reaches past its home, the process table, signals, exec and the host's
@@ -129,6 +132,16 @@ const (
 	// beforeRecordLock is between an ack's open of a record's dir and its flock.
 	beforeRecordLock
 )
+
+// HandedOn is one needed step of a formula run as a later step's brief was given it: its state
+// then, the hand-in that was reviewed and the commit that holds it in the run's branch, both ""
+// for a step that handed nothing in.
+type HandedOn struct {
+	Step  string `yaml:"step" json:"step"`
+	State string `yaml:"state" json:"state"`
+	Sha   string `yaml:"sha,omitempty" json:"sha,omitempty"`
+	Merge string `yaml:"merge,omitempty" json:"merge,omitempty"`
+}
 
 // RunHead is a formula run's branch and the commit the run recorded there: the branch in git is a
 // copy a seat can move. Next is the merge the watcher is moving it to, "" for none.
@@ -275,8 +288,10 @@ type Task struct {
 	// Dynamic maps each spawned seat, retired ones included, to its spawn depth.
 	Dynamic map[string]int `yaml:"dynamic,omitempty"`
 	// Workflow is the formula run and step, <run>/<step>, this task is an attempt of: it starts from
-	// the run's branch and munsu merges it there. Its delivery waits on the step's gates; Env.WorkflowGate judges it, and a task with one is never delivered without it.
+	// the run's branch and munsu merges it there.
 	Workflow string `yaml:"workflow,omitempty"`
+	// Handed is what the steps this one needs handed on to its brief when it started.
+	Handed []HandedOn `yaml:"handed,omitempty"`
 	// BudgetRun is the formula run a task a step started counts its spend to.
 	BudgetRun string `yaml:"budget_run,omitempty"`
 	// MoreRounds are the hand-ins the Human allowed one more review round on, past max_rounds.

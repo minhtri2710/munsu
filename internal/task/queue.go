@@ -56,6 +56,8 @@ type queuedStart struct {
 	BudgetWait *BudgetWait `yaml:"budget_wait,omitempty"`
 	Starting   bool        `yaml:"starting,omitempty"`
 	Failure    string      `yaml:"failure,omitempty"`
+	// handed is what a step's needs handed on, read when the step starts and kept by its task.
+	handed []HandedOn
 }
 
 // QueueState is where a queued task is in its lifecycle.
@@ -1137,8 +1139,15 @@ func DispatchQueue(ctx context.Context, e Env) error {
 	var launchErr error
 	failed := false
 	t, _ := LoadAs(e, k.ID, k.UUID)
-	if t == nil {
-		t, launchErr = Start(ctx, e, StartOpts{ID: k.ID, Brief: k.Brief, Project: k.Project,
+	brief := k.Brief
+	if t == nil && k.Workflow != "" && e.StepNeeds != nil {
+		// Read as the step starts: its needs have ended, and a new attempt reads them anew.
+		var block string
+		block, k.handed, launchErr = e.StepNeeds(ctx, e, k.Workflow)
+		brief += block
+	}
+	if t == nil && launchErr == nil {
+		t, launchErr = Start(ctx, e, StartOpts{ID: k.ID, Brief: brief, Project: k.Project,
 			Layout: k.Layout, Profile: k.Profile, Harness: k.Harness, Unattended: k.harnessStep(), queued: &k})
 	}
 	err = changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
