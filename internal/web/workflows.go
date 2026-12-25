@@ -486,7 +486,7 @@ func workflowOf(run *formula.Run, note string) workflowView {
 		v.Sha, v.Approved = run.Head, st == formula.StateDone
 	}
 	if st == formula.StateAwaiting {
-		v.Needs = append(v.Needs, stepNeed{"result", "the run's result awaits your approval", "#result"})
+		v.Needs = append(v.Needs, stepNeed{"result", resultWaits, "#result"})
 	}
 	byID := map[string]formula.RunStep{}
 	for _, s := range run.Steps {
@@ -573,6 +573,8 @@ func workflowOf(run *formula.Run, note string) workflowView {
 	}
 	return v
 }
+
+const resultWaits = "the run's result awaits your approval"
 
 // awaiting counts what of the run only the Human's decision ends.
 func (v workflowView) awaiting() int {

@@ -261,8 +261,8 @@ func (s *server) readTree() treeView {
 }
 
 // runsOf is cards as the tree shows them, each with what of it waits on the Human, and how many
-// workflow steps and results await a decision; note is why the runs do not read.
-func (s *server) runsOf(e task.Env, cards []card, runs []formula.Listed, runsErr error) (out []treeRun, awaiting int, note string) {
+// workflow steps and results await a decision, the results apart; note is why the runs do not read.
+func (s *server) runsOf(e task.Env, cards []card, runs []formula.Listed, runsErr error) (out []treeRun, results []resultNeed, awaiting int, note string) {
 	decide := map[string]string{}
 	if runsErr != nil {
 		note = "the workflow runs cannot be read, so a decision may wait unseen"
@@ -273,6 +273,9 @@ func (s *server) runsOf(e task.Env, cards []card, runs []formula.Listed, runsErr
 		}
 		v := workflowOf(l.Run, "")
 		awaiting += v.awaiting()
+		if v.Result && !v.Approved {
+			results = append(results, resultNeed{v.ID, fmt.Sprintf("%.40s (%.6s)", oneLine(v.Formula), v.ID), "/workflows/" + v.ID + "#result", resultWaits})
+		}
 		for _, d := range v.Decisions {
 			decide[d.UUID] = decideNeed(d)
 		}
@@ -287,7 +290,7 @@ func (s *server) runsOf(e task.Env, cards []card, runs []formula.Listed, runsErr
 		out = append(out, r)
 	}
 	s.tree.mail.keep(out)
-	return out, awaiting, note
+	return out, results, awaiting, note
 }
 
 func decideNeed(d decisionForm) string {

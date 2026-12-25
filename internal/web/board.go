@@ -184,9 +184,14 @@ type boardView struct {
 	// RunsNote why the workflow runs do not read; set with the archive.
 	Runs     []treeRun
 	Awaiting int
+	// Results are the runs whose result awaits the Human's approval, which no live task shows.
+	Results  []resultNeed
 	Names    map[string]string
 	RunsNote string
 }
+
+// resultNeed is a run whose result awaits approval, and the way to it.
+type resultNeed struct{ ID, Name, Href, Text string }
 
 // ArchiveHref is the overview at archive offset off.
 func (v boardView) ArchiveHref(off int) string {
@@ -381,7 +386,8 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 	v.Cards = cards
 	// The overview and the tree, which also read the archive, show the same tasks that wait.
 	if archive {
-		v.Runs, v.Awaiting, v.RunsNote = s.runsOf(e, cards, runs, runsErr)
+		v.Runs, v.Results, v.Awaiting, v.RunsNote = s.runsOf(e, cards, runs, runsErr)
+		v.Stats.Needs = len(v.Results)
 		for _, r := range v.Runs {
 			if len(r.Needs) > 0 {
 				v.Stats.Needs++

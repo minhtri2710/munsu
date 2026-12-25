@@ -496,6 +496,9 @@ func TestRunResult(t *testing.T) {
 	}
 	get("/workflows", 200, "1 awaiting you", "pill-warn\">awaiting<")
 	get("/ui/tree", 200, "\"awaiting\":1")
+	if home := get("/", 200, "<dt>needs you</dt><dd>1</dd>", "href=\"/workflows/"+id+"#result\">ship ("+id[:6]+")</a> <span>"+html.EscapeString(resultWaits)); strings.Count(home, "data-need=") != 1 {
+		t.Fatalf("a result that awaits is not listed once: %s", home)
+	}
 	body := get(page, 200, "data-need=\"result\"", "pill-warn\" data-run-state=\"awaiting\">awaiting you<", "name=\"sha\" value=\""+head+"\"")
 	if note := strings.Index(body, "the work of step try is NOT in the result"); note < 0 || note > strings.Index(body, "Approve result") || strings.Contains(body, "data-merge-command") {
 		t.Fatalf("the notes are not above the button, or a merge is offered before the approval: %s", body)
@@ -527,6 +530,9 @@ func TestRunResult(t *testing.T) {
 	accept(r.sha, hx, 409, "not "+r.sha)
 	get(page, 200, "Approve result")
 	accept(head, hx, 200, "Result approved")
+	if home := get("/", 200, "<dt>needs you</dt><dd>0</dd>"); strings.Contains(home, "data-need=") {
+		t.Fatalf("an approved result still needs somebody: %s", home)
+	}
 	if body := get(page, 200, "is approved.", "data-merge-command>git -C ", "merge --no-ff "+head); strings.Contains(body, "Approve result") || strings.Contains(body, "data-need") {
 		t.Fatalf("an approved result still awaits: %s", body)
 	}

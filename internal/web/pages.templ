@@ -120,6 +120,12 @@ templ homePage(v boardView) {
 				<section class="panel attention-panel" aria-labelledby="attention-h">
 					<h2 id="attention-h">Needs you <span class="muted">{ strconv.Itoa(v.Stats.Needs) }</span></h2>
 					<ul class="attention-list">
+						for _, r := range v.Results {
+							<li data-need={ r.ID }>
+								<a class="link mono" title={ r.ID } href={ templ.SafeURL(r.Href) }>{ r.Name }</a>
+								<span>{ r.Text }</span>
+							</li>
+						}
 						for _, r := range v.Runs {
 							if len(r.Needs) > 0 {
 								<li data-need={ r.ID }>
