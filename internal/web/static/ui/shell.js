@@ -30,9 +30,12 @@ function useRun(task, uuid) {
   useEffect(() => {
     if (!task || live || queued || !ready) return;
     const stop = new AbortController();
-    api("/ui/runs/" + encodeURIComponent(task) + (uuid ? "?uuid=" + encodeURIComponent(uuid) : ""), { signal: stop.signal })
-      .then((res) => { if (!res.aborted) set({ key: task + " " + uuid, run: res.ok ? res.data : null, error: res.ok ? null : res.data }); });
-    return () => stop.abort();
+    let timer;
+    // No content: a start has the id. It ends in a run, or takes its directory back.
+    const ask = () => api("/ui/runs/" + encodeURIComponent(task) + (uuid ? "?uuid=" + encodeURIComponent(uuid) : ""), { signal: stop.signal })
+      .then((res) => { if (res.aborted || stop.signal.aborted) return; if (res.status === 204) timer = setTimeout(ask, 1000); else set({ key: task + " " + uuid, run: res.ok ? res.data : null, error: res.ok ? null : res.data }); });
+    ask();
+    return () => { clearTimeout(timer); stop.abort(); };
   }, [task, uuid, !!live, !!queued, ready]);
   if (live || queued) return { run: live || queued };
   if (got?.key === task + " " + uuid) return got;

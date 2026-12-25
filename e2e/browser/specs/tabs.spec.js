@@ -147,6 +147,18 @@ test("an answer stays when the tree learns of the new run after the page", async
   rig.munsu("stop", id, "--discard");
 });
 
+// A start that fails takes its directory back, and the tree never changes: the tab asks again.
+test("an agent's tab opened while a start has the id shows the stopped run once it failed", async ({ page, rig }) => {
+  const id = "tabs.failed";
+  rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
+  rig.munsu("stop", id, "--discard");
+  await openHome(page, rig);
+  let asked = 0;
+  await page.route("**/ui/runs/" + id, (route) => (asked++ < 2 ? route.fulfill({ status: 204 }) : route.continue()));
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
+  await expect(page.locator(".tab-body:not([hidden])").getByRole("group", { name: "View" })).toBeVisible();
+});
+
 // A link clicked before the tree lists a new run keeps the run's uuid in its address. Once the tree
 // says the run is live, the tab drops it, so the tree's own way to that page finds the same tab.
 test("a tab opened before the tree knew its run drops the uuid once it does", async ({ page, rig }) => {
