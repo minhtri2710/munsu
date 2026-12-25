@@ -501,6 +501,24 @@ func (l *Layout) Apply(c *config.Config, project string) *Layout {
 	return &applied
 }
 
+// Profile is l with every write role run as profile name of config.yaml: its harness, and its
+// model and effort, which replace the role's own even when the profile sets none. Read roles keep
+// theirs, so a step does not choose who reviews it.
+func (l *Layout) Profile(name string, p config.Profile) *Layout {
+	applied := *l
+	applied.Roles = maps.Clone(l.Roles)
+	for rn, r := range applied.Roles {
+		if r.Access != AccessWrite {
+			continue
+		}
+		from := "profiles." + name
+		r.Harness, r.Model, r.Effort = config.Names{p.Harness}, p.Model, p.Effort
+		r.HarnessFrom, r.ModelFrom, r.EffortFrom = from, from, from
+		applied.Roles[rn] = r
+	}
+	return &applied
+}
+
 func (l *Layout) Slots() int {
 	n := 0
 	for _, r := range l.Roles {
