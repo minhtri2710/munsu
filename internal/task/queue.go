@@ -33,8 +33,8 @@ type TaskRef struct {
 // its stop applied.
 type QueueTask struct {
 	TaskRef
-	Brief, Layout, Harness, Workflow, BudgetRun string
-	After                                       []TaskRef
+	Brief, Layout, Profile, Harness, Workflow, BudgetRun string
+	After                                                []TaskRef
 }
 
 type queuedStart struct {
@@ -44,6 +44,7 @@ type queuedStart struct {
 	Layout     string      `yaml:"layout"`
 	Project    string      `yaml:"project"`
 	Harness    string      `yaml:"harness,omitempty"`
+	Profile    string      `yaml:"profile,omitempty"`
 	Host       string      `yaml:"host"`
 	Lead       pane.Addr   `yaml:"lead,omitempty"`
 	After      []TaskRef   `yaml:"after,omitempty"`
@@ -728,7 +729,7 @@ func EnqueueBatch(e Env, project, lead string, tasks []QueueTask) error {
 			return err == nil && l != nil
 		}
 		for _, t := range tasks {
-			k := queuedStart{ID: t.ID, UUID: t.UUID, Brief: t.Brief, Layout: t.Layout,
+			k := queuedStart{ID: t.ID, UUID: t.UUID, Brief: t.Brief, Layout: t.Layout, Profile: t.Profile,
 				Project: project, Harness: t.Harness, Host: hostName, Lead: addr, NormalStop: true, Workflow: t.Workflow, BudgetRun: t.BudgetRun}
 			for _, d := range t.After {
 				if d.ID == t.ID {
@@ -773,7 +774,7 @@ func EnqueueBatch(e Env, project, lead string, tasks []QueueTask) error {
 }
 
 func queueStart(e Env, t *Task, o StartOpts, resolvedHarness string, force bool) error {
-	k := queuedStart{ID: t.ID, UUID: t.UUID, Brief: o.Brief, Layout: t.Layout.Name,
+	k := queuedStart{ID: t.ID, UUID: t.UUID, Brief: o.Brief, Layout: t.Layout.Name, Profile: t.Profile,
 		Project: t.Project, Harness: resolvedHarness, Host: t.Host}
 	admit := func(q []queuedStart) ([]queuedStart, error) {
 		if err := reserved(q, t.ID, ""); err != nil {
@@ -1135,7 +1136,7 @@ func DispatchQueue(ctx context.Context, e Env) error {
 	t, _ := LoadAs(e, k.ID, k.UUID)
 	if t == nil {
 		t, launchErr = Start(ctx, e, StartOpts{ID: k.ID, Brief: k.Brief, Project: k.Project,
-			Layout: k.Layout, Harness: k.Harness, Unattended: k.harnessStep(), queued: &k})
+			Layout: k.Layout, Profile: k.Profile, Harness: k.Harness, Unattended: k.harnessStep(), queued: &k})
 	}
 	err = changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
 		i := queueIndex(q, k.ID)

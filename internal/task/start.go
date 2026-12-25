@@ -36,6 +36,8 @@ type StartOpts struct {
 	BriefGiven bool
 	// Harness is start --harness: the harness of roles that resolve to none.
 	Harness string
+	// Profile names the config profile whose harness, model and effort the write roles run.
+	Profile string
 	// Again is the command that repeats this start as its caller gave it, for the step of a
 	// refusal of a new task; a seat's request has none, and its refusal reaches the seat
 	// without the step.
@@ -116,6 +118,19 @@ func (o StartOpts) newLayout(e Env) (*layout.Layout, error) {
 		return nil, refusal.Lead("", err, LayoutStep(err))
 	}
 	return l, nil
+}
+
+// applied is raw as o starts it: with the project's settings, then o's profile.
+func (o StartOpts) applied(e Env, raw *layout.Layout) (*layout.Layout, error) {
+	l := raw.Apply(e.Config, o.Project)
+	if o.Profile == "" {
+		return l, nil
+	}
+	p, ok := e.Config.Profiles[o.Profile]
+	if !ok {
+		return nil, NoProfile(o.Profile)
+	}
+	return l.Profile(o.Profile, p)
 }
 
 // fixCheck is the step for a user file that does not load, whose errors munsu check names.
@@ -305,7 +320,10 @@ func planStart(e Env, o StartOpts) (*startPlan, error) {
 	raw := t.Layout
 	// A fork keeps the source's snapshot, which was applied when the source started.
 	if o.fork == nil {
-		t.Layout = t.Layout.Apply(e.Config, o.Project)
+		if t.Layout, err = o.applied(e, raw); err != nil {
+			return nil, err
+		}
+		t.Profile = o.Profile
 	}
 	if caps := t.scopes(e, []string{""}); len(caps) > 0 && t.startsInPane() {
 		return nil, budgetStop(caps[0].Scope, "unknown spend for unmetered pane in "+t.ID, "use a headless layout")
@@ -1119,7 +1137,10 @@ func (o StartOpts) ResolveLayoutHarness(e Env, command string, verify bool) (str
 		}
 		return "", nil
 	}
-	t := Task{Project: o.Project, Layout: l.Apply(e.Config, o.Project)}
+	t := Task{Project: o.Project, Profile: o.Profile}
+	if t.Layout, err = o.applied(e, l); err != nil {
+		return "", err
+	}
 	if verify && o.Harness != "" {
 		if _, err := loadHarness(e, o.Harness); err != nil {
 			return "", err
@@ -1448,7 +1469,7 @@ func (t *Task) verify(e Env, fell map[string]string, readers bool) error {
 			if err != nil {
 				return refusal.Lead("role "+name+": ", err, "")
 			}
-			warn, fail := a.Check(v, ver, t.passKey(e, a, name), VerifyCmd(h, ln, t.Project, t.Layout.Roles[name].Headless))
+			warn, fail := a.Check(v, ver, t.passKey(e, a, name), t.verifyCmd(e, h, ln, t.Layout.Roles[name].Headless))
 			if fail != nil {
 				return &refusal.Refusal{Why: "role " + name + ": " + fail.Note, Step: fail.Next(), Cause: fail}
 			}

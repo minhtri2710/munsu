@@ -65,6 +65,15 @@ func ProfileFlag(profile string) string {
 	return " --profile " + profile
 }
 
+// verifyCmd is VerifyCmd for a harness of t, as t's profile when the profile runs that harness.
+func (t *Task) verifyCmd(e Env, h, l string, headless bool) string {
+	cmd := VerifyCmd(h, l, t.Project, headless)
+	if e.Config.Profiles[t.Profile].Harness == h {
+		cmd += ProfileFlag(t.Profile)
+	}
+	return cmd
+}
+
 // NoProfile refuses a profile config.yaml does not hold.
 func NoProfile(name string) error {
 	return &refusal.Refusal{Why: fmt.Sprintf("no profile %q in config.yaml", name), Step: "list them with munsu config show"}

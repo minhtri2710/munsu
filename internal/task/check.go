@@ -190,8 +190,9 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 	for _, n := range slices.Sorted(maps.Keys(c.Profiles)) {
 		p := c.Profiles[n]
 		harnesses[p.Harness] = true
+		a, err := harness.Load(p.Harness, hdir)
 		for _, o := range [][2]string{{"model", p.Model}, {"effort", p.Effort}} {
-			if a, err := harness.Load(p.Harness, hdir); err == nil && o[1] != "" && !a.Takes(o[0]) {
+			if err == nil && o[1] != "" && !a.Takes(o[0]) {
 				warns = append(warns, fmt.Sprintf("%s: profiles.%s: harness %s has no %s key, so a step that names the profile is refused; drop %s there or pick a harness that has one", h.Config(), n, p.Harness, o[0], o[0]))
 			}
 		}
