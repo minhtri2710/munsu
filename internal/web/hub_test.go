@@ -384,10 +384,14 @@ func TestUndone(t *testing.T) {
 			t.Errorf("%s: %+v", c.needs, got)
 		}
 	}
-	// The send form starts with the one writer, and with no one when there are two.
-	for _, c := range []struct{ seat, role, want string }{{"reviewer-1.r1", "reviewer", ""}, {"soldier-1", "soldier", "t/soldier-1"}, {"auto-1", "auto", ""}} {
+	// The send form starts with the one writer, and with no one when there are two, or may be: a seat
+	// with no role here is one whose record does not read.
+	for _, c := range []struct{ seat, role, want string }{{"reviewer-1.r1", "reviewer", ""}, {"soldier-1", "soldier", "t/soldier-1"}, {"auto-1", "", ""}, {"auto-1", "auto", ""}} {
 		noErr(t, os.MkdirAll(string(d.Seat(c.seat)), 0o700))
 		noErr(t, store.WriteYAML(d.Seat(c.seat).SeatYAML(), taskdir.Seat{Role: c.role, Gen: 1}))
+		if c.role == "" {
+			noErr(t, os.WriteFile(d.Seat(c.seat).SeatYAML(), []byte("role: ["), 0o600))
+		}
 		if got := soleWriter(tk); got != c.want {
 			t.Errorf("with %s: %q, want %q", c.seat, got, c.want)
 		}

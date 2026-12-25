@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"strings"
@@ -231,7 +232,7 @@ func (s *server) addresses(e task.Env, id string, ws *warnings) (writer string, 
 }
 
 // soleWriter is the address of t's one writer that is not retired, "" for none or several, which
-// leaves the choice to the person, as do seats that cannot be read.
+// leaves the choice to the person, as does any seat that cannot be read: it may be a writer too.
 func soleWriter(t *task.Task) (to string) {
 	seats, err := t.Spawns()
 	if err != nil {
@@ -239,6 +240,9 @@ func soleWriter(t *task.Task) (to string) {
 	}
 	for _, n := range seats {
 		st, err := t.SeatDir(n).Seat()
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return ""
+		}
 		if err != nil || st.Retired || t.Layout.Roles[st.Role].Access == "read" {
 			continue
 		}
