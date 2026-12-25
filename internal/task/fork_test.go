@@ -62,6 +62,8 @@ func TestFork(t *testing.T) {
 			git(t, from.Tree.Path, "commit", "-q", "-m", "b")
 			tip := git(t, from.Tree.Path, "rev-parse", "HEAD")
 			noErr(t, os.WriteFile(filepath.Join(from.Tree.Path, "c.txt"), []byte("c\n"), 0o644))
+			src.Profile = "fast"
+			noErr(t, src.save())
 			// records is all the source holds that a fork must not change.
 			records := func() string {
 				out := git(t, from.Tree.Path, "status", "--porcelain") + git(t, from.Tree.Path, "rev-parse", "HEAD", "--abbrev-ref", "HEAD")
@@ -88,7 +90,7 @@ func TestFork(t *testing.T) {
 			s := seatOf(f, tk, "soldier-1")
 			// The branch starts at the source's tip, and the base stays the source's, so review
 			// shows the commit it inherited.
-			if head := git(t, s.Tree.Path, "rev-parse", "HEAD"); head != tip || tk.BaseSha != src.BaseSha || tk.BaseSha == tip || tk.BaseBranch != src.BaseBranch || s.Tree.Path == from.Tree.Path || s.Branch != seatBranch("t2", "soldier-1") {
+			if head := git(t, s.Tree.Path, "rev-parse", "HEAD"); head != tip || tk.BaseSha != src.BaseSha || tk.BaseSha == tip || tk.BaseBranch != src.BaseBranch || tk.Profile != "fast" || s.Tree.Path == from.Tree.Path || s.Branch != seatBranch("t2", "soldier-1") {
 				t.Fatalf("head %s, tip %s, base %s of %s, seat %+v", head, tip, tk.BaseSha, src.BaseSha, s)
 			}
 			if after := records(); after != before {

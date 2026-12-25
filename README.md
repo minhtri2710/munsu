@@ -241,6 +241,7 @@ A layout names a task's roles, how many seats each has, and whether they write, 
 | --- | --- |
 | `writer` | The default: one writing soldier who hands in; no reviewer runs until `munsu review` opens a round on the hand-in, which stays unreviewed, not PASS, and is never delivered until a round passes it. |
 | `solo` | One writing soldier who hands in, one reviewer per round, opened by each hand-in. |
+| `isolated` | As `solo`, with the soldier in a git worktree of its own whatever the project's `worktree` is, so it fits a step of a plan in any project. |
 | `council-review` | One writing soldier, three reviewers per round. |
 | `squad` | A sergeant who hands in, a soldier (more with `munsu spawn`), three reviewers. |
 | `council` | Three read-only advisors answer the brief; no hand-in. |

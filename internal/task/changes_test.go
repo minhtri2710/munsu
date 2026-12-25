@@ -3,8 +3,10 @@ package task
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,6 +35,11 @@ func TestChanges(t *testing.T) {
 	noErr(t, err)
 	if c.Sha != "" || c.HandIn != nil || len(c.Files) != 0 || !c.Live {
 		t.Fatalf("no hand-in yet: %+v", c)
+	}
+	// A pane seat's last screen is no report of its step.
+	noErr(t, tk.Dir().WriteFile(tk.SeatDir(tk.HandinSeat()).Last(), []byte("a screen\n"), 0o600))
+	if rec, err := StepRecordsOf(ctx, f.e, "t1", tk.UUID); err != nil || rec.Reply != "" || tk.Headless(tk.HandinSeat()) {
+		t.Fatalf("a pane seat with no hand-in: %+v, %v", rec, err)
 	}
 
 	// The base holds the files the hand-in deletes and renames.
@@ -258,5 +265,44 @@ func TestHandInCards(t *testing.T) {
 		if len(cards) != 2 || cards[1].Seat != readers[0] {
 			t.Errorf("a reader directory linked %s: %+v", name, cards)
 		}
+	}
+
+	// What a run's lead reads of the step: the writer's text without what only its lead keeps,
+	// the failing reader's, and the files, each without controls or keys.
+	w := tk.SeatDir(tk.HandinSeat())
+	noErr(t, tk.Dir().Mkdir(w.AnsweredHandin()))
+	noErr(t, tk.Dir().Mkdir(w.Files()))
+	noErr(t, tk.Dir().WriteYAML(filepath.Join(w.AnsweredHandin(), "h1"), taskdir.Answer{Handin: taskdir.Handin{Sha: sha}, Result: "ok"}))
+	noErr(t, tk.Dir().WriteFile(w.Body("h1"), []byte("built \x1b[31mit\x1b[0m token=abc123def456\n## Remember\nprivate note\n"), 0o600))
+	noErr(t, tk.Dir().AppendRounds(taskdir.Round{N: 3, Sha: sha, Outcome: taskdir.RoundOpen}, taskdir.Round{N: 3, Sha: sha, Outcome: taskdir.RoundFail}))
+	rd := tk.SeatDir(tk.Readers(3)[0])
+	noErr(t, tk.Dir().Mkdir(rd.Files()))
+	noErr(t, rd.WriteMark(taskdir.Mark{Verdict: taskdir.VerdictFail, Rest: "q"}))
+	noErr(t, tk.Dir().WriteFile(rd.Body("q"), []byte("a.go:1 leaks password=hunter2hunter2\x07"), 0o600))
+	rec, err := StepRecordsOf(context.Background(), f.e, "t1", tk.UUID)
+	noErr(t, err)
+	if all := rec.Summary + strings.Join(rec.Reasons, ""); rec.Sha != sha || !strings.Contains(rec.Summary, "built it") || len(rec.Reasons) != 1 || !strings.Contains(rec.Reasons[0], "a.go:1") ||
+		strings.ContainsAny(all, "\x1b\x07") || strings.Contains(all, "abc123") || strings.Contains(all, "hunter2") || strings.Contains(all, "private note") || rec.Files == 0 || len(rec.Paths) != rec.Files {
+		t.Errorf("step records: %+v", rec)
+	}
+	// A newer hand-in no round judged yet shows none of the older one's reasons or text.
+	s, err := tk.seat(tk.HandinSeat())
+	noErr(t, err)
+	git(t, s.Tree.Path, "commit", "-q", "--allow-empty", "-m", "more")
+	next := git(t, s.Tree.Path, "rev-parse", "HEAD")
+	noErr(t, tk.TakeHandin(f.e, next))
+	rec, err = StepRecordsOf(context.Background(), f.e, "t1", tk.UUID)
+	noErr(t, err)
+	if rec.Sha != next || next == sha || len(rec.Reasons) != 0 || rec.Summary != "" {
+		t.Errorf("step records of a newer hand-in: %+v", rec)
+	}
+	// More answered hand-ins than are read for the text: the report says so and goes on.
+	for i := range handInsRead {
+		noErr(t, tk.Dir().WriteFile(filepath.Join(w.AnsweredHandin(), fmt.Sprintf("x%d", i)), nil, 0o600))
+	}
+	rec, err = StepRecordsOf(context.Background(), f.e, "t1", tk.UUID)
+	noErr(t, err)
+	if rec.Sha != next || !slices.ContainsFunc(rec.Partial, func(p string) bool { return strings.Contains(p, "hand-ins, over the") }) {
+		t.Errorf("step records past the hand-ins read: %+v", rec)
 	}
 }

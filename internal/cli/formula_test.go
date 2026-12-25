@@ -1,10 +1,17 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/minhtri2710/munsu/internal/formula"
+	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 func TestFormulaInputs(t *testing.T) {
@@ -92,5 +99,79 @@ func TestFormulaInputs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPlan(t *testing.T) {
+	r := newRig(t, false)
+	r.fixture(t)
+	write(t, r.h.Layouts("pair.yaml"), []byte("name: pair\nroles:\n  soldier: {count: 1, access: write, hand_in: true, worktree: git-worktree, harness: claude, prompt: soldier.md}\n  reviewer: {count: 1, access: read, harness: claude, prompt: reviewer.md}\n"))
+	const steps = "steps:\n- {id: a, brief: build it, layout: pair}\n- {id: b, needs: [a], brief: test it, layout: pair}\n"
+	plan := func(stdin string, args ...string) (int, map[string]string) {
+		t.Helper()
+		r.a.in = strings.NewReader(stdin)
+		code := r.run(append([]string{"plan", "-m", "ship it", "--file", "-", "--json"}, args...)...)
+		var out map[string]string
+		_ = json.Unmarshal(r.out.Bytes(), &out)
+		return code, out
+	}
+	for _, tc := range []struct {
+		name, stdin string
+		args        []string
+		want        string
+	}{
+		{"a project config.yaml lacks", steps, []string{"--project", "web"}, `no project \"web\"`},
+		{"a gate in the steps", steps + "- {id: ok, kind: approval, of: a}\n", []string{"--project", "app"}, "do not read as a plan"},
+		{"a name with no digest", steps, []string{"--project", "app", "--name", "plan-1"}, "name digest"},
+	} {
+		if code, _ := plan(tc.stdin, tc.args...); code != 1 || !strings.Contains(r.err.String(), tc.want) {
+			t.Fatalf("%s: exit %d, want %q: %s", tc.name, code, tc.want, r.err.String())
+		}
+	}
+	code, made := plan(steps, "--project", "app")
+	if code != 0 || !strings.HasPrefix(made["name"], "plan-") || made["run"] != "munsu formula run "+made["name"]+" --project app --digest "+made["digest"] {
+		t.Fatalf("exit %d, %v: %s", code, made, r.err.String())
+	}
+	if code := r.run("formula", "show", made["name"]); code != 0 || !strings.Contains(r.out.String(), `"digest": "`+made["digest"]+`"`) || !strings.Contains(r.out.String(), `"goal": "ship it"`) {
+		t.Fatalf("show: exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
+	if code := r.run("formula", "list"); code != 0 || !strings.Contains(r.out.String(), `"project": "app"`) || !strings.Contains(r.out.String(), `"goal": "ship it"`) {
+		t.Fatalf("list: exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
+	write(t, r.h.Formulas("plan-broken.yaml"), []byte("name: other\nsteps: []\n"))
+	if code := r.run("formula", "list"); code != 0 || !strings.Contains(r.out.String(), `"name": "plan-broken",`) || !strings.Contains(r.out.String(), `"error": `) {
+		t.Fatalf("list with a file that does not load: exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
+	noErr(t, os.Remove(r.h.Formulas("plan-broken.yaml")))
+	code, revised := plan(strings.Replace(steps, "test it", "check it", 1), "--project", "app", "--name", made["name"], "--digest", made["digest"])
+	if code != 0 || revised["name"] != made["name"] || revised["digest"] == made["digest"] {
+		t.Fatalf("revision: exit %d, %v: %s", code, revised, r.err.String())
+	}
+	// The digest the Human read no longer names the plan, so it does not run.
+	if code := r.run("formula", "run", made["name"], "--project", "app", "--digest", made["digest"]); code != 1 || !strings.Contains(r.err.String(), "changed") {
+		t.Fatalf("run at the old digest: exit %d: %s", code, r.err.String())
+	}
+	// The attempt a retry names reaches the act: another attempt's is refused for that, this
+	// one's is not.
+	runID := task.NewUUID()
+	write(t, r.h.FormulaRuns(runID, "run.yaml"), formula.Run{ID: runID, Project: "app", Formula: "x", Branch: "munsu/run-" + runID, Base: strings.Repeat("a", 40), Head: strings.Repeat("a", 40), Steps: []formula.RunStep{
+		{Step: formula.Step{ID: "build", Brief: "b"}, Attempts: []formula.Attempt{{N: 1, Task: "gone", UUID: "u1", Queued: true}}}}})
+	if code := r.run("formula", "retry", runID, "build", "--attempt", "u0"); code != 1 || !strings.Contains(r.err.String(), "has another attempt") {
+		t.Fatalf("retry of another attempt: exit %d: %s", code, r.err.String())
+	}
+	if code := r.run("formula", "retry", runID, "build", "--attempt", "u1"); strings.Contains(r.err.String(), "has another attempt") {
+		t.Fatalf("retry of this attempt: exit %d: %s", code, r.err.String())
+	}
+	// Only the lead plans and runs: a seat is refused both, and writes no request.
+	t.Setenv("MUNSU_TASK", "fix.login")
+	t.Setenv("MUNSU_SEAT", "soldier-1")
+	if code, _ := plan(steps, "--project", "app"); code != 1 || !strings.Contains(r.err.String(), "munsu plan runs outside a seat") {
+		t.Fatalf("seat plan: exit %d: %s", code, r.err.String())
+	}
+	if code := r.run("formula", "run", made["name"], "--project", "app", "--digest", revised["digest"]); code != 1 || !strings.Contains(r.err.String(), "munsu formula run runs outside a seat") {
+		t.Fatalf("seat run: exit %d: %s", code, r.err.String())
+	}
+	if files, err := filepath.Glob(filepath.Join(string(taskdir.Dir(r.h.Tasks("fix.login")).Seat("soldier-1").ReqIn()), "*")); err != nil || len(files) != 0 {
+		t.Fatalf("a refused seat wrote %v, %v", files, err)
 	}
 }

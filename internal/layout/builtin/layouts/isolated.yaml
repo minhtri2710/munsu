@@ -1,0 +1,5 @@
+name: isolated
+roles:
+  soldier:  {count: 1, access: write, hand_in: true, worktree: git-worktree, prompt: soldier.md}
+  reviewer: {count: 1, access: read, prompt: reviewer.md}
+limits: {max_seats: 2}

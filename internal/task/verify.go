@@ -65,10 +65,10 @@ func ProfileFlag(profile string) string {
 	return " --profile " + profile
 }
 
-// verifyCmd is VerifyCmd for a harness of t, as t's profile when the profile runs that harness.
-func (t *Task) verifyCmd(e Env, h, l string, headless bool) string {
+// verifyCmd is VerifyCmd for harness h of role, as t's profile when role is one the profile runs.
+func (t *Task) verifyCmd(role, h, l string, headless bool) string {
 	cmd := VerifyCmd(h, l, t.Project, headless)
-	if e.Config.Profiles[t.Profile].Harness == h {
+	if t.Layout.Roles[role].Access == layout.AccessWrite {
 		cmd += ProfileFlag(t.Profile)
 	}
 	return cmd
