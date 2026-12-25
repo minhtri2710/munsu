@@ -232,9 +232,12 @@ func (s *server) addresses(e task.Env, id string, ws *warnings) (writer string, 
 }
 
 // soleWriter is the address of t's one writer that is not retired, "" for none or several, which
-// leaves the choice to the person.
+// leaves the choice to the person, as do seats that cannot be read.
 func soleWriter(t *task.Task) (to string) {
-	seats, _ := t.Spawns()
+	seats, err := t.Spawns()
+	if err != nil {
+		return ""
+	}
 	for _, n := range seats {
 		st, err := t.SeatDir(n).Seat()
 		if err != nil || st.Retired || t.Layout.Roles[st.Role].Access == layout.AccessRead {
