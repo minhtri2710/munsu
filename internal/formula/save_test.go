@@ -96,6 +96,7 @@ func TestSave(t *testing.T) {
 // project, for the lead or the seat that proposed it.
 func TestPlan(t *testing.T) {
 	h := store.Home{Root: t.TempDir()}
+	gitRepo(t, h.Root)
 	e := task.Env{Home: h, Config: &config.Config{Defaults: config.Defaults{Worktree: "git-worktree"}, Projects: map[string]config.Project{"app": {Path: h.Root}, "other": {Path: h.Root}}}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
 	e.Environ = os.Environ()
 	fakePass(t, h, "")
@@ -105,7 +106,7 @@ func TestPlan(t *testing.T) {
 		if change != nil {
 			change(&p)
 		}
-		return Definition{Name: "plan-1", Plan: &p, Steps: []Step{{ID: "a", Brief: "x"}}}
+		return Definition{Name: "plan-1", Plan: &p, Steps: []Step{{ID: "a", Brief: "x"}, {ID: "ok", Kind: KindApproval, Of: "a"}}}
 	}
 	plain := plan(nil)
 	plain.Plan = nil
@@ -165,7 +166,7 @@ func TestPlan(t *testing.T) {
 	_, err = SavePlan(h, formula, old)
 	refused("a revision adding a block", err, "plan block")
 	edited := plan(func(p *Plan) { p.Goal = "g" })
-	edited.Steps = append(edited.Steps, Step{ID: "b", Brief: "y"})
+	edited.Steps = append(edited.Steps, Step{ID: "b", Brief: "y"}, Step{ID: "ok2", Kind: KindApproval, Of: "b"})
 	digest, err = Save(h, edited, digest, false)
 	noErr(t, err)
 
@@ -193,7 +194,7 @@ func TestPlan(t *testing.T) {
 		if p == "loaded" {
 			killPoint = func(string) {}
 			later := edited
-			later.Steps = later.Steps[:1]
+			later.Steps = later.Steps[:2]
 			digest, err = Save(h, later, digest, false)
 			noErr(t, err)
 		}

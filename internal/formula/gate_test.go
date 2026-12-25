@@ -25,7 +25,7 @@ func TestGates(t *testing.T) {
 		h := store.Home{Root: t.TempDir()}
 		cfg := &config.Config{Projects: map[string]config.Project{"app": {Path: t.TempDir(), RequiredChecks: []config.RequiredCheck{check}}}}
 		e := task.Env{Home: h, Config: cfg, Host: func(string) (pane.Host, error) { return noPane{}, nil }, WorkflowGate: DeliveryGate}
-		r := Run{ID: task.NewUUID(), Project: "app"}
+		r := onBranch(Run{ID: task.NewUUID(), Project: "app"}, sha1)
 		for _, s := range steps {
 			r.Steps = append(r.Steps, RunStep{Step: s})
 		}
@@ -144,6 +144,14 @@ func TestGates(t *testing.T) {
 			t.Fatalf("uncertain launch repeated: %+v", got)
 		}
 		checks(t, d, sha2, true)
+		if s := status(t, e, r.ID, "ship"); s.State != StateWaiting {
+			t.Fatalf("ship before build is merged: %+v", s)
+		}
+		noErr(t, os.WriteFile(d.StopReason(), []byte(task.StopCommand+"\n"), 0o600))
+		noErr(t, task.IndexDone(e, "build.1.1"))
+		noErr(t, os.MkdirAll(e.Home.Done(), 0o700))
+		noErr(t, os.Rename(string(d), e.Home.Done("build.1.1")))
+		d = taskdir.Dir(e.Home.Done("build.1.1"))
 		if s := status(t, e, r.ID, "ship"); s.State != StatePending {
 			t.Fatalf("ship after check: %+v", s)
 		}
@@ -312,7 +320,7 @@ func TestGates(t *testing.T) {
 				if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 					t.Fatalf("Confirm: %v, want %q", err, tc.want)
 				}
-				if tc.want == "" && (got.Steps[1].Outcome != OutcomeApproved || got.Steps[1].Pending != nil || got.Steps[2].State != StatePending) {
+				if tc.want == "" && (got.Steps[1].Outcome != OutcomeApproved || got.Steps[1].Pending != nil || got.Steps[2].State != StateWaiting) {
 					t.Fatalf("after the confirmation: %+v", got.Steps)
 				}
 			})

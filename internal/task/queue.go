@@ -33,8 +33,8 @@ type TaskRef struct {
 // its stop applied.
 type QueueTask struct {
 	TaskRef
-	Brief, Layout, Profile, Harness, Workflow, BudgetRun string
-	After                                                []TaskRef
+	Brief, Layout, Profile, Harness, Workflow string
+	After                                     []TaskRef
 }
 
 type queuedStart struct {
@@ -50,7 +50,6 @@ type queuedStart struct {
 	After      []TaskRef   `yaml:"after,omitempty"`
 	NormalStop bool        `yaml:"normal_stop,omitempty"`
 	Workflow   string      `yaml:"workflow,omitempty"`
-	BudgetRun  string      `yaml:"budget_run,omitempty"`
 	BudgetWait *BudgetWait `yaml:"budget_wait,omitempty"`
 	Starting   bool        `yaml:"starting,omitempty"`
 	Failure    string      `yaml:"failure,omitempty"`
@@ -730,7 +729,7 @@ func EnqueueBatch(e Env, project, lead string, tasks []QueueTask) error {
 		}
 		for _, t := range tasks {
 			k := queuedStart{ID: t.ID, UUID: t.UUID, Brief: t.Brief, Layout: t.Layout, Profile: t.Profile,
-				Project: project, Harness: t.Harness, Host: hostName, Lead: addr, NormalStop: true, Workflow: t.Workflow, BudgetRun: t.BudgetRun}
+				Project: project, Harness: t.Harness, Host: hostName, Lead: addr, NormalStop: true, Workflow: t.Workflow}
 			for _, d := range t.After {
 				if d.ID == t.ID {
 					return nil, &refusal.Refusal{Why: "task " + t.ID + " cannot depend on itself", Step: "drop it from its own prerequisites"}

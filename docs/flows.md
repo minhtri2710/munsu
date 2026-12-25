@@ -52,12 +52,12 @@ vars:
   layout: {default: solo}
 steps:
   - {id: prepare, layout: '${layout}', brief: 'Plan the work for ${topic}.'}
-  - {id: implement, needs: [prepare], brief: 'Implement the change for ${topic}.'}
-  - {id: document, needs: [prepare], brief: 'Document the change for ${topic}.'}
-  - {id: summarize, needs: [implement, document], brief: 'Summarize the change for ${topic}.'}
+  - {id: implement, layout: '${layout}', needs: [prepare], brief: 'Implement the change for ${topic}.'}
+  - {id: document, layout: '${layout}', needs: [prepare], brief: 'Document the change for ${topic}.'}
+  - {id: summarize, layout: '${layout}', needs: [implement, document], brief: 'Summarize the change for ${topic}.'}
 ```
 
-With `app` initialized and its harnesses verified, set that project's `worktree: git-worktree`, or name a layout whose write roles set it: a run refuses a step whose writer works in the primary checkout, a standing layout, and a gate on a layout with no hand-in. Start the watcher if it isn't running, then try:
+With `app` initialized and its harnesses verified, set that project's `worktree: git-worktree`, or name a layout whose write roles set it: a run refuses a step whose writer works in the primary checkout, a standing layout, a gate on a layout with no hand-in, and a hand-in nothing would review: a layout with `review_on_demand: true`, as the default `writer`, or with no reader needs a review step with `trigger: true` or an approval step. Start the watcher if it isn't running, then try:
 
 ```sh
 munsu formula run diamond --project app --var topic=checkout
@@ -67,7 +67,15 @@ munsu formula run diamond --project app --var topic=checkout
 
 For roles with no harness set in the layout or config, `formula run` records the caller's harness for the watcher. From outside a harness, pass `--harness <name>` or choose a verified harness at the terminal prompt.
 
-All steps enter the task queue together; `munsu queue` shows waiting steps and their prerequisites. The watcher starts each step once all its dependencies are done and capacity allows. Review and integrate its work as usual, then run `munsu stop <task-id>` to complete the step. A hand-in alone does not complete it. If a stop plugin leaves work pending, the step waits until you retry the stop successfully. A discarded or cancelled step or a start that creates no task fails; dependent steps are blocked, but independent branches continue. If a task was created and only a seat failed to start, fix the cause and resume it with `munsu start <task-id>`. Dependencies control ordering, not artifact transfer or branch merging. The queue survives watcher restarts; editing the formula does not change an instantiated run. Status reads the queue and task records; after `munsu gc` deletes a stopped record, status can no longer report that step as completed.
+All steps enter the task queue together; `munsu queue` shows waiting steps and their prerequisites. The watcher starts each step once all its dependencies are done and capacity allows. Once a hand-in passes, munsu merges it and stops its task, which completes the step (see [the run's branch](#the-runs-branch)). A step whose layout has no hand-in is complete once you run `munsu stop <task-id>`. If a stop plugin leaves work pending, the step waits until you retry the stop successfully. A discarded or cancelled step or a start that creates no task fails; dependent steps are blocked, but independent branches continue. If a task was created and only a seat failed to start, fix the cause and resume it with `munsu start <task-id>`. The queue survives watcher restarts; editing the formula does not change an instantiated run. Status reads the queue and task records; after `munsu gc` deletes a stopped record, status can no longer report that step as completed.
+
+### The run's branch
+
+Each run has a branch of its own, `munsu/run-<run-id>`, made where the project's base branch is when the run is made. Every step starts from it in a tree of its own, so a step after others sees the work of all of them. munsu never moves your base branch or checkout and never pushes. It needs git 2.38 or later.
+
+A hand-in is merged once every gate of its step ended its first outcome on that exact commit and a review round passed it or an approval step approved it; required checks alone are no review. The watcher then merges one step at a time, in a clone apart from your checkout and with none of the merge drivers your repo's config names, runs the project's required checks on the result, moves the branch and stops the task. A step that needs another, or branches on its gate passing, starts after that. A gate cannot wait on a step that needs the step it gates.
+
+A step is `held` when its passed hand-in cannot be merged: it conflicts, a required check fails on the merge, the watcher ended while those checks ran, the writer has commits past the hand-in or files it did not commit, or the run's branch is checked out or was moved by something else. The branch then stays where it is and the work is kept; `munsu formula status` says why and what to do. Have the writer hand in again, or put the cause right and run `munsu formula retry <run-id> <step>`. The run records the commit its branch is at, and munsu starts and merges only from that commit: a branch in another place is reported, never repaired. A run an earlier munsu made has no such branch and must be run again.
 
 ### Plans
 

@@ -173,7 +173,7 @@ func TestBrokenConfigViews(t *testing.T) {
 	}
 	const runID = "838a01ea-7517-4c05-a4f8-c92aba805da1"
 	sha := strings.Repeat("a", 40)
-	write(t, r.h.FormulaRuns(runID, "run.yaml"), formula.Run{ID: runID, Project: "app", Formula: "fix", Steps: []formula.RunStep{
+	write(t, r.h.FormulaRuns(runID, "run.yaml"), formula.Run{ID: runID, Project: "app", Formula: "fix", Branch: "munsu/run-" + runID, Base: sha, Head: sha, Steps: []formula.RunStep{
 		{Step: formula.Step{ID: "build", Brief: "fix", Repair: 2}, Attempts: []formula.Attempt{{N: 1, Task: "fix.login", UUID: "u1", Queued: true}}, Repairs: []formula.Repair{{UUID: "u1", Sha: sha, Tree: sha, Gen: 1}}},
 		{Step: formula.Step{ID: "test", Kind: formula.KindCheck, Of: "build", Trigger: true}, Attempts: []formula.Attempt{{N: 1, Task: "fix.login", UUID: "u1", Sha: sha, Outcome: formula.OutcomePass}}},
 		{Step: formula.Step{ID: "go", Kind: formula.KindApproval, Of: "build", Needs: []string{"test"}}},

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"reflect"
 	"slices"
 	"strings"
@@ -22,6 +23,37 @@ type noPane struct{ pane.Host }
 
 func (noPane) Adopt() (pane.Addr, error) { return pane.Addr{}, pane.ErrNoPane }
 
+// TestMain keeps the caller's git config, whose hooks and drivers would run, out of the fixtures.
+func TestMain(m *testing.M) {
+	os.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	os.Exit(m.Run())
+}
+
+// gitRepo makes dir a repo with one commit, which it returns.
+func gitRepo(t testing.TB, dir string) string {
+	t.Helper()
+	noErr(t, os.MkdirAll(dir, 0o700))
+	git(t, dir, "init", "-q", "-b", "main")
+	git(t, dir, "commit", "-q", "--allow-empty", "-m", "i")
+	return git(t, dir, "rev-parse", "HEAD")
+}
+
+func git(t testing.TB, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=h", "-c", "user.email=h@x"}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// onBranch gives r the branch a run made at base has.
+func onBranch(r Run, base string) Run {
+	r.Branch, r.BaseBranch, r.Base, r.Head = "munsu/run-"+r.ID, "main", base, base
+	return r
+}
+
 func TestArchivedStep(t *testing.T) {
 	h := store.Home{Root: t.TempDir()}
 	e := task.Env{Home: h, Config: &config.Config{}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
@@ -32,7 +64,7 @@ func TestArchivedStep(t *testing.T) {
 		{Step: Step{ID: "second", Needs: []string{"first"}, Brief: "second"}, Attempts: []Attempt{next}},
 	}}
 	noErr(t, os.MkdirAll(h.FormulaRuns(r.ID), 0o700))
-	noErr(t, store.WriteYAML(h.FormulaRuns(r.ID, "run.yaml"), r))
+	noErr(t, store.WriteYAML(h.FormulaRuns(r.ID, "run.yaml"), onBranch(r, strings.Repeat("a", 40))))
 	noErr(t, task.IndexDone(e, "unit.1.123"))
 	d := taskdir.Dir(h.Done("unit.1.123"))
 	noErr(t, os.MkdirAll(string(d), 0o700))
@@ -84,7 +116,7 @@ func TestArchivedStep(t *testing.T) {
 			h := store.Home{Root: t.TempDir()}
 			r := Run{ID: task.NewUUID(), Steps: []RunStep{{Step: Step{ID: "only", Brief: "x"}, Attempts: []Attempt{{N: 1, Task: "unit.1", UUID: "expected", Queued: true}}}}}
 			noErr(t, os.MkdirAll(h.FormulaRuns(r.ID), 0o700))
-			noErr(t, store.WriteYAML(h.FormulaRuns(r.ID, "run.yaml"), r))
+			noErr(t, store.WriteYAML(h.FormulaRuns(r.ID, "run.yaml"), onBranch(r, strings.Repeat("a", 40))))
 			noErr(t, store.WriteYAML(h.Queue(), []map[string]string{{"id": "unit.1", "uuid": tc.uuid, "failure": tc.failure}}))
 			got, err := ReadRun(task.Env{Home: h}, r.ID)
 			noErr(t, err)
@@ -138,7 +170,10 @@ func TestSettleTransitions(t *testing.T) {
 			"done done skipped skipped skipped skipped skipped skipped skipped", StateFailed},
 		{"check passes on the live writer", "", map[string][]Attempt{"plan": task1("plan"), "go": gate("plan", OutcomeApproved), "build": task1("build"), "check": gate("build", OutcomePass)},
 			map[string]task.QueueState{"plan": task.QueueDone, "build": task.QueueRunning},
-			"done done running skipped done ready skipped waiting ready waiting", StateRunning},
+			"done done running skipped done waiting skipped waiting waiting waiting", StateRunning},
+		{"what passed is merged", "", map[string][]Attempt{"plan": task1("plan"), "go": gate("plan", OutcomeApproved), "build": task1("build"), "check": gate("build", OutcomePass)},
+			map[string]task.QueueState{"plan": task.QueueDone, "build": task.QueueDone},
+			"done done done skipped done ready skipped waiting ready waiting", StateRunning},
 		{"check fails", "", map[string][]Attempt{"plan": task1("plan"), "go": gate("plan", OutcomeApproved), "build": task1("build"), "check": gate("build", OutcomeFail)},
 			map[string]task.QueueState{"plan": task.QueueDone, "build": task.QueueDone},
 			"done done done skipped done skipped ready waiting skipped waiting", StateRunning},
@@ -189,10 +224,11 @@ func TestSettleTransitions(t *testing.T) {
 
 func TestInstantiate(t *testing.T) {
 	h := store.Home{Root: t.TempDir()}
-	e := task.Env{Home: h, Config: &config.Config{Defaults: config.Defaults{Worktree: "git-worktree"}, Projects: map[string]config.Project{"app": {Path: h.Root}}}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
+	gitRepo(t, h.Root)
+	e := task.Env{Home: h, Environ: os.Environ(), Config: &config.Config{Defaults: config.Defaults{Worktree: "git-worktree"}, Projects: map[string]config.Project{"app": {Path: h.Root}}}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
 	noErr(t, os.MkdirAll(h.Formulas(), 0700))
 	path := h.Formulas("ship.yaml")
-	noErr(t, os.WriteFile(path, []byte("name: ship\nsteps: [{id: build, brief: first}, {id: test, brief: next, needs: [build]}]\n"), 0600))
+	noErr(t, os.WriteFile(path, []byte("name: ship\nsteps: [{id: build, brief: first}, {id: test, brief: next, needs: [build]}, {id: ok, kind: approval, of: build}, {id: ok2, kind: approval, of: test}]\n"), 0600))
 	d, err := Load(h, "ship")
 	noErr(t, err)
 	id := task.NewUUID()
@@ -284,12 +320,14 @@ func fakePass(t *testing.T, h store.Home, model string) {
 // while one of them has no live pass, which a formula leaves to each step's start.
 func TestInstantiateProfiles(t *testing.T) {
 	h := store.Home{Root: t.TempDir()}
+	gitRepo(t, h.Root)
 	e := task.Env{Home: h, Environ: os.Environ(), Host: func(string) (pane.Host, error) { return noPane{}, nil },
 		Config: &config.Config{Defaults: config.Defaults{Worktree: "git-worktree"}, Projects: map[string]config.Project{"app": {Path: h.Root}},
 			Profiles: map[string]config.Profile{"fast": {Harness: "fake", Model: "pm", Use: "x"}}}}
 	noErr(t, os.MkdirAll(h.Layouts(), 0o700))
 	noErr(t, os.WriteFile(h.Layouts("one.yaml"), []byte("name: one\nroles:\n  writer: {count: 1, access: write, hand_in: true}\n"), 0o600))
-	d := Definition{Name: "f", Steps: []Step{{ID: "a", Layout: "one", Profile: "fast", Brief: "x"}, {ID: "b", Layout: "one", Brief: "x"}, {ID: "c", Layout: "one", Profile: "slow", Brief: "x"}}}
+	d := Definition{Name: "f", Steps: []Step{{ID: "a", Layout: "one", Profile: "fast", Brief: "x"}, {ID: "b", Layout: "one", Brief: "x"}, {ID: "ga", Kind: KindApproval, Of: "a"}, {ID: "gb", Kind: KindApproval, Of: "b"},
+		{ID: "c", Layout: "one", Profile: "slow", Brief: "x"}, {ID: "gc", Kind: KindApproval, Of: "c"}}}
 	run := func(want string) *Run {
 		t.Helper()
 		r, err := Instantiate(e, d.Name, nil, RunOptions{StartOpts: task.StartOpts{Project: "app", Harness: "fake"}})
@@ -301,7 +339,7 @@ func TestInstantiateProfiles(t *testing.T) {
 	digest, err := Save(h, d, "", false)
 	noErr(t, err)
 	run("slow")
-	d.Steps = d.Steps[:2]
+	d.Steps = d.Steps[:4]
 	_, err = Save(h, d, digest, false)
 	noErr(t, err)
 	r := run("")
@@ -329,18 +367,25 @@ func TestInstantiateProfiles(t *testing.T) {
 // and end, and a gate only where its task hands in a commit.
 func TestInstantiateLayouts(t *testing.T) {
 	const writer = "roles:\n  writer: {count: 1, access: write, hand_in: true%s}\n"
+	const reader = "  reviewer: {count: 1, access: read}\n"
+	const approval = ", {id: go, kind: approval, of: a}"
 	for _, tc := range []struct{ name, worktree, layout, gate, want string }{
 		{"a writer in the primary", "", fmt.Sprintf(writer, ""), "", "projects.app.worktree"},
-		{"the same writer in a project with trees", "git-worktree", fmt.Sprintf(writer, ""), "", ""},
-		{"a writer with a tree of its own", "", fmt.Sprintf(writer, ", worktree: git-worktree"), "", ""},
+		{"the same writer in a project with trees", "git-worktree", fmt.Sprintf(writer, ""), approval, ""},
+		{"a writer with a tree of its own", "", fmt.Sprintf(writer, ", worktree: git-worktree"), approval, ""},
 		{"a standing layout", "", "standing: true\nroles:\n  captain: {count: 1, access: none, can_start: true, can_manage: [stop]}\nchildren: {max: 1, layouts: [scout]}\n", "", "is standing"},
-		{"a gate on a layout with no hand-in", "", "roles:\n  scout: {count: 1, access: read}\n", ", {id: go, kind: approval, of: a}", "no hand-in role"},
+		{"a gate on a layout with no hand-in", "", "roles:\n  scout: {count: 1, access: read}\n", approval, "no hand-in role"},
 		{"the layout with no gate", "", "roles:\n  scout: {count: 1, access: read}\n", "", ""},
-		{"a gate on a hand-in", "git-worktree", fmt.Sprintf(writer, ""), ", {id: go, kind: approval, of: a}", ""},
+		{"a review only munsu review opens", "git-worktree", fmt.Sprintf(writer, "") + reader + "review_on_demand: true\n", "", "kind: review, of: a and trigger: true"},
+		{"the same with no trigger", "git-worktree", fmt.Sprintf(writer, "") + reader + "review_on_demand: true\n", ", {id: rv, kind: review, of: a}", "never be merged"},
+		{"the same with one", "git-worktree", fmt.Sprintf(writer, "") + reader + "review_on_demand: true\n", ", {id: rv, kind: review, of: a, trigger: true}", ""},
+		{"a hand-in no reader reviews", "git-worktree", fmt.Sprintf(writer, ""), "", "never be merged"},
+		{"a hand-in its layout reviews", "git-worktree", fmt.Sprintf(writer, "") + reader, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := store.Home{Root: t.TempDir()}
-			e := task.Env{Home: h, Config: &config.Config{Projects: map[string]config.Project{"app": {Path: h.Root, Worktree: tc.worktree}}}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
+			gitRepo(t, h.Root)
+			e := task.Env{Home: h, Environ: os.Environ(), Config: &config.Config{Projects: map[string]config.Project{"app": {Path: h.Root, Worktree: tc.worktree}}}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
 			noErr(t, os.MkdirAll(h.Formulas(), 0o700))
 			noErr(t, os.MkdirAll(h.Layouts(), 0o700))
 			noErr(t, os.WriteFile(h.Layouts("one.yaml"), []byte("name: one\n"+tc.layout), 0o600))
@@ -367,13 +412,14 @@ func TestInstantiateKilled(t *testing.T) {
 	for _, tc := range []struct {
 		point      string
 		undo, made bool
-	}{{"active", false, false}, {"recorded", false, true}, {"undone", true, false}} {
+	}{{"active", false, false}, {"recorded", false, true}, {"branched", false, true}, {"undone", true, false}} {
 		for _, pass := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, watcher first %t", tc.point, pass), func(t *testing.T) {
 				h := store.Home{Root: t.TempDir()}
-				e := task.Env{Home: h, Config: &config.Config{Defaults: config.Defaults{Worktree: "git-worktree"}, Projects: map[string]config.Project{"app": {Path: h.Root}}}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
+				base := gitRepo(t, h.Root)
+				e := task.Env{Home: h, Environ: os.Environ(), Config: &config.Config{Defaults: config.Defaults{Worktree: "git-worktree"}, Projects: map[string]config.Project{"app": {Path: h.Root}}}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
 				noErr(t, os.MkdirAll(h.Formulas(), 0o700))
-				noErr(t, os.WriteFile(h.Formulas("ship.yaml"), []byte("name: ship\nsteps: [{id: build, brief: first}]\n"), 0o600))
+				noErr(t, os.WriteFile(h.Formulas("ship.yaml"), []byte("name: ship\nsteps: [{id: build, brief: first}, {id: ok, kind: approval, of: build}]\n"), 0o600))
 				d, err := Load(h, "ship")
 				noErr(t, err)
 				opts := RunOptions{StartOpts: task.StartOpts{Project: "app", Harness: "fake"}, ID: task.NewUUID(), Digest: d.Digest}
@@ -417,6 +463,9 @@ func TestInstantiateKilled(t *testing.T) {
 				if n := queued(); n != 1 {
 					t.Fatalf("%d tasks queued, want 1", n)
 				}
+				if got := git(t, h.Root, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/munsu/"); got != "refs/heads/munsu/run-"+opts.ID+" "+base {
+					t.Fatalf("branches %q, want the run's at %s", got, base)
+				}
 			})
 		}
 	}
@@ -433,8 +482,8 @@ func TestAdvance(t *testing.T) {
 	}
 	setup := func(t *testing.T, steps ...Step) fixture {
 		h := store.Home{Root: t.TempDir()}
-		e := task.Env{Home: h, Config: &config.Config{}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
-		r := Run{ID: task.NewUUID(), Project: "app"}
+		e := task.Env{Home: h, Environ: os.Environ(), Config: &config.Config{Projects: map[string]config.Project{"app": {Path: h.Root}}}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
+		r := onBranch(Run{ID: task.NewUUID(), Project: "app"}, gitRepo(t, h.Root))
 		for _, s := range steps {
 			r.Steps = append(r.Steps, RunStep{Step: s})
 		}
@@ -691,9 +740,9 @@ func TestAdvance(t *testing.T) {
 		f := setup(t, Step{ID: "a", Brief: "a"})
 		bad := task.NewUUID()
 		noErr(t, os.MkdirAll(f.e.Home.FormulaRuns(bad), 0o700))
-		noErr(t, os.WriteFile(f.e.Home.FormulaRuns(bad, "run.yaml"), []byte("id: "+bad+"\nsteps: [{id: a, kind: check, of: a}]\n"), 0o600))
+		noErr(t, os.WriteFile(f.e.Home.FormulaRuns(bad, "run.yaml"), []byte("id: "+bad+"\nbranch: munsu/run-"+bad+"\nbase: "+sha+"\nhead: "+sha+"\nsteps: [{id: a, kind: check, of: a}]\n"), 0o600))
 		noErr(t, os.WriteFile(f.e.Home.FormulaRuns(activeDir, bad), nil, 0o600))
-		if err := Advance(f.e, nil); err == nil || !strings.Contains(err.Error(), bad) {
+		if err := Advance(f.e, nil); err == nil || !strings.Contains(err.Error(), bad+": step \"a\" gates") {
 			t.Fatalf("Advance = %v, want the corrupt run named", err)
 		}
 		if q := queued(t, f); len(q) != 1 {

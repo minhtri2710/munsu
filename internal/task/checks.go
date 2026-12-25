@@ -225,49 +225,57 @@ func (t *Task) RecordChecks(e Env, at ChecksAt, rec taskdir.CheckRecord) error {
 	return nil
 }
 
-// RunRequiredChecks checks out the exact commit sha into an isolated local clone under
-// e.Home.Tmp() and executes every configured required_check for t.Project with checkEnv. It
-// takes no flock and writes nothing: RecordChecks records the result. A ctx that ends during
-// the run returns its error.
+// RunRequiredChecks is CheckCommit of t's commit sha in the primary.
 func (t *Task) RunRequiredChecks(ctx context.Context, e Env, sha string) (taskdir.CheckRecord, error) {
+	rec, err := CheckCommit(ctx, e, t.Project, e.Config.Projects[t.Project].Path, t.ID, sha)
+	if err == nil {
+		rec.UUID = t.UUID
+	}
+	return rec, err
+}
+
+// CheckCommit checks out the exact commit sha of repo, project's primary or a clone of it, into an
+// isolated local clone under e.Home.Tmp() and executes every configured required_check of project
+// with checkEnv, for the task or run label names. It takes no flock and writes nothing: its caller
+// records the result. A ctx that ends during the run returns its error.
+func CheckCommit(ctx context.Context, e Env, project, repo, label, sha string) (taskdir.CheckRecord, error) {
 	if !taskdir.ValidSHA(sha) {
 		return taskdir.CheckRecord{}, &refusal.Refusal{
-			Why:  fmt.Sprintf("task %s: %q is not a valid 40-hex commit sha", t.ID, esc.OneLine(sha)),
+			Why:  fmt.Sprintf("task %s: %q is not a valid 40-hex commit sha", label, esc.OneLine(sha)),
 			Step: "provide a full 40-hex git commit sha",
 		}
 	}
-	checks := e.Config.RequiredChecks(t.Project)
+	checks := e.Config.RequiredChecks(project)
 	now := e.Sys.now().UTC()
 	if len(checks) == 0 {
-		return taskdir.CheckRecord{UUID: t.UUID, Sha: sha, Passed: true, At: now}, nil
+		return taskdir.CheckRecord{Sha: sha, Passed: true, At: now}, nil
 	}
-	primary := e.Config.Projects[t.Project].Path
-	if primary == "" {
+	if repo == "" {
 		return taskdir.CheckRecord{}, &refusal.Refusal{
-			Why:  fmt.Sprintf("project %s has no path in config.yaml, so required checks cannot check out %s", t.Project, sha),
+			Why:  fmt.Sprintf("project %s has no path in config.yaml, so required checks cannot check out %s", project, sha),
 			Step: "set the project path with " + EditConfig,
 		}
 	}
 	if err := os.MkdirAll(e.Home.Tmp(), 0o700); err != nil {
 		return taskdir.CheckRecord{}, err
 	}
-	tmpBase, err := os.MkdirTemp(e.Home.Tmp(), "checks-"+t.ID+"-")
+	tmpBase, err := os.MkdirTemp(e.Home.Tmp(), "checks-"+label+"-")
 	if err != nil {
 		return taskdir.CheckRecord{}, err
 	}
 	defer os.RemoveAll(tmpBase)
 
-	g := e.Git(primary, e.Config.Projects[t.Project].CacheEnv)
+	g := e.Git(repo, e.Config.Projects[project].CacheEnv)
 	if _, err := g.Run(ctx, "cat-file", "-e", sha+"^{commit}"); err != nil {
 		return taskdir.CheckRecord{}, &refusal.Refusal{
-			Why:  fmt.Sprintf("commit %s is not in project %s's repository (%s)", sha, t.Project, primary),
+			Why:  fmt.Sprintf("commit %s is not in project %s's repository (%s)", sha, project, repo),
 			Step: "ensure the commit is fetched into the primary repository before running required checks",
 		}
 	}
 	// The clone writes nothing into the primary's .git and owns the objects it checks, so a gc in
 	// the primary cannot take them during the run.
 	p, _ := worktree.Core(worktree.Clone, g, tmpBase)
-	tree, err := p.Acquire(ctx, worktree.Spec{Primary: primary, Dest: filepath.Join(tmpBase, "tree"), Sha: sha, Reader: true})
+	tree, err := p.Acquire(ctx, worktree.Spec{Primary: repo, Dest: filepath.Join(tmpBase, "tree"), Sha: sha, Reader: true})
 	if err != nil {
 		return taskdir.CheckRecord{}, fmt.Errorf("check out %s for required checks: %w", sha, err)
 	}
@@ -292,7 +300,7 @@ func (t *Task) RunRequiredChecks(ctx context.Context, e Env, sha string) (taskdi
 	if err := ctx.Err(); err != nil {
 		return taskdir.CheckRecord{}, fmt.Errorf("required checks of %s cut short: %w", sha, err)
 	}
-	return taskdir.CheckRecord{UUID: t.UUID, Sha: sha, Passed: allOK, Results: results, At: e.Sys.now().UTC()}, nil
+	return taskdir.CheckRecord{Sha: sha, Passed: allOK, Results: results, At: e.Sys.now().UTC()}, nil
 }
 
 // GateState is what the required-checks evidence of a task's commit says: none are configured,

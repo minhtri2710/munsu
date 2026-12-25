@@ -2636,7 +2636,8 @@ func TestQueueDispatchReplay(t *testing.T) {
 		t.Run("role lost its pin "+workflow, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			noErr(t, os.WriteFile(f.e.Home.Layouts("stand.yaml"), []byte(strings.ReplaceAll(stand, "harness: fake, ", "")), 0o600))
+			// No step of a run stands.
+			noErr(t, os.WriteFile(f.e.Home.Layouts("stand.yaml"), []byte(strings.NewReplacer("harness: fake, ", "", "standing: true\n", "").Replace(stand)), 0o600))
 			f.e.Sys.Ancestry = func() ([]string, error) { return []string{"fakeagent --resume x"}, nil }
 			noErr(t, store.WriteYAML(f.e.Home.Queue(), []queuedStart{{ID: "next", UUID: "u", Brief: "x", Project: "p", Host: f.e.Config.Host("p"), Layout: "stand", Workflow: workflow}}))
 			want(t, DispatchQueue(context.Background(), f.e), step)
