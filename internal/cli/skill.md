@@ -436,7 +436,7 @@ The loop:
 
 ## Fleet
 
-For a dependency graph of root tasks, use `munsu formula run` and `munsu formula status <run-id>`; an ordinary completed stop unlocks dependent steps.
+For one goal of several parts, propose a plan (`munsu skill plan`): munsu starts its steps in order, merges each one that passed and asks the Human once at the end.
 To delegate instead, start a standing `fleet` task: its captain starts and leads children on `solo`, `council-review`, `squad` or `scout` and reports with `munsu send lead`.
 A child start must name one of the parent's `children.layouts` (`munsu layout show fleet`) with `--layout`, as in `munsu start <child> --layout solo --brief FILE` in the captain's seat.
 You talk to the captain, and `munsu ls` shows the whole tree (`--json`: a parent's live child ids under `children`, each child's parent seat under `parent`). Stopping a task with live children needs `--children stop` or `--children reparent`,
