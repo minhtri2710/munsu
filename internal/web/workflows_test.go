@@ -448,12 +448,25 @@ func TestRunResult(t *testing.T) {
 	if note := strings.Index(body, "the work of step try is NOT in the result"); note < 0 || note > strings.Index(body, "Approve result") || strings.Contains(body, "data-merge-command") {
 		t.Fatalf("the notes are not above the button, or a merge is offered before the approval: %s", body)
 	}
+	// A note can name the project's path, whose control and key the page does not show.
+	const key = "ghp_0123456789abcdefghij"
+	was, err := os.ReadFile(r.h.Config())
+	noErr(t, err)
+	link, dirty := filepath.Join(t.TempDir(), "r\x1b[31m "+key), filepath.Join(repo, "dirty.txt")
+	noErr(t, os.Symlink(repo, link))
+	noErr(t, os.WriteFile(dirty, []byte("x"), 0o600))
+	noErr(t, os.WriteFile(r.h.Config(), []byte("projects:\n  app:\n    path: "+strconv.Quote(link)+"\n"), 0o600))
+	if body := get(page, 200, "1 uncommitted or untracked files"); strings.Contains(body, key) {
+		t.Fatalf("a note shows a key: %s", body)
+	}
+	noErr(t, os.Remove(dirty))
+	noErr(t, os.WriteFile(r.h.Config(), was, 0o600))
 	list := get("/workflows/changes/"+id, 200, "a &lt;b&gt;.txt</a>", "+1 −0")
-	link := regexp.MustCompile(`href="([^"]*path=[^"]*)"`).FindStringSubmatch(list)
-	if link == nil {
+	file := regexp.MustCompile(`href="([^"]*path=[^"]*)"`).FindStringSubmatch(list)
+	if file == nil {
 		t.Fatalf("no file link: %s", list)
 	}
-	diff := html.UnescapeString(link[1])
+	diff := html.UnescapeString(file[1])
 	get(diff, 200, "data-diff", "+&lt;i&gt;new\n")
 	get(strings.Replace(diff, head, r.sha, 1), 409, "is "+head+", not "+r.sha)
 	get("/workflows/changes/"+task.NewUUID(), 404)
