@@ -11,7 +11,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/formula"
-	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -241,8 +240,6 @@ func TestWorkflows(t *testing.T) {
 	noErr(t, err)
 	noErr(t, os.MkdirAll(r.h.Layouts(), 0o700))
 	noErr(t, os.WriteFile(r.h.Layouts("quiet.yaml"), []byte("name: quiet\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md, headless: true, worktree: git-worktree}\n"), 0o600))
-	_, err = layout.Load("quiet", r.h.Layouts())
-	noErr(t, err)
 	e.Config, err = config.Load(r.h)
 	noErr(t, err)
 	refused := beat.Host{At: b.Time, Why: "no rex for the watcher", Step: "start it there"}

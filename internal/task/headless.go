@@ -1,6 +1,7 @@
 package task
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -34,6 +35,13 @@ func (t *Task) Headless(seat string) bool {
 // headless seat runs as munsu's own process, which no pane host starts, reads or ends.
 func (t *Task) PaneRoles() bool {
 	return slices.ContainsFunc(slices.Collect(maps.Values(t.Layout.Roles)), func(r layout.Role) bool { return !r.Headless })
+}
+
+// LayoutInPane is PaneRoles of a task of project not yet made, on layout name or, with "", the
+// project's own. A layout that does not load is left to the start, which refuses it.
+func (e Env) LayoutInPane(project, name string) bool {
+	l, err := layout.Load(cmp.Or(name, e.Config.Layout(project)), e.Home.Layouts())
+	return err == nil && (&Task{Layout: l}).PaneRoles()
 }
 
 func (t *Task) InPane(seats ...string) bool {

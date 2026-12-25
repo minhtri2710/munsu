@@ -14,7 +14,6 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/formula"
-	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
@@ -428,15 +427,10 @@ func (s *server) runWorkflow(w http.ResponseWriter, r *http.Request) {
 	s.respond(w, r, status, title, back, queuedWorkflow(e, ws, run, label))
 }
 
-// inPane reports whether a task step of run has a role that runs in a pane. A layout that does not
-// load is left to the step's own start, which refuses it.
+// inPane reports whether a task step of run has a role that runs in a pane.
 func inPane(e task.Env, run *formula.Run) bool {
 	return slices.ContainsFunc(run.Steps, func(s formula.RunStep) bool {
-		if s.Kind != "" && s.Kind != formula.KindTask {
-			return false
-		}
-		l, err := layout.Load(cmp.Or(s.Layout, e.Config.Layout(run.Project)), e.Home.Layouts())
-		return err == nil && (&task.Task{Layout: l}).PaneRoles()
+		return (s.Kind == "" || s.Kind == formula.KindTask) && e.LayoutInPane(run.Project, s.Layout)
 	})
 }
 
