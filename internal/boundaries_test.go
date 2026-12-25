@@ -86,7 +86,7 @@ var layers = map[string][]string{
 		"internal/task", "internal/taskdir", "internal/worktree", "sdk"},
 	// The CLI is the composition root.
 	"internal/cli": {"internal/api", "internal/asset", "internal/beat", "internal/config", "internal/dashboard", "internal/device", "internal/esc",
-		"internal/formula", "internal/harness", "internal/layout", "internal/mcp", "internal/pane", "internal/plugin",
+		"internal/formula", "internal/harness", "internal/layout", "internal/mcp", "internal/pane", "internal/plan", "internal/plugin",
 		"internal/plugin/hook", "internal/proc", "internal/qr", "internal/refusal", "internal/schedule", "internal/service", "internal/snapshot",
 		"internal/store", "internal/task", "internal/taskdir", "internal/ui", "internal/watch", "internal/web", "internal/worktree", "sdk"},
 }

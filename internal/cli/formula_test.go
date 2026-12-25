@@ -1,9 +1,15 @@
 package cli
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 func TestFormulaInputs(t *testing.T) {
@@ -84,5 +90,80 @@ func TestFormulaInputs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPlan(t *testing.T) {
+	r := newRig(t, false)
+	r.fixture(t)
+	write(t, r.h.Layouts("pair.yaml"), []byte("name: pair\nroles:\n  soldier: {count: 1, access: write, hand_in: true, worktree: git-worktree, harness: claude, prompt: soldier.md}\n  reviewer: {count: 1, access: read, harness: claude, prompt: reviewer.md}\n"))
+	const steps = "steps:\n- {id: a, brief: build it, layout: pair}\n- {id: b, needs: [a], brief: test it, layout: pair}\n"
+	plan := func(stdin string, args ...string) (int, map[string]string) {
+		t.Helper()
+		r.a.in = strings.NewReader(stdin)
+		code := r.run(append([]string{"plan", "-m", "ship it", "--file", "-", "--json"}, args...)...)
+		var out map[string]string
+		_ = json.Unmarshal(r.out.Bytes(), &out)
+		return code, out
+	}
+	for _, tc := range []struct {
+		name, stdin string
+		args        []string
+		want        string
+	}{
+		{"a project config.yaml lacks", steps, []string{"--project", "web"}, `no project \"web\"`},
+		{"a gate in the steps", steps + "- {id: ok, kind: approval, of: a}\n", []string{"--project", "app"}, "do not read as a plan"},
+		{"a name with no digest", steps, []string{"--project", "app", "--name", "plan-1"}, "name digest"},
+	} {
+		if code, _ := plan(tc.stdin, tc.args...); code != 1 || !strings.Contains(r.err.String(), tc.want) {
+			t.Fatalf("%s: exit %d, want %q: %s", tc.name, code, tc.want, r.err.String())
+		}
+	}
+	code, made := plan(steps, "--project", "app")
+	if code != 0 || !strings.HasPrefix(made["name"], "plan-") || made["run"] != "munsu formula run "+made["name"]+" --project app --digest "+made["digest"] {
+		t.Fatalf("exit %d, %v: %s", code, made, r.err.String())
+	}
+	if code := r.run("formula", "show", made["name"]); code != 0 || !strings.Contains(r.out.String(), `"digest": "`+made["digest"]+`"`) || !strings.Contains(r.out.String(), `"goal": "ship it"`) {
+		t.Fatalf("show: exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
+	if code := r.run("formula", "list"); code != 0 || !strings.Contains(r.out.String(), `"project": "app"`) || !strings.Contains(r.out.String(), `"goal": "ship it"`) {
+		t.Fatalf("list: exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
+	code, revised := plan(strings.Replace(steps, "test it", "check it", 1), "--project", "app", "--name", made["name"], "--digest", made["digest"])
+	if code != 0 || revised["name"] != made["name"] || revised["digest"] == made["digest"] {
+		t.Fatalf("revision: exit %d, %v: %s", code, revised, r.err.String())
+	}
+	// The digest the Human read no longer names the plan, so it does not run.
+	if code := r.run("formula", "run", made["name"], "--project", "app", "--digest", made["digest"]); code != 1 || !strings.Contains(r.err.String(), "changed") {
+		t.Fatalf("run at the old digest: exit %d: %s", code, r.err.String())
+	}
+	// In a seat both commands ask the watcher, which alone knows the seat's grant and project.
+	t.Setenv("MUNSU_TASK", "fix.login")
+	t.Setenv("MUNSU_SEAT", "soldier-1")
+	in := taskdir.Dir(r.h.Tasks("fix.login")).Seat("soldier-1").ReqIn()
+	sent := func() string {
+		t.Helper()
+		files, _ := filepath.Glob(filepath.Join(in, "*.yaml"))
+		if len(files) != 1 {
+			t.Fatalf("requests %v: %s", files, r.err.String())
+		}
+		b, err := os.ReadFile(files[0])
+		noErr(t, errors.Join(err, os.Remove(files[0])))
+		return string(b)
+	}
+	if code, _ := plan(steps, "--project", "app"); code != 1 || !strings.Contains(r.err.String(), "leave --project out") {
+		t.Fatalf("seat with --project: exit %d: %s", code, r.err.String())
+	}
+	if code, _ := plan(steps); code != 0 {
+		t.Fatalf("seat plan: exit %d: %s", code, r.err.String())
+	}
+	if req := sent(); !strings.Contains(req, "kind: plan\ndo: write\ngoal: ship it\n") || !strings.Contains(req, "id: a") {
+		t.Fatalf("write request %q", req)
+	}
+	if code := r.run("formula", "run", made["name"], "--digest", revised["digest"]); code != 0 {
+		t.Fatalf("seat run: exit %d: %s", code, r.err.String())
+	}
+	if req := sent(); req != "kind: plan\ndo: run\nname: "+made["name"]+"\ndigest: "+revised["digest"]+"\n" {
+		t.Fatalf("run request %q", req)
 	}
 }
