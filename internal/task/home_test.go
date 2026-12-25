@@ -59,11 +59,25 @@ func TestStrays(t *testing.T) {
 		t.Run(tc.row, func(t *testing.T) {
 			h := store.Home{Root: t.TempDir()}
 			tc.setup(t, h)
-			s, err := strays(h)
+			s, err := strays(Env{Home: h, Sys: OS()})
 			if err != nil || IsTask(h, "x") != tc.isTask || slices.Equal(s, []string{"x"}) != tc.stray || !tc.stray && len(s) != 0 {
 				t.Fatalf("IsTask %v, strays %q, %v", IsTask(h, "x"), s, err)
 			}
 		})
+	}
+
+	// A start that writes its task and lets go between the two looks leaves a task, not a stray.
+	f := newFixture(t)
+	f.mustStart("x")
+	y := f.e.Home.Tasks("x", "task.yaml")
+	noErr(t, os.Rename(y, y+".later"))
+	at(f.e.Sys, beforeHeldLook, func() { noErr(t, os.Rename(y+".later", y)) })
+	if s, err := strays(f.e); err != nil || len(s) != 0 {
+		t.Errorf("strays %q, %v as a start ends; want none", s, err)
+	}
+	noErr(t, os.Rename(y, y+".later"))
+	if x, err := Load(f.e, "x"); err != nil || x.ID != "x" {
+		t.Errorf("Load = %v, %v as a start ends; want the task", x, err)
 	}
 }
 

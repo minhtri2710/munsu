@@ -73,7 +73,7 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 	if w == beat.WatcherStale {
 		none = fmt.Sprintf("the watcher (pid %d) last beat at %s", b.Ident.PID, b.Time.UTC().Format(time.RFC3339))
 	}
-	stray, err := strays(e.Home)
+	stray, err := strays(e)
 	if err != nil {
 		return nil, nil, err
 	}

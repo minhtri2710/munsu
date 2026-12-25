@@ -98,6 +98,8 @@ const (
 	beforeLock point = iota
 	// beforeStart is between Child's existence check and Start's.
 	beforeStart
+	// beforeHeldLook is between isStray's look for task.yaml and its look for a holder.
+	beforeHeldLook
 	// afterStartDir is right after makeStartDir's rename puts a start's dir at tasks/<id>.
 	afterStartDir
 	// beforeSeatClaim is after a create's task flock and before it claims its seats.
@@ -344,17 +346,22 @@ func load(e Env, id string, locked bool) (*Task, error) {
 		return nil, err
 	}
 	t, err := loadAt(p, id)
-	if err != nil && p.vdir == "" && !IsTask(e.Home, id) {
-		var held bool
-		if !locked {
-			var serr error
-			if held, serr = starting(e.Home, id); serr != nil {
-				return nil, serr
-			}
+	if err == nil || p.vdir != "" {
+		return t, err
+	}
+	stray := locked && !IsTask(e.Home, id)
+	if !locked {
+		var serr error
+		if stray, serr = isStray(e, id); serr != nil {
+			return nil, serr
 		}
-		if _, lerr := os.Lstat(string(p.dir)); lerr == nil && !held {
-			return nil, &refusal.Refusal{Why: string(p.dir) + " is not a task", Step: "munsu doctor names the step"}
-		}
+	}
+	if _, lerr := os.Lstat(string(p.dir)); lerr == nil && stray {
+		return nil, &refusal.Refusal{Why: string(p.dir) + " is not a task", Step: "munsu doctor names the step"}
+	}
+	// A start may have written the task since the read that found none.
+	if errors.As(err, new(*store.NoTask)) && IsTask(e.Home, id) {
+		return loadAt(p, id)
 	}
 	return t, err
 }

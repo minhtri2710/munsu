@@ -40,21 +40,33 @@ func Claimed(h store.Home, name, seat string) (bool, error) {
 	return store.Held(placeOf(h, name).dir.Spawning(seat), 0)
 }
 
-// strays lists, sorted, the names without a leading dot in tasks/ that are neither tasks nor
-// held by a start.
-func strays(h store.Home) ([]string, error) {
-	ents, err := os.ReadDir(h.Tasks())
+// isStray reports whether tasks/<name> is neither a task nor held by a start. A start writes
+// task.yaml before it lets go, so one that ended between the two looks shows in a third.
+func isStray(e Env, name string) (bool, error) {
+	if IsTask(e.Home, name) {
+		return false, nil
+	}
+	if e.Sys != nil {
+		e.Sys.hook(beforeHeldLook)
+	}
+	held, err := starting(e.Home, name)
+	return err == nil && !held && !IsTask(e.Home, name), err
+}
+
+// strays lists, sorted, the names without a leading dot in tasks/ that isStray reports.
+func strays(e Env) ([]string, error) {
+	ents, err := os.ReadDir(e.Home.Tasks())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	var s []string
 	for _, d := range ents {
-		if strings.HasPrefix(d.Name(), ".") || IsTask(h, d.Name()) {
+		if strings.HasPrefix(d.Name(), ".") {
 			continue
 		}
-		if held, serr := starting(h, d.Name()); serr != nil {
+		if stray, serr := isStray(e, d.Name()); serr != nil {
 			return nil, serr
-		} else if !held {
+		} else if stray {
 			s = append(s, d.Name())
 		}
 	}

@@ -604,7 +604,7 @@ func TestReclaimAbandonedCreatingDir(t *testing.T) {
 	published := false
 	once(f.e.Sys, afterStartDir, func() {
 		published = true
-		names, serr := strays(f.e.Home)
+		names, serr := strays(f.e)
 		if _, err := Load(f.e, "long1"); !errors.As(err, new(*store.NoTask)) || serr != nil || slices.Contains(names, "long1") {
 			t.Errorf("as the start's dir appears: Load %v, strays %v, %v; want no task and no stray", err, names, serr)
 		}
