@@ -622,3 +622,37 @@ func TestMergeStopMoved(t *testing.T) {
 		m.want("a", StateDone)
 	}
 }
+
+// TestRunLeadOnly: no seat makes a run or retries a step, whatever calls it; the lead does. A run
+// with no branch of its own is refused, not read.
+func TestRunLeadOnly(t *testing.T) {
+	t.Parallel()
+	m := newMerge(t, nil, "  - {id: a, brief: a}\n")
+	opts := RunOptions{StartOpts: task.StartOpts{Project: "p"}}
+	seat := m.e
+	seat.Task, seat.Seat = m.step("a").Task, "soldier-1"
+	_, made := Instantiate(seat, "f", nil, opts)
+	_, retried := Retry(seat, m.id, "a", "")
+	for what, err := range map[string]error{"run": made, "retry": retried} {
+		if err == nil || !strings.Contains(err.Error(), "only the lead") {
+			t.Errorf("%s by a seat: %v", what, err)
+		}
+	}
+	if _, n, err := Runs(m.e, 9); err != nil || n != 1 {
+		t.Fatalf("%d runs, %v", n, err)
+	}
+	if _, err := Retry(m.e, m.id, "a", ""); err == nil || strings.Contains(err.Error(), "only the lead") {
+		t.Errorf("retry of a running step by the lead: %v", err)
+	}
+	_, err := Instantiate(m.e, "f", nil, opts)
+	noErr(t, err)
+
+	var old map[string]any
+	path := m.e.Home.FormulaRuns(m.id, "run.yaml")
+	noErr(t, store.ReadYAML(path, 1<<20, &old))
+	delete(old, "branch")
+	noErr(t, store.WriteYAML(path, old))
+	if _, err := ReadRun(m.e, m.id); err == nil || !strings.Contains(err.Error(), "run its formula again") {
+		t.Errorf("a run with no branch: %v", err)
+	}
+}

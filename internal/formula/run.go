@@ -180,6 +180,9 @@ type RunOptions struct {
 // Instantiate makes a run of formula name and queues the task steps that need no branch, as one
 // batch whose after order is the steps' needs; the watcher queues the rest as they are selected.
 func Instantiate(e task.Env, name string, assignments []string, opts RunOptions) (*Run, error) {
+	if err := leadOnly(e, "runs a formula"); err != nil {
+		return nil, err
+	}
 	id, asked := opts.ID, askedOf(assignments, opts)
 	if id == "" {
 		id = task.NewUUID()
@@ -803,6 +806,9 @@ func (s RunStep) CheckRetry() error {
 // good or is gone, as a cancel leaves it; one that is held keeps its attempt and is merged again. An attempt that may still act, or whose end cannot be
 // read, is never replaced.
 func Retry(e task.Env, id, step, attempt string) (*Run, error) {
+	if err := leadOnly(e, "retries a step"); err != nil {
+		return nil, err
+	}
 	var out *Run
 	err := locked(e, id, func(r *Run) error {
 		if err := r.read(e); err != nil {
