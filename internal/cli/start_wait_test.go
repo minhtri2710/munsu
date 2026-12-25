@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/layout"
-	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -34,7 +33,7 @@ func (r *rig) waiters(t *testing.T) {
 		l, err := layout.Load(c.layout, t.TempDir())
 		noErr(t, err)
 		d := taskdir.Dir(r.h.Tasks(c.id))
-		tk := task.Task{ID: c.id, UUID: "u-" + c.id, Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1"), Parent: c.parent}
+		tk := task.Task{ID: c.id, UUID: "u-" + c.id, Project: "app", Host: "tmux", BaseBranch: "main", Parent: c.parent}
 		if c.parent != "" {
 			tk.Dynamic = map[string]int{pcSeat: 1}
 			write(t, d.Seat(pcSeat).Ident(), proc.Ident{PID: 1, Program: "claude"})
