@@ -250,9 +250,10 @@ func TestQueueBudgetWait(t *testing.T) {
 	f := headlessFixture(t)
 	ctx := context.Background()
 	run := NewUUID()
-	k := queuedStart{ID: "next", UUID: NewUUID(), Project: "p", Host: "fake", Brief: "run", Layout: "head", BudgetRun: run}
+	k := queuedStart{ID: "next", UUID: NewUUID(), Project: "p", Host: "fake", Brief: "run", Layout: "head", Workflow: run + "/next"}
 	prev, err := Start(ctx, f.e, StartOpts{ID: "prev", Project: "p", Brief: "do it", Layout: "head"})
 	noErr(t, err)
+	f.e.RunHead = func(Env, string) (RunHead, error) { return RunHead{Branch: "main", Sha: prev.BaseSha}, nil }
 	noErr(t, store.WriteYAML(f.e.Home.Queue(), []queuedStart{k}))
 	prev.Workflow = run + "/build"
 	noErr(t, prev.save())
@@ -296,7 +297,7 @@ func TestQueueBudgetWait(t *testing.T) {
 	if len(scopes) != 1 || scopes[0].State != BudgetUnder {
 		t.Fatalf("never launched: %+v", scopes)
 	}
-	if tk.Workflow != "" || tk.BudgetRun != run || tk.Admitted["soldier-1"] != 1 {
+	if tk.Workflow != k.Workflow || tk.Admitted["soldier-1"] != 1 {
 		t.Fatalf("binding: %+v", tk)
 	}
 	// A quarantine writes the pins of the config a wait is judged against; -race sees a shared read.

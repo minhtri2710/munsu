@@ -29,9 +29,9 @@ func TestReport(t *testing.T) {
 	h := store.Home{Root: t.TempDir()}
 	e := task.Env{Home: h, Config: &config.Config{Projects: map[string]config.Project{"app": {Path: t.TempDir()}}},
 		Host: func(string) (pane.Host, error) { return noPane{}, nil }}
-	r := Run{ID: task.NewUUID(), Project: "app", Steps: []RunStep{
+	r := onBranch(Run{ID: task.NewUUID(), Project: "app", Steps: []RunStep{
 		{Step: Step{ID: "build", Brief: "b"}, Attempts: []Attempt{{N: 1, Task: "build.1", UUID: "u1", Queued: true}}},
-		{Step: Step{ID: "go", Kind: KindApproval, Of: "build"}}}}
+		{Step: Step{ID: "go", Kind: KindApproval, Of: "build"}}}}, sha1)
 	noErr(t, os.MkdirAll(h.FormulaRuns(r.ID), 0o700))
 	noErr(t, store.WriteYAML(h.FormulaRuns(r.ID, "run.yaml"), r))
 	d := taskdir.Dir(h.Tasks("build.1"))

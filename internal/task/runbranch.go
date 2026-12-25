@@ -1,0 +1,123 @@
+package task
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/minhtri2710/munsu/internal/refusal"
+	"github.com/minhtri2710/munsu/internal/worktree"
+)
+
+// RunBranch is the branch of a formula run in Project's primary, which munsu alone moves.
+type RunBranch struct{ Project, Name string }
+
+func (b RunBranch) git(e Env) worktree.Git {
+	p := e.Config.Projects[b.Project]
+	return e.Git(p.Path, p.CacheEnv)
+}
+
+// CanMerge refuses a git too old to merge apart from a checkout, asked with commit sha.
+func (b RunBranch) CanMerge(ctx context.Context, e Env, sha string) error {
+	_, _, err := b.git(e).MergeTree(ctx, sha, sha)
+	if errors.Is(err, worktree.ErrOldGit) {
+		return &refusal.Refusal{Why: "this git cannot merge a run's steps away from your checkout", Step: "update git to 2.38 or later, then run it again"}
+	}
+	return err
+}
+
+// Tip is where b is, "" when it is gone.
+func (b RunBranch) Tip(ctx context.Context, e Env) (string, error) {
+	tip, err := b.git(e).Run(ctx, "rev-parse", "--verify", "-q", "refs/heads/"+b.Name)
+	if worktree.NoRef(err) {
+		return "", nil
+	}
+	return tip, err
+}
+
+// Move moves b from from to to, "" for no branch, and refuses one that is elsewhere.
+func (b RunBranch) Move(ctx context.Context, e Env, from, to string) error {
+	args := []string{"update-ref", "--no-deref", "refs/heads/" + b.Name, to, cmp.Or(from, strings.Repeat("0", 40))}
+	if to == "" {
+		args = []string{"update-ref", "--no-deref", "-d", "refs/heads/" + b.Name, from}
+	}
+	_, err := b.git(e).Run(ctx, args...)
+	return err
+}
+
+// CheckedOut is whether a worktree of the primary has b checked out.
+func (b RunBranch) CheckedOut(ctx context.Context, e Env) (bool, error) {
+	trees, err := b.git(e).Run(ctx, "worktree", "list", "--porcelain")
+	return slices.Contains(strings.Split(trees, "\n"), "branch refs/heads/"+b.Name), err
+}
+
+// Merge merges sha into from, a commit of b, in a clone it removes, runs the project's required
+// checks on the result and puts it in the primary's objects, no ref moved. made is told of the
+// merge before its checks run. conflicts are the paths that kept it from being made. id names the
+// task and again the command that merges once more.
+func (b RunBranch) Merge(ctx context.Context, e Env, from, sha, id, message, again string, made func(merge string) error) (conflicts []string, err error) {
+	if err := os.MkdirAll(e.Home.Tmp(), 0o700); err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp(e.Home.Tmp(), "merge-"+id+"-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	// The clone has none of the merge drivers the primary's config may name.
+	p := e.Config.Projects[b.Project]
+	dir = filepath.Join(dir, "repo")
+	if _, err := b.git(e).Run(ctx, "clone", "--quiet", "--no-checkout", "--", p.Path, dir); err != nil {
+		return nil, err
+	}
+	g := e.Git(dir, p.CacheEnv)
+	for _, who := range []string{"AUTHOR", "COMMITTER"} {
+		g.Env = append(g.Env, "GIT_"+who+"_NAME=munsu", "GIT_"+who+"_EMAIL=munsu@localhost")
+	}
+	merge := from
+	if _, err := g.Run(ctx, "merge-base", "--is-ancestor", sha, from); err != nil {
+		if !worktree.NoRef(err) {
+			return nil, err
+		}
+		tree, paths, err := g.MergeTree(ctx, from, sha)
+		if err != nil {
+			return nil, err
+		}
+		if len(paths) > 0 {
+			for _, c := range paths {
+				conflicts = append(conflicts, Tail(c, 200))
+			}
+			return conflicts, &refusal.Refusal{Why: fmt.Sprintf("%s conflicts with %s in %s", sha, b.Name, strings.Join(conflicts, ", ")),
+				Step: fmt.Sprintf("have the writer of %s merge %s into its branch and hand in again with munsu done", id, b.Name)}
+		}
+		if merge, err = g.Run(ctx, "commit-tree", tree, "-p", from, "-p", sha, "-m", message); err != nil {
+			return nil, err
+		}
+	}
+	if err := made(merge); err != nil {
+		return nil, err
+	}
+	rec, err := CheckCommit(ctx, e, b.Project, dir, id, merge)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range rec.Results {
+		if !c.OK {
+			return nil, &refusal.Refusal{Why: fmt.Sprintf("required check %s fails on %s merged with %s (exit %d): %s", c.Name, sha, b.Name, c.ExitCode, Tail(c.Output, 1000)),
+				Step: fmt.Sprintf("have the writer of %s merge %s into its branch, fix it and hand in again, or run the check again with %s", id, b.Name, again)}
+		}
+	}
+	if !rec.Passed {
+		return nil, errors.New("the required checks did not pass")
+	}
+	if _, err := g.Run(ctx, "update-ref", "refs/munsu/merge", merge); err != nil {
+		return nil, err
+	}
+	_, err = b.git(e).Run(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "--", dir, "refs/munsu/merge")
+	return nil, err
+}

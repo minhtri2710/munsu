@@ -44,6 +44,9 @@ type StopOpts struct {
 	By StopReason
 	// Requester is the seat, "<task>/<seat>", whose manage request asks for the stop (lockFor).
 	Requester string
+	// Base, when set, is the commit whose history proves a writer's work merged, in place of the
+	// base branch: a dry run of the stop that follows a merge.
+	Base string
 	// UUID, when set, is the task the stop is for: a later task at the id is left alone.
 	UUID string
 }
@@ -269,6 +272,8 @@ type stopping struct {
 	stops  []*stopping
 	root   *Task
 	again  string
+	// base is what merged proves the work against.
+	base string
 	// dropped is what teardown found a --discard stop deletes in the trees, and detached the commits
 	// no branch holds that go with them.
 	dropped  []Dropped

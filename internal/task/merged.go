@@ -25,6 +25,13 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 	t, o, again := p.t, p.o, p.again
 	proj := e.Config.Projects[t.Project]
 	g := e.Git(proj.Path, proj.CacheEnv)
+	if p.base = cmp.Or(o.Base, "refs/heads/"+t.BaseBranch); o.Base == "" && t.Workflow != "" {
+		h, err := t.runHead(e)
+		if err != nil {
+			return err
+		}
+		p.base = h.Sha
+	}
 	c := p.collectTips(ctx, e, g)
 	if len(c.open) == 0 {
 		return errors.Join(c.bad...)
@@ -38,7 +45,7 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 	for _, r := range passed {
 		shas = append(shas, r.Sha)
 	}
-	base, err := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+t.BaseBranch)
+	base, err := g.Run(ctx, "rev-parse", "--verify", p.base)
 	if err != nil {
 		return errors.Join(append(c.bad, stepped{&refusal.Refusal{Why: fmt.Sprintf("git cannot read %s in the primary %s (%v), so %s %s not proven merged", t.BaseBranch, proj.Path, err, strings.Join(c.open, ", "), Plural(len(c.open), "is", "are")), Step: fmt.Sprintf("fix git there, then run %s again", again)}})...)
 	}
@@ -50,6 +57,13 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 	anc := readAncestry(ctx, g, append(shas, base))
 	steps := p.mergedSteps(ctx, g, o, proj.Path, c, classify(c, passed, anc), passed, base, anc)
 	rule := fmt.Sprintf("%s not merged into %s", strings.Join(c.open, ", "), t.BaseBranch)
+	switch run, step, _ := strings.Cut(t.Workflow, "/"); {
+	case o.Base != "":
+		rule = fmt.Sprintf("%s not merged with %s, the hand-in that passed", strings.Join(c.open, ", "), o.Base)
+		steps = []string{fmt.Sprintf("have the writer hand in its later commits with munsu done, or drop them, then run munsu formula retry %s %s", run, step)}
+	case t.Workflow != "" && o.Seat == "":
+		steps = []string{fmt.Sprintf("munsu merges a hand-in there and stops the task once its review and gates pass; see munsu formula status %s, or drop the work with %s", run, o.cmd(t.ID))}
+	}
 	// A --seat stop checks the hand-in seat's branch too, so its refusal states that rule. Only a
 	// git-worktree seat's branch is in the primary, whence the hand-in seat can merge it, so only
 	// its refusal leads with that merge; a clone's lives in its clone alone.
@@ -93,7 +107,7 @@ func (p *stopping) collectTips(ctx context.Context, e Env, g worktree.Git) colle
 		var err error
 		for _, tip := range tips {
 			if err == nil {
-				_, err = g.Run(ctx, "merge-base", "--is-ancestor", tip, "refs/heads/"+t.BaseBranch)
+				_, err = g.Run(ctx, "merge-base", "--is-ancestor", tip, p.base)
 			}
 		}
 		if err == nil {
@@ -104,7 +118,7 @@ func (p *stopping) collectTips(ctx context.Context, e Env, g worktree.Git) colle
 				hb, c.hbErr = t.Tip(ctx, e, hs)
 			}
 			if c.hbErr == nil {
-				n, nerr := g.Count(ctx, slices.Concat(tips, []string{"^" + hb, "^refs/heads/" + t.BaseBranch})...)
+				n, nerr := g.Count(ctx, slices.Concat(tips, []string{"^" + hb, "^" + p.base})...)
 				if nerr == nil && n == "0" {
 					return false
 				}
@@ -145,7 +159,7 @@ func (p *stopping) collectTips(ctx context.Context, e Env, g worktree.Git) colle
 				// A git-worktree tree shares its branches with the primary, which the stop keeps; a
 				// clone's branch the stop fetches there first, and counts against the clone's remotes.
 				_, ferr := g.Run(ctx, "for-each-ref", "--format=%(objectname)", "refs/heads/"+b)
-				cg, base := g, "refs/heads/"+t.BaseBranch
+				cg, base := g, p.base
 				if p.fetches(e, name) {
 					cg, base = e.Git(tree.Path, proj.CacheEnv), "refs/remotes/origin/"+t.BaseBranch
 				}
@@ -246,7 +260,7 @@ func (p *stopping) mergedSteps(ctx context.Context, g worktree.Git, o StopOpts, 
 		if own, ok := c.own[b]; ok {
 			tips = []string{own}
 		}
-		args := slices.Concat(tips, []string{"^refs/heads/" + t.BaseBranch})
+		args := slices.Concat(tips, []string{"^" + p.base})
 		for _, n := range not {
 			args = append(args, "^"+n)
 		}

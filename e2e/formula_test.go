@@ -225,6 +225,8 @@ steps:
   - {id: go, kind: approval, of: build, needs: [rv]}
   - {id: ship, needs: [go], when: {step: go, outcome: approved}, layout: hw, brief: 'soldier: echo ship'}
   - {id: drop, needs: [go], when: {step: go, outcome: rejected}, layout: hw, brief: 'soldier: echo drop'}
+  - {id: shipped, kind: approval, of: ship}
+  - {id: dropped, kind: approval, of: drop}
 `)
 	type step struct {
 		ID, State, Outcome, Sha, Task, Error string
@@ -241,7 +243,7 @@ steps:
 	}
 	var f run
 	noErr(t, json.Unmarshal([]byte(r.must("formula", "run", "gated", "--project", "app")), &f))
-	if len(f.Steps) != 5 || f.Steps[0].Task == "" || f.Steps[3].Task != "" {
+	if len(f.Steps) != 7 || f.Steps[0].Task == "" || f.Steps[3].Task != "" {
 		t.Fatalf("formula run printed %+v", f)
 	}
 	build := f.Steps[0].Task
@@ -303,8 +305,11 @@ steps:
 		_, ok := r.task(ship)
 		return ship != "" && ok
 	})
+	r.waitFor("ship's tree to have build's work", time.Minute, func() bool {
+		return read(filepath.Join(munsuOf(r.home).Trees(ship, "soldier-1"), "g.txt")) != ""
+	})
 	s := status(f.ID)
-	if s.Steps[2].Outcome != "approved" || s.Steps[4].State != "skipped" || s.Steps[4].Task != "" || len(s.Steps[4].Attempts) != 0 {
+	if s.Steps[0].State != "done" || s.Steps[2].Outcome != "approved" || s.Steps[4].State != "skipped" || s.Steps[4].Task != "" || len(s.Steps[4].Attempts) != 0 {
 		t.Fatalf("after the approval: %+v", s.Steps)
 	}
 }

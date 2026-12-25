@@ -123,6 +123,10 @@ project: p
 digest: DIGEST
 asked: DIGEST
 lead: lead:%1
+branch: munsu/run-UUID
+base_branch: main
+base: SHA
+head: SHA
 steps:
     - id: build
       layout: hw
@@ -185,7 +189,7 @@ func TestRepair(t *testing.T) {
 		s := r.until("a repaired pass", func(s formula.RunStep) bool {
 			return s.Repairing != nil && s.Repairing.State == formula.RepairPassed && len(r.notices()) > 0
 		})
-		if len(s.Repairs) != 1 || r.step("go").State != formula.StateRunning || r.step("go").Outcome != "" || r.step("ship").State == formula.StateBlocked || r.step("ship").State == formula.StateWaiting {
+		if len(s.Repairs) != 1 || r.step("go").State != formula.StateRunning || r.step("go").Outcome != "" || r.step("ship").State != formula.StateWaiting {
 			t.Fatalf("after the pass: %+v, go %+v, ship %+v", s.Repairs, r.step("go"), r.step("ship"))
 		}
 		testwait.Until(t, time.Minute, 20*time.Millisecond, func() bool {

@@ -97,18 +97,29 @@ func (w *watcher) files() (active, contended bool) {
 			for _, l := range launches {
 				// A repair takes the task flock and restarts, so it queues apart from the gates.
 				queue := l.UUID
-				if l.Kind == formula.KindTask {
+				switch l.Kind {
+				case formula.KindTask:
 					queue = "repair " + l.UUID
+				case formula.KindMerge:
+					queue = "merge " + l.Run
 				}
 				w.job(queue, key{"formula gate", queue}, func() {
 					env := w.e
 					var gateErr error
-					w.off(func() { gateErr = l.Start(w.ctx, env) })
+					if l.Kind == formula.KindMerge {
+						var r task.StopResult
+						w.off(func() { r, gateErr = l.Merge(w.ctx, env) })
+						if r.Moved != nil {
+							w.afterStop(r.Moved, r)
+						}
+					} else {
+						w.off(func() { gateErr = l.Start(w.ctx, env) })
+					}
 					switch {
 					case gateErr == nil:
-					case l.Kind == formula.KindTask:
-						// A repair is asked again on the next pass, so each cause is logged once.
-						w.once(l.Task, key{"repair error", l.UUID + gateErr.Error()}, fmt.Sprintf("formula %s step %s: %v", l.Run, l.Step, gateErr))
+					case l.Kind == formula.KindTask || l.Kind == formula.KindMerge:
+						// One of these is asked again on the next pass, so each cause is logged once.
+						w.once(l.Task, key{"step error", l.UUID + gateErr.Error()}, fmt.Sprintf("formula %s step %s: %v", l.Run, l.Step, gateErr))
 					default:
 						w.log(fmt.Sprintf("formula %s step %s: %v", l.Run, l.Step, gateErr))
 					}

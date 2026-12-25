@@ -57,6 +57,8 @@ type Env struct {
 	// Refused takes each refused plugin notice of a hook that ran for t; nil warns it. The watcher
 	// logs it once per task and Class.
 	Refused func(t *Task, r Routed)
+	// RunHead reads where formula run's branch stands; nil when this process reads no runs.
+	RunHead func(e Env, run string) (RunHead, error)
 	// WorkflowGate refuses a delivery of t at sha that the gates of t.Workflow do not let on.
 	WorkflowGate func(e Env, t *Task, sha string) error
 	Sys          *Sys
@@ -127,6 +129,19 @@ const (
 	// beforeRecordLock is between an ack's open of a record's dir and its flock.
 	beforeRecordLock
 )
+
+// RunHead is a formula run's branch and the commit the run recorded there: the branch in git is a
+// copy a seat can move. Next is the merge the watcher is moving it to, "" for none.
+type RunHead struct{ Branch, Sha, Next string }
+
+// runHead is where the branch of t's formula run stands.
+func (t *Task) runHead(e Env) (RunHead, error) {
+	run, _, _ := strings.Cut(t.Workflow, "/")
+	if e.RunHead == nil {
+		return RunHead{}, &refusal.Refusal{Why: fmt.Sprintf("task %s is a step of formula run %s, which this munsu cannot read", t.ID, run), Step: "run the command from munsu itself"}
+	}
+	return e.RunHead(e, run)
+}
 
 func OS() *Sys {
 	return &Sys{probe: proc.Probe, procs: proc.Procs, execve: proc.Exec, kill: syscall.Kill, pgid: syscall.Getpgid, loadAvg: proc.LoadAvg, Ancestry: proc.Ancestry,
@@ -259,10 +274,10 @@ type Task struct {
 	Profile string `yaml:"profile,omitempty"`
 	// Dynamic maps each spawned seat, retired ones included, to its spawn depth.
 	Dynamic map[string]int `yaml:"dynamic,omitempty"`
-	// Workflow is the formula run and step, <run>/<step>, whose gates this task's delivery waits
-	// on; Env.WorkflowGate judges it, and a task with one is never delivered without it.
+	// Workflow is the formula run and step, <run>/<step>, this task is an attempt of: it starts from
+	// the run's branch and munsu merges it there. Its delivery waits on the step's gates; Env.WorkflowGate judges it, and a task with one is never delivered without it.
 	Workflow string `yaml:"workflow,omitempty"`
-	// BudgetRun identifies an ungated formula step or descendant for spend only.
+	// BudgetRun is the formula run a task a step started counts its spend to.
 	BudgetRun string `yaml:"budget_run,omitempty"`
 	// Admitted binds a headless launch reservation to one seat generation.
 	Admitted map[string]int `yaml:"admitted,omitempty"`

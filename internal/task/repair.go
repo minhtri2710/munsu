@@ -317,6 +317,12 @@ func lockRepair(e Env, ref TaskRef, workflow string) (*Task, *store.Lock, error)
 	return t, lk, nil
 }
 
+// Tail is the last n bytes of the untrusted s, without control characters or secrets.
+func Tail(s string, n int) string {
+	s = redact(esc.Strip(s))
+	return strings.TrimSpace(strings.ToValidUTF8(s[max(0, len(s)-n):], ""))
+}
+
 // unreserve takes back a generation admitted for the writer and never launched, which the task
 // flock shows nothing is starting, so it blocks no other task's admission.
 func (t *Task) unreserve(w Writer) error {

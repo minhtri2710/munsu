@@ -86,7 +86,7 @@ func (r *Run) inspect(e task.Env, s *RunStep) {
 }
 
 // Launch is a watcher job pinned to one task attempt and hand-in: a triggered gate's, or with
-// Kind KindTask a task step's repair. The claim is
+// Kind KindTask a task step's repair or KindMerge its merge. The claim is
 // durable before the run lock is dropped; only real task evidence completes it.
 type Launch struct {
 	Run, Step, Task, UUID, Sha string
@@ -380,9 +380,4 @@ func DeliveryGate(e task.Env, t *task.Task, sha string) error {
 		return refuse(fmt.Sprintf("step %s has no gate", step))
 	}
 	return nil
-}
-
-// gated is whether a gate step judges the task step id, whose tasks then carry their workflow.
-func (r *Run) gated(id string) bool {
-	return slices.ContainsFunc(r.Steps, func(s RunStep) bool { return s.Of == id && s.kind().gate() })
 }

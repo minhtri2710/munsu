@@ -550,6 +550,16 @@ func (l *Layout) Seats() []string {
 	return s
 }
 
+// Reviews is whether each hand-in opens a round some reader judges.
+func (l *Layout) Reviews() bool {
+	for _, r := range l.Roles {
+		if r.Access == AccessRead && !l.ReviewOnDemand {
+			return true
+		}
+	}
+	return false
+}
+
 // Starts is whether a start of l runs role name, and so needs a live pass for it: every role but
 // a read role of a review_on_demand layout, which only munsu review runs.
 func (l *Layout) Starts(name string) bool {

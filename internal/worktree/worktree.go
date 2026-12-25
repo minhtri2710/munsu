@@ -150,6 +150,33 @@ func (g Git) Run(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
+// ErrOldGit is a git that cannot merge without a working tree, one before 2.38.
+var ErrOldGit = errors.New("git merge-tree has no --write-tree")
+
+// MergeTree is the tree of the merge of commits ours and theirs, made in the object store alone, or
+// the paths that conflict, at most 20 of them.
+func (g Git) MergeTree(ctx context.Context, ours, theirs string) (tree string, conflicts []string, err error) {
+	args := []string{"merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs}
+	cmd, err := g.command(ctx, args)
+	if err != nil {
+		return "", nil, err
+	}
+	var out, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &stderr
+	rerr := proc.Run(cmd, time.Second)
+	// What follows the tree is each conflicted path once.
+	parts := strings.Split(strings.TrimRight(out.String(), "\x00"), "\x00")
+	switch code, _ := proc.ExitCode(rerr); {
+	case rerr == nil:
+		return parts[0], nil, nil
+	case code == 1 && len(parts) > 1:
+		return "", parts[1:min(len(parts), 21)], nil
+	case code == 129:
+		return "", nil, ErrOldGit
+	}
+	return "", nil, gitError(args, rerr, &stderr)
+}
+
 // RunLimit is Run for a command whose output can be any size: it keeps at most limit bytes of
 // git's stdout. Once git writes more, truncated is set, git is stopped, its pipe closed and its
 // context cancelled, and out is the first limit bytes as git wrote them, untrimmed; how git then
