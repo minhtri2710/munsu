@@ -6,13 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log"
 	"maps"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -810,38 +808,13 @@ func (w *watcher) post(b box, k task.NoticeKey, text string) (linked bool) {
 // written as the job is queued, never making that dir, and removed once the hooks end any way
 // but cut by ctx's end, before or while they run; the next watcher's recover runs a marked
 // notice's hooks again.
-// syncDoneHookIndex updates tasks/.done/.hooks/<rec> when dir is a tasks/.done/ record.
-func syncDoneHookIndex(e task.Env, dir taskdir.Dir) {
-	p := string(dir)
-	if filepath.Dir(p) != e.Home.Done() {
-		return
-	}
-	rec := filepath.Base(p)
-	f, err := os.Open(dir.Hooks())
-	if errors.Is(err, fs.ErrNotExist) {
-		task.ClearDoneHookIndex(e, rec)
-		return
-	}
-	if err != nil {
-		task.MarkDoneHookIndex(e, rec)
-		return
-	}
-	ms, rerr := f.Readdirnames(1)
-	_ = f.Close()
-	if (rerr == nil || errors.Is(rerr, io.EOF)) && len(ms) == 0 {
-		task.ClearDoneHookIndex(e, rec)
-		return
-	}
-	task.MarkDoneHookIndex(e, rec)
-}
-
 func (w *watcher) remote(t *task.Task, k task.NoticeKey, text string) {
 	mark := t.Dir().Hook(k.String())
 	ctx, e, plugins := w.ctx, w.e, w.e.Plugins
 	active := plugins.Active(t.Project)
 	if len(active) == 0 || !k.Kind.Hooks() {
 		t.Dir().Remove(mark)
-		syncDoneHookIndex(e, t.Dir())
+		task.SyncDoneHookIndex(e, t.Dir())
 		return
 	}
 	about, err := t, error(nil)
@@ -856,7 +829,7 @@ func (w *watcher) remote(t *task.Task, k task.NoticeKey, text string) {
 	if err != nil {
 		w.log(fmt.Sprintf("notice %s: no hook runs: %v", k, err))
 		t.Dir().Remove(mark)
-		syncDoneHookIndex(e, t.Dir())
+		task.SyncDoneHookIndex(e, t.Dir())
 		return
 	}
 	c := plugin.Call{Hook: hook.Notice, Event: hook.Notice.Event(t.UUID, k.String()), Project: t.Project,
@@ -866,7 +839,7 @@ func (w *watcher) remote(t *task.Task, k task.NoticeKey, text string) {
 	if err != nil {
 		w.log(fmt.Sprintf("notice %s: a restart does not run its hooks again: %v", k, err))
 	} else {
-		syncDoneHookIndex(e, t.Dir())
+		task.SyncDoneHookIndex(e, t.Dir())
 	}
 	w.jobs.Go("notice "+t.UUID, func() {
 		if ctx.Err() != nil {
@@ -883,7 +856,7 @@ func (w *watcher) remote(t *task.Task, k task.NoticeKey, text string) {
 		}
 		if !cut {
 			t.Dir().Remove(mark)
-			syncDoneHookIndex(e, t.Dir())
+			task.SyncDoneHookIndex(e, t.Dir())
 		}
 	})
 }

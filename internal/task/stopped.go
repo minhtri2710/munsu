@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"iter"
 	"os"
@@ -259,15 +260,7 @@ func IndexDone(e Env, name string) error {
 func settleDone(rt *os.Root, e Env, id, name string) {
 	d := taskdir.Dir(e.Home.Done(name))
 	dropDone(e, rt, filepath.Join(doneMailDir, name), func() bool { return holdsLeadMail(e, id, string(d)) })
-	dropDone(e, rt, filepath.Join(doneHooksDir, name), func() bool {
-		hf, err := os.Open(d.Hooks())
-		if err != nil {
-			return !errors.Is(err, fs.ErrNotExist)
-		}
-		defer hf.Close()
-		ms, _ := hf.Readdirnames(1)
-		return len(ms) > 0
-	})
+	dropDone(e, rt, filepath.Join(doneHooksDir, name), func() bool { return holdsHooks(d) })
 	dropDone(e, rt, filepath.Join(donePendingApplyDir, name), func() bool { return holdsApply(d) })
 }
 
@@ -296,6 +289,18 @@ func holdsLeadMail(e Env, id, dir string) bool {
 	rec := Task{place: recordPlace(e, id, dir)}
 	mail, err := rec.UnackedMail(taskdir.Lead)
 	return len(mail) > 0 || err != nil
+}
+
+// holdsHooks reports whether record dir d holds a notice hook's marker, or may, as its hooks/
+// cannot be read.
+func holdsHooks(d taskdir.Dir) bool {
+	f, err := os.Open(d.Hooks())
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	defer f.Close()
+	ms, err := f.Readdirnames(1)
+	return len(ms) > 0 || !errors.Is(err, io.EOF)
 }
 
 func holdsApply(d taskdir.Dir) bool {
@@ -383,12 +388,6 @@ func clearDoneSubIndex(e Env, sub, rec string) {
 // MarkDoneMailIndex records rec in tasks/.done/.mail/.
 func MarkDoneMailIndex(e Env, rec string) { markDoneSubIndex(e, doneMailDir, rec) }
 
-// MarkDoneHookIndex records rec in tasks/.done/.hooks/.
-func MarkDoneHookIndex(e Env, rec string) { markDoneSubIndex(e, doneHooksDir, rec) }
-
-// ClearDoneHookIndex removes rec from tasks/.done/.hooks/.
-func ClearDoneHookIndex(e Env, rec string) { clearDoneSubIndex(e, doneHooksDir, rec) }
-
 // MarkDonePendingApplyIndex records rec in tasks/.done/.pending-apply/.
 func MarkDonePendingApplyIndex(e Env, rec string) { markDoneSubIndex(e, donePendingApplyDir, rec) }
 
@@ -397,6 +396,18 @@ func ClearDonePendingApplyIndex(e Env, rec string) { clearDoneSubIndex(e, donePe
 
 // syncDoneMailIndex updates tasks/.done/.mail/<rec> when dir is a tasks/.done/<rec> record.
 func syncDoneMailIndex(e Env, id, dir string) {
+	syncDone(e, doneMailDir, dir, func() bool { return holdsLeadMail(e, id, dir) })
+}
+
+// SyncDoneHookIndex updates tasks/.done/.hooks/<rec> when d is a tasks/.done/<rec> record. A
+// caller writes a marker before it calls this, so a call that ends another marker sees it.
+func SyncDoneHookIndex(e Env, d taskdir.Dir) {
+	syncDone(e, doneHooksDir, string(d), func() bool { return holdsHooks(d) })
+}
+
+// syncDone lists record dir in index sub if it needs an entry, else drops the entry; it does
+// nothing for a dir that is no record.
+func syncDone(e Env, sub, dir string, needs func() bool) {
 	if filepath.Dir(dir) != e.Home.Done() {
 		return
 	}
@@ -409,8 +420,8 @@ func syncDoneMailIndex(e Env, id, dir string) {
 		return
 	}
 	defer rt.Close()
-	rel := filepath.Join(doneMailDir, recName)
-	if dropDone(e, rt, rel, func() bool { return holdsLeadMail(e, id, dir) }) {
+	rel := filepath.Join(sub, recName)
+	if dropDone(e, rt, rel, needs) {
 		_ = markDoneAt(e, rt, rel)
 	}
 }
@@ -424,9 +435,8 @@ func readRootDirNames(rt *os.Root, rel string) ([]string, error) {
 	return f.Readdirnames(-1)
 }
 
-// doneListed is the sorted record names in index sub of tasks/.done/ whose record is there and,
-// when has is not nil, holds what the index is for, as has reports; has drops the entry of a
-// record that does not. An entry whose record is not there is skipped and kept: a stop writes it
+// doneListed is the sorted record names in index sub of tasks/.done/ whose record is there and
+// holds what the index is for, as has reports; the entry of one that does not is dropped. An entry whose record is not there is skipped and kept: a stop writes it
 // before its move.
 func doneListed(e Env, sub string, has func(name string) bool) ([]string, error) {
 	rt, err := openDone(e)
@@ -446,7 +456,7 @@ func doneListed(e Env, sub string, has func(name string) bool) ([]string, error)
 		if _, _, ok := doneName(name); !ok || !doneDir(rt, name) {
 			continue
 		}
-		if has == nil || dropDone(e, rt, filepath.Join(sub, name), func() bool { return has(name) }) {
+		if dropDone(e, rt, filepath.Join(sub, name), func() bool { return has(name) }) {
 			out = append(out, name)
 		}
 	}
@@ -581,7 +591,9 @@ func DoneNames(e Env) ([]string, error) {
 
 // DoneHooks returns the sorted tasks/.done/ record names that may have notice hooks pending,
 // from tasks/.done/.hooks/.
-func DoneHooks(e Env) ([]string, error) { return doneListed(e, doneHooksDir, nil) }
+func DoneHooks(e Env) ([]string, error) {
+	return doneListed(e, doneHooksDir, func(name string) bool { return holdsHooks(taskdir.Dir(e.Home.Done(name))) })
+}
 
 // DonePendingApply returns the sorted tasks/.done/ record names that hold a pending-apply.yaml,
 // from tasks/.done/.pending-apply/.

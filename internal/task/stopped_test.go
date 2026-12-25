@@ -178,14 +178,14 @@ func TestDoneSparseIndex(t *testing.T) {
 				first[0].Why != "stopped with munsu stop --discard" || len(rest) != 1 || rest[0].ID != "t1" || rest[0].Err == nil || rest[0].UUID != "" {
 				t.Fatalf("Archive pages: %+v more %v %v; %+v more %v %v", first, more, aerr, rest, last, rerr2)
 			}
-			ClearDoneHookIndex(f.e, "t1.1700000000")
+			clearDoneSubIndex(f.e, doneHooksDir, "t1.1700000000")
 			ClearDonePendingApplyIndex(f.e, "t1.1700000000")
 			hooks, _ = DoneHooks(f.e)
 			pend, _ = DonePendingApply(f.e)
 			if len(hooks) != 0 || len(pend) != 0 {
 				t.Fatalf("after clear: DoneHooks %v, DonePendingApply %v", hooks, pend)
 			}
-			MarkDoneHookIndex(f.e, "t1.1700000000")
+			markDoneSubIndex(f.e, doneHooksDir, "t1.1700000000")
 			MarkDonePendingApplyIndex(f.e, "t1.1700000000")
 			hooks, _ = DoneHooks(f.e)
 			pend, _ = DonePendingApply(f.e)
@@ -239,6 +239,10 @@ func TestDoneSparseIndex(t *testing.T) {
 			return names, err
 		}},
 		{"an apply lands as DonePendingApply drops the entry", donePendingApplyDir, "pending-apply.yaml", func(f *fixture, rec string) ([]string, error) { return DonePendingApply(f.e) }},
+		{"a marker lands as the last hook's end drops the entry", doneHooksDir, "hooks/h1", func(f *fixture, rec string) ([]string, error) {
+			SyncDoneHookIndex(f.e, taskdir.Dir(f.e.Home.Done(rec)))
+			return DoneHooks(f.e)
+		}},
 		{"mail lands as a stop settles the record", doneMailDir, "seats/lead/inbox/m1", func(f *fixture, rec string) ([]string, error) {
 			rt, err := openDone(f.e)
 			noErr(t, err)

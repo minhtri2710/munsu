@@ -3366,7 +3366,7 @@ func TestRecoverDoneIndex(t *testing.T) {
 		noErr(t, err)
 		hk := tk.NoticeKey(task.NoticeExit, "soldier-1", 1)
 		noErr(t, errors.Join(os.MkdirAll(recDir.Hooks(), 0o700), os.WriteFile(recDir.Hook(hk.String()), []byte("seat exited"), 0o600)))
-		task.MarkDoneHookIndex(f.e, recName)
+		task.SyncDoneHookIndex(f.e, recDir)
 		noErr(t, os.WriteFile(filepath.Join(dir, "stop.out"), []byte(`{"ok":true}`), 0o600))
 		f.w.recover()
 		f.w.jobs.Wait()
