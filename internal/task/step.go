@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -68,8 +69,12 @@ func StepRecordsOf(ctx context.Context, e Env, id, uuid string) (StepRecords, er
 			if err != nil || m.Verdict != taskdir.VerdictFail {
 				continue
 			}
-			b, err := t.dir.ReadFile(t.SeatDir(rd).Body(m.Rest), taskdir.MaxBody)
-			if m.Rest == "" || strings.Contains(m.Rest, "/") || err != nil {
+			var b []byte
+			err = fs.ErrInvalid
+			if m.Rest != "" && !strings.Contains(m.Rest, "/") {
+				b, err = t.dir.ReadFile(t.SeatDir(rd).Body(m.Rest), taskdir.MaxBody)
+			}
+			if err != nil {
 				r.Partial = append(r.Partial, rd+": FAIL with no text that can be read")
 				continue
 			}
@@ -94,6 +99,9 @@ func StepRecordsOf(ctx context.Context, e Env, id, uuid string) (StepRecords, er
 	return r, nil
 }
 
+// handInsRead bounds the answered hand-ins handInBody reads to find one sha's.
+const handInsRead = 200
+
 // handInBody is the text seat handed in with sha, the latest when it handed sha in twice,
 // without the part only its lead keeps; "" when it gave none.
 func (t *Task) handInBody(seat, sha string) (string, error) {
@@ -101,6 +109,9 @@ func (t *Task) handInBody(seat, sha string) (string, error) {
 	ents, err := os.ReadDir(d.AnsweredHandin())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
+	}
+	if len(ents) > handInsRead {
+		return "", fmt.Errorf("%s answered %d hand-ins, over the %d read for its text", seat, len(ents), handInsRead)
 	}
 	var req string
 	var at time.Time

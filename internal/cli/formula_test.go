@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/formula"
+	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
@@ -140,6 +142,17 @@ func TestPlan(t *testing.T) {
 	// The digest the Human read no longer names the plan, so it does not run.
 	if code := r.run("formula", "run", made["name"], "--project", "app", "--digest", made["digest"]); code != 1 || !strings.Contains(r.err.String(), "changed") {
 		t.Fatalf("run at the old digest: exit %d: %s", code, r.err.String())
+	}
+	// The attempt a retry names reaches the act: another attempt's is refused for that, this
+	// one's is not.
+	runID := task.NewUUID()
+	write(t, r.h.FormulaRuns(runID, "run.yaml"), formula.Run{ID: runID, Project: "app", Formula: "x", Steps: []formula.RunStep{
+		{Step: formula.Step{ID: "build", Brief: "b"}, Attempts: []formula.Attempt{{N: 1, Task: "gone", UUID: "u1", Queued: true}}}}})
+	if code := r.run("formula", "retry", runID, "build", "--attempt", "u0"); code != 1 || !strings.Contains(r.err.String(), "has another attempt") {
+		t.Fatalf("retry of another attempt: exit %d: %s", code, r.err.String())
+	}
+	if code := r.run("formula", "retry", runID, "build", "--attempt", "u1"); strings.Contains(r.err.String(), "has another attempt") {
+		t.Fatalf("retry of this attempt: exit %d: %s", code, r.err.String())
 	}
 	// Only the lead plans and runs: a seat is refused both, and writes no request.
 	t.Setenv("MUNSU_TASK", "fix.login")

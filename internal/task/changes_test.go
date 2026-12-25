@@ -3,8 +3,10 @@ package task
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,6 +35,11 @@ func TestChanges(t *testing.T) {
 	noErr(t, err)
 	if c.Sha != "" || c.HandIn != nil || len(c.Files) != 0 || !c.Live {
 		t.Fatalf("no hand-in yet: %+v", c)
+	}
+	// A pane seat's last screen is no report of its step.
+	noErr(t, tk.Dir().WriteFile(tk.SeatDir(tk.HandinSeat()).Last(), []byte("a screen\n"), 0o600))
+	if rec, err := StepRecordsOf(ctx, f.e, "t1", tk.UUID); err != nil || rec.Reply != "" || tk.Headless(tk.HandinSeat()) {
+		t.Fatalf("a pane seat with no hand-in: %+v, %v", rec, err)
 	}
 
 	// The base holds the files the hand-in deletes and renames.
@@ -288,5 +295,14 @@ func TestHandInCards(t *testing.T) {
 	noErr(t, err)
 	if rec.Sha != next || next == sha || len(rec.Reasons) != 0 || rec.Summary != "" {
 		t.Errorf("step records of a newer hand-in: %+v", rec)
+	}
+	// More answered hand-ins than are read for the text: the report says so and goes on.
+	for i := range handInsRead {
+		noErr(t, tk.Dir().WriteFile(filepath.Join(w.AnsweredHandin(), fmt.Sprintf("x%d", i)), nil, 0o600))
+	}
+	rec, err = StepRecordsOf(context.Background(), f.e, "t1", tk.UUID)
+	noErr(t, err)
+	if rec.Sha != next || !slices.ContainsFunc(rec.Partial, func(p string) bool { return strings.Contains(p, "hand-ins, over the") }) {
+		t.Errorf("step records past the hand-ins read: %+v", rec)
 	}
 }
