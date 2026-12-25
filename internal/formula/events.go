@@ -34,6 +34,10 @@ func (r *Run) marks() (out []string) {
 			out = append(out, fmt.Sprintf("step %s dropped at %s and its task still runs", s.ID, s.Dropped.Sha))
 		case s.State == StateDropped:
 			out = append(out, fmt.Sprintf("step %s dropped at %s", s.ID, s.Dropped.Sha))
+		case s.State == StateHeld && s.SeatFailed != nil:
+			out = append(out, fmt.Sprintf("step %s held%s, on seat %s, generation %d", s.ID, at, s.SeatFailed.Seat, s.SeatFailed.Gen))
+		case s.State == StateHeld && s.roundsUp != "":
+			out = append(out, fmt.Sprintf("step %s held%s, at its max_rounds on %s", s.ID, at, s.roundsUp))
 		case s.State == StateHeld && s.Integration != nil && s.Integration.UUID == a.UUID:
 			out = append(out, fmt.Sprintf("step %s held%s at %s", s.ID, at, s.Integration.Sha))
 		case s.State == StateHeld, s.State == StateFailed, s.State == StateBlocked:

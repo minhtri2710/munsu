@@ -200,6 +200,10 @@ func TestReplaceAtMaxRounds(t *testing.T) {
 	sha := m.handIn("a", "a.txt", "a\n")
 	m.round("a", sha, taskdir.RoundFail)
 	m.want("a", StateHeld, "max_rounds")
+	noErr(t, Advance(m.e, nil))
+	if told := m.told(); len(told) != 1 || told[0] != "step a held, attempt 1, at its max_rounds on "+m.step("a").roundsUp {
+		t.Fatalf("told %q", told)
+	}
 	m.round("c", m.handIn("c", "c.txt", "c\n"), taskdir.RoundFail)
 	_, err := Retry(m.e, m.id, "c", m.uuid("c"), "")
 	noErr(t, err)
