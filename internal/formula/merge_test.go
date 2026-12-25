@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/harness"
@@ -343,6 +344,44 @@ func TestMergeFailedMeanwhile(t *testing.T) {
 	m.pump()
 	if s := m.want("a", StateRunning); s.Integration != nil || m.tip() != m.run().Base {
 		t.Fatalf("merged %+v, tip %s", s.Integration, m.tip())
+	}
+}
+
+// TestMergeHandInMeanwhile: a hand-in that comes after a pass read the gates is not merged on the
+// approval of the one before it; it needs its own.
+func TestMergeHandInMeanwhile(t *testing.T) {
+	m := newMerge(t, nil, "  - {id: a, brief: a}\n  - {id: go, kind: approval, of: a}\n")
+	approve := func(sha string) {
+		t.Helper()
+		req, err := Request(m.e, Ask{Run: m.id, Step: "go", Task: m.step("a").Task, Sha: sha, Revision: len(m.step("go").Attempts), Approve: true}, time.Now)
+		noErr(t, err)
+		_, err = Confirm(m.e, m.id, "go", req.ID, time.Now)
+		noErr(t, err)
+	}
+	pass := func() (ls []Launch) {
+		t.Helper()
+		noErr(t, Advance(m.e, func(l Launch) { ls = append(ls, l) }))
+		return ls
+	}
+	approve(m.handIn("a", "a.txt", "one\n"))
+	var second string
+	t.Cleanup(func() { killPoint = func(string) {} })
+	killPoint = func(p string) {
+		if p == "settled" {
+			killPoint = func(string) {}
+			second = m.handIn("a", "a.txt", "two\n")
+		}
+	}
+	if ls := pass(); len(ls) != 0 || second == "" || m.tip() != m.run().Base || m.run().Head != m.run().Base {
+		t.Fatalf("launched %+v on the approval of the commit before %s, tip %s", ls, second, m.tip())
+	}
+	if ls := pass(); len(ls) != 0 || m.want("go", StateRunning).Sha != second {
+		t.Fatalf("launched %+v; the approval is of %s, want %s", ls, m.step("go").Sha, second)
+	}
+	approve(second)
+	m.pump()
+	if s := m.want("a", StateDone); s.Integration.Sha != second {
+		t.Fatalf("merged %s, want %s", s.Integration.Sha, second)
 	}
 }
 
