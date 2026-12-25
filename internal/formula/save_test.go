@@ -186,7 +186,31 @@ func TestPlan(t *testing.T) {
 	if ents, err := os.ReadDir(h.FormulaRuns()); !os.IsNotExist(err) {
 		t.Fatalf("runs after the refusals: %v, %v", ents, err)
 	}
+	// A save between the plan's load and its lock.
+	killPoint = func(p string) {
+		if p == "loaded" {
+			killPoint = func(string) {}
+			later := edited
+			later.Steps = later.Steps[:1]
+			digest, err = Save(h, later, digest, false)
+			noErr(t, err)
+		}
+	}
+	t.Cleanup(func() { killPoint = func(string) {} })
+	if err := run("plan-1", "app", "", &seat); !errors.Is(err, ErrChanged) {
+		t.Fatalf("a plan saved while its run was made: %v", err)
+	}
+	if _, n, err := Runs(e, 1); err != nil || n != 0 {
+		t.Fatalf("%d runs after it, %v", n, err)
+	}
+	digest, err = Save(h, edited, digest, false)
+	noErr(t, err)
 	noErr(t, run("plan-1", "app", "", &seat))
+	seen = ""
+	if err := run("plan-1", "app", edited.Plan.ID, nil); !errors.Is(err, ErrRunExists) {
+		t.Fatalf("second run by the plan's ID with no digest: %v", err)
+	}
+	seen = digest
 	if err := run("plan-1", "app", "", nil); !errors.Is(err, ErrRunExists) || !strings.Contains(err.Error(), edited.Plan.ID) {
 		t.Fatalf("second run: %v", err)
 	}
