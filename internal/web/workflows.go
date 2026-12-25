@@ -285,7 +285,8 @@ func (s *server) stepsNow(e task.Env, v *workflowView) {
 				return g.Kind == string(formula.KindApproval) && g.Of == st.ID && (n == decideNeed(decisionForm{Step: g.ID, Sha: g.Sha}) || n == unreviewedNeed(g.Sha))
 			})
 		})
-		if len(needs) == 0 {
+		// Nor does a step wait that ended since the tree was read.
+		if len(needs) == 0 || st.State != string(formula.StateRunning) {
 			continue
 		}
 		need := stepNeed{st.ID, needs[0], base}
@@ -295,10 +296,7 @@ func (s *server) stepsNow(e task.Env, v *workflowView) {
 			need.Href = base + "/inbox"
 		}
 		v.Needs = append(v.Needs, need)
-		if st.State == string(formula.StateRunning) {
-			st.Shown, st.Tone = "needs you", "warn"
-		}
-		v.Tone = "warn"
+		st.Shown, st.Tone, v.Tone = "needs you", "warn", "warn"
 	}
 }
 

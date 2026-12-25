@@ -305,3 +305,18 @@ func hiddenField(t *testing.T, body, name string) string {
 	}
 	return m[1]
 }
+
+// TestStepsNowSettled: the tree may be older than the run, so what it says of a step that has
+// ended since never covers the run's own state.
+func TestStepsNowSettled(t *testing.T) {
+	s := &server{}
+	s.tree.data, s.tree.at = []byte("{}"), time.Now().Add(time.Hour)
+	s.tree.runs = []treeRun{{ID: "build.1", UUID: "u1", Live: true, Needs: []string{"writer-1 exited"}}}
+	for state, needs := range map[formula.State]int{formula.StateRunning: 1, formula.StateFailed: 0} {
+		v := workflowView{Tone: "bad", Steps: []stepView{{ID: "build", Kind: string(formula.KindTask), State: string(state), Shown: string(state), Task: "build.1", uuid: "u1"}}}
+		s.stepsNow(task.Env{Home: store.Home{Root: t.TempDir()}}, &v)
+		if len(v.Needs) != needs || (v.Tone == "warn") != (needs == 1) || (v.Steps[0].Shown == "needs you") != (needs == 1) {
+			t.Errorf("%s step: %+v, want %d needs", state, v, needs)
+		}
+	}
+}
