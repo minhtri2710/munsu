@@ -2,6 +2,7 @@ package formula
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"slices"
@@ -225,8 +226,11 @@ func TestInstantiate(t *testing.T) {
 			first, second = second, first
 		}
 		noErr(t, first)
-		if !errors.Is(second, ErrRunExists) || !errors.Is(run(id, d.Digest), ErrRunExists) {
+		if !errors.Is(second, ErrRunExists) {
 			t.Fatalf("duplicate run: %v", second)
+		}
+		if err := run(id, d.Digest); !errors.Is(err, ErrChanged) || !strings.Contains(err.Error(), id) {
+			t.Fatalf("the run's ID with another definition: %v", err)
 		}
 		runs, n, err := Runs(e, 2)
 		noErr(t, err)
@@ -240,6 +244,9 @@ func TestInstantiate(t *testing.T) {
 		changed.Steps = []Step{{ID: "other", Brief: "new"}}
 		_, err = Save(h, changed, current.Digest, true)
 		noErr(t, err)
+		if err := run(id, tc.digest); !errors.Is(err, ErrRunExists) {
+			t.Fatalf("replay after a save: %v", err)
+		}
 		kept, err := ReadRun(e, id)
 		noErr(t, err)
 		if !reflect.DeepEqual(kept.Steps, runs[0].Run.Steps) {
@@ -247,6 +254,68 @@ func TestInstantiate(t *testing.T) {
 		}
 		if _, err := Instantiate(e, "ship", nil, RunOptions{StartOpts: task.StartOpts{Project: "app", Harness: "fake"}, ID: task.NewUUID(), Digest: current.Digest}); !errors.Is(err, ErrChanged) {
 			t.Fatalf("run of a form opened before the save: %v", err)
+		}
+	}
+}
+
+// TestInstantiateKilled ends the process between two writes of a creation or its undo: the
+// watcher's next pass leaves a run it continues or nothing, and the same ID then makes the run or
+// names it.
+func TestInstantiateKilled(t *testing.T) {
+	for _, tc := range []struct {
+		point      string
+		undo, made bool
+	}{{"active", false, false}, {"recorded", false, true}, {"undone", true, false}} {
+		for _, pass := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, watcher first %t", tc.point, pass), func(t *testing.T) {
+				h := store.Home{Root: t.TempDir()}
+				e := task.Env{Home: h, Config: &config.Config{Projects: map[string]config.Project{"app": {Path: h.Root}}}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
+				noErr(t, os.MkdirAll(h.Formulas(), 0o700))
+				noErr(t, os.WriteFile(h.Formulas("ship.yaml"), []byte("name: ship\nsteps: [{id: build, brief: first}]\n"), 0o600))
+				d, err := Load(h, "ship")
+				noErr(t, err)
+				opts := RunOptions{StartOpts: task.StartOpts{Project: "app", Harness: "fake"}, ID: task.NewUUID(), Digest: d.Digest}
+				if tc.undo {
+					noErr(t, os.WriteFile(h.Queue(), []byte("["), 0o600))
+				}
+				killPoint = func(p string) {
+					if p == tc.point {
+						panic(p)
+					}
+				}
+				t.Cleanup(func() { killPoint = func(string) {} })
+				func() {
+					defer func() {
+						if p := recover(); p != tc.point {
+							t.Fatalf("ended with %v, not at %s", p, tc.point)
+						}
+					}()
+					Instantiate(e, "ship", nil, opts)
+				}()
+				killPoint = func(string) {}
+				if tc.undo {
+					noErr(t, os.Remove(h.Queue()))
+				}
+				queued := func() int {
+					q, err := task.Queue(e)
+					noErr(t, err)
+					return len(q)
+				}
+				if pass {
+					noErr(t, Advance(e, nil))
+					_, err := os.Stat(h.FormulaRuns(activeDir, opts.ID))
+					if n := queued(); (err == nil) != tc.made || (n == 1) != tc.made {
+						t.Fatalf("after a pass: marker %v, %d queued", err, n)
+					}
+				}
+				if _, err := Instantiate(e, "ship", nil, opts); tc.made != errors.Is(err, ErrRunExists) || !tc.made && err != nil {
+					t.Fatalf("replay: %v", err)
+				}
+				noErr(t, Advance(e, nil))
+				if n := queued(); n != 1 {
+					t.Fatalf("%d tasks queued, want 1", n)
+				}
+			})
 		}
 	}
 }

@@ -27,6 +27,8 @@ type Run struct {
 	ID      string `yaml:"id" json:"id"`
 	Formula string `yaml:"formula" json:"formula"`
 	Project string `yaml:"project" json:"project"`
+	// Digest is of the definition the run was made from, which a replay of its ID must name.
+	Digest string `yaml:"digest" json:"digest"`
 	// Lead is the pane the run's tasks report to, adopted when the run was made.
 	Lead  string    `yaml:"lead,omitempty" json:"-"`
 	Steps []RunStep `yaml:"steps" json:"steps"`
@@ -167,8 +169,16 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 			return nil, fmt.Errorf("invalid formula run ID %q", id)
 		}
 		// Replays still name the original run after the formula has changed.
-		if _, err := os.Lstat(e.Home.FormulaRuns(id)); err == nil {
-			return nil, ErrRunExists
+		if _, err := os.Lstat(e.Home.FormulaRuns(id, "run.yaml")); err == nil {
+			lk, err := lockRun(e, id)
+			if err != nil {
+				return nil, err
+			}
+			err = replayed(e, id, opts.Digest)
+			store.Unflock(lk)
+			if err != nil {
+				return nil, err
+			}
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
@@ -187,7 +197,7 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 	if p, ok := e.Config.Projects[opts.Project]; !ok || p.Path == "" {
 		return nil, fmt.Errorf("no project %q in config.yaml; pass --project with a project munsu init recorded", opts.Project)
 	}
-	r := &Run{ID: id, Formula: name, Project: opts.Project}
+	r := &Run{ID: id, Formula: name, Project: opts.Project, Digest: d.Digest}
 	harnesses := make(map[string]string)
 	var layouts []string
 	for _, s := range steps {
@@ -223,31 +233,36 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 	if err := os.MkdirAll(e.Home.FormulaRuns(activeDir), 0o700); err != nil {
 		return nil, err
 	}
-	dir := e.Home.FormulaRuns(id)
-	if err := os.Mkdir(dir, 0o700); errors.Is(err, fs.ErrExist) {
-		return nil, ErrRunExists
-	} else if err != nil {
+	if err := os.MkdirAll(e.Home.FormulaRuns(id), 0o700); err != nil {
 		return nil, err
 	}
 	lk, err := lockRun(e, id)
 	if err != nil {
-		os.Remove(dir)
 		return nil, err
 	}
 	defer store.Unflock(lk)
-	undo := func(err error) (*Run, error) {
-		os.Remove(e.Home.FormulaRuns(activeDir, id))
-		os.Remove(e.Home.FormulaRuns(id, "run.yaml"))
-		os.Remove(e.Home.FormulaRuns(id, "run.lock"))
-		os.Remove(dir)
+	if err := replayed(e, id, d.Digest); err != nil {
 		return nil, err
 	}
-	if err := store.WriteYAML(e.Home.FormulaRuns(id, "run.yaml"), r); err != nil {
-		return undo(err)
+	// The run exists once run.yaml does. It is active before that and until after an undo removed
+	// it, so a crash anywhere leaves a run the watcher continues, or a marker it drops. The dir and
+	// its lock stay: another creation of the ID may wait on them.
+	undo := func(err error) (*Run, error) {
+		if rerr := os.Remove(e.Home.FormulaRuns(id, "run.yaml")); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+			return r, errors.Join(err, rerr)
+		}
+		killPoint("undone")
+		os.Remove(e.Home.FormulaRuns(activeDir, id))
+		return nil, err
 	}
 	if err := store.WriteFile(e.Home.FormulaRuns(activeDir, id), nil, 0o600); err != nil {
 		return undo(err)
 	}
+	killPoint("active")
+	if err := r.write(e); err != nil {
+		return undo(err)
+	}
+	killPoint("recorded")
 	// Nothing of the run is queued until this batch is: the queue's write is all or nothing.
 	if err := r.advance(e); err != nil {
 		if r.queued() {
@@ -256,6 +271,41 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 		return undo(err)
 	}
 	return r, nil
+}
+
+// killPoint lets tests end a process between two writes.
+var killPoint = func(string) {}
+
+// replayed is nil when no run id exists, ErrRunExists when it was made from the definition digest
+// names, and else ErrChanged. The caller holds the run lock.
+func replayed(e task.Env, id, digest string) error {
+	var r Run
+	switch err := store.ReadYAML(e.Home.FormulaRuns(id, "run.yaml"), 32<<20, &r); {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case r.Digest != digest:
+		return fmt.Errorf("formula run %s exists and was made from another definition: %w", id, ErrChanged)
+	}
+	return ErrRunExists
+}
+
+// unmade drops the active marker of run id, whose creation or undo a crash cut before its
+// run.yaml, unless a creation has written it since.
+func unmade(e task.Env, id string) error {
+	if err := os.MkdirAll(e.Home.FormulaRuns(id), 0o700); err != nil {
+		return err
+	}
+	lk, err := lockRun(e, id)
+	if err != nil {
+		return err
+	}
+	defer store.Unflock(lk)
+	if _, err := os.Lstat(e.Home.FormulaRuns(id, "run.yaml")); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return os.Remove(e.Home.FormulaRuns(activeDir, id))
 }
 
 // activeDir lists the runs that may still move, so the watcher reads no finished run.
@@ -396,6 +446,12 @@ func Advance(e task.Env, emit func(Launch)) error {
 	for _, d := range ents {
 		id := d.Name()
 		if !runRE().MatchString(id) {
+			continue
+		}
+		if _, err := os.Lstat(e.Home.FormulaRuns(id, "run.yaml")); errors.Is(err, fs.ErrNotExist) {
+			if err := unmade(e, id); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, fmt.Errorf("formula run %s: %w", id, err))
+			}
 			continue
 		}
 		var run *Run
