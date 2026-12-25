@@ -342,6 +342,7 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 			}
 		}
 		c := liveCard(e, t)
+		c.Name = v.Names[t.UUID]
 		if b, err := task.BlockedHandin(e, t.ID, t.UUID); err != nil {
 			c.Warn = append(c.Warn, "a hand-in the checks may hold back cannot be read: "+oneLine(err.Error()))
 		} else if b != nil {
@@ -357,7 +358,9 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 	} else {
 		for _, k := range q {
 			v.Stats.Queued++
-			cards = append(cards, queuedCard(k))
+			c := queuedCard(k)
+			c.Name = v.Names[k.Workflow]
+			cards = append(cards, c)
 		}
 	}
 	projects, harnesses := map[string]bool{}, map[string]bool{}
@@ -375,9 +378,6 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 	delete(projects, "")
 	v.Projects, v.Harnesses = slices.Sorted(maps.Keys(projects)), slices.Sorted(maps.Keys(harnesses))
 	slices.SortFunc(cards, func(a, b card) int { return cmp.Compare(a.ID, b.ID) })
-	for i := range cards {
-		cards[i].Name = v.Names[cards[i].UUID]
-	}
 	v.Cards = cards
 	// The overview and the tree, which also read the archive, show the same tasks that wait.
 	if archive {

@@ -367,6 +367,7 @@ func TestStepWaitsForSlot(t *testing.T) {
 	for _, c := range []struct{ path, want, need string }{
 		{"/workflows/" + id, "<p class=\"note\">" + why + "</p>", "data-need=\"docs"},
 		{"/ui/tree", "\"state\":\"waits: " + why + "\",\"sha\":\"\",\"needs\":[]", "never starts by itself"},
+		{"/ui/tree", "\"id\":\"docs.1\",\"uuid\":\"\",\"name\":\"ship · docs (" + id[:6] + ")\"", "\"name\":\"\""},
 		{"/", "queued</dt><dd>1<", ">docs.1</a>"},
 	} {
 		if res, body := do(t, browser, r.srv, call{"GET", c.path, nil, nil}); res.StatusCode != 200 || !strings.Contains(body, c.want) || strings.Contains(body, c.need) {

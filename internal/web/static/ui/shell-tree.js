@@ -53,10 +53,13 @@ const seatRow = (run, s, level, last, at) => html`<${Row} key=${at + run.id + "/
   label=${s.name + " of " + nameOf(run) + ", " + s.harness + ", " + s.label + (s.hold ? ", on hold" : "") + (s.unacked > 0 ? ", " + unread(s.unacked) : "")} items=${() => seatItems(run, s)}
   tags=${html`${s.hold && html`<${Chip} tone="warn">held<//>`}${s.unacked > 0 && html`<span title=${unread(s.unacked)}><${Chip}>${s.unacked}<//></span>`}<span class="tag">${s.harness}</span>`} />`;
 
+// says is what a row and a card tell of a run that needs nobody: a queued one, why it waits.
+const says = (run) => run.queued ? run.state : run.title;
+
 function taskRows(run, level, last, kids, at = "") {
   const fold = "task " + run.id, need = run.needs[0], seats = at ? [] : run.seats, n = seats.length + (at ? 0 : run.observed.length);
   const out = [html`<${Row} key=${at + run.id} level=${level} last=${last} fold=${n ? fold : null} path=${taskURL(run.id)} name=${nameOf(run)} hint=${idOf(run)} strong=${!!need} mark=${html`<${Mark} kind="task" state=${taskState(run)} />`}
-    label=${nameOf(run) + ", " + run.title + (need ? ", needs you: " + need : "")} items=${() => taskItems(run)} tags=${run.queued && html`<span class="tag">queued</span>`} />`];
+    label=${nameOf(run) + ", " + (need ? run.title + ", needs you: " + need : says(run))} items=${() => taskItems(run)} tags=${run.queued && html`<span class="tag" title=${run.state}>queued</span>`} />`];
   if (!n || ws.closed.has(fold)) return out;
   seats.forEach((s, i) => {
     out.push(seatRow(run, s, level + 1, i === n - 1, ""));
@@ -185,8 +188,8 @@ function Card({ run, kids }) {
   const need = run.needs[0], agent = (r, s, child) => html`<button type="button" class=${"t-agent" + (child ? " child" : "")} onClick=${() => open(seatURL(r.id, s.name))} aria-label=${nameOf(r) + "/" + s.name + ", " + s.harness + ", " + s.label}>
     <${Mark} kind=${s.harness} state=${s.state} /><span class="name">${child ? nameOf(r) + " · " + s.name : s.name}</span><${Chip} tone=${s.state === "done" ? "quiet" : toneOf(s.state)}>${s.label}<//><${Icon} name="chev" /></button>`;
   return html`<article class=${"t-card" + (need ? " needs" : "")}>
-    <button type="button" class="t-main" onClick=${() => open(taskURL(run.id))} title=${idOf(run)} aria-label=${nameOf(run) + ", " + run.title + (need ? ", needs you: " + need : "")}><${Mark} kind="task" state=${taskState(run)} size="lg" />
-      <span class="t-text"><b>${nameOf(run)}</b><span class="chips"><${Chip} tone=${need ? (run.tone === "bad" ? "bad" : "warn") : toneOf(taskState(run))}>${need || run.title}<//></span><span class="muted">${run.project}${run.layout ? " · " + run.layout : ""}</span></span></button>
+    <button type="button" class="t-main" onClick=${() => open(taskURL(run.id))} title=${idOf(run)} aria-label=${nameOf(run) + ", " + (need ? run.title + ", needs you: " + need : says(run))}><${Mark} kind="task" state=${taskState(run)} size="lg" />
+      <span class="t-text"><b>${nameOf(run)}</b><span class="chips"><${Chip} tone=${need ? (run.tone === "bad" ? "bad" : "warn") : toneOf(taskState(run))}>${need || says(run)}<//></span><span class="muted">${run.project}${run.layout ? " · " + run.layout : ""}</span></span></button>
     ${run.seats.length > 0 && html`<div class="t-agents">${run.seats.map((s) => html`${agent(run, s)}${kids(run.id + "/" + s.name).map((c) => c.seats.map((b) => agent(c, b, true)))}`)}</div>`}
   </article>`;
 }

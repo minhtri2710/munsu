@@ -296,7 +296,7 @@ func decideNeed(d decisionForm) string {
 
 func unreviewedNeed(sha string) string { return "hand-in " + short(sha) + " is unreviewed" }
 
-// namesOf is the workflow tasks' names by uuid, of the runs that read.
+// namesOf is the workflow tasks' names, as workflowNames gives them, of the runs that read.
 func namesOf(runs []formula.Listed) map[string]string {
 	names := map[string]string{}
 	for _, l := range runs {
@@ -307,7 +307,8 @@ func namesOf(runs []formula.Listed) map[string]string {
 	return names
 }
 
-// workflowNames names each task attempt of run r by uuid: its formula and step, the attempt past
+// workflowNames names each task attempt of run r by uuid, and the latest of a step by <run>/<step>
+// too, as the queue has no uuid of it: its formula and step, the attempt past
 // the first, and the run, which tell retries and runs of one formula apart.
 func workflowNames(r *formula.Run, names map[string]string) {
 	for _, st := range r.Steps {
@@ -323,6 +324,7 @@ func workflowNames(r *formula.Run, names map[string]string) {
 				name += " #" + strconv.Itoa(a.N)
 			}
 			names[a.UUID] = fmt.Sprintf("%s (%.6s)", name, r.ID)
+			names[r.ID+"/"+st.ID] = names[a.UUID]
 		}
 	}
 }
