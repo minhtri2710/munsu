@@ -138,6 +138,7 @@ type configDoc struct {
 	Defaults        configDefaults           `json:"defaults"`
 	Labels          map[string]string        `json:"labels"`
 	MaxTasks        setting[int]             `json:"max_tasks"`
+	MaxRunTasks     setting[int]             `json:"max_run_tasks"`
 	MaxLoad         setting[float64]         `json:"max_load"`
 	Plugins         setting[[]string]        `json:"plugins"`
 	DisabledPlugins setting[[]string]        `json:"disabled_plugins"`
@@ -188,6 +189,7 @@ func (a *app) effectiveConfig(path string) configDoc {
 		Labels:          copyMap(c.Labels),
 		Machines:        copyMap(c.Machines),
 		MaxTasks:        setting[int]{c.MaxTasks, sourceOf(c.MaxTasks != config.DefaultMaxTasks)},
+		MaxRunTasks:     setting[int]{c.MaxRunTasks, sourceOf(c.MaxRunTasks != config.DefaultMaxRunTasks)},
 		MaxLoad:         setting[float64]{c.MaxLoad, sourceOf(c.MaxLoad != 0)},
 		Plugins:         listSetting(c.Plugins.Enabled),
 		DisabledPlugins: listSetting(c.Plugins.Disabled),
@@ -248,7 +250,8 @@ func (a *app) configView(d configDoc) string {
 	for _, name := range slices.Sorted(maps.Keys(d.Machines)) {
 		top = append(top, set("machine "+esc.Strip(name), esc.Strip(d.Machines[name])))
 	}
-	top = append(top, [3]string{"max tasks", fmt.Sprint(d.MaxTasks.Value) + " (live tasks)", src(d.MaxTasks.Source == sourceSet)})
+	top = append(top, [3]string{"max tasks", fmt.Sprint(d.MaxTasks.Value) + " (live tasks)", src(d.MaxTasks.Source == sourceSet)},
+		[3]string{"max run tasks", fmt.Sprint(d.MaxRunTasks.Value) + " (per formula run)", src(d.MaxRunTasks.Source == sourceSet)})
 	if d.MaxLoad.Value == 0 {
 		top = append(top, [3]string{"max load", "no limit", src(false)})
 	} else {

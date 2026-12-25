@@ -19,7 +19,7 @@ import (
 func TestConfig(t *testing.T) {
 	h := store.Home{Root: filepath.Join(t.TempDir(), ".munsu")}
 	c, err := Load(h)
-	if err != nil || c.MaxTasks != 16 {
+	if err != nil || c.MaxTasks != 16 || c.MaxRunTasks != 8 {
 		t.Fatalf("missing config: %+v, %v", c, err)
 	}
 	c.Plugins.Enabled = []string{"acme-forge"}
@@ -66,6 +66,8 @@ func TestConfig(t *testing.T) {
 		{"nonfinite budget", "projects: {p: {budget: {max_cost_usd: .nan}}}", "projects.p.budget"},
 		{"reset budget", "projects: {p: {budget: {max_cost_usd: 1, since: 2026-01-01T00:00:00Z}}}", ""},
 		{"zero max_load loads", "max_load: 0\n", ""},
+		{"negative max_run_tasks refused", "max_run_tasks: -1\n", "max_run_tasks -1 is below 0"},
+		{"max_run_tasks loads", "max_run_tasks: 1\n", ""},
 		{"negative run_rings refused", "defaults: {run_rings: -1}\n", "defaults.run_rings -1 is below 0; set how many unread rings munsu stops at, 0 for no ring"},
 		{"zero run_rings loads", "defaults: {run_rings: 0}\n", ""},
 		{"valid required_checks loads", "projects:\n  p:\n    required_checks:\n      - name: unit-tests\n        command: [go, test, ./...]\n        timeout: 30s\n", ""},

@@ -87,6 +87,8 @@ type QueueItem struct {
 	// unable to complete. One that cannot be read proves nothing.
 	Stuck    bool `json:"stuck,omitempty"`
 	terminal bool
+	// full is why it waits for a slot of its run (runFull).
+	full string
 }
 
 // QueueProgress is where a task that must complete with munsu stop is. A failed task is Final
@@ -255,6 +257,9 @@ type queueView struct {
 	never   map[TaskRef]bool
 	stopped map[TaskRef]stoppedRef
 	loaded  map[TaskRef]loadedRef
+	// steps are the live steps of each formula run, read once a queued step is else ready.
+	steps    map[string][]string
+	stepsErr error
 }
 
 type stoppedRef struct {
@@ -343,6 +348,50 @@ func strands(home store.Home, ref TaskRef, why StopReason) ([]string, error) {
 	return out, err
 }
 
+// runFull is why queued step workflow, <run>/<step>, waits at max_run_tasks, or "". It counts the
+// live tasks themselves; only the dispatcher adds to them, under the queue lock.
+func (v *queueView) runFull(workflow string) string {
+	run, _, ok := strings.Cut(workflow, "/")
+	if !ok || v.env.Config == nil || v.env.Config.MaxRunTasks <= 0 {
+		return ""
+	}
+	if v.steps == nil {
+		v.steps, v.stepsErr = liveSteps(v.env)
+	}
+	if v.stepsErr != nil {
+		return "the live tasks of its run cannot be counted: " + v.stepsErr.Error()
+	}
+	if on := v.steps[run]; len(on) >= v.env.Config.MaxRunTasks {
+		return fmt.Sprintf("its run is at max_run_tasks %d, with step %s live", v.env.Config.MaxRunTasks, strings.Join(on, ", "))
+	}
+	return ""
+}
+
+// liveSteps are the steps with a live task, by formula run.
+func liveSteps(e Env) (map[string][]string, error) {
+	out := map[string][]string{}
+	ents, err := os.ReadDir(e.Home.Tasks())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return out, err
+	}
+	for _, d := range ents {
+		if !IsTask(e.Home, d.Name()) {
+			continue
+		}
+		var t Task
+		if err := store.ReadYAML(placeOf(e.Home, d.Name()).dir.TaskYAML(), 1<<20, &t); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return out, err
+		}
+		if run, step, ok := strings.Cut(t.Workflow, "/"); ok {
+			out[run] = append(out[run], step)
+		}
+	}
+	return out, nil
+}
+
 func (view *queueView) status(k queuedStart) QueueItem {
 	v := QueueItem{ID: k.ID, Project: k.Project, Workflow: k.Workflow, Harness: k.Harness, State: QueueReady}
 	for _, d := range k.After {
@@ -393,6 +442,10 @@ func (view *queueView) status(k queuedStart) QueueItem {
 		v.Blocked = append(v.Blocked, k.Failure)
 	case len(v.Blocked) != 0:
 		v.State = QueueBlocked
+	default:
+		if v.full = view.runFull(k.Workflow); v.full != "" {
+			v.State, v.Blocked = QueueBlocked, []string{v.full}
+		}
 	}
 	return v
 }
@@ -426,13 +479,14 @@ func (v *queueView) progress(ref TaskRef) (p QueueProgress) {
 		case k.Starting:
 			return QueueProgress{State: QueuePending}
 		default:
-			if s := v.status(k); s.terminal {
+			s := v.status(k)
+			if s.terminal {
 				return QueueProgress{State: QueueBlocked, Error: strings.Join(s.Blocked, "; "), stuck: s.Stuck}
 			}
 			if k.BudgetWait != nil {
 				return QueueProgress{State: QueuePending, Error: k.BudgetWait.String()}
 			}
-			return QueueProgress{State: QueuePending}
+			return QueueProgress{State: QueuePending, Error: s.full}
 		}
 	}
 	if err := v.gone(ref); err != nil {
