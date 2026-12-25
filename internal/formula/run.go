@@ -315,10 +315,12 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 }
 
 // allows is why opts may not run d: a plan runs only in its project and under its own ID, and a
-// seat runs only the plans it proposed.
+// seat runs only the plans it proposed, by the digest it showed.
 func (d Definition) allows(opts RunOptions) error {
 	p := d.Plan
 	switch {
+	case opts.Supervisor != nil && opts.Digest == "":
+		return &refusal.Refusal{Why: "a seat's run of " + d.Name + " names no digest, so it is not bound to the plan the Human saw", Step: "show the plan again and run the digest shown"}
 	case p == nil && opts.Supervisor != nil:
 		return &refusal.Refusal{Why: "formula " + d.Name + " is no plan, and a seat runs only plans it proposed", Step: "propose the steps as a plan"}
 	case p == nil:

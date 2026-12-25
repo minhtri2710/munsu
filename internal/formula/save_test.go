@@ -167,14 +167,22 @@ func TestPlan(t *testing.T) {
 	digest, err = Save(h, edited, digest, false)
 	noErr(t, err)
 
+	seen := digest
 	run := func(name, project, id string, by *Supervisor) error {
-		_, err := Instantiate(e, name, nil, RunOptions{StartOpts: task.StartOpts{Project: project, Harness: "fake"}, ID: id, Supervisor: by})
+		_, err := Instantiate(e, name, nil, RunOptions{StartOpts: task.StartOpts{Project: project, Harness: "fake"}, ID: id, Digest: seen, Supervisor: by})
 		return err
 	}
 	refused("another project", run("plan-1", "other", "", nil), "for project app")
 	refused("another run ID", run("plan-1", "app", task.NewUUID(), nil), "runs once")
 	refused("an earlier run's plan", run("plan-1", "app", "", &later), "earlier run")
+	seen = ""
+	refused("a seat's run with no digest", run("plan-1", "app", "", &seat), "no digest")
+	seen = old
 	refused("a formula by a seat", run("ship", "app", "", &seat), "no plan")
+	if err := run("plan-1", "app", "", &seat); !errors.Is(err, ErrChanged) {
+		t.Errorf("a plan changed since it was shown: %v", err)
+	}
+	seen = digest
 	if ents, err := os.ReadDir(h.FormulaRuns()); !os.IsNotExist(err) {
 		t.Fatalf("runs after the refusals: %v, %v", ents, err)
 	}
