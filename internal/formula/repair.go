@@ -190,6 +190,16 @@ func (r *Run) assess(e task.Env, s *RunStep, a Attempt, p *RepairStatus) error {
 		if err != nil {
 			return err
 		}
+		// The gates were read before the hand-in: a FAIL that a new one or a dismissal overtook since
+		// is judged again at the next pass, and until then what it blocks is no news.
+		if slices.ContainsFunc(gates, func(g Step) bool {
+			at := r.Steps[stepIndex(r.Steps, g.ID)]
+			o, _ := judge(e, g.kind(), t, hand)
+			return at.State == StateDone && at.Outcome == OutcomeFail && o != OutcomeFail
+		}) {
+			p.State, p.Note = RepairWaiting, "the hand-in changed; its gates judge it again"
+			return nil
+		}
 		if !claimed {
 			return nil
 		}

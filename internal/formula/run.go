@@ -542,6 +542,7 @@ func (r *Run) read(e task.Env) error {
 	if err != nil {
 		return err
 	}
+	killPoint("settled")
 	r.repairs(e)
 	r.merges(e)
 	r.failures(e)

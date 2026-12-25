@@ -135,6 +135,42 @@ func TestTellKilled(t *testing.T) {
 	}
 }
 
+// TestTellOvertaken: a hand-in or a dismissal that comes while a pass reads the run makes no news of
+// what the FAIL before it blocked.
+func TestTellOvertaken(t *testing.T) {
+	for name, overtake := range map[string]func(m *mergeRig, sha string){
+		"a new hand-in": func(m *mergeRig, _ string) { m.handIn("a", "a.txt", "second\n") },
+		"a dismissal":   func(m *mergeRig, sha string) { noErr(m, m.dir("a").Lift(taskdir.Round{N: 1, Sha: sha})) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMergeIn(t, "git-worktree", "review_on_demand: true\n", nil,
+				"  - {id: a, brief: a, repair: 2}\n  - {id: rv, kind: review, of: a, trigger: true}\n  - {id: ci, kind: check, of: a}\n  - {id: ship, needs: [rv], brief: b}\n  - {id: rs, kind: review, of: ship, trigger: true}\n")
+			sha := m.handIn("a", "a.txt", "first\n")
+			seat := m.dir("a").Seat("soldier-1")
+			noErr(t, m.dir("a").Mkdir(seat.AnsweredHandin()))
+			noErr(t, m.dir("a").WriteYAML(filepath.Join(seat.AnsweredHandin(), "h1"), taskdir.Answer{Handin: taskdir.Handin{Sha: sha, Gen: 1}, Result: "ok"}))
+			m.round("a", sha, taskdir.RoundFail)
+			pass := func() { noErr(t, Advance(m.e, func(Launch) {})) }
+			pass()
+			if m.want("ship", StateBlocked); m.step("a").Repairing.State == "" {
+				t.Fatalf("no repair of the FAIL: %+v", m.step("a").Repairing)
+			}
+			t.Cleanup(func() { killPoint = func(string) {} })
+			killPoint = func(p string) {
+				if p == "settled" {
+					killPoint = func(string) {}
+					overtake(m, sha)
+				}
+			}
+			pass()
+			pass()
+			if got := m.told(); len(got) > 0 {
+				t.Fatalf("told %q", got)
+			}
+		})
+	}
+}
+
 // TestMarksRepair: a repair keeps quiet of what waits on its own step alone, and of that only while
 // it can still turn it.
 func TestMarksRepair(t *testing.T) {
