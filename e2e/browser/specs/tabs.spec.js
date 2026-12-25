@@ -127,6 +127,23 @@ test("an answer stays when the tree learns of the new run after the page", async
   await refreshed(page, "task-state");
   await expect(outcome).toContainText(id + " would stop");
   expect(loads, "loads of the page for one new run").toBe(1);
+
+  // A page cut off on its way says so, and the next new run still loads.
+  for (const cut of [true, false]) {
+    rig.munsu("stop", id, "--discard");
+    await expect(here.locator("[id$=__task-state]")).toContainText("read-only");
+    if (cut) await page.evaluate((path) => {
+      const text = Response.prototype.text;
+      Response.prototype.text = function () {
+        if (new URL(this.url).pathname !== path) return text.call(this);
+        Response.prototype.text = text;
+        return Promise.reject(new TypeError("network error"));
+      };
+    }, "/tasks/" + id);
+    start();
+    if (cut) await here.getByRole("button", { name: "Try again" }).click();
+    await expect(here.getByRole("button", { name: "Preview stop" })).toBeVisible();
+  }
   rig.munsu("stop", id, "--discard");
 });
 

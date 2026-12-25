@@ -82,7 +82,8 @@ class Content {
     this.path = path;
     const { res, aborted } = await request(bare(path), { headers: HEAD, signal: this.stop.signal });
     if (turn !== this.turn || aborted) return;
-    const main = res && parsed(await res.text(), this.prefix).querySelector("main");
+    // An answer cut off on its way is none.
+    const text = res && await res.text().catch(() => ""), main = text && parsed(text, this.prefix).querySelector("main");
     if (turn !== this.turn || this.stop.signal.aborted) return;
     if (!main) return this.on.failed();
     this.sig = null;
@@ -97,8 +98,11 @@ class Content {
   async renew() {
     if (this.renewing) return;
     this.renewing = true;
-    await this.load(this.path);
-    this.renewing = false;
+    try {
+      await this.load(this.path);
+    } finally {
+      this.renewing = false;
+    }
   }
 
   jump(id) {
