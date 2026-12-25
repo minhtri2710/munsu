@@ -331,6 +331,10 @@ func planStart(e Env, o StartOpts) (*startPlan, error) {
 			return nil, err
 		}
 	}
+	if o.queued != nil && t.Layout.Limits.MaxRounds == 0 {
+		l := *t.Layout
+		l.Limits.MaxRounds, t.Layout = o.queued.MaxRounds, &l
+	}
 	if caps := t.scopes(e, []string{""}); len(caps) > 0 && t.startsInPane() {
 		return nil, budgetStop(caps[0].Scope, "unknown spend for unmetered pane in "+t.ID, "use a headless layout")
 	}

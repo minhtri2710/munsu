@@ -59,6 +59,10 @@ func (r *Run) inspect(e task.Env, s *RunStep) {
 		if h, err := t.Unreviewed(); err != nil || h != s.Sha {
 			return
 		}
+		if err := t.RoundsUp(); err != nil {
+			s.Error = err.Error()
+			return
+		}
 		if g := t.Gate(e, s.Sha); !g.Green() {
 			s.Error = fmt.Sprintf("%v; run munsu check --task %s", g.Err, a.Task)
 			return

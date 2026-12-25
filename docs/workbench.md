@@ -222,7 +222,7 @@ watcher that is not running, a config that does not load), and:
 - **Rounds**: each round's sha (a link to its [hand-in](#changes-panel)), outcome and each reader's
   verdict and reasons. A FAIL that is on the latest round of a live task, not yet dismissed, has a
   **Dismiss** form (`munsu dismiss <id>/<reader> --sha SHA [--finding F] -m REASON`).
-- **Open a review round**: `munsu review <id>`.
+- **Open a review round**: `munsu review <id>`; at the task's `max_rounds`, **Allow one more round**: `munsu review <id> --one-more <sha>`.
 - **Preview stop**: `munsu stop <id> --dry-run`, or with **drop unmerged work** checked
   `munsu stop <id> --discard --dry-run`. It lists what the stop would stop and delete and offers a
   confirm form that stops that run, by its uuid. If the id names another run by then, the stop is

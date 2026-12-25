@@ -327,6 +327,7 @@ type startPlan struct {
 	OnDemand      bool    `json:"review_on_demand,omitempty"`
 	MaxCostUSD    float64 `json:"max_cost_usd,omitempty"`
 	MaxTokens     int64   `json:"max_tokens,omitempty"`
+	MaxRounds     int     `json:"max_rounds,omitempty"`
 	MaxSeats      int     `json:"max_seats,omitempty"`
 	ReviewTimeout string  `json:"review_timeout"`
 }
@@ -341,7 +342,7 @@ type planRole struct {
 }
 
 func planOf(l *layout.Layout) *startPlan {
-	p := &startPlan{Roles: []planRole{}, Council: l.Council, OnDemand: l.ReviewOnDemand, MaxCostUSD: l.Limits.MaxCostUSD, MaxTokens: l.Limits.MaxTokens, MaxSeats: l.Limits.MaxSeats,
+	p := &startPlan{Roles: []planRole{}, Council: l.Council, OnDemand: l.ReviewOnDemand, MaxCostUSD: l.Limits.MaxCostUSD, MaxTokens: l.Limits.MaxTokens, MaxRounds: l.Limits.MaxRounds, MaxSeats: l.Limits.MaxSeats,
 		ReviewTimeout: ui.Dur(l.Watch.ReviewTimeout)}
 	for _, name := range slices.Sorted(maps.Keys(l.Roles)) {
 		r := l.Roles[name]
@@ -383,6 +384,9 @@ func (p *startPlan) render(w io.Writer) {
 	}
 	if p.MaxTokens > 0 {
 		limits = append(limits, fmt.Sprintf("max_tokens %d", p.MaxTokens))
+	}
+	if p.MaxRounds > 0 {
+		limits = append(limits, fmt.Sprintf("max_rounds %d", p.MaxRounds))
 	}
 	fmt.Fprintln(w, "  "+ui.Dim(strings.Join(limits, " · ")))
 }
@@ -1102,12 +1106,22 @@ type reviewResult struct {
 }
 
 func (a *app) reviewCmd() *cobra.Command {
-	return &cobra.Command{Use: "review <id>", Short: "Open a review round on the latest hand-in", Long: "Open a review round on the latest hand-in of task <id>.", Args: a.pickArgs(1, 1), GroupID: "review",
+	var more string
+	c := &cobra.Command{Use: "review <id>", Short: "Open a review round on the latest hand-in", Long: "Open a review round on the latest hand-in of task <id>. A task at its layout's max_rounds opens none until the lead allows one more with --one-more and the hand-in it is on.", Args: a.pickArgs(1, 1), GroupID: "review",
 		Example: `munsu review fix.login`,
 		RunE: func(c *cobra.Command, as []string) error {
 			as, err := a.target(as, 1, "Open a round on which task?", false, "")
 			if err != nil {
 				return err
+			}
+			if c.Flags().Changed("one-more") {
+				if err := task.OneMore(a.e, as[0], more); err != nil {
+					return err
+				}
+				a.emit(oneMore{Task: as[0], Sha: more}, func(w io.Writer) {
+					fmt.Fprintf(w, "%s may run one more round: on %s if it waits for one, else on its next hand-in\n", ui.Bold(as[0]), more)
+				})
+				return nil
 			}
 			if a.e.Seat != "" {
 				return a.request(task.ManageReq{Kind: task.RequestManage, Verb: layout.VerbReview, Target: as[0]})
@@ -1135,6 +1149,13 @@ func (a *app) reviewCmd() *cobra.Command {
 			}
 			return err
 		}}
+	c.Flags().StringVar(&more, "one-more", "", "allow one round past max_rounds while this full sha is the hand-in; opens none itself")
+	return c
+}
+
+type oneMore struct {
+	Task string `json:"task"`
+	Sha  string `json:"one_more"`
 }
 
 func (a *app) evidenceCmd() *cobra.Command {

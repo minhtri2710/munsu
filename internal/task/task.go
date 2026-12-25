@@ -279,6 +279,8 @@ type Task struct {
 	Workflow string `yaml:"workflow,omitempty"`
 	// BudgetRun is the formula run a task a step started counts its spend to.
 	BudgetRun string `yaml:"budget_run,omitempty"`
+	// MoreRounds are the hand-ins the Human allowed one more review round on, past max_rounds.
+	MoreRounds []string `yaml:"more_rounds,omitempty"`
 	// Admitted binds a headless launch reservation to one seat generation.
 	Admitted map[string]int `yaml:"admitted,omitempty"`
 

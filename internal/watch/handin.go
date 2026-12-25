@@ -414,14 +414,14 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 	if !ok {
 		return
 	}
-	dup, unread := false, false
+	dup, unread, rounds := false, false, 0
 	var at task.ChecksAt
 	w.locked(ctx, t, func(t *task.Task) {
 		var err error
 		if at, err = t.ChecksAt(h.Sha); err != nil {
 			w.unread(t, err)
 			unread = true
-		} else if dup, _, err = duplicate(t, h.Sha); err != nil {
+		} else if dup, rounds, err = duplicate(t, h.Sha); err != nil {
 			w.unread(t, err)
 			unread = true
 		} else if dup {
@@ -429,8 +429,12 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 				w.unhold(t, s, req)
 				w.record(t, filepath.Join(w.seatDir(t, s).Handin(), req), taskdir.Answer{Handin: h, Result: "duplicate"})
 			}
-		} else {
-			unread = w.failedSha(t, s, req, h)
+		} else if unread = w.failedSha(t, s, req, h); !unread && !t.Layout.ReviewOnDemand {
+			// At max_rounds it waits, with no check or hook run on it, until the Human allows one.
+			if err := t.RoundsUp(); err != nil {
+				unread = true
+				w.unopened(t, rounds+1, h.Sha, err)
+			}
 		}
 	})
 	if dup || unread {
@@ -639,6 +643,9 @@ func (w *watcher) unopened(t *task.Task, n int, sha string, err error) {
 	}
 	w.once(t.ID, k, fmt.Sprintf("task %s round %d: %v", t.ID, n, err))
 	when := "the round opens on the first pass after that is fixed"
+	if errors.Is(err, task.ErrRounds) {
+		when = "the round opens once you allow it"
+	}
 	if errors.Is(err, task.ErrRoundBudget) {
 		when = "the watcher asks the budget again after a wait, or once config.yaml's budgets, defaults or projects change"
 	}

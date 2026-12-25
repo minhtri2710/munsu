@@ -79,6 +79,8 @@ type RunStep struct {
 	launch   *Launch
 	// SeatFailed is the failed seat a held step waits on, nil for one held for its merge.
 	SeatFailed *task.SeatFailure `yaml:"-" json:"-"`
+	// roundsUp is whether a held step waits on the Human at its max_rounds.
+	roundsUp bool
 }
 
 // Attempt is one try of a step. Task and UUID name the task it ran, or for a gate the task of its
@@ -521,12 +523,15 @@ func (r *Run) read(e task.Env) error {
 	return nil
 }
 
-// failures holds each running task step that waits on a seat whose harness reported a failed turn,
-// until the Human starts that seat again.
+// planRounds is the max_rounds of a plan's step whose layout sets none.
+const planRounds = 3
+
+// failures holds each running task step that waits on the Human: on a seat whose harness reported
+// a failed turn, until he starts it again, or at its max_rounds, until he allows one more.
 func (r *Run) failures(e task.Env) {
 	for i := range r.Steps {
 		s := &r.Steps[i]
-		s.SeatFailed = nil
+		s.SeatFailed, s.roundsUp = nil, false
 		if s.kind() != KindTask || s.State != StateRunning || s.launch != nil {
 			continue
 		}
@@ -535,6 +540,17 @@ func (r *Run) failures(e task.Env) {
 			s.Error = cmp.Or(s.Error, err.Error())
 		case f != nil:
 			s.State, s.Error, s.SeatFailed = StateHeld, f.Why, f
+		default:
+			t, err := task.LoadAs(e, s.Task, s.uuid())
+			if err == nil {
+				err = t.RoundsUp()
+			}
+			if errors.Is(err, task.ErrRounds) {
+				s.State, s.roundsUp = StateHeld, true
+			}
+			if err != nil {
+				s.Error = cmp.Or(s.Error, err.Error())
+			}
 		}
 	}
 }
@@ -701,6 +717,9 @@ func (r *Run) advance(e task.Env) error {
 			continue
 		}
 		k := task.QueueTask{TaskRef: task.TaskRef{ID: a.Task, UUID: a.UUID}, Brief: s.Brief, Layout: s.Layout, Profile: s.Profile, Harness: s.Harness, Workflow: r.ID + "/" + s.ID}
+		if r.Asked == "" {
+			k.MaxRounds = planRounds
+		}
 		for _, id := range s.Needs {
 			if n := r.Steps[stepIndex(r.Steps, id)]; n.kind() == KindTask && n.State != StateSkipped {
 				if na, ok := n.current(); ok {
@@ -809,7 +828,7 @@ func (s RunStep) CheckRetry() error {
 	switch {
 	case s.kind() != KindTask:
 		return fmt.Errorf("step %q is a %s step; retry the task step %q it gates", s.ID, s.kind(), s.Of)
-	case s.State == StateHeld && s.SeatFailed != nil:
+	case s.State == StateHeld && (s.SeatFailed != nil || s.roundsUp):
 		return fmt.Errorf("step %q keeps its attempt: %s", s.ID, s.Error)
 	case s.State == StateHeld:
 		return nil

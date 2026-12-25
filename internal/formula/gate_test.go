@@ -3,6 +3,7 @@ package formula
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -189,6 +190,21 @@ func TestGates(t *testing.T) {
 		noErr(t, d.AppendRounds(taskdir.Round{N: 1, Sha: sha2, Outcome: taskdir.RoundOpen}, taskdir.Round{N: 1, Sha: sha2, Outcome: taskdir.RoundPass}))
 		if s := status(t, e, r.ID, "rv"); s.launch != nil || s.Outcome != OutcomePass {
 			t.Fatalf("manual pass: %+v", s)
+		}
+	})
+	t.Run("max_rounds before automatic review", func(t *testing.T) {
+		e, r, d := setup(t, Step{ID: "build", Brief: "b"}, Step{ID: "rv", Kind: KindReview, Of: "build", Trigger: true})
+		noErr(t, os.WriteFile(d.LayoutYAML(), []byte("name: solo\nreview_on_demand: true\nroles:\n  writer: {count: 1, access: write, hand_in: true}\n  reviewer: {count: 1, access: read}\nlimits: {max_rounds: 1}\n"), 0600))
+		noErr(t, d.AppendRounds(taskdir.Round{N: 1, Sha: sha1, Outcome: taskdir.RoundOpen}, taskdir.Round{N: 1, Sha: sha1, Outcome: taskdir.RoundFail}))
+		noErr(t, d.WriteHandedIn(sha2))
+		checks(t, d, sha2, true)
+		s := status(t, e, r.ID, "rv")
+		if s.launch != nil || !strings.Contains(s.Error, "--one-more "+sha2) {
+			t.Fatalf("at the limit: %+v", s)
+		}
+		noErr(t, task.OneMore(e, filepath.Base(string(d)), sha2))
+		if s = status(t, e, r.ID, "rv"); s.launch == nil || s.launch.Sha != sha2 {
+			t.Fatalf("one more allowed: %+v", s)
 		}
 	})
 	t.Run("review", func(t *testing.T) {

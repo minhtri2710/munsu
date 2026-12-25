@@ -34,6 +34,12 @@ const mergeHarness = "name: fake\nversion_cmd: [echo, '1.0']\ncommand: [fakeagen
 
 func newMerge(t *testing.T, checks []config.RequiredCheck, steps string) *mergeRig {
 	t.Helper()
+	return newMergeWith(t, checks, steps, "")
+}
+
+// newMergeWith is newMerge with more in its layout.
+func newMergeWith(t *testing.T, checks []config.RequiredCheck, steps, more string) *mergeRig {
+	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	noErr(t, err)
 	h := store.Home{Root: filepath.Join(dir, "home")}
@@ -50,7 +56,7 @@ func newMerge(t *testing.T, checks []config.RequiredCheck, steps string) *mergeR
 		h.Harnesses("fake.yaml"): mergeHarness,
 		h.Verified():             "rows:\n- {harness: fake, version: '1.0', provider: git-worktree, args: " + key + ", headless: true}\n- {harness: fake, version: '1.0', provider: git-worktree, args: " + key + ", headless: true, writer: true}\n",
 		h.Layouts("one.yaml"): "name: one\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, headless: true, worktree: git-worktree, prompt: soldier.md}\n" +
-			"  reviewer: {harness: fake, count: 1, access: read, headless: true, prompt: reviewer.md}\n",
+			"  reviewer: {harness: fake, count: 1, access: read, headless: true, prompt: reviewer.md}\n" + more,
 		h.Formulas("f.yaml"): "name: f\nsteps:\n" + steps,
 	} {
 		noErr(t, os.MkdirAll(filepath.Dir(p), 0o700))
@@ -575,6 +581,48 @@ func TestStepSeatFailed(t *testing.T) {
 	m.pump()
 	m.want("a", StateDone)
 	m.want("b", StateRunning)
+}
+
+// TestStepRoundsUp: a plan's step stops at three failed hand-ins and is held until the Human
+// allows one more; a formula's has no limit its layout does not set.
+func TestStepRoundsUp(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, plan, layout string
+		held               int
+	}{
+		{"a plan", "plan: {id: 838a01ea-7517-4c05-a4f8-c92aba805da1, project: p, goal: g}\n", "", 3},
+		{"a plan whose layout sets it", "plan: {id: 838a01ea-7517-4c05-a4f8-c92aba805da1, project: p, goal: g}\n", "limits: {max_rounds: 1}\n", 1},
+		{"a formula", "", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := newMergeWith(t, nil, "  - {id: a, brief: a}\n  - {id: b, needs: [a], brief: b}\n"+tc.plan, tc.layout)
+			var sha string
+			for n := 1; n <= 4; n++ {
+				m.want("a", StateRunning)
+				sha = m.handIn("a", fmt.Sprint(n), "x\n")
+				m.round("a", sha, taskdir.RoundFail)
+				if n == tc.held {
+					break
+				}
+			}
+			if tc.held == 0 {
+				m.want("a", StateRunning)
+				return
+			}
+			s := m.want("a", StateHeld, "max_rounds", "munsu review "+m.step("a").Task+" --one-more "+sha)
+			if _, err := Retry(m.e, m.id, "a", ""); err == nil {
+				t.Fatal("a step at its max_rounds was retried")
+			}
+			m.pump()
+			m.want("b", StatePending)
+			noErr(t, task.OneMore(m.e, s.Task, sha))
+			m.want("a", StateRunning)
+			m.deliver("a", "last", "x\n")
+			m.want("a", StateDone)
+		})
+	}
 }
 
 func TestMergeNoHandIn(t *testing.T) {
