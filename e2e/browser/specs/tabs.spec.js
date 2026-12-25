@@ -104,6 +104,32 @@ test("each tab's forms act on its own task and answer in it", async ({ page, rig
   rig.munsu("stop", a, "--discard");
 });
 
+// The task's own section may show a new start of the id before the tree does. The page is loaded once
+// for it, before its forms can be used, so the tree's news takes no answer away.
+test("an answer stays when the tree learns of the new run after the page", async ({ page, rig }) => {
+  const id = "tabs.again", here = page.locator(".tab-body:not([hidden])"), outcome = here.locator("[id$=__outcome]").first();
+  const start = () => rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
+  start();
+  rig.munsu("stop", id, "--discard");
+  await openHome(page, rig);
+  let release, loads = 0;
+  const held = new Promise((r) => (release = r));
+  await page.route("**/ui/events", async (route) => { await held; await route.continue(); });
+  await page.goto(rig.base + "/tasks/" + id);
+  await expect(here.locator("[id$=__task-state]")).toContainText("read-only");
+  start();
+  page.on("request", (r) => { if (new URL(r.url()).pathname === "/tasks/" + id && !r.headers()["hx-request"]) loads++; });
+  await page.evaluate(() => window.htmx.trigger(document.body, "journal"));
+  await here.getByRole("button", { name: "Preview stop" }).click();
+  await expect(outcome).toContainText(id + " would stop");
+  release();
+  await expect(row(page, id)).toBeVisible();
+  await refreshed(page, "task-state");
+  await expect(outcome).toContainText(id + " would stop");
+  expect(loads, "loads of the page for one new run").toBe(1);
+  rig.munsu("stop", id, "--discard");
+});
+
 // A link clicked before the tree lists a new run keeps the run's uuid in its address. Once the tree
 // says the run is live, the tab drops it, so the tree's own way to that page finds the same tab.
 test("a tab opened before the tree knew its run drops the uuid once it does", async ({ page, rig }) => {

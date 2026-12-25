@@ -93,6 +93,14 @@ class Content {
     this.jump(this.own(this.path.split("#")[1]));
   }
 
+  // renew loads the page for a new run of its task, once for all that tell of it.
+  async renew() {
+    if (this.renewing) return;
+    this.renewing = true;
+    await this.load(this.path);
+    this.renewing = false;
+  }
+
   jump(id) {
     const to = id && this.box.querySelector("#" + CSS.escape(id));
     if (!to) return;
@@ -140,6 +148,13 @@ class Content {
       d.isError = false;
     }
     const body = parsed(d.serverResponse, this.prefix);
+    // A refresh with another run's section would put its forms in a page that is still the old one's.
+    const uuid = (el) => el.querySelector("[data-uuid]")?.dataset.uuid, had = uuid(this.box), now = uuid(body);
+    if (had && now && had !== now) {
+      d.shouldSwap = false;
+      this.renew();
+      return;
+    }
     // A parser drops the first newline of these, and htmx parses this text again.
     for (const el of body.querySelectorAll("textarea, pre")) if (el.textContent[0] === "\n") el.prepend("\n");
     d.serverResponse = body.innerHTML;
@@ -293,25 +308,26 @@ export function Page({ path, was, visible, beat, run, open, go, moved, onTitle, 
         setLog((was) => (was?.el === f?.el ? was : f && { ...f, last: 0, seen: new Set([...f.el.querySelectorAll("[data-run]")].map((li) => li.dataset.run + ":" + li.dataset.seq)) }));
       } });
   });
+  // A new start of a stopped id is another run, which the old one's sections never show: the page is
+  // loaded again for it, once if the address changed too. A journal names the run it is of; any other
+  // page is of the last one here.
+  const seen = useRef({});
   useEffect(() => {
+    const last = seen.current, had = log?.uuid || last.run, other = run && had && had !== run;
+    seen.current = { path, tries, run: run || last.run };
+    if (path === last.path && tries === last.tries) {
+      if (other) c().renew();
+      return;
+    }
     // was is this page's address with the uuid its live run does not need.
-    if (tries === 0 && c().path && (bare(c().path) === bare(path) || was && bare(c().path) === bare(was))) {
+    if (tries === 0 && !other && c().path && (bare(c().path) === bare(path) || was && bare(c().path) === bare(was))) {
       c().path = path;
       c().jump(c().own(path.split("#")[1]));
       return;
     }
     if (state === "failed") setState("loading");
     c().load(path);
-  }, [path, tries]);
-  // A new start of a stopped id is another run, which the old one's sections never show: the page is
-  // loaded again for it. A journal names the run it is of; any other page is of the last one here.
-  const of = useRef("");
-  useEffect(() => {
-    const had = log?.uuid || of.current;
-    if (!run) return;
-    of.current = run;
-    if (had && had !== run) c().load(path);
-  }, [run]);
+  }, [path, tries, run]);
   useLayoutEffect(() => c().show(visible), [visible]);
   useEffect(() => { if (visible) journal(); }, [beat]);
 

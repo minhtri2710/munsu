@@ -511,9 +511,10 @@ templ taskPage(v detailView) {
 // not record (a seat's state), refresh: its state, seats, rounds and the actions a live task
 // takes. The forms the Human fills in are hx-preserve, so a refresh keeps what they typed; each
 // has an id from domID, which a selector takes as it is. data-sig changes with the task's state, which
-// ui/page.js reads to clear outcomes it made stale; data-live is gone once the task stops.
+// ui/page.js reads to clear outcomes it made stale, and data-uuid with the run, for which it loads
+// the whole page again; data-live is gone once the task stops.
 templ taskState(v detailView) {
-	<section id="task-state" class="task-state" hx-get={ v.Href() } hx-trigger={ stateTrigger(v.Live) } hx-swap="outerHTML" data-sig={ v.Sig() } data-live?={ v.Live }>
+	<section id="task-state" class="task-state" hx-get={ v.Href() } hx-trigger={ stateTrigger(v.Live) } hx-swap="outerHTML" data-uuid={ v.UUID } data-sig={ v.Sig() } data-live?={ v.Live }>
 		<div class="panel">
 			<div class="task-main">
 				<span class="task-id">{ v.ID }</span>
