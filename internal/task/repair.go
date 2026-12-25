@@ -233,10 +233,13 @@ func (t *Task) RepeatedFail(sha string) (string, error) {
 	return "", nil
 }
 
-// quoted is untrusted text as a brief quotes it: stripped, redacted, its start and end kept
-// within n bytes, and every line marked.
-func quoted(s string, n int) string {
-	s = redact(esc.Strip(s))
+// lineBreaks makes each break a reader may start a line at one the quote mark follows.
+var lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u2028", "\n", "\u2029", "\n", "\u0085", "\n", "\v", "\n", "\f", "\n")
+
+// Quoted is untrusted text as a brief quotes it: stripped, redacted, its start and end kept
+// within n bytes, and every line marked with "> ", which no line munsu writes around it has.
+func Quoted(s string, n int) string {
+	s = lineBreaks.Replace(redact(esc.Strip(s)))
 	ends := &proc.Ends{N: n / 2}
 	_, _ = ends.Write([]byte(s))
 	s = strings.ToValidUTF8(string(ends.Bytes()), "")
@@ -262,7 +265,7 @@ func (t *Task) Failures(sha string) (string, error) {
 		return "", err
 	}
 	for _, c := range checks {
-		items = append(items, fmt.Sprintf("\nRequired check %s failed, exit %d:\n%s", esc.OneLine(c.Name), c.ExitCode, quoted(c.Output, repairOutput)))
+		items = append(items, fmt.Sprintf("\nRequired check %s failed, exit %d:\n%s", esc.OneLine(c.Name), c.ExitCode, Quoted(c.Output, repairOutput)))
 	}
 	rs, err := t.dir.Rounds()
 	if err != nil {
@@ -278,7 +281,7 @@ func (t *Task) Failures(sha string) (string, error) {
 		}
 		for _, f := range fails {
 			for _, text := range f.texts {
-				items = append(items, fmt.Sprintf("\n%s reported FAIL:\n%s", f.reader, quoted(text, repairText)))
+				items = append(items, fmt.Sprintf("\n%s reported FAIL:\n%s", f.reader, Quoted(text, repairText)))
 			}
 		}
 		break

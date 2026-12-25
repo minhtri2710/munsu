@@ -50,6 +50,7 @@ func StepRecordsOf(ctx context.Context, e Env, id, uuid string) (StepRecords, er
 	}
 	if r.Sha == "" {
 		r.Reply, err = t.reply()
+		r.Reply = shown(r.Reply)
 		return r, err
 	}
 	_, v, err := handInRecords(e, id, uuid, r.Sha)
@@ -57,7 +58,8 @@ func StepRecordsOf(ctx context.Context, e Env, id, uuid string) (StepRecords, er
 		return r, err
 	}
 	r.Checks, r.Partial = v.Evidence.Results, v.Evidence.Partial
-	if r.Summary, err = t.handInBody(seat, r.Sha); err != nil {
+	r.Summary, err = t.handInBody(seat, r.Sha)
+	if r.Summary = shown(r.Summary); err != nil {
 		r.Partial = append(r.Partial, "hand-in text: "+shown(err.Error()))
 	}
 	if n := len(v.Rounds); n > 0 && v.Rounds[n-1].Outcome == taskdir.RoundFail {
@@ -103,7 +105,7 @@ func (t *Task) reply() (string, error) {
 		return "", nil
 	}
 	lines, err := LastScreen(t.SeatDir(seat))
-	return shown(strings.Join(lines, "\n")), err
+	return strings.Join(lines, "\n"), err
 }
 
 // StepLeft is what a run of a task left for a step that needs it. Unread is that its text is
@@ -114,8 +116,8 @@ type StepLeft struct {
 }
 
 // StepText reads what run uuid of task id left: the text its hand-in seat gave with hand-in sha,
-// or with no sha its reply when it handed nothing in, quoted as StepRecords' texts are. err is a
-// task that cannot be read; a text that cannot is Unread.
+// or with no sha its reply when it handed nothing in, as the seat wrote it: Quoted makes it fit
+// for a brief. err is a task that cannot be read; a text that cannot is Unread.
 func StepText(e Env, id, uuid, sha string) (StepLeft, error) {
 	t, err := LoadAs(e, id, uuid)
 	if err != nil {
@@ -172,5 +174,5 @@ func (t *Task) handInBody(seat, sha string) (string, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
-	return shown(Shared(string(b))), nil
+	return Shared(string(b)), nil
 }

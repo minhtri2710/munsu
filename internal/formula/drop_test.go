@@ -1,6 +1,7 @@
 package formula
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,6 +30,7 @@ const reviewed = "  - {id: a, brief: a}\n  - {id: rv, kind: review, of: a}\n  - 
 func TestDrop(t *testing.T) {
 	t.Parallel()
 	m := newMerge(t, nil, reviewed+"  - {id: after, needs: [a], brief: after}\n  - {id: any, needs: [a, fix], join: any, brief: any}\n")
+	m.e.StepNeeds = Needs
 	a := m.step("a").Task
 	sha := m.handIn("a", "a.txt", "a\n")
 	// The seat's own branch moves on; the hand-in munsu recorded is what is dropped.
@@ -63,6 +65,15 @@ func TestDrop(t *testing.T) {
 		t.Fatalf("retry of a dropped step: %v", err)
 	}
 	m.deliver("fix", "fix.txt", "fix\n")
+	// A step that needs the dropped one is told so, with its sha and none of its text; the report
+	// names the drop.
+	any, err := os.ReadFile(m.dir("any").Brief())
+	noErr(t, err)
+	rep, err := Report(context.Background(), m.e, m.id)
+	noErr(t, err)
+	if d := rep.Steps[0].Drop; !strings.Contains(string(any), "step a: dropped. Its hand-in "+sha+" is not in this run's branch.\nstep fix: done.") || d == nil || d.Sha != sha || d.Gate != "rv" || d.Error != nil {
+		t.Fatalf("drop %+v, brief of any %q", d, any)
+	}
 	m.deliver("any", "any.txt", "any\n")
 	if got := m.states(); got != "dropped done done skipped done" || m.run().State() != StateDone {
 		t.Fatalf("at the end: %s, run %s", got, m.run().State())
