@@ -223,33 +223,16 @@ func TestDeliveryRetryAndRepin(t *testing.T) {
 		t.Fatalf("after re-pin: %+v, want SHA=%s Complete=true", st, sha2)
 	}
 
-	// A workflow task is delivered only as its formula's gates allow: none here to judge it, then
-	// one that refuses, then one that lets it on.
+	// A step of a formula run is never delivered by itself, though a round and its checks pass it.
 	noErr(t, os.WriteFile(filepath.Join(d, "task.yaml"), []byte("id: repin\nuuid: u-repin\nproject: p\nplugins: [deliverer]\nworkflow: run/build\n"), 0o600))
-	for _, tc := range []struct {
-		gate func(Env, *Task, string) error
-		want string
-	}{
-		{nil, "cannot read"},
-		{func(Env, *Task, string) error { return errors.New("gate go is running") }, "gate go is running"},
-		{func(_ Env, t *Task, sha string) error {
-			if t.UUID != "u-repin" || sha != sha2 {
-				return errors.New("wrong binding")
-			}
-			return nil
-		}, ""},
-	} {
-		ge := f.e
-		ge.WorkflowGate = tc.gate
-		noErr(t, store.WriteYAML(filepath.Join(d, "delivery", "deliverer.yaml"), &delivery{SHA: sha2}))
-		_, rerr := RetryDelivery(context.Background(), ge, "repin", "deliverer")
-		noErr(t, store.WriteYAML(filepath.Join(d, "delivery", "deliverer.yaml"), &delivery{SHA: sha2}))
-		noErr(t, DispatchDelivery(context.Background(), ge, nil, now.Add(time.Hour)))
-		st = delivery{}
-		noErr(t, store.ReadYAML(filepath.Join(d, "delivery", "deliverer.yaml"), 4<<10, &st))
-		if tc.want == "" && (rerr != nil || !st.Complete) || tc.want != "" && (rerr == nil || !strings.Contains(rerr.Error(), tc.want) || st.Complete || !strings.Contains(st.Status, tc.want)) {
-			t.Fatalf("workflow gate %q: retry %v, poll %+v", tc.want, rerr, st)
-		}
+	noErr(t, store.WriteYAML(filepath.Join(d, "delivery", "deliverer.yaml"), &delivery{SHA: sha2}))
+	_, rerr := RetryDelivery(context.Background(), f.e, "repin", "deliverer")
+	noErr(t, store.WriteYAML(filepath.Join(d, "delivery", "deliverer.yaml"), &delivery{SHA: sha2}))
+	noErr(t, DispatchDelivery(context.Background(), f.e, nil, now.Add(time.Hour)))
+	st = delivery{}
+	noErr(t, store.ReadYAML(filepath.Join(d, "delivery", "deliverer.yaml"), 4<<10, &st))
+	if rerr == nil || !strings.Contains(rerr.Error(), "munsu formula status run") || st.Complete || !strings.Contains(st.Status, "step of formula run run") {
+		t.Fatalf("a run's step: retry %v, poll %+v", rerr, st)
 	}
 	noErr(t, os.WriteFile(filepath.Join(d, "task.yaml"), []byte("id: repin\nuuid: u-repin\nproject: p\nplugins: [deliverer]\n"), 0o600))
 

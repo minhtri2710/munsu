@@ -173,6 +173,8 @@ record. A run whose watcher or command is stopped mid-check records nothing.
 
 ### Git delivery
 
+A step of a formula run is never delivered by itself: munsu merges it into the run's branch.
+
 The `git-delivery` plugin pushes a task's passed sha to `remote` (a remote name, URL or path;
 a relative path, as git reads it, is from the project's checkout) under `branch_prefix` or to
 `target_ref`. `munsu delivery retry <id> [--plugin NAME]`, lead-only, runs a task's delivery

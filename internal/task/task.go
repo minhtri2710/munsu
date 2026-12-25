@@ -59,9 +59,7 @@ type Env struct {
 	Refused func(t *Task, r Routed)
 	// RunHead reads where formula run's branch stands; nil when this process reads no runs.
 	RunHead func(e Env, run string) (RunHead, error)
-	// WorkflowGate refuses a delivery of t at sha that the gates of t.Workflow do not let on.
-	WorkflowGate func(e Env, t *Task, sha string) error
-	Sys          *Sys
+	Sys     *Sys
 }
 
 // Sys is what munsu reaches past its home, the process table, signals, exec and the host's
@@ -275,7 +273,7 @@ type Task struct {
 	// Dynamic maps each spawned seat, retired ones included, to its spawn depth.
 	Dynamic map[string]int `yaml:"dynamic,omitempty"`
 	// Workflow is the formula run and step, <run>/<step>, this task is an attempt of: it starts from
-	// the run's branch and munsu merges it there. Its delivery waits on the step's gates; Env.WorkflowGate judges it, and a task with one is never delivered without it.
+	// the run's branch and munsu merges it there.
 	Workflow string `yaml:"workflow,omitempty"`
 	// BudgetRun is the formula run a task a step started counts its spend to.
 	BudgetRun string `yaml:"budget_run,omitempty"`

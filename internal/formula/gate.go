@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/refusal"
@@ -321,55 +320,4 @@ func decision(e task.Env, run, step string, f func(r *Run, s *RunStep, o Attempt
 		o, _ := r.Steps[stepIndex(r.Steps, s.Of)].current()
 		return f(r, s, o)
 	})
-}
-
-// DeliveryGate is task.Env.WorkflowGate: a delivery of t at sha goes on only while t is its
-// step's current attempt and each gate step on that step passed or approved sha itself, and a
-// check or review gate's records still pass it.
-func DeliveryGate(e task.Env, t *task.Task, sha string) error {
-	id, step, ok := strings.Cut(t.Workflow, "/")
-	refuse := func(why string) error {
-		return &refusal.Refusal{Why: fmt.Sprintf("task %s is not delivered: %s", t.ID, why), Step: "munsu formula status " + id + " names what it waits on"}
-	}
-	if !ok {
-		return refuse(fmt.Sprintf("its workflow %q names no run and step", t.Workflow))
-	}
-	r, err := ReadRun(e, id)
-	if err != nil {
-		return refuse(err.Error())
-	}
-	i := stepIndex(r.Steps, step)
-	if i < 0 {
-		return refuse(fmt.Sprintf("formula run %s has no step %q", id, step))
-	}
-	if a, ok := r.Steps[i].current(); !ok || a.Task != t.ID || a.UUID != t.UUID {
-		return refuse(fmt.Sprintf("it is not the current attempt of step %s", step))
-	}
-	var gates []string
-	for _, g := range r.Steps {
-		if g.Of != step || !g.kind().gate() {
-			continue
-		}
-		gates = append(gates, g.ID)
-		a, _ := g.current()
-		switch {
-		case g.State != StateDone:
-			if a.Outcome == OutcomePass && g.Sha == a.Sha {
-				return refuse(fmt.Sprintf("gate %s no longer passes %s: %s", g.ID, sha, g.Error))
-			}
-			return refuse(fmt.Sprintf("gate %s is %s", g.ID, g.State))
-		case g.Outcome != outcomes[g.kind()][0]:
-			return refuse(fmt.Sprintf("gate %s ended %s", g.ID, g.Outcome))
-		case a.Sha != sha:
-			return refuse(fmt.Sprintf("gate %s judged %s, not %s", g.ID, a.Sha, sha))
-		case g.kind() != KindApproval:
-			if o, why := judge(e, g.kind(), t, sha); o != OutcomePass {
-				return refuse(fmt.Sprintf("gate %s no longer passes %s: %s", g.ID, sha, why))
-			}
-		}
-	}
-	if len(gates) == 0 {
-		return refuse(fmt.Sprintf("step %s has no gate", step))
-	}
-	return nil
 }

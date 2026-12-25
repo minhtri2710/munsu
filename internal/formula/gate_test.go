@@ -24,7 +24,7 @@ func TestGates(t *testing.T) {
 	setup := func(t *testing.T, steps ...Step) (task.Env, Run, taskdir.Dir) {
 		h := store.Home{Root: t.TempDir()}
 		cfg := &config.Config{Projects: map[string]config.Project{"app": {Path: t.TempDir(), RequiredChecks: []config.RequiredCheck{check}}}}
-		e := task.Env{Home: h, Config: cfg, Host: func(string) (pane.Host, error) { return noPane{}, nil }, WorkflowGate: DeliveryGate}
+		e := task.Env{Home: h, Config: cfg, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
 		r := onBranch(Run{ID: task.NewUUID(), Project: "app"}, sha1)
 		for _, s := range steps {
 			r.Steps = append(r.Steps, RunStep{Step: s})
@@ -384,41 +384,41 @@ func TestGates(t *testing.T) {
 			t.Fatalf("decision on the new hand-in: %+v", g)
 		}
 	})
-	t.Run("delivery", func(t *testing.T) {
+	t.Run("merge", func(t *testing.T) {
 		e, r, d := setup(t, Step{ID: "build", Brief: "b"}, Step{ID: "ci", Kind: KindCheck, Of: "build"}, Step{ID: "go", Kind: KindApproval, Of: "build"})
 		noErr(t, d.WriteHandedIn(sha1))
-		tk, err := task.LoadAs(e, "build.1", "u1")
-		noErr(t, err)
-		gate := func(want string) {
+		// passes fails unless want is what may be merged, once the run recorded what it reads if record.
+		passes := func(record bool, want string) {
 			t.Helper()
-			noErr(t, Advance(e, nil))
-			err := DeliveryGate(e, tk, sha1)
-			if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
-				t.Fatalf("DeliveryGate: %v, want %q", err, want)
+			if record {
+				noErr(t, Advance(e, nil))
+			}
+			got, err := ReadRun(e, r.ID)
+			noErr(t, err)
+			if sha, _ := got.passed(e, &got.Steps[0]); sha != want {
+				t.Fatalf("passed %q, want %q", sha, want)
 			}
 		}
-		gate("gate ci is running")
+		passes(true, "")
 		checks(t, d, sha1, true)
-		gate("gate go is running")
+		passes(true, "")
 		p, err := Request(e, Ask{Run: r.ID, Step: "go", Task: "build.1", Sha: sha1, Approve: true}, time.Now)
 		noErr(t, err)
 		_, err = Confirm(e, r.ID, "go", p.ID, time.Now)
 		noErr(t, err)
-		gate("")
-		if err := DeliveryGate(e, tk, sha2); err == nil || !strings.Contains(err.Error(), "judged "+sha1) {
-			t.Fatalf("another sha delivered: %v", err)
-		}
-		other := *tk
-		other.UUID = "u2"
-		if err := DeliveryGate(e, &other, sha1); err == nil || !strings.Contains(err.Error(), "not the current attempt") {
-			t.Fatalf("another task run delivered: %v", err)
-		}
-		// Checks run again on the same sha that fail void the pass: the gate reads them before
-		// the run records the failure, and ci fails once it does.
+		passes(true, sha1)
+		noErr(t, d.WriteHandedIn(sha2))
+		passes(false, "")
+		noErr(t, d.WriteHandedIn(sha1))
+		passes(false, sha1)
+		// Another run of the task is not the attempt the gates judged.
+		noErr(t, d.WriteYAML(d.TaskYAML(), task.Task{ID: "build.1", UUID: "u2", Project: "app", Workflow: r.ID + "/build"}))
+		passes(false, "")
+		noErr(t, d.WriteYAML(d.TaskYAML(), task.Task{ID: "build.1", UUID: "u1", Project: "app", Workflow: r.ID + "/build"}))
+		passes(false, sha1)
+		// Checks run again on the same sha that fail void the pass before the run records it, and after.
 		checks(t, d, sha1, false)
-		if err := DeliveryGate(e, tk, sha1); err == nil || !strings.Contains(err.Error(), "no longer passes") {
-			t.Fatalf("a check that failed since delivered: %v", err)
-		}
-		gate("gate ci ended fail")
+		passes(false, "")
+		passes(true, "")
 	})
 }
