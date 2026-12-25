@@ -377,6 +377,7 @@ func parseCodex(out []byte) (r Result, err error) {
 	var t tally
 	defer func() { r.Usage = t.done() }()
 	found := false
+	var failed error
 	err = scanHeadless(out, func(l line) error {
 		switch {
 		case l.Type == "item.completed" && l.Item.Type == "agent_message":
@@ -388,13 +389,14 @@ func parseCodex(out []byte) (r Result, err error) {
 			} else {
 				t.noTokens()
 			}
-			found = true
+			found, failed = true, nil
 		case l.Type == "turn.failed" || l.Type == "error":
-			return RunFailed{Text: "the run failed: " + cmp.Or(l.Error.Message, l.Message)}
+			// codex prints an error line also for a try it repeats, so only the turn's end decides.
+			failed = RunFailed{Text: "the run failed: " + cmp.Or(l.Error.Message, l.Message)}
 		}
 		return nil
 	})
-	if err != nil {
+	if err = cmp.Or(err, failed); err != nil {
 		return r, err
 	}
 	if !found {

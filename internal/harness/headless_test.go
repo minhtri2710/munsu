@@ -57,6 +57,8 @@ func TestParseHeadless(t *testing.T) {
 		{"claude cut before its result", FormatClaude, strings.Split(claudeRun, "\n{\"type\":\"result\"")[0], "", "no result line", Usage{}},
 		{"codex turn", FormatCodex, codexRun, "FAIL a test is missing", "", Usage{1500, 77, 0, true, false}},
 		{"codex turn with no usage", FormatCodex, strings.Replace(codexRun, `"type":"turn.completed","usage":`, `"type":"turn.completed","u":`, 1), "FAIL a test is missing", "", Usage{0, 0, 0, false, false}},
+		{"codex turn that repeats a try", FormatCodex, `{"type":"error","message":"stream disconnected, retrying 1/5"}` + "\n" + codexRun, "FAIL a test is missing", "", Usage{1500, 77, 0, true, false}},
+		{"codex failed turn after its error line", FormatCodex, `{"type":"error","message":"429"}` + "\n" + `{"type":"turn.failed","error":{"message":"quota"}}`, "", "the run failed: quota", Usage{}},
 		{"codex failed turn", FormatCodex, `{"type":"turn.failed","error":{"message":"quota"}}`, "", "the run failed: quota", Usage{}},
 		{"codex cut before its turn ends", FormatCodex, strings.Split(codexRun, "\n{\"type\":\"turn.completed\"")[0], "", "no result line", Usage{}},
 		{"claude output read as codex", FormatCodex, claudeRun, "", "no result line", Usage{}},
