@@ -443,5 +443,8 @@ func (h *herdr) Adopt() (Addr, error) {
 	if id == "" {
 		return Addr{}, ErrNoPane
 	}
+	if err := h.inside(h.pid(id)); err != nil {
+		return Addr{}, err
+	}
 	return LeadAddr(id), nil
 }

@@ -160,6 +160,9 @@ munsu inbox --wait`,
 			if err != nil && (t == nil || o.DryRun) {
 				return err
 			}
+			if !o.DryRun && t.Parent == "" && t.Lead.IsZero() {
+				a.warn(noRing)
+			}
 			if t.Queued != nil {
 				a.emitQueuedStart(t, o.DryRun)
 				return nil
@@ -424,6 +427,8 @@ func (a *app) emitQueuedStart(t *task.Task, dryRun bool) {
 func inboxNext(id string) string {
 	return "munsu inbox " + id + " --wait --timeout " + ui.Dur(startWait)
 }
+
+const noRing = "munsu cannot prove that it runs in a pane it can ring, so messages only wait in your inbox"
 
 const inboxLands = "results land in your inbox, never in your pane"
 

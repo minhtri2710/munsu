@@ -220,6 +220,25 @@ type deps struct {
 	// fg probes the process in the foreground of pid's terminal.
 	fg   func(pid int) (proc.Ident, error)
 	feed feeder
+	// within reports whether this munsu is process pid or runs below it.
+	within func(pid int) (bool, error)
+}
+
+// inside is nil once the pane the env names, whose process is pid, is proven the caller's own. A
+// daemon started in a pane hands the pane's variables to all it starts, so the env alone proves
+// nothing. What cannot be proven, err included, is ErrNoPane.
+func (d deps) inside(pid int, err error) error {
+	ok := false
+	if err == nil {
+		ok, err = d.within(pid)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrNoPane, err)
+	}
+	if !ok {
+		return ErrNoPane
+	}
+	return nil
 }
 
 var ErrNotInstalled = errors.New("pane host not installed")
@@ -254,7 +273,7 @@ func New(name string, h store.Home) (Host, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pane host %s: %w", name, err)
 	}
-	d := deps{execRun(callWait), proc.Probe, os.Getenv, time.Now, proc.Foreground, execFeed(callWait)}
+	d := deps{execRun(callWait), proc.Probe, os.Getenv, time.Now, proc.Foreground, execFeed(callWait), proc.Within}
 	switch name {
 	case Tmux:
 		sock := h.TmuxSock()

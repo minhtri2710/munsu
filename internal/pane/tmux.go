@@ -2,6 +2,7 @@ package pane
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -626,11 +627,12 @@ func (t *tmux) Adopt() (Addr, error) {
 		return Addr{}, ErrNoPane
 	}
 	srv := []string{t.bin, "-S", sock}
-	out, err := t.tm(srv, "show-options", "-p", "-q", "-v", "-t", pane, "@munsu_lead")
-	if err != nil {
+	out, err := t.tm(srv, "display-message", "-p", "-t", pane, "#{pane_pid} #{@munsu_lead}")
+	p, v, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	pid, perr := strconv.Atoi(p)
+	if err := t.inside(pid, cmp.Or(err, perr)); err != nil {
 		return Addr{}, err
 	}
-	v := strings.TrimSpace(string(out))
 	if v == "" {
 		v = randHex()
 		if _, err := t.tm(srv, "set-option", "-p", "-t", pane, "@munsu_lead", v); err != nil {

@@ -115,7 +115,7 @@ sequenceDiagram
     end
 ```
 
-The inbox, not the pane, contains the message. A seat's busy/hold state and the host's capabilities affect when and how it is nudged. A lead without a pane can use `munsu inbox --wait`. If the watcher stops, `send` can still queue mail, but it will not be routed until the watcher is running again.
+The inbox, not the pane, contains the message. A seat's busy/hold state and the host's capabilities affect when and how it is nudged. munsu rings a lead only in the pane it can prove `munsu start` or `munsu formula run` ran in: the pane's process must be munsu's own ancestor, so a pane variable handed on by a daemon, or a pane munsu reaches through a process that cannot be traced, rings nothing, and the command says so. A daemon or `munsu serve` in the foreground of a pane does run in it, so what it starts still rings that pane. A lead without a pane can use `munsu inbox --wait`. If the watcher stops, `send` can still queue mail, but it will not be routed until the watcher is running again.
 
 Code: [`task/msg.go`](../internal/task/msg.go), [`watch/files.go`](../internal/watch/files.go), [`watch/panes.go`](../internal/watch/panes.go).
 

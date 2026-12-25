@@ -45,6 +45,9 @@ were skipped. A failed or blocked need blocks every step after it.`, Args: args(
 			if err != nil {
 				return err
 			}
+			if r.Lead == "" {
+				a.warn(noRing)
+			}
 			a.queued("the formula run waits")
 			a.emitFormula(r)
 			return nil

@@ -637,7 +637,7 @@ func retryQueued(e Env, o StartOpts) (t *Task, err error) {
 		}
 		q[i].Failure = ""
 		v := viewQueue(e, q).status(q[i])
-		t = &Task{ID: o.ID, UUID: q[i].UUID, Project: q[i].Project, Queued: &v}
+		t = &Task{ID: o.ID, UUID: q[i].UUID, Project: q[i].Project, Lead: q[i].Lead, Queued: &v}
 		if o.DryRun {
 			return nil, nil
 		}
@@ -830,6 +830,7 @@ func queueStart(e Env, t *Task, o StartOpts, resolvedHarness string, force bool)
 			if k.Lead, err = adopt(host); err != nil {
 				return nil, err
 			}
+			t.Lead = k.Lead
 		} else {
 			k.Lead = t.Lead
 		}
