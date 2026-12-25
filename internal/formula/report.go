@@ -63,6 +63,8 @@ type StepReport struct {
 	Checks  []task.CheckEvidence `json:"checks,omitempty"`
 	Files   *Files               `json:"files,omitempty"`
 	Report  *Quoted              `json:"report,omitempty"`
+	// Drop is the step's dropped hand-in.
+	Drop *DropReport `json:"dropped,omitempty"`
 	// Handed is what the steps this one needs handed on to its brief when its attempt started.
 	Handed []task.HandedOn `json:"handed_on,omitempty"`
 	// Unread is what munsu could not read of the attempt, each with the error it got.
@@ -91,6 +93,15 @@ type MergeReport struct {
 	Conflicts *Files     `json:"conflicts,omitempty"`
 	Error     *Quoted    `json:"error,omitempty"`
 	At        time.Time  `json:"at,omitzero"`
+}
+
+// DropReport is a Dropped whose error, which can hold git's words and paths, is quoted.
+type DropReport struct {
+	Sha     string    `json:"sha"`
+	Gate    string    `json:"gate"`
+	Outcome Outcome   `json:"outcome"`
+	At      time.Time `json:"at"`
+	Error   *Quoted   `json:"error,omitempty"`
 }
 
 // RunReport is a run as munsu formula status gives it to its lead.
@@ -132,6 +143,9 @@ func Report(ctx context.Context, e task.Env, id string) (*RunReport, error) {
 					v.Merge.Conflicts.Quoted = append(v.Merge.Conflicts.Quoted, task.Quote(p))
 				}
 			}
+		}
+		if d := s.Dropped; d != nil {
+			v.Drop = &DropReport{d.Sha, d.Gate, d.Outcome, d.At, cut(task.Quote(d.Error), errorCap)}
 		}
 		if p := s.Repairing; p != nil {
 			v.Repair = &RepairReport{p.Used, p.Max, p.Sha, p.State, cut(task.Quote(p.Note), errorCap)}
