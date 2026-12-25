@@ -28,7 +28,7 @@ This is the short guide. `munsu skill <topic>` prints one topic in full: `setup`
 - `silent`, `stuck`, `failed` or `nudge` (reminded twice, it still owes its hand-in or verdict): look with `munsu ls <id>/<seat>` before you act.
 - `held`: a seat sent more than 10 messages a minute; read them where the notice says, then `munsu release <id>/<seat>`. `undelivered` and `refused` name their step.
 - A council's notice: weigh the evidence, not the votes; state the decision, the dissent and what would reopen it. Reading the notice stops the council.
-- A goal of several parts: propose a plan and run it after the Human's yes: `munsu skill plan`.
+- A goal of several parts: a plan the Human approves, `munsu skill plan`.
 - Many tasks or child tasks: `munsu skill fleet`. Plugin commands: `munsu skill plugins`.
 
 ## Safety
