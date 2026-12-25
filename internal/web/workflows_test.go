@@ -324,6 +324,37 @@ func hiddenField(t *testing.T, body, name string) string {
 	return m[1]
 }
 
+// TestStepWaitsForSlot: a step over max_run_tasks shows who holds the slots, on the run page, the
+// board and in the tree, and needs nobody.
+func TestStepWaitsForSlot(t *testing.T) {
+	r := newActionRig(t)
+	browser := client(t)
+	was, err := os.ReadFile(r.h.Config())
+	noErr(t, err)
+	noErr(t, os.WriteFile(r.h.Config(), append(was, "max_run_tasks: 1\n"...), 0o600))
+	id := task.NewUUID()
+	noErr(t, os.MkdirAll(r.h.FormulaRuns(id), 0o700))
+	noErr(t, store.WriteYAML(r.h.FormulaRuns(id, "run.yaml"), formula.Run{ID: id, Formula: "ship", Project: "app", Branch: "munsu/run-" + id, Base: r.sha, Head: r.sha, Steps: []formula.RunStep{
+		{Step: formula.Step{ID: "build", Brief: "b"}, Attempts: []formula.Attempt{{N: 1, Task: "build.1", UUID: "u1", Queued: true}}},
+		{Step: formula.Step{ID: "docs", Brief: "b"}, Attempts: []formula.Attempt{{N: 1, Task: "docs.1", UUID: "u2", Queued: true}}},
+	}}))
+	d := taskdir.Dir(r.h.Tasks("build.1"))
+	noErr(t, os.MkdirAll(string(d), 0o700))
+	noErr(t, store.WriteYAML(d.TaskYAML(), task.Task{ID: "build.1", UUID: "u1", Project: "app", Workflow: id + "/build"}))
+	noErr(t, os.WriteFile(d.LayoutYAML(), []byte("name: solo\nroles:\n  writer: {count: 1, access: write, hand_in: true}\n"), 0o600))
+	noErr(t, store.WriteYAML(r.h.Queue(), []map[string]any{{"id": "docs.1", "uuid": "u2", "brief": "b", "layout": "solo", "project": "app", "host": "tmux", "workflow": id + "/docs"}}))
+	const why = "its run is at max_run_tasks 1, with step build live"
+	for _, c := range []struct{ path, want, need string }{
+		{"/workflows/" + id, "<p class=\"note\">" + why + "</p>", "data-need=\"docs"},
+		{"/ui/tree", "\"state\":\"waits: " + why + "\",\"sha\":\"\",\"needs\":[]", "never starts by itself"},
+		{"/", "queued</dt><dd>1<", ">docs.1</a>"},
+	} {
+		if res, body := do(t, browser, r.srv, call{"GET", c.path, nil, nil}); res.StatusCode != 200 || !strings.Contains(body, c.want) || strings.Contains(body, c.need) {
+			t.Errorf("%s: %d, want %q and no %q: %s", c.path, res.StatusCode, c.want, c.need, body)
+		}
+	}
+}
+
 // TestStepsNowSettled: the tree may be older than the run, so what it says of a step that has
 // ended since never covers the run's own state.
 func TestStepsNowSettled(t *testing.T) {
