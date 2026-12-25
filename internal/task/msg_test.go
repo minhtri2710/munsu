@@ -760,7 +760,7 @@ func TestInboxStoppedRun(t *testing.T) {
 					}
 				})
 			case "post":
-				at(f.e.Sys, beforeUnindex, func() {
+				at(f.e.Sys, beforeDropEntry, func() {
 					_, err := old.Post("lead", old.NoticeKey(NoticeDecide, "", 1), "late", time.Now(), new(time.Time))
 					noErr(t, err)
 				})

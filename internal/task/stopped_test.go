@@ -225,6 +225,45 @@ func TestDoneSparseIndex(t *testing.T) {
 		}
 	})
 
+	// What an index is for may land in a record between the look that finds none and the drop of
+	// its entry: whoever drops it looks again and puts it back.
+	for _, tc := range []struct {
+		name, sub, file string
+		drop            func(f *fixture, rec string) ([]string, error)
+	}{
+		{"mail lands as StoppedMail drops the entry", doneMailDir, "seats/lead/inbox/m1", func(f *fixture, rec string) (names []string, err error) {
+			mail, err := StoppedMail(f.e)
+			for _, g := range mail {
+				names = append(names, filepath.Base(g.Path))
+			}
+			return names, err
+		}},
+		{"an apply lands as DonePendingApply drops the entry", donePendingApplyDir, "pending-apply.yaml", func(f *fixture, rec string) ([]string, error) { return DonePendingApply(f.e) }},
+		{"mail lands as a stop settles the record", doneMailDir, "seats/lead/inbox/m1", func(f *fixture, rec string) ([]string, error) {
+			rt, err := openDone(f.e)
+			noErr(t, err)
+			defer rt.Close()
+			settleDone(rt, f.e, "t1", rec)
+			return []string{rec}, nil
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			const rec = "t1.1700000000"
+			f.stoppedDir(rec, "t1")
+			once(f.e.Sys, beforeDropEntry, func() {
+				f.stoppedDir(rec, "t1", tc.file)
+				markDoneSubIndex(f.e, tc.sub, rec)
+			})
+			names, err := tc.drop(f, rec)
+			noErr(t, err)
+			if _, err := os.Lstat(f.e.Home.Done(tc.sub, rec)); err != nil || !slices.Equal(names, []string{rec}) {
+				t.Fatalf("names %v, entry %v; want %s listed", names, err, rec)
+			}
+		})
+	}
+
 	t.Run("multiple records per id and entries without a record", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
