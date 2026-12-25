@@ -534,6 +534,16 @@ func TestStepSeatFailed(t *testing.T) {
 	if rs, err := m.dir("a").Rounds(); err != nil || rs[len(rs)-1].Outcome != taskdir.RoundOpen {
 		t.Fatalf("rounds %+v, %v", rs, err)
 	}
+	noErr(t, m.dir("a").Seat("reviewer-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass}))
+	m.want("a", StateRunning)
+	fail("soldier-1", harness.FailedLimit, true)
+	m.want("a", StateHeld, "/soldier-1: ")
+	st, _, err := m.dir("a").Seat("soldier-1").ReadSeat()
+	noErr(t, err)
+	in := m.dir("a").Seat("soldier-1").AnsweredHandin()
+	noErr(t, os.MkdirAll(in, 0o700))
+	noErr(t, m.dir("a").WriteYAML(filepath.Join(in, "h1"), taskdir.Answer{Handin: taskdir.Handin{Sha: sha, Gen: st.Gen}, Result: "ok"}))
+	m.want("a", StateRunning)
 	m.round("a", sha, taskdir.RoundPass)
 	m.pump()
 	m.want("a", StateDone)
