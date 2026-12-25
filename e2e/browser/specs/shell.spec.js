@@ -106,12 +106,20 @@ test("a view opened on a stream serve has dropped comes live on a new one", asyn
   expect(at.length, "streams after two 404s").toBe(3);
   expect(at[2] - at[1]).toBeGreaterThanOrEqual(1000);
 
+  // The list taken since ended that back-off: a later 404 waits the first step again, not 2 s.
+  refuse = 1;
+  await page.evaluate(() => { for (const e of ["offline", "online"]) window.dispatchEvent(new Event(e)); });
+  await expect.poll(async () => (await conns()).length).toBe(5);
+  await expect(live).toBeVisible();
+  const next = await conns();
+  expect(next[4] - next[3]).toBeLessThan(2000);
+
   // The answer for an old stream leaves the newer one alone.
   let release;
   held = new Promise((r) => (release = r));
   refuse = 1;
   await page.goto(chat);
-  await expect.poll(() => made).toBe(4);
+  await expect.poll(() => made).toBe(5);
   await page.evaluate(() => { for (const e of ["offline", "online"]) window.dispatchEvent(new Event(e)); });
   await expect.poll(async () => (await conns()).length).toBe(2);
   release();

@@ -321,12 +321,13 @@ test("a CLI stop updates the open task page", async ({ page, rig }, info) => {
   for (const view of [page, act]) await view.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(tab(page).locator("[id$=__task-state] .pill").first()).toHaveText("stopped", { timeout: 20_000 });
   await expect(act.locator(".activity-rows")).toContainText("task.stopped");
+  // The journal ends after its last row.
+  await expect(tab(page).locator("[id$=__journal-h] [data-status]")).toHaveText("stopped");
   const events = await (await page.request.get(rig.base + "/tasks/" + id + "/events")).json();
   const seqs = view => tab(view).locator(".journal-row").evaluateAll(rows => rows.map(row => Number(row.dataset.seq)));
   expect(await seqs(page)).toEqual(events.events.map(e => e.seq));
   expect((await seqs(act)).reverse()).toEqual(await seqs(page));
   await act.close();
-  await expect(tab(page).locator("[id$=__journal-h] [data-status]")).toHaveText("stopped");
   await expect(tab(page).locator("[id$=__outcome]")).not.toContainText("would stop");
   await expect(tab(page).getByRole("button", { name: "Stop " + id })).toHaveCount(0);
   await expect(tab(page).getByRole("button", { name: "Open a review round" })).toHaveCount(0);

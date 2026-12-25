@@ -133,6 +133,9 @@ test("the changes panel shows a hand-in and decides it", async ({ page, rig }, i
   }
   const { uuid } = await (await page.request.get(rig.base + "/tasks/" + id + "/changes")).json();
   rig.munsu("stop", id, "--discard");
+  // A stream's first tree can be a second old, and one with the run still live takes the uuid off the tab.
+  const { runs } = await (await page.request.get(rig.base + "/ui/tree")).json();
+  expect(runs.filter((r) => r.uuid === uuid && r.live)).toEqual([]);
   await page.goto(handin + "?uuid=" + uuid);
   await expect(panel.getByRole("button", { name: /notes\.txt/ })).toContainText("+2");
   await expect(panel).toContainText("stopped");

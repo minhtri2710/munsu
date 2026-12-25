@@ -236,7 +236,10 @@ test("an answer about another generation steers and stops nothing", async ({ pag
 test("a busy seat with no readable session takes a steer and no stop", async ({ page, rig }, info) => {
   const id = "busy." + info.project.name;
   const box = await composer(page, rig, id);
-  const hook = (state) => fs.writeFileSync(path.join(rig.munsuHome, "tasks", id, "seats", "soldier-1", "rw", "busy"), "gen=1 state=" + state + "\n");
+  const busy = path.join(rig.munsuHome, "tasks", id, "seats", "soldier-1", "rw", "busy");
+  const hook = (state) => fs.writeFileSync(busy, "gen=1 state=" + state + "\n");
+  // The fake writes the file itself as it starts, idle last.
+  await expect.poll(() => fs.existsSync(busy) && fs.readFileSync(busy, "utf8")).toBe("gen=1 state=idle\n");
   // A failed turn leaves neither the hook nor a session saying whether one runs.
   hook("failed");
   await expect(page.getByText("cannot tell whether a turn is running")).toBeVisible({ timeout: 15000 });
