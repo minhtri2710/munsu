@@ -56,6 +56,9 @@ func TestGC(t *testing.T) {
 	m.gc(false, "it is running", "munsu formula status "+m.id)
 	m.deliver("a", "a.txt", "a\n")
 	m.gc(false, "awaits your approval")
+	git(t, m.repo, "update-ref", "-d", "refs/heads/"+m.run().Branch)
+	m.gc(false, "awaits your approval")
+	git(t, m.repo, "update-ref", "refs/heads/"+m.run().Branch, m.run().Head)
 	records := func(want int, dry bool, runs ...string) {
 		t.Helper()
 		if gone, _, err := task.GC(m.e, -time.Hour, dry, runs...); err != nil || len(gone) != want {
@@ -70,7 +73,12 @@ func TestGC(t *testing.T) {
 	m.gc(false, "main does not hold its head "+head)
 	git(t, m.repo, "merge", "-q", "--squash", head)
 	git(t, m.repo, "commit", "-q", "-m", "squash")
-	m.gc(false, "main does not hold its head "+head)
+	m.gc(false, "main does not hold its head "+head, "branch -D "+branch)
+	git(t, m.repo, "branch", "-q", "-D", branch)
+	if c := m.gc(true); c.Lost != head {
+		t.Fatalf("the head that goes is not named: %+v", c)
+	}
+	git(t, m.repo, "branch", branch, head)
 	git(t, m.repo, "merge", "-q", "--no-ff", "-m", "whole", head)
 
 	seat := m.e
@@ -131,7 +139,50 @@ func TestGC(t *testing.T) {
 	m.id = other
 	m.gc(false, "its creation did not end")
 	noErr(t, os.Remove(m.e.Home.FormulaRuns(activeDir, other)))
+	noErr(t, os.Remove(m.e.Home.FormulaRuns(other, "run.lock")))
+	m.gc(true)
+	if _, err := os.Lstat(m.e.Home.FormulaRuns(other, "run.lock")); err == nil {
+		t.Fatal("a dry run made a file, so the dir is young again")
+	}
 	m.gc(false)
+}
+
+// TestLockRunRemoved: who waited on the lock of a run gc removed holds the lock that is there now,
+// so two creations of one ID never both go on.
+func TestLockRunRemoved(t *testing.T) {
+	e := task.Env{Home: store.Home{Root: t.TempDir()}}
+	dir := e.Home.FormulaRuns("r")
+	noErr(t, os.MkdirAll(dir, 0o700))
+	gc, err := lockRun(e, "r")
+	noErr(t, err)
+	opened := make(chan struct{}, 9)
+	killPoint = func(p string) {
+		if p == "locking" {
+			opened <- struct{}{}
+		}
+	}
+	t.Cleanup(func() { killPoint = func(string) {} })
+	got := make(chan *os.File)
+	go func() {
+		f, err := lockRun(e, "r")
+		if err != nil {
+			t.Error(err)
+		}
+		got <- f
+	}()
+	<-opened
+	noErr(t, os.RemoveAll(dir))
+	noErr(t, os.MkdirAll(dir, 0o700))
+	noErr(t, os.WriteFile(filepath.Join(dir, "run.lock"), nil, 0o600))
+	store.Unflock(gc)
+	f := <-got
+	defer store.Unflock(f)
+	held, err := f.Stat()
+	noErr(t, err)
+	now, err := os.Lstat(filepath.Join(dir, "run.lock"))
+	if noErr(t, err); !os.SameFile(held, now) {
+		t.Fatal("it holds the lock file that is gone")
+	}
 }
 
 // TestGCCrash: a gc cut anywhere is finished by the next, and the plan never runs again.

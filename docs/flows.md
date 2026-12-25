@@ -95,7 +95,7 @@ Each new message also rings the lead's pane once, when its agent is idle with an
 
 A run whose steps all settled well is `awaiting`: its result is the head of its branch, and nothing is merged into your branch. `munsu formula status` prints that commit, what to know before the merge (work that was dropped and is not in it, a base branch that moved, a checkout that is dirty or on another branch) and `munsu formula accept <run-id> --sha SHA`, which records your final approval of exactly that commit. Only the lead approves, never a seat. The run is then `done` and status prints the merge command. munsu never runs it, never writes your branch and never pushes. After the merge, `git branch -D munsu/run-<run-id>` removes the run's branch.
 
-`munsu gc` removes an ended run older than `--older` with its branch, its plan and its mail, once your base branch holds its result. It keeps any other and says why: one that awaits your approval, has a task live or queued, or whose result your branch does not hold as it is, as after a squash merge. The stopped records of its tasks stay as long as it does.
+`munsu gc` removes an ended run older than `--older` with its branch, its plan and its mail, once your base branch holds its result or you deleted its branch; gc then names the commit that is in neither. It keeps any other and says why: one that awaits your approval, has a task live or queued, or whose branch holds what yours does not, as after a squash merge. The stopped records of its tasks stay as long as it does. Once a run is removed, a caller that gives its id again starts a new run.
 
 ### Plans
 
