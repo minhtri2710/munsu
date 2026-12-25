@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -192,6 +193,10 @@ func TestWorkflows(t *testing.T) {
 	definition := "name: ship\nvars: {topic: {}, tag: {default: alpha}}\nsteps: [{id: build, brief: 'Build ${topic} [${tag}]'}, {id: ok, kind: approval, of: build}]\n"
 	noErr(t, os.WriteFile(path, []byte(definition), 0600))
 	noErr(t, os.WriteFile(r.h.Formulas("broken.yaml"), []byte("["), 0600))
+	noErr(t, os.WriteFile(r.h.Formulas("plan-1.yaml"), []byte("name: plan-1\nplan: {id: 838a01ea-7517-4c05-a4f8-c92aba805da1, project: app, goal: 'fix <it>'}\nsteps: [{id: build, brief: b}, {id: ok, kind: approval, of: build}]\n"), 0600))
+	if _, list := do(t, browser, r.srv, call{"GET", "/workflows", nil, nil}); !strings.Contains(list[max(0, strings.Index(list, "data-plans")):], "Run plan-1</a> <p>fix &lt;it&gt;</p>") || strings.Count(list, "Run plan-1") != 1 {
+		t.Fatalf("plans are not listed apart: %s", list)
+	}
 	if _, list := do(t, browser, r.srv, call{"GET", "/workflows", nil, nil}); !strings.Contains(list, create) || !strings.Contains(list, "broken:") || strings.Contains(list, "/new/broken") {
 		t.Fatalf("formula list %s", list)
 	}
@@ -321,9 +326,40 @@ func TestStepsNowSettled(t *testing.T) {
 			t.Errorf("%s step: %+v, want %d needs", state, v, needs)
 		}
 	}
+	// A run that ended keeps its span though its record is gone; a live one is read each time.
+	ended := task.Span{Start: time.Now().Add(-3 * time.Hour), End: time.Now(), Harness: "fake", First: true}
+	s.spans.m = map[string]task.Span{"u9": ended}
+	sv := workflowView{Steps: []stepView{{ID: "look", Kind: string(formula.KindTask), State: "done", Task: "look.1", uuid: "u9"}}}
+	s.stepsNow(task.Env{Home: store.Home{Root: t.TempDir()}}, &sv)
+	if sv.Steps[0].Took != "3h 0m" || sv.Steps[0].Harness != "first agent fake" {
+		t.Errorf("ended step: %+v", sv.Steps[0])
+	}
 	// A held step says itself what it waits for.
 	v := workflowOf(&formula.Run{Steps: []formula.RunStep{{Step: formula.Step{ID: "build"}, State: formula.StateHeld, Error: "it\nconflicts"}}}, "")
 	if len(v.Needs) != 1 || v.Needs[0].Step != "build" || v.Needs[0].Text != "it conflicts" || v.Tone != "warn" || v.Steps[0].Shown != "needs you" || v.Steps[0].Tone != "warn" {
 		t.Errorf("held step: %+v", v)
+	}
+	// What munsu merged, could not merge or dropped of a run, and which steps fail it.
+	sha, merge := strings.Repeat("a", 40), strings.Repeat("d", 40)
+	at := []formula.Attempt{{N: 1, Task: "t.1", UUID: "u1"}}
+	run := &formula.Run{Branch: "munsu/run-1", Base: sha, Head: merge, Steps: []formula.RunStep{
+		{Step: formula.Step{ID: "ok"}, State: formula.StateDone, Attempts: at, Integration: &formula.Integration{UUID: "u1", Sha: sha, Merge: merge, State: formula.Merged}},
+		{Step: formula.Step{ID: "clash"}, State: formula.StateHeld, Attempts: at, Error: "it conflicts", Integration: &formula.Integration{UUID: "u1", Sha: sha, State: formula.Merging, Conflicts: []string{"a<b>\x1b[31m.go"}, Error: "it conflicts"}},
+		{Step: formula.Step{ID: "again"}, State: formula.StateRunning, Attempts: at, Integration: &formula.Integration{UUID: "u0", Sha: sha, Merge: merge, State: formula.Merged}},
+		{Step: formula.Step{ID: "gone"}, State: formula.StateDropped, Task: "t.1", Attempts: at, Error: "its task still runs", Dropped: &formula.Dropped{UUID: "u1", Sha: sha, Gate: "rv", Outcome: formula.OutcomeFail, Error: "dirty"}},
+		{Step: formula.Step{ID: "bad"}, State: formula.StateFailed},
+		{Step: formula.Step{ID: "after"}, State: formula.StateBlocked},
+	}}
+	var out strings.Builder
+	v = workflowOf(run, "")
+	noErr(t, workflowState(v).Render(t.Context(), &out))
+	for _, want := range []string{"munsu/run-1", "title=\"" + merge + "\" data-head>ddddddd<", "data-merge>merged as <span class=\"mono\" title=\"" + merge + "\">ddddddd<", "data-merge>not merged <",
+		"<span class=\"mono\">a&lt;b&gt;.go</span>", "data-dropped>rv ended fail: dropped, its work is not in this run&#39;s branch<", "/tasks/t.1/handin/" + sha, "data-need=\"gone\"", "href=\"#step-bad\">bad</a>"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("run page lacks %q: %s", want, out.String())
+		}
+	}
+	if v.Steps[2].Merge != "" || !slices.Equal(v.Failed, []string{"bad"}) {
+		t.Errorf("an old attempt's merge %q, failed %q", v.Steps[2].Merge, v.Failed)
 	}
 }

@@ -72,7 +72,7 @@ the workbench.
 | `/tasks/{id}/seats/{seat}/terminal` | A seat's terminal |
 | `/inbox`, `/tasks/{id}/inbox`, `/tasks/{id}/seats/{seat}/inbox` | Mail |
 | `/tasks/{id}/handin/{sha}` | A task with its [Changes panel](#changes-panel) at that hand-in; `?file=` opens a file's diff |
-| `/workflows`, `/workflows/new/{name}`, `/workflows/{id}` | Formulas, a new run and one run |
+| `/workflows`, `/workflows/new/{name}`, `/workflows/{id}` | Formulas and plans, a new run, and one run: the steps that fail it, its branch, what is merged, held or dropped, and each step's time and writer |
 | `/workflows/create`, `/workflows/edit/{name}` | The workflow editor |
 | `/reviews`, `/agents` | Runs with a hand-in; the seats of live runs |
 | `/activity`, `/cost`, `/search` | Events of every run; spend and budgets; text search |

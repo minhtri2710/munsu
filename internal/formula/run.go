@@ -1158,14 +1158,27 @@ func (s *RunStep) block(why string) { s.State, s.Error = StateBlocked, why }
 // State is the run's: running while a step may still move, failed once none may and one
 // failed or was blocked, or a gate ended its other outcome with no step branching on it; else
 // done.
+// fails is whether s fails r by itself: a failed task, or a gate's other outcome no step takes.
+func (r *Run) fails(s RunStep) bool {
+	return s.State == StateFailed || s.State == StateDone && s.kind().gate() && s.Outcome != outcomes[s.kind()][0] && !r.branches(s.ID, s.Outcome)
+}
+
+// Failed are the ids of the steps that fail r, without those they block.
+func (r *Run) Failed() (ids []string) {
+	for _, s := range r.Steps {
+		if r.fails(s) {
+			ids = append(ids, s.ID)
+		}
+	}
+	return ids
+}
+
 func (r *Run) State() State {
 	bad := false
 	for _, s := range r.Steps {
 		switch s.State {
-		case StateFailed, StateBlocked:
-			bad = true
-		case StateDone:
-			bad = bad || s.kind().gate() && s.Outcome != outcomes[s.kind()][0] && !r.branches(s.ID, s.Outcome)
+		case StateFailed, StateBlocked, StateDone:
+			bad = bad || s.State == StateBlocked || r.fails(s)
 		case StateSkipped:
 		case StateDropped:
 			if s.stopsDropped() {

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/beat"
@@ -24,7 +25,7 @@ import (
 const workflowsShown = 50
 
 type workflowsView struct {
-	Formulas        []formulaRow
+	Formulas, Plans []formulaRow
 	Runs            []workflowRow
 	Total, Awaiting int
 }
@@ -38,7 +39,10 @@ type workflowView struct {
 	ID, Formula, Project, State, Tone, Note string
 	Steps                                   []stepView
 	Decisions                               []decisionForm
-	// Needs are the steps whose task waits on the Human.
+	// Branch and Head are of what munsu merged of the run, and Failed the steps that fail it.
+	Branch, Head string
+	Failed       []string
+	// Needs are the steps that wait on the Human or its lead.
 	Needs   []stepNeed
 	Diagram diagramView
 }
@@ -63,7 +67,38 @@ type stepView struct {
 	// Agents and Changes are of a live task, and Harness and Took of one that started.
 	Agents                 []stepAgent
 	Changes, Harness, Took string
-	uuid                   string
+	// Merge is where the hand-in's merge into the run's branch is, MergeSha the commit it made and
+	// Conflicts the paths that stopped it. Dropped says that a hand-in will not be merged.
+	Merge, MergeSha, Dropped string
+	Conflicts                []string
+	uuid                     string
+}
+
+// spanCache keeps the span of each run that ended, which nothing changes, by its uuid.
+type spanCache struct {
+	mu sync.Mutex
+	m  map[string]task.Span
+}
+
+const spansKept = 1000
+
+func (c *spanCache) of(e task.Env, id, uuid string) (task.Span, error) {
+	c.mu.Lock()
+	sp, ok := c.m[uuid]
+	c.mu.Unlock()
+	if ok {
+		return sp, nil
+	}
+	sp, err := task.SpanOf(e, id, uuid)
+	if err == nil && !sp.End.IsZero() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.m == nil || len(c.m) >= spansKept {
+			c.m = map[string]task.Span{}
+		}
+		c.m[uuid] = sp
+	}
+	return sp, err
 }
 
 // decisionForm is an approval step awaiting the lead: it carries the run, step, attempt,
@@ -105,10 +140,15 @@ func (s *server) workflows(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, name := range names {
 		row := formulaRow{Name: name}
-		_, invalid, err := formula.Open(e.Home, name)
+		d, invalid, err := formula.Open(e.Home, name)
 		row.Edit = err == nil
 		if err := cmp.Or(err, invalid); err != nil {
 			row.Err = err.Error()
+		}
+		if d.Plan != nil {
+			row.Goal = task.Quote(oneLine(d.Plan.Goal))
+			v.Plans = append(v.Plans, row)
+			continue
 		}
 		v.Formulas = append(v.Formulas, row)
 	}
@@ -252,7 +292,7 @@ func (s *server) stepsNow(e task.Env, v *workflowView) {
 		if st.Kind != string(formula.KindTask) || st.Task == "" {
 			continue
 		}
-		sp, err := task.SpanOf(e, st.Task, st.uuid)
+		sp, err := s.spans.of(e, st.Task, st.uuid)
 		if err != nil {
 			s.cfg.Log.Printf("web: read the times of %s: %v", st.Task, err)
 		}
@@ -262,6 +302,9 @@ func (s *server) stepsNow(e task.Env, v *workflowView) {
 				end = time.Now()
 			}
 			st.Harness, st.Took = sp.Harness, took(end.Sub(sp.Start))
+			if sp.First && sp.Harness != "" {
+				st.Harness = "first agent " + sp.Harness
+			}
 		}
 		at := slices.IndexFunc(runs, func(r treeRun) bool { return r.Live && r.UUID == st.uuid })
 		if at < 0 {
@@ -335,7 +378,10 @@ func (v *workflowView) draw(run *formula.Run) {
 // workflowOf is the view of run.
 func workflowOf(run *formula.Run, note string) workflowView {
 	st := run.State()
-	v := workflowView{ID: run.ID, Formula: run.Formula, Project: run.Project, State: string(st), Tone: stepTone(st, ""), Note: note}
+	v := workflowView{ID: run.ID, Formula: run.Formula, Project: run.Project, State: string(st), Tone: stepTone(st, ""), Note: note, Branch: run.Branch, Failed: run.Failed()}
+	if run.Head != run.Base {
+		v.Head = run.Head
+	}
 	byID := map[string]formula.RunStep{}
 	for _, s := range run.Steps {
 		byID[s.ID] = s
@@ -346,7 +392,7 @@ func workflowOf(run *formula.Run, note string) workflowView {
 			kind = formula.KindTask
 		}
 		sv := stepView{ID: s.ID, Kind: string(kind), State: string(s.State), Outcome: string(s.Outcome), Tone: stepTone(s.State, s.Outcome),
-			Needs: strings.Join(s.Needs, ", "), Of: s.Of, Task: s.Task, Sha: s.Sha, Why: s.Error,
+			Needs: strings.Join(s.Needs, ", "), Of: s.Of, Task: s.Task, Sha: s.Sha, Why: task.Quote(s.Error),
 			Warn: s.State == formula.StateFailed || s.State == formula.StateBlocked}
 		if s.Join == formula.JoinAny {
 			sv.Needs += " (any)"
@@ -387,10 +433,29 @@ func workflowOf(run *formula.Run, note string) workflowView {
 		if s.Sha != "" && s.Task != "" {
 			sv.Handin = pinned("/tasks/"+url.PathEscape(s.Task)+"/handin/"+url.PathEscape(s.Sha), uuid)
 		}
+		if in := s.Integration; in != nil && in.UUID == uuid {
+			sv.Merge = map[formula.MergeState]string{formula.Merging: "merging", formula.Checking: "running the required checks", formula.Moving: "moving the branch", formula.Merged: "merged as"}[in.State]
+			if in.State == formula.Merged {
+				sv.MergeSha = in.Merge
+			} else if in.Error != "" {
+				sv.Merge = "not merged"
+			}
+			for _, p := range in.Conflicts {
+				sv.Conflicts = append(sv.Conflicts, task.Quote(p))
+			}
+		}
+		if d := s.Dropped; d != nil {
+			sv.Sha, sv.Handin = d.Sha, pinned("/tasks/"+url.PathEscape(s.Task)+"/handin/"+url.PathEscape(d.Sha), uuid)
+			sv.Dropped = d.Gate + " ended " + string(d.Outcome) + ": dropped, its work is not in this run's branch"
+			if d.Error != "" {
+				sv.Warn, v.Tone = true, "warn"
+				v.Needs = append(v.Needs, stepNeed{s.ID, oneLine(sv.Why), sv.TaskHref})
+			}
+		}
 		sv.Shown = sv.State
 		if s.State == formula.StateHeld {
 			sv.Shown, sv.Tone, sv.Warn, v.Tone = "needs you", "warn", true, "warn"
-			v.Needs = append(v.Needs, stepNeed{s.ID, oneLine(s.Error), sv.TaskHref})
+			v.Needs = append(v.Needs, stepNeed{s.ID, oneLine(sv.Why), sv.TaskHref})
 		}
 		if kind == formula.KindApproval && s.State == formula.StateRunning && s.Sha != "" && s.Task != "" {
 			sv.Shown, sv.Tone, v.Tone = "awaiting you", "warn", "warn"
@@ -422,6 +487,8 @@ func stepTone(s formula.State, o formula.Outcome) string {
 
 type formulaRow struct {
 	Name, Err string
+	// Goal is a plan's.
+	Goal string
 	// Edit is whether the editor can open it: it reads as a definition.
 	Edit bool
 }

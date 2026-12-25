@@ -15,21 +15,14 @@ templ workflowsPage(v workflowsView) {
 				if len(v.Formulas)==0 {
 					<p class="muted">No formulas in this home.</p>
 				}
-				<ul class="rows">
-					for _, f := range v.Formulas {
-						<li class="row">
-							if f.Err!="" {
-								<p class="note warn">{ f.Name + ": " + f.Err }</p>
-							} else {
-								<a class="task-id link" href={ templ.SafeURL("/workflows/new/" + f.Name) }>Run { f.Name }</a>
-							}
-							if f.Edit {
-								<p class="links"><a class="link" href={ templ.SafeURL("/workflows/edit/" + f.Name) }>Edit { f.Name }</a></p>
-							}
-						</li>
-					}
-				</ul>
+				@formulaRows(v.Formulas)
 			</section>
+			if len(v.Plans) > 0 {
+				<section class="panel" data-plans>
+					<h2>Plans</h2>
+					@formulaRows(v.Plans)
+				</section>
+			}
 			<p class="muted shown-of" role="status">
 				Formula runs: { strconv.Itoa(len(v.Runs)) }
 				if v.Total > len(v.Runs) {
@@ -73,6 +66,26 @@ templ workflowsPage(v workflowsView) {
 	}
 }
 
+templ formulaRows(rows []formulaRow) {
+	<ul class="rows">
+		for _, f := range rows {
+			<li class="row">
+				if f.Err != "" {
+					<p class="note warn">{ f.Name + ": " + f.Err }</p>
+				} else {
+					<a class="task-id link" href={ templ.SafeURL("/workflows/new/" + f.Name) }>Run { f.Name }</a>
+				}
+				if f.Goal != "" {
+					<p>{ f.Goal }</p>
+				}
+				if f.Edit {
+					<p class="links"><a class="link" href={ templ.SafeURL("/workflows/edit/" + f.Name) }>Edit { f.Name }</a></p>
+				}
+			</li>
+		}
+	</ul>
+}
+
 // workflowPage is one run: the decisions it awaits from the lead, then its steps as a graph of
 // needs, branches and gates, with each step's attempt, hand-in, why it waits and what runs next.
 templ workflowPage(v workflowView) {
@@ -110,11 +123,23 @@ templ workflowState(v workflowView) {
 						{ v.State }
 					}
 				</span>
+				if len(v.Failed) > 0 {
+					<span class="muted" data-failed>
+						failed:
+						for _, id := range v.Failed {
+							{ " " }<a class="link" href={ templ.SafeURL("#step-" + id) }>{ id }</a>
+						}
+					</span>
+				}
 			</div>
 			<dl class="task-meta">
 				<div><dt>run</dt><dd class="mono">{ v.ID }</dd></div>
 				<div><dt>project</dt><dd>{ v.Project }</dd></div>
 				<div><dt>steps</dt><dd>{ strconv.Itoa(len(v.Steps)) }</dd></div>
+				<div><dt>branch</dt><dd class="mono">{ v.Branch }</dd></div>
+				if v.Head != "" {
+					<div><dt>at</dt><dd class="mono" title={ v.Head } data-head>{ short(v.Head) }</dd></div>
+				}
 			</dl>
 			if v.Note != "" {
 				<p class="note warn">{ v.Note }</p>
@@ -200,7 +225,16 @@ templ workflowState(v workflowView) {
 							if s.Sha != "" {
 								<div><dt>hand-in</dt><dd><a class="link mono" title={ s.Sha } href={ templ.SafeURL(s.Handin) }>{ short(s.Sha) }</a></dd></div>
 							}
+							if s.Merge != "" {
+								<div><dt>run branch</dt><dd data-merge>{ s.Merge } <span class="mono" title={ s.MergeSha }>{ short(s.MergeSha) }</span></dd></div>
+							}
 						</dl>
+						if s.Dropped != "" {
+							<p class="note" data-dropped>{ s.Dropped }</p>
+						}
+						if len(s.Conflicts) > 0 {
+							<p class="note warn" data-conflicts>Conflicts in <span class="mono">{ strings.Join(s.Conflicts, ", ") }</span></p>
+						}
 						for _, a := range s.Agents {
 							<p class="links" data-agent={ a.Name }>
 								<span>{ a.Name } · { a.Harness } · { a.Label }</span>
