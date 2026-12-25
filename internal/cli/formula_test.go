@@ -106,7 +106,9 @@ func TestFormulaInputs(t *testing.T) {
 func TestFormulaText(t *testing.T) {
 	var b strings.Builder
 	formulaText(&b, &formula.Run{Steps: []formula.RunStep{{Step: formula.Step{ID: "a", Profile: "fast"}, Task: "x.2", Attempts: []formula.Attempt{{N: 1, Replaced: &formula.Replaced{Branches: []string{"munsu/x.1-soldier-1"}}}, {N: 2}}}}})
-	for _, want := range []string{"attempt 2)", "profile fast", "attempt 1 kept munsu/x.1-soldier-1"} {
+	mergeText(&b, &formula.RunReport{Run: &formula.Run{ID: "r", Head: "h1"}, State: formula.StateAwaiting, Merge: &formula.MergeCommand{Notes: []string{"n1"}}})
+	mergeText(&b, &formula.RunReport{Run: &formula.Run{ID: "r", Head: "h2"}, State: formula.StateDone, Merge: &formula.MergeCommand{Command: "git x"}})
+	for _, want := range []string{"attempt 2)", "profile fast", "attempt 1 kept munsu/x.1-soldier-1", "result h1\nnote: n1\napprove it with: munsu formula accept r --sha h1\nresult h2\nmerge it with: git x\n"} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("no %q in %q", want, b.String())
 		}
