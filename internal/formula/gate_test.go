@@ -75,7 +75,12 @@ func TestGates(t *testing.T) {
 				e, r, d := setup(t, Step{ID: "build", Brief: "b"}, Step{ID: "ci", Kind: KindCheck, Of: "build"},
 					Step{ID: "fix", Needs: []string{"ci"}, When: &When{"ci", OutcomeFail}, Brief: "fix"})
 				tc.prepare(t, d)
-				noErr(t, Advance(e, func(l Launch) { t.Fatalf("observer launched %+v", l) }))
+				// The one job is the stop of a step whose failed hand-in was dropped.
+				noErr(t, Advance(e, func(l Launch) {
+					if l != (Launch{Run: r.ID, Step: "build", Task: "build.1", UUID: "u1", Sha: sha1, Kind: KindMerge}) || tc.outcome != OutcomeFail {
+						t.Fatalf("observer launched %+v", l)
+					}
+				}))
 				s := status(t, e, r.ID, "ci")
 				if s.State != tc.state || s.Outcome != tc.outcome || !strings.Contains(s.Error, tc.why) {
 					t.Fatalf("ci %s %s %q, want %s %s %q", s.State, s.Outcome, s.Error, tc.state, tc.outcome, tc.why)

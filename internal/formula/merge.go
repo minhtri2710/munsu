@@ -99,7 +99,7 @@ func (r *Run) makeBranch(e task.Env) error {
 // approval did, as required checks alone are no review.
 func (r *Run) passed(e task.Env, s *RunStep) (sha string, by Kind) {
 	a, ok := s.current()
-	if !ok {
+	if !ok || s.Dropped != nil {
 		return "", ""
 	}
 	t, err := task.LoadAs(e, a.Task, a.UUID)
@@ -136,7 +136,11 @@ func (r *Run) merges(e task.Env) {
 	for i := range r.Steps {
 		s := &r.Steps[i]
 		in := s.Integration
-		if in != nil && in.UUID == s.uuid() && in.Error == "" && (in.State != Merged || s.State == StateRunning) {
+		if s.stopsDropped() {
+			launch(s, s.Dropped.Sha)
+			return
+		}
+		if in != nil && s.Dropped == nil && in.UUID == s.uuid() && in.Error == "" && (in.State != Merged || s.State == StateRunning) {
 			// A hand-in after the merge is merged only once it passes too.
 			if sha, _ := r.handed(e, s); in.State != Merged || sha == in.Sha {
 				launch(s, in.Sha)
@@ -182,8 +186,12 @@ func (l Launch) Merge(ctx context.Context, e task.Env) (task.StopResult, error) 
 	defer store.Unflock(lk)
 	var r *Run
 	var in *Integration
+	dropped := false
 	err = l.step(e, func(at *Run, s *RunStep, a Attempt) error {
 		if s.launch == nil || *s.launch != l || ctx.Err() != nil {
+			return nil
+		}
+		if dropped = s.Dropped != nil; dropped {
 			return nil
 		}
 		r, in = at, s.Integration
@@ -198,6 +206,9 @@ func (l Launch) Merge(ctx context.Context, e task.Env) (task.StopResult, error) 
 		}
 		return nil
 	})
+	if dropped && err == nil {
+		return l.stopDropped(ctx, e)
+	}
 	if err != nil || in == nil {
 		return none, err
 	}

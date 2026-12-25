@@ -109,7 +109,7 @@ func (s *server) workflows(w http.ResponseWriter, r *http.Request) {
 			wv := workflowOf(l.Run, "")
 			row.Formula, row.Project, row.State, row.Tone, row.Steps, row.Awaiting = wv.Formula, wv.Project, wv.State, wv.Tone, len(wv.Steps), len(wv.Decisions)
 			for _, st := range wv.Steps {
-				if st.State == string(formula.StateDone) || st.State == string(formula.StateSkipped) {
+				if st.State == string(formula.StateDone) || st.State == string(formula.StateSkipped) || st.State == string(formula.StateDropped) {
 					row.Done++
 				}
 			}
@@ -310,7 +310,7 @@ func stepTone(s formula.State, o formula.Outcome) string {
 	switch {
 	case s == formula.StateFailed || s == formula.StateBlocked:
 		return "bad"
-	case s == formula.StateDone && (o == formula.OutcomeFail || o == formula.OutcomeRejected):
+	case s == formula.StateDropped, s == formula.StateDone && (o == formula.OutcomeFail || o == formula.OutcomeRejected):
 		return "warn"
 	case s == formula.StateDone:
 		return "notice"

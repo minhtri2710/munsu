@@ -338,7 +338,7 @@ func validateGraph(steps []Step) error {
 				continue
 			}
 			out = append(out, id)
-			if n.Of != s.Of && (s.When == nil || s.When.Step != id || s.When.Outcome == outcomes[n.kind()][0]) {
+			if s.buildsOn(n, func(id string) Step { return byID[id] }) {
 				out = append(out, merged+n.Of)
 			}
 		}
@@ -368,6 +368,9 @@ func validateGraph(steps []Step) error {
 	}
 	for _, s := range steps {
 		if err := visit(s.ID); err != nil {
+			return err
+		}
+		if err := s.rests(func(id string) Step { return byID[id] }); err != nil {
 			return err
 		}
 	}
