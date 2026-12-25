@@ -314,6 +314,27 @@ func TestApply(t *testing.T) {
 	if r := l.Roles["r"]; len(r.Harness) > 0 || r.Model != "" || r.Effort != "" {
 		t.Errorf("Apply changed the layout it was called on: role r %+v", r)
 	}
+	// A profile replaces what a write role had, its unset model included, and no read role's.
+	p, err := a.Profile("fast", config.Profile{Harness: "h", Effort: "low"})
+	noErr(t, err)
+	if w, r := p.Roles["w"], p.Roles["r"]; !slices.Equal(w.Harness, config.Names{"h"}) || w.Model != "" || w.Effort != "low" || w.HarnessFrom != "profiles.fast" ||
+		!slices.Equal(r.Harness, config.Names{"p", "q"}) || r.Model != "dm" {
+		t.Errorf("Profile: writer %+v, reader %+v", w, r)
+	}
+	if w := a.Roles["w"]; w.Model != "own" {
+		t.Errorf("Profile changed the layout it was called on: role w %+v", w)
+	}
+	// Args on a read role do not stop a profile; on a write role they do.
+	for role, refused := range map[string]bool{"r": false, "w": true} {
+		withArgs := *a
+		withArgs.Roles = map[string]Role{"w": a.Roles["w"], "r": a.Roles["r"]}
+		r := withArgs.Roles[role]
+		r.Args = []string{"--limit"}
+		withArgs.Roles[role] = r
+		if _, err := withArgs.Profile("fast", config.Profile{Harness: "h"}); (err != nil) != refused || refused && !strings.Contains(err.Error(), "sets args") {
+			t.Errorf("Profile over args on role %s: %v, want refused %v", role, err, refused)
+		}
+	}
 }
 
 func TestValueSource(t *testing.T) {

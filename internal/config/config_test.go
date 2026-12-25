@@ -72,6 +72,14 @@ func TestConfig(t *testing.T) {
 		{"path-traversal required_checks name refused", "projects:\n  p:\n    required_checks:\n      - name: ../evil\n        command: [true]\n", "not a valid check name"},
 		{"duplicate required_checks name refused", "projects:\n  p:\n    required_checks:\n      - name: test\n        command: [true]\n      - name: test\n        command: [true]\n", "duplicate check name"},
 		{"empty required_checks command refused", "projects:\n  p:\n    required_checks:\n      - name: test\n        command: []\n", "command must be non-empty"},
+		{"profile loads", "profiles: {fast: {harness: claude, model: haiku, effort: low, use: small mechanical edits}}", ""},
+		{"profile without harness refused", "profiles: {fast: {use: small edits}}", "profiles.fast: harness must name a harness"},
+		{"profile without use refused", "profiles: {fast: {harness: claude}}", "profiles.fast: use must say when to pick it"},
+		{"profile with a two-line use refused", "profiles: {fast: {harness: claude, use: \"a\\nb\"}}", "profiles.fast: use must say when to pick it"},
+		{"profile with a text-direction mark in use refused", "profiles: {fast: {harness: claude, use: \"a\\u202Eb\"}}", "profiles.fast: use holds U+202E"},
+		{"profile with a bad model refused", "profiles: {fast: {harness: claude, model: 'a b', use: x}}", "profiles.fast: model and effort must match"},
+		{"profile with a bad name refused", "profiles: {Fast: {harness: claude, use: x}}", "profiles.Fast: its name must match"},
+		{"unknown profile key refused", "profiles: {fast: {harness: claude, use: x, when: y}}", "when is not a key in a profile"},
 		{"negative required_checks timeout refused", "projects:\n  p:\n    required_checks:\n      - name: test\n        command: [true]\n        timeout: -1s\n", "timeout -1s must be >= 0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

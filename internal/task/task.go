@@ -255,6 +255,8 @@ type Task struct {
 	Plugins    []string  `yaml:"plugins"`
 	// Harness is start's --harness when it gave a role its harness, so a rerun passes it again.
 	Harness string `yaml:"harness,omitempty"`
+	// Profile is the config profile its write roles were started with.
+	Profile string `yaml:"profile,omitempty"`
 	// Dynamic maps each spawned seat, retired ones included, to its spawn depth.
 	Dynamic map[string]int `yaml:"dynamic,omitempty"`
 	// Workflow is the formula run and step, <run>/<step>, whose gates this task's delivery waits

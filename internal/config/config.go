@@ -18,6 +18,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
@@ -54,6 +55,41 @@ type Config struct {
 	Projects map[string]Project
 	Prompts  []Prompt
 	Machines map[string]string `yaml:",omitempty"`
+	// Profiles are the agents a formula step may name for its write roles.
+	Profiles map[string]Profile `yaml:",omitempty"`
+}
+
+// Profile is one agent a step may run its write roles as. Use says when to pick it: a planner
+// reads it, so it is one short line.
+type Profile struct {
+	Harness, Model, Effort string `yaml:",omitempty"`
+	Use                    string `yaml:",omitempty"`
+}
+
+// maxUse bounds a profile's use note.
+const maxUse = 200
+
+// TokenPattern is the form of a harness name, a model and an effort.
+const TokenPattern = `^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,63}$`
+
+var (
+	profileRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`) })
+	tokenRE   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(TokenPattern) })
+)
+
+func (p Profile) check() string {
+	switch {
+	case !tokenRE().MatchString(p.Harness):
+		return "harness must name a harness"
+	case p.Model != "" && !tokenRE().MatchString(p.Model), p.Effort != "" && !tokenRE().MatchString(p.Effort):
+		return "model and effort must match " + tokenRE().String()
+	case strings.TrimSpace(p.Use) == "" || len(p.Use) > maxUse || strings.ContainsAny(p.Use, "\n\t"):
+		return fmt.Sprintf("use must say when to pick it, in one line of at most %d bytes", maxUse)
+	}
+	if r, ok := esc.Hidden(p.Use); ok {
+		return fmt.Sprintf("use holds %U, a character that does not show; retype the note", r)
+	}
+	return ""
 }
 
 type Prompt struct {
@@ -192,7 +228,7 @@ var places = []store.Place{
 	{T: reflect.TypeFor[Config](), Where: "at the top level"}, {T: reflect.TypeFor[Defaults](), Where: "under defaults"},
 	{T: reflect.TypeFor[Project](), Where: "in a project"}, {T: reflect.TypeFor[Role](), Where: "in a role"},
 	{T: reflect.TypeFor[Prompt](), Where: "in a prompts entry"}, {T: reflect.TypeFor[PluginConfig](), Where: "under plugins"},
-	{T: reflect.TypeFor[Pin](), Where: "in a plugin pin"}, {T: reflect.TypeFor[RequiredCheck](), Where: "in a required_checks entry"},
+	{T: reflect.TypeFor[Pin](), Where: "in a plugin pin"}, {T: reflect.TypeFor[Profile](), Where: "in a profile"}, {T: reflect.TypeFor[RequiredCheck](), Where: "in a required_checks entry"},
 }
 
 var checkNameRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`) })
@@ -247,6 +283,15 @@ func Parse(h store.Home, data []byte) (*Config, error) {
 		}
 		if err := validateRequiredChecks(h.Config(), "projects."+name+".required_checks", p.RequiredChecks); err != nil {
 			return nil, err
+		}
+	}
+	for name, p := range c.Profiles {
+		why := p.check()
+		if !profileRE().MatchString(name) {
+			why = "its name must match " + profileRE().String()
+		}
+		if why != "" {
+			return nil, badConfig{fmt.Errorf("%s: profiles.%s: %s", h.Config(), name, why), true}
 		}
 	}
 	if c.MaxTasks == 0 {

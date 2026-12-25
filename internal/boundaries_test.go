@@ -47,7 +47,7 @@ var layers = map[string][]string{
 	"internal/device":   {"internal/store"},
 	"internal/beat":     {"internal/proc", "internal/store"},
 	"internal/worktree": {"internal/proc", "internal/refusal", "internal/store"},
-	"internal/config":   {"internal/refusal", "internal/store", "internal/worktree"},
+	"internal/config":   {"internal/esc", "internal/refusal", "internal/store", "internal/worktree"},
 	"internal/taskdir":  {"internal/esc", "internal/proc", "internal/store", "internal/worktree"},
 	"internal/harness":  {"internal/asset", "internal/proc", "internal/refusal", "internal/store"},
 	"internal/layout":   {"internal/asset", "internal/config", "internal/refusal", "internal/store", "internal/taskdir", "internal/worktree"},
