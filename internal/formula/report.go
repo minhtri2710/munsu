@@ -109,6 +109,8 @@ type RunReport struct {
 	*Run
 	State State        `json:"state"`
 	Steps []StepReport `json:"steps"`
+	// Merge is how the result goes into the base branch, once every step settled well.
+	Merge *MergeCommand `json:"merge,omitempty"`
 }
 
 // Report reads run id for its lead: each step's state, what its attempt handed in and why it
@@ -156,6 +158,13 @@ func (r *Run) report(ctx context.Context, e task.Env) *RunReport {
 			v.Repair = &RepairReport{p.Used, p.Max, p.Sha, p.State, cut(task.Quote(p.Note), errorCap)}
 		}
 		out.Steps[i] = v
+	}
+	if out.State == StateAwaiting || out.State == StateDone {
+		m, err := r.MergeCommand(ctx, e)
+		if err != nil {
+			m.Notes = append(m.Notes, cut(task.Quote("munsu cannot read the project's repository: "+err.Error()), errorCap).Quoted)
+		}
+		out.Merge = &m
 	}
 	return out
 }

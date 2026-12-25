@@ -183,7 +183,7 @@ func TestSettleTransitions(t *testing.T) {
 		{"branch taken completes the run", "", map[string][]Attempt{"plan": task1("plan"), "go": gate("plan", OutcomeApproved), "build": task1("build"), "check": gate("build", OutcomePass),
 			"ship": task1("ship"), "final": task1("final"), "after": task1("after")},
 			map[string]task.QueueState{"plan": task.QueueDone, "build": task.QueueDone, "ship": task.QueueDone, "final": task.QueueDone, "after": task.QueueDone},
-			"done done done skipped done done skipped done done skipped", StateDone},
+			"done done done skipped done done skipped done done skipped", StateAwaiting},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := Run{}
@@ -588,7 +588,7 @@ func TestAdvance(t *testing.T) {
 		}
 		finish(t, f, report, task.StopCommand)
 		r = advance(t, f)
-		if r.State() != StateDone || r.Steps[3].Attempts != nil {
+		if r.State() != StateAwaiting || r.Steps[3].Attempts != nil {
 			t.Fatalf("run %s, unselected attempts %v", r.State(), r.Steps[3].Attempts)
 		}
 		if _, err := os.Stat(f.e.Home.FormulaRuns(activeDir, f.r.ID)); !os.IsNotExist(err) {

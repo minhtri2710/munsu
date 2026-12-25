@@ -80,7 +80,7 @@ func TestDrop(t *testing.T) {
 		t.Fatalf("drop %+v, brief of any %q", d, any)
 	}
 	m.deliver("any", "any.txt", "any\n")
-	if got := m.states(); got != "dropped done done skipped done" || m.run().State() != StateDone {
+	if got := m.states(); got != "dropped done done skipped done" || m.run().State() != StateAwaiting {
 		t.Fatalf("at the end: %s, run %s", got, m.run().State())
 	}
 	if got := git(t, m.repo, "ls-tree", "--name-only", m.tip()); got != "any.txt\nbase.txt\nfix.txt" {

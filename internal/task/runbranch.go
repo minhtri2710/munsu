@@ -126,3 +126,46 @@ func (b RunBranch) Merge(ctx context.Context, e Env, from, sha, id, message, aga
 	_, err = b.git(e).Run(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "--", dir, "refs/munsu/merge")
 	return nil, err
 }
+
+// Primary is how b's project stands for a merge of a commit into a branch.
+type Primary struct {
+	Path string
+	// On is the branch checked out, "" for none, and Dirty how many files are not committed.
+	On    string
+	Dirty int
+	// Base is where the branch is, "" when it is gone, and Held whether it holds the commit.
+	Base string
+	Held bool
+}
+
+// Primary reads b's project for a merge of head into the branch base.
+func (b RunBranch) Primary(ctx context.Context, e Env, base, head string) (p Primary, err error) {
+	g := b.git(e)
+	p.Path = e.Config.Projects[b.Project].Path
+	if p.On, err = g.Run(ctx, "symbolic-ref", "--short", "-q", "HEAD"); err != nil && !worktree.NoRef(err) {
+		return p, err
+	}
+	files, err := g.Files(ctx, false)
+	if err != nil {
+		return p, err
+	}
+	p.Dirty = len(files)
+	if p.Base, err = (RunBranch{b.Project, base}).Tip(ctx, e); err != nil || p.Base == "" {
+		return p, err
+	}
+	_, err = g.Run(ctx, "merge-base", "--is-ancestor", head, p.Base)
+	if p.Held = err == nil; worktree.NoRef(err) {
+		err = nil
+	}
+	return p, err
+}
+
+// Changes lists the files between base and head, and says why when the list is not whole.
+func (b RunBranch) Changes(ctx context.Context, e Env, base, head string) ([]ChangedFile, string, error) {
+	return changedFiles(ctx, b.git(e), base, head)
+}
+
+// Diff is the diff of path, one of the files Changes lists.
+func (b RunBranch) Diff(ctx context.Context, e Env, base, head, path string) (FileDiff, error) {
+	return fileDiff(ctx, b.git(e), base, head, path)
+}

@@ -295,7 +295,7 @@ type DiffLine struct {
 	T string `json:"t"`
 }
 
-// FileDiff is the diff of one file of a hand-in. Cut says what of it is left out.
+// FileDiff is the diff of one file of a hand-in, or of a formula run, which UUID names. Cut says what of it is left out.
 type FileDiff struct {
 	UUID  string      `json:"uuid"`
 	Base  string      `json:"base"`
@@ -316,16 +316,23 @@ func ChangedFileDiff(ctx context.Context, e Env, id, uuid, sha, path string) (Fi
 	if err != nil {
 		return FileDiff{}, err
 	}
-	files, _, err := changedFiles(ctx, g, t.BaseSha, sha)
+	d, err := fileDiff(ctx, g, t.BaseSha, sha, path)
+	d.UUID = t.UUID
+	return d, err
+}
+
+// fileDiff is the diff of path, one of the files changed between base and sha.
+func fileDiff(ctx context.Context, g worktree.Git, base, sha, path string) (FileDiff, error) {
+	files, _, err := changedFiles(ctx, g, base, sha)
 	if err != nil {
 		return FileDiff{}, err
 	}
 	i := slices.IndexFunc(files, func(f ChangedFile) bool { return f.Path == path && f.Unopened == "" })
 	if i < 0 {
-		return FileDiff{}, &refusal.Refusal{Why: fmt.Sprintf("%q is not a changed file of hand-in %s", path, sha), Step: "open a file from the hand-in's list"}
+		return FileDiff{}, &refusal.Refusal{Why: fmt.Sprintf("%q is not a changed file of %s", path, sha), Step: "open a file from its list"}
 	}
-	d := FileDiff{UUID: t.UUID, Base: t.BaseSha, Sha: sha, File: files[i]}
-	out, cut, err := g.RunRaw(ctx, HandInDiffCap, diffArgs(fileSpec(t.BaseSha, sha, d.File)...)...)
+	d := FileDiff{Base: base, Sha: sha, File: files[i]}
+	out, cut, err := g.RunRaw(ctx, HandInDiffCap, diffArgs(fileSpec(base, sha, d.File)...)...)
 	if err != nil {
 		return FileDiff{}, err
 	}
@@ -343,7 +350,7 @@ func ChangedFileDiff(ctx context.Context, e Env, id, uuid, sha, path string) (Fi
 		d.Cut = strings.TrimPrefix(d.Cut+"; lines over "+strconv.Itoa(fileDiffLine)+" bytes are cut", "; ")
 	}
 	if d.Cut != "" {
-		d.Cut += "; git diff " + t.BaseSha + " " + sha + " shows all of it"
+		d.Cut += "; git diff " + base + " " + sha + " shows all of it"
 	}
 	return d, nil
 }

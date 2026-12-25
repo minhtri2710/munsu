@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -133,12 +134,27 @@ over. Only the lead decides; a seat never does.`,
 		}}
 	confirm.Flags().StringVar(&request, "request", "", "the request id munsu formula approve or reject printed (required)")
 	_ = confirm.MarkFlagRequired("request")
+	var sha string
+	accept := &cobra.Command{Use: "accept <run-id> --sha SHA", Short: "Approve the result of a run",
+		Long: `Approve --sha, the result of the run <run-id>, once munsu formula status shows the run awaiting: every
+step settled well and --sha is the head of the run's branch. It prints the command that merges the
+result into the project's branch, which munsu never runs. A moved branch or another sha is refused.
+Only the lead approves, on the Human's yes; a seat never does.`,
+		Args: args(1, 1), Example: "munsu formula accept 838a01ea-7517-4c05-a4f8-c92aba805da1 --sha SHA",
+		RunE: func(c *cobra.Command, as []string) error {
+			if _, err := formula.ApproveRun(c.Context(), a.e, as[0], sha); err != nil {
+				return err
+			}
+			return a.formulaReport(c.Context(), as[0])
+		}}
+	accept.Flags().StringVar(&sha, "sha", "", "the run's head munsu formula status showed (required)")
+	_ = accept.MarkFlagRequired("sha")
 	c := group("formula", "Define and run dependency workflows", `munsu formula list
 munsu formula run release --project app --var version=1.2.0
 munsu formula status 838a01ea-7517-4c05-a4f8-c92aba805da1
 munsu formula approve 838a01ea-7517-4c05-a4f8-c92aba805da1 go --task TASK --sha SHA --revision 0
 munsu formula confirm 838a01ea-7517-4c05-a4f8-c92aba805da1 go --request ID
-munsu formula retry 838a01ea-7517-4c05-a4f8-c92aba805da1 build`, run, retry, decide(true), decide(false), confirm,
+munsu formula retry 838a01ea-7517-4c05-a4f8-c92aba805da1 build`, run, retry, decide(true), decide(false), confirm, accept,
 		&cobra.Command{Use: "list", Short: "List formulas", Args: args(0, 0), Annotations: opens(openHome),
 			Example: `munsu formula list`,
 			RunE: func(*cobra.Command, []string) error {
@@ -201,12 +217,7 @@ munsu formula retry 838a01ea-7517-4c05-a4f8-c92aba805da1 build`, run, retry, dec
 				if len(as) == 0 {
 					return a.formulaRuns()
 				}
-				r, err := formula.Report(c.Context(), a.e, as[0])
-				if err != nil {
-					return err
-				}
-				a.emit(r, func(w io.Writer) { formulaText(w, r.Run) })
-				return nil
+				return a.formulaReport(c.Context(), as[0])
 			}})
 	c.GroupID = "task"
 	return c
@@ -318,6 +329,35 @@ func (a *app) emitFormula(r *formula.Run) {
 		*formula.Run
 		State formula.State `json:"state"`
 	}{r, r.State()}, func(w io.Writer) { formulaText(w, r) })
+}
+
+// formulaReport prints run id with how its result is approved and merged.
+func (a *app) formulaReport(ctx context.Context, id string) error {
+	r, err := formula.Report(ctx, a.e, id)
+	if err != nil {
+		return err
+	}
+	a.emit(r, func(w io.Writer) {
+		formulaText(w, r.Run)
+		mergeText(w, r)
+	})
+	return nil
+}
+
+func mergeText(w io.Writer, r *formula.RunReport) {
+	if r.Merge == nil {
+		return
+	}
+	fmt.Fprintf(w, "result %s\n", r.Head)
+	for _, n := range r.Merge.Notes {
+		fmt.Fprintln(w, "note:", esc.OneLine(n))
+	}
+	if r.State == formula.StateAwaiting {
+		fmt.Fprintf(w, "approve it with: munsu formula accept %s --sha %s\n", r.ID, r.Head)
+	}
+	if r.Merge.Command != "" {
+		fmt.Fprintln(w, "merge it with:", esc.OneLine(r.Merge.Command))
+	}
 }
 
 // formulaText prints r's steps and states, a line each.

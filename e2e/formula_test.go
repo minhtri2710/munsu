@@ -210,6 +210,9 @@ func TestFormulaDiamond(t *testing.T) {
 				return read(r.fake(d, "soldier-1", "out")) == "summarize checkout\n"
 			})
 			r.must("stop", d)
+			wait("awaiting", "done", "done", "done", "done")
+			head := strings.TrimSpace(r.git(r.repo, "rev-parse", "munsu/run-"+f.ID))
+			r.must("formula", "accept", f.ID, "--sha", head)
 			wait("done", "done", "done", "done", "done")
 		})
 	}

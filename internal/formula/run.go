@@ -42,6 +42,7 @@ type Run struct {
 	BaseBranch string    `yaml:"base_branch" json:"base_branch"`
 	Base       string    `yaml:"base" json:"base"`
 	Head       string    `yaml:"head" json:"head"`
+	Approved   *Approval `yaml:"approved,omitempty" json:"approved,omitempty"`
 	Steps      []RunStep `yaml:"steps" json:"steps"`
 }
 
@@ -125,6 +126,8 @@ const (
 	StateSkipped State = "skipped"
 	// StateDropped is a task whose hand-in a gate refused and a step branched on that.
 	StateDropped State = "dropped"
+	// StateAwaiting is a run alone: every step settled well and its result awaits ApproveRun.
+	StateAwaiting State = "awaiting"
 )
 
 func (s State) settled() bool {
@@ -766,7 +769,7 @@ func (r *Run) advance(e task.Env) error {
 			return err
 		}
 	}
-	if st := r.State(); !starting && (st == StateDone || st == StateFailed && !r.retryable()) {
+	if st := r.State(); !starting && (st == StateAwaiting || st == StateDone || st == StateFailed && !r.retryable()) {
 		if err := os.Remove(e.Home.FormulaRuns(activeDir, r.ID)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -1264,6 +1267,9 @@ func (r *Run) State() State {
 	}
 	if bad {
 		return StateFailed
+	}
+	if r.Approved == nil || r.Approved.Sha != r.Head {
+		return StateAwaiting
 	}
 	return StateDone
 }

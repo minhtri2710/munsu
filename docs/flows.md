@@ -85,6 +85,10 @@ On a step held on a failed seat or at its `max_rounds`, `munsu formula retry <ru
 
 `munsu formula retry <run-id> <step> --profile P` runs the write roles of the new attempt, and of every later one, as profile P of `config.yaml`: the way out when a model does not manage a step. P needs a live pass for the step's layout, which is checked before anything changes; read roles keep their harness and model, and the formula or plan file stays as it is. It is refused for a step that is held for its merge or dropped, where a retry starts no new attempt. `munsu formula status` shows a step's profile.
 
+### The result
+
+A run whose steps all settled well is `awaiting`: its result is the head of its branch, and nothing is merged into your branch. `munsu formula status` prints that commit, what to know before the merge (work that was dropped and is not in it, a base branch that moved, a checkout that is dirty or on another branch) and `munsu formula accept <run-id> --sha SHA`, which records your final approval of exactly that commit. Only the lead approves, never a seat. The run is then `done` and status prints the merge command. munsu never runs it, never writes your branch and never pushes. After the merge, `git branch -D munsu/run-<run-id>` removes the run's branch.
+
 ### Plans
 
 A plan is a formula file with a `plan` block: its id, project and goal. munsu writes the block; no save in the editor adds, changes or removes it. A plan runs once, in its project, under its id, so a second approval finds the first run. Once it has its run it can no longer be saved, and a change is a new plan. A plan is refused while a step's layout and profile have no live pass, before anything is queued; a formula leaves that to each step's start. A plan whose id another run already took can no longer be saved or run; propose it again. The block is not proof of who wrote it: any process of your user can edit the file by hand.
