@@ -14,6 +14,9 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
+// quoted is a step's error or repair note as formula status prints it: marked as text of others.
+type quoted struct{ Quoted string }
+
 // Missing checks become runnable when the project adds a requirement after hand-in.
 // The watcher must run it once before opening review, without deciding for the lead.
 func TestFormulaTriggers(t *testing.T) {
@@ -36,7 +39,10 @@ steps:
 `)
 	type run struct {
 		ID    string
-		Steps []struct{ Task, State, Sha, Outcome, Error string }
+		Steps []struct {
+			Task, State, Sha, Outcome string
+			Error                     quoted
+		}
 	}
 	var f run
 	noErr(t, json.Unmarshal([]byte(r.must("formula", "run", "auto", "--project", "app")), &f))
@@ -48,7 +54,7 @@ steps:
 	id := f.Steps[0].Task
 	r.waitFor("hand-in awaiting configured checks", 2*time.Minute, func() bool {
 		s := status()
-		return strings.Contains(s.Steps[1].Error, "no required_checks") && s.Steps[2].State == "waiting"
+		return strings.Contains(s.Steps[1].Error.Quoted, "no required_checks") && s.Steps[2].State == "waiting"
 	})
 	sha := r.unreviewed(id)
 	r.write(h.Config(), fmt.Sprintf(`defaults: {host: tmux, worktree: git-worktree, layout: solo}
@@ -93,7 +99,10 @@ func TestFormulaDiamond(t *testing.T) {
 	r.write(munsuOf(r.home).Layouts("bare.yaml"), bare)
 	caller := r.path("caller", "fake")
 	r.write(caller, "\"$@\"\n")
-	type step struct{ ID, Task, State, Error string }
+	type step struct {
+		ID, Task, State string
+		Error           quoted
+	}
 	type run struct {
 		ID, State string
 		Steps     []step
@@ -180,7 +189,7 @@ func TestFormulaDiamond(t *testing.T) {
 			r.must(append([]string{"stop", a}, tc.stop...)...)
 			if tc.state == "failed" {
 				status := wait("failed", "failed", "blocked", "blocked", "blocked")
-				if status.Steps[0].Error == "" {
+				if status.Steps[0].Error.Quoted == "" {
 					t.Fatal("failed step has no reason")
 				}
 				noTask(b)
@@ -229,8 +238,9 @@ steps:
   - {id: dropped, kind: approval, of: drop}
 `)
 	type step struct {
-		ID, State, Outcome, Sha, Task, Error string
-		Attempts                             []struct{ N int }
+		ID, State, Outcome, Sha, Task string
+		Error                         quoted
+		Attempts                      []struct{ N int }
 	}
 	type run struct {
 		ID, State string
@@ -357,8 +367,9 @@ steps:
 			type step struct {
 				ID, Task, State, Outcome, Sha string
 				Repair                        *struct {
-					Used, Max   int
-					State, Note string
+					Used, Max int
+					State     string
+					Note      quoted
 				} `json:"repair_status"`
 			}
 			type run struct {
@@ -388,7 +399,7 @@ steps:
 				// only by the lead's restart: that fails the wait above, to be read as itself.
 				p := status().Steps[0].Repair
 				finished := p.State == "passed" && st.Gen == 2
-				interrupted := p.State == "ended" && st.Gen == 1 && strings.Contains(p.Note, "interrupted")
+				interrupted := p.State == "ended" && st.Gen == 1 && strings.Contains(p.Note.Quoted, "interrupted")
 				if p.Used != 1 || !finished && !interrupted {
 					t.Fatalf("repair %+v at generation %d\n%s", p, st.Gen, r.evidence())
 				}
