@@ -414,7 +414,7 @@ func newFixture(t testing.TB) *fixture {
 			return nil, os.ErrNotExist
 		}
 		return f.host, nil
-	}, Sys: task.OS()}
+	}, Sys: task.OS(), RunHead: formula.Head}
 	f.sys = realSys()
 	f.sys.useWaker = false
 	f.sys.now, f.sys.sleep, f.sys.log = func() time.Time { f.cmu.Lock(); defer f.cmu.Unlock(); return f.clock }, func(time.Duration) {}, log.New(os.Stderr, "", log.LstdFlags)

@@ -238,8 +238,8 @@ func (d Definition) validate(name string) error {
 	return nil
 }
 
-// validateGraph checks every reference, field and type of steps, and that needs and of make no
-// cycle, before anything runs; a run's frozen steps are checked again each time it is read.
+// validateGraph checks every reference, field and type of steps, and that no step waits on itself,
+// before anything runs; a run's frozen steps are checked again each time it is read.
 func validateGraph(steps []Step) error {
 	if len(steps) == 0 || len(steps) > maxSteps {
 		return fmt.Errorf("define 1 to %d steps", maxSteps)
@@ -317,27 +317,57 @@ func validateGraph(steps []Step) error {
 			}
 		}
 	}
-	onPath, done := map[string]bool{}, map[string]bool{}
-	var visit func(Step) error
-	visit = func(s Step) error {
-		if onPath[s.ID] {
-			return fmt.Errorf("dependency cycle at step %q", s.ID)
+	// A step after a task step, or after a gate it passed, starts once that step is merged, which waits
+	// on all its gates; merged+id stands for that. A gate itself waits for the hand-in alone.
+	const merged = "+"
+	waits := func(at string) (out []string) {
+		if id, ok := strings.CutPrefix(at, merged); ok {
+			out = append(out, id)
+			for _, g := range steps {
+				if g.Of == id {
+					out = append(out, g.ID)
+				}
+			}
+			return out
 		}
-		if done[s.ID] {
+		s := byID[at]
+		for _, id := range s.Needs {
+			n := byID[id]
+			if n.kind() == KindTask {
+				out = append(out, merged+id)
+				continue
+			}
+			out = append(out, id)
+			if n.Of != s.Of && (s.When == nil || s.When.Step != id || s.When.Outcome == outcomes[n.kind()][0]) {
+				out = append(out, merged+n.Of)
+			}
+		}
+		if s.Of != "" {
+			out = append(out, s.Of)
+		}
+		return out
+	}
+	onPath, done := map[string]bool{}, map[string]bool{}
+	var visit func(string) error
+	visit = func(at string) error {
+		if onPath[at] {
+			return fmt.Errorf("dependency cycle at step %q; a gate cannot wait on a step that needs the step it gates", strings.TrimPrefix(at, merged))
+		}
+		if done[at] {
 			return nil
 		}
-		onPath[s.ID] = true
-		for _, id := range s.edges() {
-			if err := visit(byID[id]); err != nil {
+		onPath[at] = true
+		for _, next := range waits(at) {
+			if err := visit(next); err != nil {
 				return err
 			}
 		}
-		delete(onPath, s.ID)
-		done[s.ID] = true
+		delete(onPath, at)
+		done[at] = true
 		return nil
 	}
 	for _, s := range steps {
-		if err := visit(s); err != nil {
+		if err := visit(s.ID); err != nil {
 			return err
 		}
 	}

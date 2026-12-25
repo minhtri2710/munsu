@@ -299,7 +299,6 @@ func planStart(e Env, o StartOpts) (*startPlan, error) {
 	t := &Task{ID: o.ID, UUID: cmp.Or(o.UUID, NewUUID()), Project: o.Project, Host: e.Config.Host(o.Project), Parent: o.parent, BudgetRun: o.budgetRun,
 		Plugins: e.Plugins.Active(o.Project)}
 	if o.queued != nil {
-		t.BudgetRun = o.queued.BudgetRun
 		t.UUID, t.Host, t.Lead, t.Workflow = o.queued.UUID, o.queued.Host, o.queued.Lead, o.queued.Workflow
 	}
 	var err error
@@ -325,6 +324,12 @@ func planStart(e Env, o StartOpts) (*startPlan, error) {
 			return nil, err
 		}
 		t.Profile = o.Profile
+	}
+	// The config can have changed since the run was made.
+	if o.queued != nil && o.queued.Workflow != "" {
+		if err := t.canStep(e); err != nil {
+			return nil, err
+		}
 	}
 	if caps := t.scopes(e, []string{""}); len(caps) > 0 && t.startsInPane() {
 		return nil, budgetStop(caps[0].Scope, "unknown spend for unmetered pane in "+t.ID, "use a headless layout")
@@ -402,7 +407,12 @@ func createStart(ctx context.Context, e Env, o StartOpts, p *startPlan, council 
 	if o.fork != nil {
 		configured = o.fork.baseBranch
 	}
-	if err := t.startBase(ctx, e, configured, again); err != nil {
+	if t.Workflow != "" {
+		err = t.runBase(ctx, e, again)
+	} else {
+		err = t.startBase(ctx, e, configured, again)
+	}
+	if err != nil {
 		return nil, err
 	}
 	if o.fork != nil {
@@ -607,6 +617,46 @@ func (t *Task) startBaseFast(primary, configuredBase string) (branch, sha string
 		return "", "", false
 	}
 	return branch, sha, true
+}
+
+// Base is the branch a task of project started now is based on, and its commit.
+func Base(ctx context.Context, e Env, project, again string) (branch, sha string, err error) {
+	t := &Task{Project: project, Layout: &layout.Layout{}}
+	err = t.startBase(ctx, e, "", again)
+	return t.BaseBranch, t.BaseSha, err
+}
+
+// runBase is startBase of a step of a formula run: the commit the run recorded, while its branch in
+// git is there. A merge can move both between the two reads, so a difference is read again once.
+func (t *Task) runBase(ctx context.Context, e Env, again string) error {
+	for try := 0; ; try++ {
+		h, err := t.runHead(e)
+		if err != nil {
+			return err
+		}
+		t.BaseSha = ""
+		if err := t.startBase(ctx, e, h.Branch, again); err != nil && t.BaseSha != "" {
+			return err
+		}
+		if t.BaseSha != "" && (t.BaseSha == h.Sha || t.BaseSha == h.Next) {
+			t.BaseSha = h.Sha
+			return nil
+		}
+		if try > 0 {
+			return h.Moved(e, t.Project, t.BaseSha, "run "+again)
+		}
+	}
+}
+
+// Moved is the refusal of a run branch of project found at tip, "" when it is gone, in place of the
+// commit munsu left it at; then is what to do once it is back.
+func (h RunHead) Moved(e Env, project, tip, then string) error {
+	at := "is at " + tip
+	if tip == "" {
+		at = "is gone"
+	}
+	return &refusal.Refusal{Why: fmt.Sprintf("branch %s %s, and munsu left it at %s, so something else moved it", h.Branch, at, h.Sha),
+		Step: fmt.Sprintf("put it back with git -C %s update-ref --no-deref refs/heads/%s %s, which drops what is there now, then %s", ShellArg(e.Config.Projects[project].Path), h.Branch, h.Sha, then)}
 }
 
 // startBase sets t's base, branch base or else the project's, and refuses a seat branch of t.ID.
@@ -1137,14 +1187,18 @@ func RunLayout(e Env, project, name string) (*layout.Layout, error) {
 		return nil, err
 	}
 	l = l.Apply(e.Config, project)
-	switch t := (&Task{Project: project, Layout: l}); {
+	return l, (&Task{Project: project, Layout: l}).canStep(e)
+}
+
+func (t *Task) canStep(e Env) error {
+	switch l := t.Layout; {
 	case l.Standing:
-		return nil, &refusal.Refusal{Why: "layout " + l.Name + " is standing, so a step with it never ends", Step: "name a layout that is not standing on the step"}
+		return &refusal.Refusal{Why: "layout " + l.Name + " is standing, so a step with it never ends", Step: "name a layout that is not standing on the step"}
 	case t.direct(e):
-		return nil, &refusal.Refusal{Why: fmt.Sprintf("a writer of layout %s works in the primary checkout of project %s, and the steps of a run work apart from it", l.Name, project),
-			Step: fmt.Sprintf("set projects.%s.worktree to git-worktree with %s, or name a layout whose write roles set worktree: git-worktree", project, EditConfig)}
+		return &refusal.Refusal{Why: fmt.Sprintf("a writer of layout %s works in the primary checkout of project %s, and the steps of a run work apart from it", l.Name, t.Project),
+			Step: fmt.Sprintf("set projects.%s.worktree to git-worktree with %s, or name a layout whose write roles set worktree: git-worktree", t.Project, EditConfig)}
 	}
-	return l, nil
+	return nil
 }
 
 // ResolveLayoutHarness normally defers layout and live-pass errors to each

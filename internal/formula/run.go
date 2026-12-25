@@ -2,6 +2,7 @@ package formula
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -34,8 +35,14 @@ type Run struct {
 	// is one run whoever asks. A replay must name the same.
 	Asked string `yaml:"asked,omitempty" json:"-"`
 	// Lead is the pane the run's tasks report to, adopted when the run was made.
-	Lead  string    `yaml:"lead,omitempty" json:"-"`
-	Steps []RunStep `yaml:"steps" json:"steps"`
+	Lead string `yaml:"lead,omitempty" json:"-"`
+	// Branch is the run's own, made at Base, where BaseBranch was, and Head the commit munsu moved it
+	// to last: the authority, as a seat can move the branch.
+	Branch     string    `yaml:"branch" json:"branch"`
+	BaseBranch string    `yaml:"base_branch" json:"base_branch"`
+	Base       string    `yaml:"base" json:"base"`
+	Head       string    `yaml:"head" json:"head"`
+	Steps      []RunStep `yaml:"steps" json:"steps"`
 }
 
 // RunStep is a frozen step and its attempts, oldest first. A task step's attempt is a queued
@@ -53,6 +60,8 @@ type RunStep struct {
 	Repairs   []Repair      `yaml:"repairs,omitempty" json:"-"`
 	Ended     *RepairEnd    `yaml:"repair_end,omitempty" json:"-"`
 	Repairing *RepairStatus `yaml:"-" json:"repair_status,omitempty"`
+	// Integration is the last merge of a task step's hand-in into the run's branch.
+	Integration *Integration `yaml:"integration,omitempty" json:"integration,omitempty"`
 	// Pending is an approval step's decision the lead requested and has not confirmed.
 	Pending *Pending `yaml:"pending,omitempty" json:"pending,omitempty"`
 	Task    string   `yaml:"-" json:"task,omitempty"`
@@ -98,8 +107,10 @@ const (
 	StatePending State = "pending"
 	// StateRunning is a task that runs or has a stop apply pending, or a gate awaiting its outcome.
 	StateRunning State = "running"
-	StateDone    State = "done"
-	StateFailed  State = "failed"
+	// StateHeld is a task whose passed hand-in munsu could not merge or stop, and Error says why.
+	StateHeld   State = "held"
+	StateDone   State = "done"
+	StateFailed State = "failed"
 	// StateBlocked can never run: a need failed or was blocked, or ended a gate's other outcome.
 	StateBlocked State = "blocked"
 	// StateSkipped is a branch not taken: its when did not hold, or its needs were skipped.
@@ -222,7 +233,7 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 	for _, s := range steps {
 		r.Steps = append(r.Steps, RunStep{Step: s})
 	}
-	handsIn := map[string]bool{}
+	handsIn, reviewed := map[string]bool{}, map[string]bool{}
 	for i, s := range steps {
 		if s.kind() != KindTask {
 			continue
@@ -234,6 +245,7 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 		for _, role := range l.Roles {
 			handsIn[s.ID] = handsIn[s.ID] || role.HandIn
 		}
+		reviewed[s.ID] = l.Reviews()
 		as := [2]string{s.Layout, s.Profile}
 		h, ok := harnesses[as]
 		if !ok {
@@ -259,6 +271,16 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 		if s.kind().gate() && !handsIn[s.Of] {
 			return nil, &refusal.Refusal{Why: fmt.Sprintf("step %q gates step %q, whose layout has no hand-in role, so there is no commit to judge", s.ID, s.Of), Step: "drop the gate, or name a layout with a hand-in role on the step"}
 		}
+	}
+	for _, s := range steps {
+		if handsIn[s.ID] && !reviewed[s.ID] && !slices.ContainsFunc(steps, func(g Step) bool {
+			return g.Of == s.ID && (g.kind() == KindApproval || g.kind() == KindReview && g.Trigger)
+		}) {
+			return nil, &refusal.Refusal{Why: fmt.Sprintf("the layout of step %q opens no review of its own, so its work would never be merged", s.ID), Step: fmt.Sprintf("add a step with kind: review, of: %s and trigger: true, or one with kind: approval", s.ID)}
+		}
+	}
+	if err := r.base(context.Background(), e); err != nil {
+		return nil, err
 	}
 	if r.Lead, err = task.AdoptLead(e, r.Project, layouts); err != nil {
 		return nil, err
@@ -295,6 +317,8 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 	// its lock stay: another creation of the ID may wait on them. A run.yaml that cannot be removed
 	// is a run, so the caller gets it with the error.
 	undo := func(err error) (*Run, error) {
+		// A branch that is not where the run made it is not the run's to delete.
+		r.branch().Move(context.Background(), e, r.Base, "")
 		if rerr := os.Remove(e.Home.FormulaRuns(id, "run.yaml")); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
 			return r, errors.Join(err, rerr)
 		}
@@ -461,6 +485,9 @@ func Runs(e task.Env, n int) ([]Listed, int, error) {
 
 // read settles r from the queue's progress of each queued task attempt.
 func (r *Run) read(e task.Env) error {
+	if err := r.branched(); err != nil {
+		return err
+	}
 	var refs []task.TaskRef
 	for _, s := range r.Steps {
 		if a, ok := s.current(); ok && s.kind() == KindTask && a.Queued {
@@ -486,6 +513,7 @@ func (r *Run) read(e task.Env) error {
 		return err
 	}
 	r.repairs(e)
+	r.merges(e)
 	return nil
 }
 
@@ -645,12 +673,7 @@ func (r *Run) advance(e task.Env) error {
 		if a.Queued && !(added && !s.last.Absent && (s.last.State == task.QueuePending || s.last.State == task.QueueBlocked)) {
 			continue
 		}
-		k := task.QueueTask{TaskRef: task.TaskRef{ID: a.Task, UUID: a.UUID}, Brief: s.Brief, Layout: s.Layout, Profile: s.Profile, Harness: s.Harness}
-		if r.gated(s.ID) {
-			k.Workflow = r.ID + "/" + s.ID
-		} else {
-			k.BudgetRun = r.ID
-		}
+		k := task.QueueTask{TaskRef: task.TaskRef{ID: a.Task, UUID: a.UUID}, Brief: s.Brief, Layout: s.Layout, Profile: s.Profile, Harness: s.Harness, Workflow: r.ID + "/" + s.ID}
 		for _, id := range s.Needs {
 			if n := r.Steps[stepIndex(r.Steps, id)]; n.kind() == KindTask && n.State != StateSkipped {
 				if na, ok := n.current(); ok {
@@ -661,6 +684,12 @@ func (r *Run) advance(e task.Env) error {
 		batch = append(batch, k)
 	}
 	if len(batch) > 0 {
+		if !r.queued() {
+			if err := r.makeBranch(e); err != nil {
+				return err
+			}
+			killPoint("branched")
+		}
 		if err := task.EnqueueBatch(e, r.Project, r.Lead, batch); err != nil {
 			return err
 		}
@@ -753,8 +782,10 @@ func (s RunStep) CheckRetry() error {
 	switch {
 	case s.kind() != KindTask:
 		return fmt.Errorf("step %q is a %s step; retry the task step %q it gates", s.ID, s.kind(), s.Of)
+	case s.State == StateHeld:
+		return nil
 	case s.State != StateFailed:
-		return fmt.Errorf("step %q is %s; only a failed task step is retried", s.ID, s.State)
+		return fmt.Errorf("step %q is %s; only a failed or held task step is retried", s.ID, s.State)
 	case !s.last.Final && !s.last.Absent:
 		return fmt.Errorf("step %q task %s may still act or cannot be read (%s); munsu ls %s says where it is", s.ID, s.Task, s.last.Error, s.Task)
 	}
@@ -765,7 +796,7 @@ func (s RunStep) CheckRetry() error {
 }
 
 // Retry starts a new attempt of the task step step of run id, whose current attempt failed for
-// good or is gone, as a cancel leaves it. An attempt that may still act, or whose end cannot be
+// good or is gone, as a cancel leaves it; one that is held keeps its attempt and is merged again. An attempt that may still act, or whose end cannot be
 // read, is never replaced.
 func Retry(e task.Env, id, step, attempt string) (*Run, error) {
 	var out *Run
@@ -784,7 +815,13 @@ func Retry(e task.Env, id, step, attempt string) (*Run, error) {
 		if err := s.CheckRetry(); err != nil {
 			return err
 		}
-		if err := s.again(e, strings.ReplaceAll(r.ID, "-", ""), i); err != nil {
+		var err error
+		if s.State == StateHeld {
+			err = s.Integration.again(r, s)
+		} else {
+			err = s.again(e, strings.ReplaceAll(r.ID, "-", ""), i)
+		}
+		if err != nil {
 			return err
 		}
 		if err := r.write(e); err != nil {
@@ -796,6 +833,7 @@ func Retry(e task.Env, id, step, attempt string) (*Run, error) {
 		if err := r.advance(e); err != nil {
 			return err
 		}
+		store.WakeWatch(e.Home)
 		out = r
 		return nil
 	})
@@ -920,6 +958,12 @@ func (s *RunStep) settle(r *Run, progress func(task.TaskRef) task.QueueProgress,
 	default:
 		s.progress(a, p)
 	}
+	if in := s.Integration; s.State == StateRunning && in != nil && in.UUID == a.UUID && in.Error != "" {
+		// A new hand-in is judged and merged on its own.
+		if sha, err := handin(task.TaskRef{ID: a.Task, UUID: a.UUID}); err != nil || sha == in.Sha {
+			s.State, s.Error = StateHeld, in.Error
+		}
+	}
 }
 
 // selection sets s's state from its needs alone: waiting, skipped, blocked, or ready once s runs.
@@ -942,6 +986,9 @@ func (s *RunStep) selection(r *Run) {
 			skipped++
 		case !n.State.settled():
 			waiting = true
+		case n.kind().gate() && s.Of != n.Of && n.Outcome == outcomes[n.kind()][0] && (s.When == nil || *s.When != When{id, outcomes[n.kind()][1]}):
+			// What passed is there to build on once it is merged.
+			waiting = waiting || !of(n.Of).State.settled()
 		}
 	}
 	switch {
@@ -970,7 +1017,7 @@ func (s *RunStep) gate(r *Run, a Attempt, ok bool, handin func(task.TaskRef) (st
 	case o.State == StateFailed || o.State == StateBlocked:
 		s.block(s.Of + " " + string(o.State))
 		return
-	case o.State != StateRunning && o.State != StateDone:
+	case o.State != StateRunning && o.State != StateHeld && o.State != StateDone:
 		s.State = StateWaiting
 		return
 	}

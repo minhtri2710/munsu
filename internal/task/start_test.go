@@ -37,6 +37,13 @@ func TestStartBaseFast(t *testing.T) {
 		t.Fatalf("startBaseFast with unrelated seat branch = (%q, %v), want (%s, true)", sha, ok, wantSha)
 	}
 
+	// A formula run's branch is no seat's of a task with id run, whose own seat branch still is.
+	runBranch := "munsu/run-838a01ea-7517-4c05-a4f8-c92aba805da1"
+	git(t, f.primary, "branch", runBranch, wantSha)
+	if _, _, ok := (&Task{ID: "run"}).startBaseFast(f.primary, ""); !ok || isSeatBranch("run", runBranch) || !isSeatBranch("run", seatBranch("run", "soldier-1")) {
+		t.Fatalf("a run's branch is taken for a seat's of task run")
+	}
+
 	// Packed-refs resolution works when loose ref is packed, and conflicting packed seat branch falls back.
 	git(t, f.primary, "pack-refs", "--all")
 	if _, sha, ok := tk.startBaseFast(f.primary, ""); !ok || sha != wantSha {

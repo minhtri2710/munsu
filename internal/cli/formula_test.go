@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -48,8 +49,15 @@ func TestFormulaInputs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
-			write(t, r.h.Layouts("solo.yaml"), []byte("name: solo\nroles:\n  soldier: {count: 1, access: write, hand_in: true, worktree: git-worktree, harness: claude, prompt: soldier.md}\n"))
+			write(t, r.h.Layouts("solo.yaml"), []byte("name: solo\nroles:\n  soldier: {count: 1, access: write, hand_in: true, worktree: git-worktree, harness: claude, prompt: soldier.md}\n  reviewer: {count: 1, access: read, harness: claude, prompt: reviewer.md}\n"))
 			write(t, r.h.Formulas("flow.yaml"), []byte(tc.raw))
+			if tc.command == "run" && tc.want == "" {
+				for _, a := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.name=h", "-c", "user.email=h@x", "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "i"}} {
+					if out, err := exec.Command("git", append([]string{"-C", r.home}, a...)...).CombinedOutput(); err != nil {
+						t.Fatalf("git %v: %v: %s", a, err, out)
+					}
+				}
+			}
 			args := []string{"formula", tc.command}
 			if tc.seat != "" {
 				t.Setenv("MUNSU_TASK", "fix.login")

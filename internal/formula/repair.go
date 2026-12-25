@@ -278,24 +278,7 @@ func (l Launch) repair(ctx context.Context, e task.Env) error {
 	var trees []string
 	var claimed int
 	var p *RepairStatus
-	// step runs f on l's task step, while l is still its current attempt.
-	step := func(f func(r *Run, s *RunStep, a Attempt) error) error {
-		return locked(e, l.Run, func(r *Run) error {
-			if err := r.read(e); err != nil {
-				return err
-			}
-			i := stepIndex(r.Steps, l.Step)
-			if i < 0 {
-				return nil
-			}
-			s := &r.Steps[i]
-			a, ok := s.current()
-			if !ok || a.UUID != l.UUID {
-				return nil
-			}
-			return f(r, s, a)
-		})
-	}
+	step := func(f func(r *Run, s *RunStep, a Attempt) error) error { return l.step(e, f) }
 	err := step(func(r *Run, s *RunStep, a Attempt) error {
 		if s.launch == nil || *s.launch != l {
 			return nil

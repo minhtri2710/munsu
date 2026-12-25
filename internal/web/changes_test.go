@@ -126,6 +126,7 @@ func TestChangesRoutes(t *testing.T) {
 		{Step: formula.Step{ID: "go", Kind: formula.KindApproval, Of: "build"}},
 	}}
 	noErr(t, os.MkdirAll(r.h.FormulaRuns(run.ID), 0o700))
+	run.Branch, run.Base, run.Head = "munsu/run-"+run.ID, strings.Repeat("b", 40), strings.Repeat("b", 40)
 	noErr(t, store.WriteYAML(r.h.FormulaRuns(run.ID, "run.yaml"), run))
 	tk.Workflow = run.ID + "/build"
 	noErr(t, store.WriteYAML(taskdir.Dir(r.h.Tasks("fix.login")).TaskYAML(), tk))

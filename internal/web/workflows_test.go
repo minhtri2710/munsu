@@ -28,6 +28,7 @@ func repairing(t *testing.T, h store.Home) formula.Run {
 	}}
 	run.Steps[0].Repairs = []formula.Repair{{UUID: "u2", Sha: sha, Tree: sha, Gen: 1}}
 	noErr(t, os.MkdirAll(h.FormulaRuns(run.ID), 0o700))
+	run.Branch, run.Base, run.Head = "munsu/run-"+run.ID, strings.Repeat("b", 40), strings.Repeat("b", 40)
 	noErr(t, store.WriteYAML(h.FormulaRuns(run.ID, "run.yaml"), run))
 	d := taskdir.Dir(h.Tasks("build.2"))
 	noErr(t, os.MkdirAll(string(d.Seat("writer-1")), 0o700))
@@ -62,6 +63,7 @@ func TestWorkflows(t *testing.T) {
 		{Step: formula.Step{ID: "go", Kind: formula.KindApproval, Of: "build"}},
 	}}
 	noErr(t, os.MkdirAll(r.h.FormulaRuns(run.ID), 0o700))
+	run.Branch, run.Base, run.Head = "munsu/run-"+run.ID, strings.Repeat("b", 40), strings.Repeat("b", 40)
 	noErr(t, store.WriteYAML(r.h.FormulaRuns(run.ID, "run.yaml"), run))
 	d := taskdir.Dir(r.h.Tasks("build.1"))
 	noErr(t, os.MkdirAll(string(d), 0o700))
@@ -187,7 +189,7 @@ func TestWorkflows(t *testing.T) {
 	const create = "/workflows/new/ship"
 	noErr(t, os.MkdirAll(r.h.Formulas(), 0700))
 	path := r.h.Formulas("ship.yaml")
-	definition := "name: ship\nvars: {topic: {}, tag: {default: alpha}}\nsteps: [{id: build, brief: 'Build ${topic} [${tag}]'}]\n"
+	definition := "name: ship\nvars: {topic: {}, tag: {default: alpha}}\nsteps: [{id: build, brief: 'Build ${topic} [${tag}]'}, {id: ok, kind: approval, of: build}]\n"
 	noErr(t, os.WriteFile(path, []byte(definition), 0600))
 	noErr(t, os.WriteFile(r.h.Formulas("broken.yaml"), []byte("["), 0600))
 	if _, list := do(t, browser, r.srv, call{"GET", "/workflows", nil, nil}); !strings.Contains(list, create) || !strings.Contains(list, "broken:") || strings.Contains(list, "/new/broken") {

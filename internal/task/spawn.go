@@ -630,8 +630,14 @@ func seatBranch(id, seat string) string { return "munsu/" + id + "-" + seat }
 func isSeatBranch(id, branch string) bool {
 	seat, ok := strings.CutPrefix(branch, seatBranch(id, ""))
 	_, named := taskdir.ParseName(seat)
-	return ok && named
+	return ok && named && !runBranchRE().MatchString(branch)
 }
+
+// runBranchRE matches the branch of a formula run, which a task with id run must not take for a
+// seat's.
+var runBranchRE = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^munsu/run-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+})
 
 // seatTmp names a seat's fresh TMPDIR under the home's tmp; tmpRE matches only such names, and
 // tmpShape tells them.
