@@ -15,6 +15,7 @@ steps:
     brief: "soldier: echo wf > wf.txt && git add wf.txt && git commit -qm wf && munsu done -m wf"
   - {id: go, kind: approval, of: build}
   - {id: ship, needs: [go], when: {step: go, outcome: approved}, layout: webloop, brief: "Wait for \${topic}."}
+  - {id: shipped, kind: approval, of: ship}
 `;
 
 test("a workflow run awaits the lead, who approves it", async ({ page, rig, allowed }, info) => {
@@ -45,6 +46,14 @@ test("a workflow run awaits the lead, who approves it", async ({ page, rig, allo
   await expect(page.locator('[data-step="ship"]')).toHaveAttribute("data-state", "waiting");
   // The diagram's box holds what it says of the awaiting step, uncut.
   expect(await page.locator('[data-box="go"] .dg-sub').evaluate((e) => [e.textContent, e.scrollWidth - e.clientWidth])).toEqual(["approval · awaiting you", 0]);
+  await expect(page.locator('[data-need="build"]').getByRole("link")).toHaveAttribute("href", "/tasks/" + build + "/inbox");
+  const { sha } = status().steps[1];
+  // A hand-in opens its task with the changes panel at it.
+  await page.locator('[data-step="build"]').getByRole("link", { name: "Changes of build" }).click();
+  await expect(page).toHaveURL((u) => u.pathname === "/tasks/" + build);
+  await expect(page.locator(info.project.name === "phone" ? "#sheet" : "#panel")).toContainText(sha.slice(0, 7));
+  await page.goBack();
+  await expect(page).toHaveURL(rig.base + "/workflows/" + run.id);
   const decision = page.locator('[data-decision="go"]');
   await expect(decision).toContainText(build);
   await checkView(page, info, "workflow-run");
@@ -86,16 +95,16 @@ test("a workflow run awaits the lead, who approves it", async ({ page, rig, allo
   await expect(page.locator('[data-box="ship"] .dg-run')).toHaveText(/^\S+ · (<1|\d+)m$/);
   expect(await page.locator('[data-box="ship"]').evaluate((e) => e.scrollHeight - e.clientHeight), "the box cuts its text").toBeLessThanOrEqual(0);
   await expect(live.getByRole("link", { name: "Changes of ship" }), "it has no hand-in").toHaveCount(0);
-  await expect(page.locator('[data-need="build"]').getByRole("link")).toHaveAttribute("href", "/tasks/" + build + "/inbox");
+  // The approved step is merged into the run's branch and stopped before the next one starts.
+  await expect(page.locator('[data-step="build"]')).toHaveAttribute("data-state", "done");
+  expect(rig.task(build), "the merged step's task still runs").toBeFalsy();
   await page.emulateMedia({ colorScheme: "dark" });
   await checkView(page, info, "workflow-live-dark");
   await page.emulateMedia({ colorScheme: "light" });
-  const { task } = status().steps[2], { sha } = status().steps[1];
-  for (const [link, path] of [["Conversation of soldier-1", task + "/seats/soldier-1/chat"], ["Terminal of soldier-1", task + "/seats/soldier-1/terminal"], ["Changes of build", build]]) {
+  const { task } = status().steps[2];
+  for (const [link, path] of [["Conversation of soldier-1", task + "/seats/soldier-1/chat"], ["Terminal of soldier-1", task + "/seats/soldier-1/terminal"]]) {
     await page.locator("[data-step]").getByRole("link", { name: link }).last().click();
     await expect(page).toHaveURL((u) => u.pathname === "/tasks/" + path);
-    // A hand-in opens its task with the changes panel at it.
-    if (path === build) await expect(page.locator(info.project.name === "phone" ? "#sheet" : "#panel")).toContainText(sha.slice(0, 7));
     await page.goBack();
     await expect(page).toHaveURL(rig.base + "/workflows/" + run.id);
   }
@@ -113,6 +122,8 @@ test("a failed workflow step can be retried twice on one page", async ({ page, r
 steps:
   - {id: build, brief: Wait.}
   - {id: test, needs: [build], brief: Wait for build.}
+  - {id: built, kind: approval, of: build}
+  - {id: tested, kind: approval, of: test}
 `, { mode: 0o600 });
   const run = rig.json("formula", "run", "retryweb", "--project", "app");
   const build = run.steps[0].task;
