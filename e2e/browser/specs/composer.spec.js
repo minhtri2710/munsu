@@ -95,6 +95,8 @@ test("a restart of serve keeps the page and its draft, and the live views come b
   const id = "serve." + info.project.name;
   const box = await composer(page, rig, id);
   await box.fill("half a thought");
+  // Until the conversation is drawn its request can meet a serve that is ending.
+  await expect(page.locator(".log .redacted")).toBeVisible();
   allowed.push(/ERR_(CONNECTION_REFUSED|INCOMPLETE_CHUNKED_ENCODING|CONNECTION_RESET|EMPTY_RESPONSE)/);
   let kept = await mark(page);
   await rig.restartServe();
