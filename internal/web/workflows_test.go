@@ -345,7 +345,7 @@ func TestStepsNowSettled(t *testing.T) {
 	run := &formula.Run{Branch: "munsu/run-1", Base: sha, Head: merge, Steps: []formula.RunStep{
 		{Step: formula.Step{ID: "ok"}, State: formula.StateDone, Attempts: at, Integration: &formula.Integration{UUID: "u1", Sha: sha, Merge: merge, State: formula.Merged}},
 		{Step: formula.Step{ID: "clash"}, State: formula.StateHeld, Attempts: at, Error: "it conflicts", Integration: &formula.Integration{UUID: "u1", Sha: sha, State: formula.Merging, Conflicts: []string{"a<b>\x1b[31m.go"}, Error: "it conflicts"}},
-		{Step: formula.Step{ID: "again"}, State: formula.StateRunning, Attempts: at, Integration: &formula.Integration{UUID: "u0", Sha: sha, Merge: merge, State: formula.Merged}},
+		{Step: formula.Step{ID: "again"}, State: formula.StateRunning, Error: "then starts a new attempt", Attempts: at, Integration: &formula.Integration{UUID: "u0", Sha: sha, Merge: merge, State: formula.Merged}},
 		{Step: formula.Step{ID: "gone"}, State: formula.StateDropped, Task: "t.1", Attempts: at, Error: "its task still runs", Dropped: &formula.Dropped{UUID: "u1", Sha: sha, Gate: "rv", Outcome: formula.OutcomeFail, Error: "dirty"}},
 		{Step: formula.Step{ID: "bad"}, State: formula.StateFailed},
 		{Step: formula.Step{ID: "after"}, State: formula.StateBlocked},
@@ -354,12 +354,12 @@ func TestStepsNowSettled(t *testing.T) {
 	v = workflowOf(run, "")
 	noErr(t, workflowState(v).Render(t.Context(), &out))
 	for _, want := range []string{"munsu/run-1", "title=\"" + merge + "\" data-head>ddddddd<", "data-merge>merged as <span class=\"mono\" title=\"" + merge + "\">ddddddd<", "data-merge>not merged <",
-		"<span class=\"mono\">a&lt;b&gt;.go</span>", "data-dropped>rv ended fail: dropped, its work is not in this run&#39;s branch<", "/tasks/t.1/handin/" + sha, "data-need=\"gone\"", "href=\"#step-bad\">bad</a>"} {
+		"<span class=\"mono\">a&lt;b&gt;.go</span>", "data-dropped>rv ended fail: dropped, its work is not in this run&#39;s branch<", "/tasks/t.1/handin/" + sha, "data-need=\"gone\"", "<p class=\"note\">then starts a new attempt</p>", "href=\"#step-bad\">bad</a>"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("run page lacks %q: %s", want, out.String())
 		}
 	}
-	if v.Steps[2].Merge != "" || !slices.Equal(v.Failed, []string{"bad"}) {
+	if v.Steps[2].Merge != "" || v.Steps[2].Shown != "running" || !slices.Equal(v.Failed, []string{"bad"}) {
 		t.Errorf("an old attempt's merge %q, failed %q", v.Steps[2].Merge, v.Failed)
 	}
 }

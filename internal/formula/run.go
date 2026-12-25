@@ -532,8 +532,8 @@ func (r *Run) failures(e task.Env) {
 		s := &r.Steps[i]
 		s.SeatFailed, s.roundsUp = nil, ""
 		// One with a launch is about to be merged or repaired, as when the Human approved a hand-in
-		// its review failed, and waits on nobody.
-		if s.kind() != KindTask || s.State != StateRunning || s.launch != nil {
+		// its review failed, and waits on nobody, as does one whose attempt was given up.
+		if s.kind() != KindTask || s.State != StateRunning || s.launch != nil || s.replacing() {
 			continue
 		}
 		switch f, err := task.StepFailure(e, task.TaskRef{ID: s.Task, UUID: s.uuid()}); {
@@ -838,12 +838,19 @@ func (s *RunStep) again(e task.Env, prefix string, i int) error {
 	return nil
 }
 
-// CheckRetry reports whether the lead can replace the current attempt.
+// waits is whether s is held for the lead to judge its live attempt: on a failed seat, or at its
+// max_rounds.
+func (s *RunStep) waits() bool {
+	return s.State == StateHeld && (s.SeatFailed != nil || s.roundsUp != "")
+}
+
+// CheckRetry reports whether a retry of s needs nothing given up: its attempt ended, or its merge
+// or its stop is tried again.
 func (s RunStep) CheckRetry() error {
 	switch {
 	case s.kind() != KindTask:
 		return fmt.Errorf("step %q is a %s step; retry the task step %q it gates", s.ID, s.kind(), s.Of)
-	case s.State == StateHeld && (s.SeatFailed != nil || s.roundsUp != ""):
+	case s.waits():
 		return fmt.Errorf("step %q keeps its attempt: %s", s.ID, s.Error)
 	case s.State == StateHeld || s.State == StateDropped && s.Dropped.Error != "":
 		return nil
@@ -859,11 +866,25 @@ func (s RunStep) CheckRetry() error {
 }
 
 // Retry starts a new attempt of the task step step of run id, whose current attempt failed for
-// good or is gone, as a cancel leaves it; one that is held keeps its attempt and is merged again. An attempt that may still act, or whose end cannot be
-// read, is never replaced. A profile, unless "", is what the new attempt and later ones run as.
+// good or is gone, as a cancel leaves it. One held for its merge keeps its attempt and is merged
+// again; one that waits on the lead has its live attempt, which attempt must name, replaced. Any
+// other that may still act, or whose end cannot be read, is refused. A profile, unless "", is what
+// the new attempt and later ones run as.
 func Retry(e task.Env, id, step, attempt, profile string) (*Run, error) {
 	if err := leadOnly(e, "retries a step"); err != nil {
 		return nil, err
+	}
+	r, err := ReadRun(e, id)
+	if err != nil {
+		return nil, err
+	}
+	if i := stepIndex(r.Steps, step); i >= 0 && r.Steps[i].waits() {
+		return replace(e, id, step, attempt, profile, func(s *RunStep) error {
+			if !s.waits() {
+				return fmt.Errorf("step %q is %s and waits on nobody; refresh the run", step, s.State)
+			}
+			return nil
+		})
 	}
 	as, err := reprofile(e, id, step, profile)
 	if err != nil {

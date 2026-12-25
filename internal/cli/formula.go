@@ -63,7 +63,9 @@ were skipped. A failed or blocked need blocks every step after it.`, Args: args(
 	retry := &cobra.Command{Use: "retry <run-id> <step>", Short: "Start a new attempt of a failed task step",
 		Long: `Start a new attempt of the task step <step> of the run <run-id>, once its current attempt
 failed for good (its launch failed, or it stopped other than with munsu stop) or was cancelled.
-An attempt that may still act, or whose end cannot be read, is never replaced. A step's retry:
+A step held on a failed seat or at its max_rounds still has its task: with --attempt, munsu
+stops that task, keeps its branch, which munsu formula status names, and starts the new attempt.
+Any other attempt that may still act, or whose end cannot be read, is refused. A step's retry:
 N lets the watcher do this itself up to N times, but never for a cancel or a discard. --profile
 runs the write roles of the new attempt and of every later one as another profile of config.yaml,
 which needs a live pass; the formula or plan file stays as it is.`,

@@ -528,6 +528,9 @@ func TestStepSeatFailed(t *testing.T) {
 	}
 	fail("soldier-1", harness.FailedLimit, false)
 	m.want("a", StateRunning)
+	if _, err := Retry(m.e, m.id, "a", m.uuid("a"), ""); err == nil || m.step("a").Attempts[0].Replaced != nil {
+		t.Fatalf("a running step that waits on nobody was given up: %v", err)
+	}
 	fail("soldier-1", harness.FailedLimit, true)
 	s := m.want("a", StateHeld, "/soldier-1: ", "wait until it ends", "munsu restart "+m.step("a").Task+"/soldier-1")
 	// The report names the restart of that seat at that generation, and none where it would not help.
@@ -548,7 +551,7 @@ func TestStepSeatFailed(t *testing.T) {
 		t.Fatalf("the provider's words are %q", said)
 	}
 	fail("soldier-1", harness.FailedModel, true)
-	m.want("a", StateHeld, "munsu stop "+s.Task+" --discard", "munsu formula retry "+m.id+" a")
+	m.want("a", StateHeld, "munsu formula retry "+m.id+" a --attempt "+s.uuid()+" --profile P")
 	if n := next(); len(n) != 0 {
 		t.Fatalf("next of a model the seat cannot use: %+v", n)
 	}
@@ -562,13 +565,17 @@ func TestStepSeatFailed(t *testing.T) {
 		noErr(t, err)
 		noErr(t, os.WriteFile(p, []byte(strings.Replace(string(b), edit[0], edit[1], 1)), 0o600))
 	}
-	_, err := task.Stop(context.Background(), m.e, s.Task, task.StopOpts{Discard: true})
+	kept := m.handIn("a", "kept.txt", "k\n")
+	fail("soldier-1", harness.FailedModel, true)
+	_, err := Retry(m.e, m.id, "a", s.uuid(), "")
 	noErr(t, err)
-	m.want("a", StateFailed)
-	_, err = Retry(m.e, m.id, "a", "", "")
-	noErr(t, err)
+	// Its seat's failure no longer holds it.
+	m.want("a", StateRunning, "then starts a new attempt")
 	m.pump()
 	s = m.want("a", StateRunning)
+	if b := s.Attempts[0].Replaced.Branches; len(b) != 1 || git(t, m.repo, "rev-parse", b[0]) != kept {
+		t.Fatalf("kept %v, want one at %s", b, kept)
+	}
 	if tk, err := task.Load(m.e, s.Task); err != nil || tk.Layout.Roles["soldier"].Model != "m2" || len(s.Attempts) != 2 {
 		t.Fatalf("attempts %+v, %v", s.Attempts, err)
 	}
@@ -585,6 +592,10 @@ func TestStepSeatFailed(t *testing.T) {
 	m.want("a", StateHeld, "/reviewer-1.r1: ", "log in")
 	if rs, err := m.dir("a").Rounds(); err != nil || rs[len(rs)-1].Outcome != taskdir.RoundOpen {
 		t.Fatalf("rounds %+v, %v", rs, err)
+	}
+	fail("reviewer-1.r1", harness.FailedModel, true)
+	if s := m.want("a", StateHeld, "in its layout, then munsu formula retry "+m.id+" a --attempt "+m.uuid("a")+" starts"); strings.Contains(s.Error, "--profile") {
+		t.Fatalf("a profile is named for a reader: %s", s.Error)
 	}
 	rd := m.dir("a").Seat("reviewer-1.r1")
 	gone, _, err := rd.ReadSeat()

@@ -206,7 +206,7 @@ func FailedWhy(f *taskdir.Failure) string {
 		harness.FailedLogin:   "a refused login: log in to the harness again",
 		harness.FailedBilling: "a billing problem: pay or change the account",
 		harness.FailedLimit:   "a rate, usage or load limit: wait until it ends",
-		harness.FailedModel:   "a model it cannot use, which a restart keeps: name another in its layout or profile, then stop it and start it anew",
+		harness.FailedModel:   "a model it cannot use, which a restart keeps: it needs a new start with a layout or profile that names another",
 		harness.FailedUnknown: "of no kind munsu knows: read its output",
 	}[f.Class]
 }
@@ -253,7 +253,12 @@ func StepFailure(e Env, ref TaskRef) (*SeatFailure, error) {
 		f, tag := st.Failed(), t.ID+"/"+name
 		why := tag + ": " + FailedWhy(f)
 		if run, step, ok := strings.Cut(t.Workflow, "/"); ok && f.Class == harness.FailedModel {
-			why += fmt.Sprintf(": munsu stop %s --discard drops this attempt's work, munsu formula retry %s %s starts the next", t.ID, run, step)
+			// A profile is for the write roles only.
+			do, flag := "", " --profile P, a profile of config.yaml,"
+			if role.Access == layout.AccessRead {
+				do, flag = "name another model in its layout, then ", ""
+			}
+			why += fmt.Sprintf(": %smunsu formula retry %s %s --attempt %s%s starts a new attempt and keeps this one's branch", do, run, ShellArg(step), t.UUID, flag)
 		} else {
 			why += "; then munsu restart " + tag
 		}
