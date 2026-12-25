@@ -55,13 +55,12 @@ const (
 
 // validateRepair checks the chain a task step with repair needs.
 func validateRepair(steps []Step, s Step) error {
-	var triggered, approval bool
+	triggered := false
 	for _, g := range steps {
 		if g.Of != s.ID {
 			continue
 		}
 		triggered = triggered || g.Trigger
-		approval = approval || g.kind() == KindApproval
 		if g.kind() == KindApproval {
 			continue
 		}
@@ -71,11 +70,8 @@ func validateRepair(steps []Step, s Step) error {
 			}
 		}
 	}
-	switch {
-	case !triggered:
+	if !triggered {
 		return fmt.Errorf("step %q has repair but no check or review step of it with trigger: true; add one", s.ID)
-	case !approval:
-		return fmt.Errorf("step %q has repair but no approval step of it; add one, as the lead decides what a repair hands in", s.ID)
 	}
 	return nil
 }
@@ -191,8 +187,11 @@ func (r *Run) assess(e task.Env, s *RunStep, a Attempt, p *RepairStatus) error {
 	claimed := slices.ContainsFunc(s.Repairs, func(c Repair) bool { return c.UUID == a.UUID })
 	if sha == "" {
 		hand, err := t.HandInSha()
-		if err != nil || !claimed {
+		if err != nil {
 			return err
+		}
+		if !claimed {
+			return nil
 		}
 		if w.Refused && w.LastSha != hand && !w.Busy {
 			// The lead has the refusal's notice already.
