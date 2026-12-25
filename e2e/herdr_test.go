@@ -17,6 +17,28 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
+// reaches checks that live host's server answers Reach, that the server key names at dead does not,
+// and that neither call makes a record.
+func reaches(t *testing.T, live pane.Host, name, home, key, dead string) {
+	t.Helper()
+	if err := live.Can().Reach(); err != nil {
+		t.Fatalf("Reach of the live %s server: %v", name, err)
+	}
+	old := os.Getenv(key)
+	noErr(t, os.Setenv(key, dead))
+	defer os.Setenv(key, old)
+	gone, err := pane.New(name, munsuOf(home))
+	noErr(t, err)
+	if err := gone.Can().Reach(); err == nil {
+		t.Fatalf("Reach of %s with no server answered", name)
+	}
+	for _, p := range []string{munsuOf(home).RexRecord(), munsuOf(home).HerdrRecord()} {
+		if _, err := os.Lstat(p); err == nil {
+			t.Fatalf("Reach made %s", p)
+		}
+	}
+}
+
 // TestHerdrLive is the herdr live check, on a private herdr server: a pane's label
 // survives the pane's own OSC title writes, a token value keeps every '=', Alive and Kill
 // accept only the recorded program, a closed pane's id is never reused, and a workspace
@@ -32,6 +54,7 @@ func TestHerdrLive(t *testing.T) {
 		err = os.MkdirAll(munsuOf(r.home).Root, 0o700)
 	}
 	noErr(t, err)
+	reaches(t, host, "herdr", r.home, "HERDR_SOCKET_PATH", r.path("none.sock"))
 	var decoy struct {
 		RootPane struct {
 			WorkspaceID string `json:"workspace_id"`

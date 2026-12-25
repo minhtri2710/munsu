@@ -104,6 +104,8 @@ templ workflowState(v workflowView) {
 				<span class={ "pill", "pill-" + v.Tone } data-run-state={ v.State }>
 					if len(v.Decisions) > 0 {
 						awaiting you
+					} else if len(v.Needs) > 0 {
+						needs you
 					} else {
 						{ v.State }
 					}
@@ -116,6 +118,9 @@ templ workflowState(v workflowView) {
 			</dl>
 			if v.Note != "" {
 				<p class="note warn">{ v.Note }</p>
+			}
+			for _, n := range v.Needs {
+				<p class="note warn" data-need={ n.Step }><strong>{ n.Step }</strong> <a class="link" href={ templ.SafeURL(n.Href) }>{ n.Text }</a></p>
 			}
 		</div>
 		<section class="panel" aria-labelledby="decide-h">
@@ -183,6 +188,9 @@ templ workflowState(v workflowView) {
 							if s.Attempt != "" {
 								<div><dt>attempt</dt><dd>{ s.Attempt }</dd></div>
 							}
+							if s.Took != "" {
+								<div><dt>time</dt><dd data-took>{ s.Took }</dd></div>
+							}
 							if s.Repair != "" {
 								<div><dt>repair</dt><dd data-repair>{ s.Repair }</dd></div>
 							}
@@ -193,6 +201,18 @@ templ workflowState(v workflowView) {
 								<div><dt>hand-in</dt><dd><a class="link mono" title={ s.Sha } href={ templ.SafeURL(s.Handin) }>{ short(s.Sha) }</a></dd></div>
 							}
 						</dl>
+						for _, a := range s.Agents {
+							<p class="links" data-agent={ a.Name }>
+								<span>{ a.Name } · { a.Harness } · { a.Label }</span>
+								<a class="link" href={ templ.SafeURL(a.Chat) } aria-label={ "Conversation of " + a.Name }>Conversation</a>
+								if a.Terminal != "" {
+									<a class="link" href={ templ.SafeURL(a.Terminal) } aria-label={ "Terminal of " + a.Name }>Terminal</a>
+								}
+							</p>
+						}
+						if s.Changes != "" {
+							<p class="links"><a class="link" href={ templ.SafeURL(s.Changes) } aria-label={ "Changes of " + s.ID }>Changes</a></p>
+						}
 						if s.Why != "" {
 							<p class={ "note", templ.KV("warn", s.Warn) }>{ s.Why }</p>
 						}

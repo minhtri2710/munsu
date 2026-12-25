@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -154,6 +156,58 @@ type Result struct {
 
 var errNoResult = errors.New("no result line")
 
+// RunFailed is a failed turn as the harness reported it: Text in the harness's or provider's
+// words, and Status the provider's HTTP status, 0 when the harness gives none.
+type RunFailed struct {
+	Text   string
+	Status int64
+}
+
+func (f RunFailed) Error() string { return f.Text }
+
+// The classes of a failed run: what the Human does next differs between them.
+const (
+	FailedLogin   = "login"
+	FailedBilling = "billing"
+	FailedLimit   = "limit"
+	FailedModel   = "model"
+	FailedUnknown = "unknown"
+)
+
+// failClasses are tried in order: a provider may report an empty balance with a limit's status.
+var failClasses = []struct {
+	class string
+	re    func() *regexp.Regexp
+}{
+	{FailedBilling, failRE(`\b402\b|billing|credit balance|insufficient[_ ](quota|credits)|payment required`)},
+	{FailedLimit, failRE(`\b(429|529)\b|rate[_ -]?limit|usage limit|hit your .{0,40}limit|too many requests|overloaded|quota exceeded|exceeded your .{0,40}quota`)},
+	{FailedLogin, failRE(`\b401\b|authentication[_ ](error|failed)|unauthori[sz]ed|invalid .{0,20}api[_ -]?key|not logged in|/login\b|log in again`)},
+	{FailedModel, failRE(`model_not_found|(unknown|invalid) model|\bmodel\b.{0,100}(not found|not exist|not supported|not available|not have access)`)},
+}
+
+func failRE(p string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("(?i)" + p) })
+}
+
+// Class is the failure's class, from a status that alone tells it, else from its words. It picks
+// advice and decides nothing.
+func (f RunFailed) Class() string {
+	switch f.Status {
+	case 401:
+		return FailedLogin
+	case 402:
+		return FailedBilling
+	case 429, 529:
+		return FailedLimit
+	}
+	for _, c := range failClasses {
+		if c.re().MatchString(f.Text) {
+			return c.class
+		}
+	}
+	return FailedUnknown
+}
+
 // headlessFormat owns one headless output format: its result parser, its live activity summary and
 // what munsu can do with a run in it, which Capabilities reports.
 type headlessFormat struct {
@@ -224,9 +278,12 @@ func ParseHeadless(format string, out []byte) (Result, error) {
 
 // resultLine is the shape shared by claude's "result" line and ACP's acpResult line.
 type resultLine struct {
-	Type       string   `json:"type"`
-	Subtype    string   `json:"subtype"`
-	IsError    bool     `json:"is_error"`
+	Type    string `json:"type"`
+	Subtype string `json:"subtype"`
+	IsError bool   `json:"is_error"`
+	// AgentError is whether an ACP agent answered with the error, not munsu's client.
+	AgentError bool     `json:"agent_error"`
+	Status     count    `json:"api_error_status"`
 	Result     string   `json:"result"`
 	Cost       usd      `json:"total_cost_usd"`
 	Incomplete []string `json:"incomplete"`
@@ -276,7 +333,7 @@ func parseResultLine(out []byte, wantType string, checkErr func(resultLine) erro
 func parseClaude(out []byte) (Result, error) {
 	return parseResultLine(out, "result", func(l resultLine) error {
 		if l.IsError || l.Subtype != "success" {
-			return fmt.Errorf("the run ended with %s: %s", l.Subtype, l.Result)
+			return RunFailed{fmt.Sprintf("the run ended with %s: %s", l.Subtype, l.Result), l.Status.n}
 		}
 		return nil
 	})
@@ -287,7 +344,11 @@ func parseACP(out []byte) (Result, error) {
 	r, err := parseResultLine(out, acpResult, func(l resultLine) error {
 		denied = l.Denied
 		if l.IsError {
-			return fmt.Errorf("the run failed: %s", l.Result)
+			text := "the run failed: " + l.Result
+			if l.AgentError {
+				return RunFailed{Text: text}
+			}
+			return errors.New(text)
 		}
 		return nil
 	})
@@ -307,13 +368,16 @@ func parseCodex(out []byte) (r Result, err error) {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"item"`
-		Error struct {
+		// A failed turn holds its message in error, an error line at its top.
+		Message string `json:"message"`
+		Error   struct {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
 	var t tally
 	defer func() { r.Usage = t.done() }()
 	found := false
+	var failed error
 	err = scanHeadless(out, func(l line) error {
 		switch {
 		case l.Type == "item.completed" && l.Item.Type == "agent_message":
@@ -325,13 +389,14 @@ func parseCodex(out []byte) (r Result, err error) {
 			} else {
 				t.noTokens()
 			}
-			found = true
+			found, failed = true, nil
 		case l.Type == "turn.failed" || l.Type == "error":
-			return fmt.Errorf("the run failed: %s", l.Error.Message)
+			// codex prints an error line also for a try it repeats, so only the turn's end decides.
+			failed = RunFailed{Text: "the run failed: " + cmp.Or(l.Error.Message, l.Message)}
 		}
 		return nil
 	})
-	if err != nil {
+	if err = cmp.Or(err, failed); err != nil {
 		return r, err
 	}
 	if !found {
@@ -402,8 +467,12 @@ func parsePi(out []byte) (r Result, err error) {
 				t.tokens(m.Usage.Input, m.Usage.Output, m.Usage.CacheRead, m.Usage.CacheWrite)
 				t.cost(m.Usage.Cost.Total, false)
 			}
-			if m.StopReason == "error" || m.StopReason == "aborted" {
-				piErr = fmt.Errorf("the run ended with %s: %s", m.StopReason, m.ErrorMessage)
+			switch m.StopReason {
+			case "error":
+				piErr = RunFailed{Text: "the run ended with error: " + m.ErrorMessage}
+				return nil
+			case "aborted":
+				piErr = fmt.Errorf("the run ended with aborted: %s", m.ErrorMessage)
 				return nil
 			}
 			piErr = nil
@@ -411,7 +480,7 @@ func parsePi(out []byte) (r Result, err error) {
 				r.Text = text
 			}
 		case l.Type == "auto_retry_end" && l.Success != nil && !*l.Success:
-			piErr = fmt.Errorf("the run failed: %s", l.FinalErr)
+			piErr = RunFailed{Text: "the run failed: " + l.FinalErr}
 		case l.Type == "agent_settled":
 			if l.Aborted {
 				return errors.New("the run was aborted")
@@ -476,7 +545,10 @@ func Activity(format string, line []byte) []string {
 func activityResult(l resultLine, checkSubtype bool) string {
 	end := "ended"
 	if l.IsError || checkSubtype && l.Subtype != "success" {
-		end = "failed: " + activityName(cmp.Or(l.Subtype, "its turn failed"))
+		end = "failed"
+		if l.Subtype != "" && l.Subtype != "success" {
+			end += ": " + activityName(l.Subtype)
+		}
 	}
 	if u := l.Usage; u != nil && !slices.Contains(l.Incomplete, "tokens") {
 		end += ", " + activityTokens(u.Input, u.Output)

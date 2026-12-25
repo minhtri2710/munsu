@@ -1244,6 +1244,27 @@ func (failSpawnHost) Spawn(pane.Addr, string, string, []string) (int, error) {
 	return 0, errors.New("spawn failed")
 }
 
+func TestReviewOneMore(t *testing.T) {
+	r := newRig(t, false)
+	crew(t, r, "  soldier: {harness: fake, count: 1, access: write, hand_in: true}\n  reviewer: {harness: fake, count: 1, access: read}\nlimits: {max_rounds: 1}\n")
+	sha := strings.Repeat("a", 40) // an older hand-in, so the branch's head may still be reviewed
+	writeRounds(t, r.h.Tasks("t1"), round(1, sha, taskdir.RoundFail))
+	r.watcher(t)
+	for _, tc := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"review", "t1"}, 1, "--one-more " + sha},
+		{[]string{"review", "t1", "--one-more", ""}, 1, "not"},
+		{[]string{"review", "t1", "--one-more", sha, "--json"}, 0, `"one_more": "` + sha},
+	} {
+		if code := r.run(tc.args...); code != tc.code || !strings.Contains(r.out.String()+r.err.String(), tc.want) {
+			t.Fatalf("%q: exit %d, want %d and %q: %s%s", tc.args, code, tc.code, tc.want, r.out.String(), r.err.String())
+		}
+	}
+}
+
 func TestReviewSupersedes(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

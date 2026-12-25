@@ -888,6 +888,79 @@ func (t *Task) Failed(rs []taskdir.Round, sha string) error {
 	return &refusal.Refusal{Why: fmt.Sprintf("round %d of %s ended FAIL on %s, and no new round reviews that sha", rd.N, t.ID, rd.Sha), Step: step}
 }
 
+// ErrRounds marks a round refused at the layout's max_rounds.
+var ErrRounds = errors.New("max_rounds reached")
+
+// RoundsUp refuses any new round of t, as ErrRounds, once as many hand-ins as max_rounds and the
+// Human's MoreRounds allow ended FAIL. A dismissed or STALLED round and a second one on a sha
+// count for nothing.
+func (t *Task) RoundsUp() error {
+	rs, err := t.dir.Rounds()
+	if err != nil {
+		return err
+	}
+	return t.roundsUp(rs)
+}
+
+func (t *Task) roundsUp(rs []taskdir.Round) error {
+	failed := map[string]bool{}
+	for _, r := range rs {
+		if r.Outcome == taskdir.RoundFail {
+			failed[r.Sha] = true
+		}
+	}
+	if m := t.Layout.Limits.MaxRounds; m == 0 || len(failed) < m+len(t.MoreRounds) {
+		return nil
+	}
+	sha, err := t.HandInSha()
+	if err != nil {
+		return err
+	}
+	return &refusal.Refusal{Why: fmt.Sprintf("%s of %s ended FAIL, its max_rounds, so no new round opens", Count(len(failed), "hand-in"), t.ID),
+		Step: fmt.Sprintf("allow one more round with munsu review %s --one-more %s, or stop the task", t.ID, sha), Cause: ErrRounds}
+}
+
+// OneMore allows task id one round past its max_rounds, while sha is still its hand-in. It opens
+// none itself: a waiting hand-in's opens as it would have, else the next one's.
+func OneMore(e Env, id, sha string) error {
+	if e.Seat != "" {
+		return errors.New("only the lead allows a round past max_rounds; " + Step(e.Up(), "ask %s"))
+	}
+	if err := ValidateID(id); err != nil {
+		return err
+	}
+	lk, err := lockFor(e, id, "", "")
+	if err != nil {
+		return stopped(e, id, err)
+	}
+	defer lk.Unlock()
+	t, err := loadLocked(e, id)
+	if err != nil {
+		return err
+	}
+	if err := e.sameRun(t); err != nil {
+		return err
+	}
+	now, err := t.HandInSha()
+	if err != nil {
+		return err
+	}
+	switch err := t.RoundsUp(); {
+	case err == nil:
+		return &refusal.Refusal{Why: "task " + id + " is not at its max_rounds, so its next round opens without this", Step: "see it with munsu ls " + id}
+	case !errors.Is(err, ErrRounds):
+		return err
+	case now != sha:
+		return &refusal.Refusal{Why: fmt.Sprintf("the hand-in of %s is %s, not %s", id, now, sha), Step: "look at it, then allow a round on that one"}
+	}
+	t.MoreRounds = append(t.MoreRounds, sha)
+	if err := t.save(); err != nil {
+		return err
+	}
+	store.WakeWatch(e.Home)
+	return nil
+}
+
 // Passed are t's rounds that passed their sha, oldest first, but for one whose sha a later round
 // failed: what a stop or delivery may count as reviewed. A latest round still open on a sha a
 // round passed fails it once its verdicts decide a FAIL (Decide), before the round ends. rs are
@@ -965,7 +1038,7 @@ func (t *Task) OpenRound(ctx context.Context, e Env, sha string) (n int, superse
 	if superseded.N != 0 {
 		prior = append(rs[:n-2:n-2], superseded)
 	}
-	if err := t.Failed(prior, sha); err != nil {
+	if err := cmp.Or(t.Failed(prior, sha), t.roundsUp(prior)); err != nil {
 		return 0, taskdir.Round{}, err
 	}
 	// Every round's readers are of the same roles, so round 1's say whether one runs in a pane.

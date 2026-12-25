@@ -250,7 +250,14 @@ func (r *Run) assess(e task.Env, s *RunStep, a Attempt, p *RepairStatus) error {
 	if err != nil {
 		return err
 	}
+	up := t.RoundsUp()
+	if up != nil && !errors.Is(up, task.ErrRounds) {
+		return up
+	}
 	switch {
+	case up != nil:
+		// The FAIL's notice told the lead.
+		p.State, p.Note = RepairWaiting, up.Error()
 	case len(s.Repairs) >= s.Repair:
 		ended("limit", fmt.Sprintf("%d of %d repairs are used", len(s.Repairs), s.Repair))
 	case w.Gen > w.LastGen:

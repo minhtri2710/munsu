@@ -38,8 +38,15 @@ type workflowView struct {
 	ID, Formula, Project, State, Tone, Note string
 	Steps                                   []stepView
 	Decisions                               []decisionForm
-	Diagram                                 diagramView
+	// Needs are the steps whose task waits on the Human.
+	Needs   []stepNeed
+	Diagram diagramView
 }
+
+type stepNeed struct{ Step, Text, Href string }
+
+// stepAgent is a live seat of a step's task; Terminal is "" for a headless one.
+type stepAgent struct{ Name, Harness, Label, Chat, Terminal string }
 
 // stepView is one step of a run as the page shows it: its place in the graph, its state, its
 // current attempt or revision, the task and hand-in it is on, why it waits and what runs next.
@@ -53,6 +60,10 @@ type stepView struct {
 	Sha, Handin        string
 	Why, Retry, Repair string
 	Warn               bool
+	// Agents and Changes are of a live task, and Harness and Took of one that started.
+	Agents                 []stepAgent
+	Changes, Harness, Took string
+	uuid                   string
 }
 
 // decisionForm is an approval step awaiting the lead: it carries the run, step, attempt,
@@ -139,6 +150,8 @@ func (s *server) workflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := workflowOf(run, note)
+	s.stepsNow(e, &v)
+	v.draw(run)
 	if r.Header.Get("HX-Request") != "" {
 		s.render(w, r, http.StatusOK, workflowState(v))
 		return
@@ -231,6 +244,94 @@ func (s *server) confirm(w http.ResponseWriter, r *http.Request) {
 		Warnings: ws.all(), Link: back, LinkText: "Back to the run"})
 }
 
+// stepsNow adds what the task of each step does now, in the workspace tree's words.
+func (s *server) stepsNow(e task.Env, v *workflowView) {
+	_, runs := s.treeRead(treePoll / 2)
+	for i := range v.Steps {
+		st := &v.Steps[i]
+		if st.Kind != string(formula.KindTask) || st.Task == "" {
+			continue
+		}
+		sp, err := task.SpanOf(e, st.Task, st.uuid)
+		if err != nil {
+			s.cfg.Log.Printf("web: read the times of %s: %v", st.Task, err)
+		}
+		if !sp.Start.IsZero() {
+			end := sp.End
+			if end.IsZero() {
+				end = time.Now()
+			}
+			st.Harness, st.Took = sp.Harness, took(end.Sub(sp.Start))
+		}
+		at := slices.IndexFunc(runs, func(r treeRun) bool { return r.Live && r.UUID == st.uuid })
+		if at < 0 {
+			continue
+		}
+		r, base := runs[at], "/tasks/"+url.PathEscape(st.Task)
+		seat := func(name string) string { return base + "/seats/" + url.PathEscape(name) }
+		if r.Sha != "" {
+			st.Changes = pinned(base+"/handin/"+url.PathEscape(r.Sha), st.uuid)
+		}
+		for _, a := range r.Seats {
+			sa := stepAgent{Name: a.Name, Harness: a.Harness, Label: a.Label, Chat: seat(a.Name) + "/chat"}
+			if !a.Headless {
+				sa.Terminal = seat(a.Name) + "/terminal"
+			}
+			st.Agents = append(st.Agents, sa)
+		}
+		// An approval step says itself whether it waits, and the tree may be older than the run.
+		needs := slices.DeleteFunc(slices.Clone(r.Needs), func(n string) bool {
+			return slices.ContainsFunc(v.Steps, func(g stepView) bool {
+				return g.Kind == string(formula.KindApproval) && g.Of == st.ID && (n == decideNeed(decisionForm{Step: g.ID, Sha: g.Sha}) || n == unreviewedNeed(g.Sha))
+			})
+		})
+		// Nor does a step wait that ended since the tree was read.
+		if len(needs) == 0 || st.State != string(formula.StateRunning) {
+			continue
+		}
+		need := stepNeed{st.ID, needs[0], base}
+		if r.Lead != "" {
+			need.Href = seat(r.Lead) + "/chat"
+		} else if r.Mail > 0 && len(needs) == 1 {
+			need.Href = base + "/inbox"
+		}
+		v.Needs = append(v.Needs, need)
+		st.Shown, st.Tone, v.Tone = "needs you", "warn", "warn"
+	}
+}
+
+func took(d time.Duration) string {
+	switch m := int(d.Minutes()); {
+	case m < 1:
+		return "<1m"
+	case m < 60:
+		return itoa(m) + "m"
+	case m < 24*60:
+		return itoa(m/60) + "h " + itoa(m%60) + "m"
+	default:
+		return itoa(m/(24*60)) + "d " + itoa(m/60%24) + "h"
+	}
+}
+
+// draw lays out the diagram of run, whose steps v shows.
+func (v *workflowView) draw(run *formula.Run) {
+	defs := make([]formula.Step, len(run.Steps))
+	for i, s := range run.Steps {
+		defs[i] = s.Step
+	}
+	v.Diagram = diagramOf(defs, func(i int) (string, string) {
+		s := v.Steps[i]
+		return strings.TrimSpace(s.Shown + " " + s.Outcome), s.Tone
+	})
+	for i, s := range v.Steps {
+		if s.Took != "" && i < len(v.Diagram.Nodes) {
+			n := &v.Diagram.Nodes[i]
+			n.Run = strings.TrimPrefix(s.Harness+" · "+s.Took, " · ")
+			n.Label += ", " + n.Run
+		}
+	}
+}
+
 // workflowOf is the view of run.
 func workflowOf(run *formula.Run, note string) workflowView {
 	st := run.State()
@@ -279,6 +380,7 @@ func workflowOf(run *formula.Run, note string) workflowView {
 				uuid = o.Attempts[len(o.Attempts)-1].UUID
 			}
 		}
+		sv.uuid = uuid
 		if s.Task != "" {
 			sv.TaskHref = pinned("/tasks/"+url.PathEscape(s.Task), uuid)
 		}
@@ -286,6 +388,10 @@ func workflowOf(run *formula.Run, note string) workflowView {
 			sv.Handin = pinned("/tasks/"+url.PathEscape(s.Task)+"/handin/"+url.PathEscape(s.Sha), uuid)
 		}
 		sv.Shown = sv.State
+		if s.State == formula.StateHeld {
+			sv.Shown, sv.Tone, sv.Warn, v.Tone = "needs you", "warn", true, "warn"
+			v.Needs = append(v.Needs, stepNeed{s.ID, oneLine(s.Error), sv.TaskHref})
+		}
 		if kind == formula.KindApproval && s.State == formula.StateRunning && s.Sha != "" && s.Task != "" {
 			sv.Shown, sv.Tone, v.Tone = "awaiting you", "warn", "warn"
 			rev := len(s.Attempts)
@@ -294,14 +400,6 @@ func workflowOf(run *formula.Run, note string) workflowView {
 		}
 		v.Steps = append(v.Steps, sv)
 	}
-	defs := make([]formula.Step, len(run.Steps))
-	for i, s := range run.Steps {
-		defs[i] = s.Step
-	}
-	v.Diagram = diagramOf(defs, func(i int) (string, string) {
-		s := v.Steps[i]
-		return strings.TrimSpace(s.Shown + " " + s.Outcome), s.Tone
-	})
 	return v
 }
 
@@ -400,7 +498,7 @@ func (s *server) runWorkflow(w http.ResponseWriter, r *http.Request) {
 	status, label := http.StatusCreated, "Created workflow"
 	switch {
 	case errors.Is(err, formula.ErrRunExists):
-		if _, err := formula.ReadRun(e, id); err != nil {
+		if run, err = formula.ReadRun(e, id); err != nil {
 			s.respond(w, r, http.StatusConflict, title, back, outcome{Kind: kindRefused, Title: "Workflow not confirmed",
 				Why: "The first submit is still in progress or failed.", Step: "Check Workflows, then open the form again.", Link: back, LinkText: "Workflows"})
 			return
@@ -428,14 +526,26 @@ func (s *server) runWorkflow(w http.ResponseWriter, r *http.Request) {
 		s.respond(w, r, code, title, back, o)
 		return
 	}
-	s.respond(w, r, status, title, back, queuedWorkflow(e, ws, id, label))
+	s.respond(w, r, status, title, back, queuedWorkflow(e, ws, run, label))
 }
 
-func queuedWorkflow(e task.Env, ws *warnings, id, label string) outcome {
-	if state, _ := beat.Readiness(e.Home, proc.Probe, time.Now()); state != beat.WatcherReady {
+// inPane reports whether a task step of run has a role that runs in a pane.
+func inPane(e task.Env, run *formula.Run) bool {
+	return slices.ContainsFunc(run.Steps, func(s formula.RunStep) bool {
+		return (s.Kind == "" || s.Kind == formula.KindTask) && e.LayoutInPane(run.Project, s.Layout)
+	})
+}
+
+// queuedWorkflow warns of what keeps run's steps from starting, as the watcher, which starts them,
+// finds it: serve may reach a pane host the watcher cannot.
+func queuedWorkflow(e task.Env, ws *warnings, run *formula.Run, label string) outcome {
+	now := time.Now()
+	if state, b := beat.Readiness(e.Home, proc.Probe, now); state != beat.WatcherReady {
 		ws.add("the watcher is " + state + ", so queued tasks wait; " + watcherStep)
+	} else if h, ok := b.Host(e.Config.Host(run.Project), now); ok && h.Why != "" && inPane(e, run) {
+		ws.add("the watcher cannot start a step in a pane: " + h.Why + "; " + h.Step)
 	}
-	return outcome{Kind: kindDone, Title: label, Warnings: ws.all(), Link: "/workflows/" + id, LinkText: "Open run"}
+	return outcome{Kind: kindDone, Title: label, Warnings: ws.all(), Link: "/workflows/" + run.ID, LinkText: "Open run"}
 }
 
 func (s *server) retryWorkflow(w http.ResponseWriter, r *http.Request) {
@@ -458,9 +568,10 @@ func (s *server) retryWorkflow(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, err := formula.Retry(e, id, step, attempt); err != nil {
+	run, err := formula.Retry(e, id, step, attempt)
+	if err != nil {
 		s.respond(w, r, 409, title, back, outcome{Kind: kindRefused, Title: "Retry refused", Why: err.Error(), Step: "refresh the run and review this step"})
 		return
 	}
-	s.respond(w, r, 200, title, back, queuedWorkflow(e, ws, id, "Retry queued"))
+	s.respond(w, r, 200, title, back, queuedWorkflow(e, ws, run, "Retry queued"))
 }

@@ -40,6 +40,20 @@ test("a workflow is created, edited and run from the browser", async ({ page, ri
   await page.getByRole("link", { name: "New workflow" }).click();
   const kept = await mark(page);
   await page.locator("[id$=__wf-name]").fill(name);
+  // Undo goes back every change of a new workflow, keeps its name and the focus, and then has no more.
+  const steps = page.locator("[data-box]"), undo = page.locator("[id$=__undo]");
+  for (const n of [2, 3]) {
+    await page.locator("[id$=__add-step]").click();
+    await expect(steps).toHaveCount(n);
+  }
+  await undo.focus();
+  for (const n of [2, 1]) {
+    await page.keyboard.press("Enter");
+    await expect(steps).toHaveCount(n);
+    await expect(undo).toBeFocused();
+  }
+  await expect(undo).toBeDisabled();
+  await expect(page.locator("[id$=__wf-name]")).toHaveValue(name);
   await page.locator("[id$=__step-id]").fill("build");
   await page.locator("[id$=__step-layout]").fill("webloop");
   await page.locator("[id$=__step-brief]").fill(brief);
@@ -82,6 +96,63 @@ test("a workflow is created, edited and run from the browser", async ({ page, ri
   await expect(editor.locator("[data-unsaved]")).toBeVisible();
   await checkView(page, info, "editor-draft");
 
+  // Dragging from a box's dot to another box connects them, a cycle is refused at once, the same
+  // drag disconnects, and Undo and Ctrl Z go back.
+  const answer = async (act) => {
+    const answered = page.waitForResponse((r) => r.url().endsWith("/workflows/editor"));
+    await act();
+    await answered;
+    await expect(page.locator("[id$=__add-step]")).toBeEnabled();
+  };
+  const drag = async (from, to, says) => {
+    const dot = page.locator('[data-dot][data-at="' + (await box(from).getAttribute("data-at")) + '"]');
+    await dot.scrollIntoViewIfNeeded();
+    const a = await dot.boundingBox(), b = await box(to).boundingBox();
+    const x = a.x + a.width / 2, y = a.y + 10, tx = b.x + b.width / 2, ty = b.y + b.height / 2;
+    if (info.project.name === "phone") {
+      const touch = await page.context().newCDPSession(page);
+      const send = (type, at) => touch.send("Input.dispatchTouchEvent", { type, touchPoints: at ? [{ x: at[0], y: at[1] }] : [] });
+      await send("touchStart", [x, y]);
+      await send("touchMove", [(x + tx) / 2, (y + ty) / 2]);
+      await send("touchMove", [tx, ty]);
+      await expect(page.locator("[data-hint]")).toContainText(says);
+      await answer(() => send("touchEnd"));
+      await touch.detach();
+    } else {
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(tx, ty, { steps: 4 });
+      await expect(page.locator("[data-hint]")).toContainText(says);
+      await answer(() => page.mouse.up());
+    }
+  };
+  const needs = (id, need) => expect(editor.getByRole("listitem").filter({ hasText: id + ", task" })).toContainText(need);
+  await drag("ship", "fix", "Release to have fix wait on ship");
+  await editing("fix");
+  await needs("fix", "needs review and ship");
+  allowed.push(/status of 400 .*\/workflows\/editor\)$/);
+  await drag("fix", "build", "Release to have build wait on fix");
+  await expect(page.locator("[data-note]")).toContainText("build cannot wait on fix, which would close a cycle");
+  await drag("ship", "fix", "Release to disconnect fix from ship");
+  await needs("fix", "needs review, when");
+  await answer(() => page.locator("[id$=__undo]").click());
+  await needs("fix", "needs review and ship");
+  await box("fix").focus();
+  await answer(() => page.keyboard.press("Control+z"));
+  await needs("fix", "needs review, when");
+  // The keyboard's way to the same edge, and Delete, which asks as the button does.
+  await page.getByRole("checkbox", { name: "ship (task)" }).focus();
+  await page.keyboard.press("Space");
+  await update("fix");
+  await needs("fix", "needs review and ship");
+  await answer(() => page.locator("[id$=__undo]").click());
+  await needs("fix", "needs review, when");
+  await box("ship").focus();
+  await answer(() => page.keyboard.press("Delete"));
+  await expect(page.locator("[data-removing]")).toContainText("Remove ship?");
+  await page.getByRole("button", { name: "Keep it" }).click();
+  await expect(page.locator("[data-removing]")).toHaveCount(0);
+
   // Removing a step others name asks first.
   await box("review").click();
   await editing("review");
@@ -111,7 +182,9 @@ test("a workflow is created, edited and run from the browser", async ({ page, ri
   expect(fs.readFileSync(file, "utf8")).toContain("Wait to ship.");
 
   // A file changed on disk since is not overwritten, and the draft stays on screen.
-  const outside = fs.readFileSync(file, "utf8") + "\n";
+  // The change adds the approvals without which nothing would review ship and fix.
+  const saved = fs.readFileSync(file, "utf8"), indent = saved.match(/^ *(?=- )/m)[0];
+  const outside = saved + ["ship", "fix"].map((of) => `${indent}- {id: ${of}-ok, kind: approval, of: ${of}}\n`).join("");
   fs.writeFileSync(file, outside);
   await page.locator("[id$=__step-brief]").fill("My unsaved brief.");
   allowed.push(/status of 409 .*\/workflows\/editor\)$/);

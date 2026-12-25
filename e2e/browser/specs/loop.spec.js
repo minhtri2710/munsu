@@ -169,6 +169,13 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   const seqs = await act.locator(".activity-rows [data-seq]").evaluateAll((li) => li.map((x) => x.dataset.run + ":" + x.dataset.seq));
   expect(new Set(seqs).size, "an activity event shown twice").toBe(seqs.length);
   await act.close();
+  // The FAIL used up the layout's one round: the page offers one more, bound to this hand-in.
+  await expect(tab(page).locator(".next")).toContainText("rounds are used up");
+  await expect(tab(page).getByRole("button", { name: "Open a review round" })).toHaveCount(0);
+  await checkView(page, info, "task-max-rounds");
+  await tab(page).getByRole("button", { name: "Allow one more round" }).click();
+  await expect(tab(page).locator("[id$=__outcome]")).toContainText("One more round allowed");
+  await expect(tab(page).getByRole("button", { name: "Open a review round" })).toBeVisible();
   // The reader's seat name has a dot (reviewer-1.r1), as task ids do. A refresh of the task's
   // state must keep the Dismiss form, and what was typed into it, in place: wait for at least one
   // swap of #task-state (its element is replaced) with the form on the page and filled.

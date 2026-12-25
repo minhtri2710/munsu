@@ -57,6 +57,8 @@ func TestParseHeadless(t *testing.T) {
 		{"claude cut before its result", FormatClaude, strings.Split(claudeRun, "\n{\"type\":\"result\"")[0], "", "no result line", Usage{}},
 		{"codex turn", FormatCodex, codexRun, "FAIL a test is missing", "", Usage{1500, 77, 0, true, false}},
 		{"codex turn with no usage", FormatCodex, strings.Replace(codexRun, `"type":"turn.completed","usage":`, `"type":"turn.completed","u":`, 1), "FAIL a test is missing", "", Usage{0, 0, 0, false, false}},
+		{"codex turn that repeats a try", FormatCodex, `{"type":"error","message":"stream disconnected, retrying 1/5"}` + "\n" + codexRun, "FAIL a test is missing", "", Usage{1500, 77, 0, true, false}},
+		{"codex failed turn after its error line", FormatCodex, `{"type":"error","message":"429"}` + "\n" + `{"type":"turn.failed","error":{"message":"quota"}}`, "", "the run failed: quota", Usage{}},
 		{"codex failed turn", FormatCodex, `{"type":"turn.failed","error":{"message":"quota"}}`, "", "the run failed: quota", Usage{}},
 		{"codex cut before its turn ends", FormatCodex, strings.Split(codexRun, "\n{\"type\":\"turn.completed\"")[0], "", "no result line", Usage{}},
 		{"claude output read as codex", FormatCodex, claudeRun, "", "no result line", Usage{}},
@@ -78,6 +80,39 @@ func TestParseHeadless(t *testing.T) {
 				t.Fatalf("ParseHeadless = %+v, %v; want %q %+v %q", r, err, tc.text, tc.usage, tc.err)
 			}
 		})
+	}
+}
+
+// TestRunFailed: a turn the harness reports failed has the class its status or words are sure of,
+// else unknown; a run munsu's client or a signal ended, or cut short, is no failed turn.
+func TestRunFailed(t *testing.T) {
+	claude := func(status, text string) string {
+		return `{"type":"result","subtype":"success","is_error":true,"api_error_status":` + status + `,"result":"` + text + `"}`
+	}
+	pi := func(reason, text string) string {
+		return `{"type":"message_end","message":{"role":"assistant","stopReason":"` + reason + `","errorMessage":"` + text + `"}}` + "\n" + `{"type":"agent_settled","aborted":false}`
+	}
+	codex := func(text string) string { return `{"type":"error","message":"` + text + `"}` }
+	for _, tc := range []struct{ name, format, out, class string }{
+		{"a status over the words", FormatClaude, claude("401", "try another model, not found"), FailedLogin},
+		{"a limit's status", FormatClaude, claude("429", "slow down"), FailedLimit},
+		{"a status that tells nothing sure", FormatClaude, claude("400", "Credit balance is too low"), FailedBilling},
+		{"a status that is no number", FormatClaude, claude(`"x"`, "Not logged in"), FailedLogin},
+		{"a model that is not there", FormatClaude, claude("404", "model: claude-x does not exist"), FailedModel},
+		{"an empty balance under a limit's status", FormatCodex, codex("429 insufficient_quota"), FailedBilling},
+		{"an error line's own message", FormatCodex, codex("You've hit your usage limit"), FailedLimit},
+		{"an overload", FormatPi, pi("error", "529 overloaded"), FailedLimit},
+		{"words of no class", FormatPi, pi("error", "the model said 4290 quotas of nothing"), FailedUnknown},
+		{"an ACP agent's answer", FormatACP, string(ACPLine(Result{}, RunFailed{Text: "session/new failed: authentication_error (-32000)"})), FailedLogin},
+		{"munsu's own ACP client", FormatACP, string(ACPLine(Result{}, errors.New("rate limit"))), ""},
+		{"a turn that was aborted", FormatPi, pi("aborted", "rate limit"), ""},
+		{"no result", FormatClaude, "rate limit", ""},
+	} {
+		_, err := ParseHeadless(tc.format, []byte(tc.out))
+		f, ok := errors.AsType[RunFailed](err)
+		if err == nil || ok != (tc.class != "") || ok && f.Class() != tc.class {
+			t.Errorf("%s: %v is a failed turn %v of class %q, want %q", tc.name, err, ok, f.Class(), tc.class)
+		}
 	}
 }
 

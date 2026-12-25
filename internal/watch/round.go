@@ -347,6 +347,9 @@ func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, read
 	} else {
 		if out == taskdir.RoundFail && hs != "" {
 			// Only the lead dismisses, so a seat that leads a child task gets no such step.
+			if err := t.RoundsUp(); err != nil {
+				leadHead += " " + err.Error() + "."
+			}
 			leadHead += next + fmt.Sprintf(" Dismiss: munsu dismiss %s/<reader> --sha %s -m REASON.", t.ID, rd.Sha)
 		}
 		w.toLead(t, k, capNotice(t, leadHead+body, tail))

@@ -237,6 +237,28 @@ func TestRepair(t *testing.T) {
 			t.Fatalf("claims %+v", s.Repairs)
 		}
 	})
+	row("max_rounds, until the lead allows one more", func(t *testing.T) {
+		r := newRepair(t, "3", newEach, func(f *fixture) {
+			p := f.e.Home.Layouts("hw.yaml")
+			noErr(t, os.WriteFile(p, []byte(f.read(p)+"limits: {max_rounds: 1}\n"), 0o600))
+		})
+		waits := func(claims int) formula.RunStep {
+			t.Helper()
+			s := r.until("a wait at max_rounds", func(s formula.RunStep) bool {
+				return len(s.Repairs) == claims && s.Repairing.State == formula.RepairWaiting && strings.Contains(s.Repairing.Note, "max_rounds")
+			})
+			for range 3 {
+				r.files()
+			}
+			if s = r.step("build"); s.State != formula.StateHeld || len(s.Repairs) != claims || r.seat(r.task, "soldier-1").Gen != claims+1 {
+				t.Fatalf("claims %+v, %s", s.Repairs, s.State)
+			}
+			return s
+		}
+		waits(0)
+		noErr(t, task.OneMore(r.e, r.task, r.step("rv").Sha))
+		waits(1)
+	})
 	row("a repeated finding", func(t *testing.T) {
 		r := newRepair(t, "3", sameEach, nil)
 		if s := r.ended("finding repeated"); len(s.Repairs) != 1 {

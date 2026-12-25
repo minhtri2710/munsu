@@ -661,6 +661,48 @@ func LoadRecord(e Env, name string) (*Task, error) {
 	return loadAt(recordPlace(e, id, e.Home.Done(name)), id)
 }
 
+// Span is when a run of a task started and ended, End zero while it is live, and the harness of
+// its first seat. It is empty for a run that has not started.
+type Span struct {
+	Start, End time.Time
+	Harness    string
+}
+
+// SpanOf is the Span of run uuid of task id, from its journal.
+func SpanOf(e Env, id, uuid string) (sp Span, err error) {
+	// A place that holds no task does not hold this run.
+	keep := func(lerr error) {
+		if !errors.As(lerr, new(*store.NoTask)) {
+			err = errors.Join(err, lerr)
+		}
+	}
+	t, lerr := Load(e, id)
+	if t == nil || t.UUID != uuid {
+		keep(lerr)
+		recs, rerr := Records(e, id)
+		keep(rerr)
+		i := slices.IndexFunc(recs, func(r DoneRecord) bool {
+			t, lerr = loadAt(recordPlace(e, id, r.Dir), id)
+			keep(lerr)
+			return t != nil && t.UUID == uuid
+		})
+		if i < 0 {
+			return Span{}, err
+		}
+		sp.End = recs[i].At
+	}
+	page, err := t.dir.EventPage(0, 0, 2)
+	for _, ev := range page.Events {
+		switch ev.Kind {
+		case taskdir.EventTaskStarted:
+			sp.Start = ev.Time
+		case taskdir.EventSeatLaunched:
+			sp.Harness = ev.Harness
+		}
+	}
+	return sp, err
+}
+
 func recordPlace(e Env, id, dir string) place {
 	p := placeOf(e.Home, id)
 	p.dir = taskdir.Dir(dir)

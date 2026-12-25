@@ -47,6 +47,7 @@ type fakeHost struct {
 	killed  []string
 	pid     int
 	lead    pane.Addr
+	noLead  error
 	screen  []string
 	// exits makes every spawned seat read as dead.
 	exits bool
@@ -200,6 +201,9 @@ func (f *fakeHost) Kill(a pane.Addr, id proc.Ident) error {
 func (f *fakeHost) Adopt() (pane.Addr, error) {
 	if f.adopting != nil {
 		f.adopting()
+	}
+	if f.noLead != nil {
+		return pane.Addr{}, f.noLead
 	}
 	if f.lead.IsZero() {
 		return pane.Addr{}, pane.ErrNoPane
@@ -1597,8 +1601,10 @@ func TestResume(t *testing.T) {
 	y, _ := os.ReadFile(hp)
 	noErr(t, os.WriteFile(hp, []byte(strings.Replace(string(y), "session_resume: [--resume, \"{session}\"]\n", "", 1)), 0o600))
 	f.host.state = map[string]proc.State{"t1/soldier-1": proc.Dead, "t1/reviewer-1.r1": proc.Alive}
-	if got, err = Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
-		t.Fatal(err)
+	// A host that cannot name the lead's pane leaves the lead inbox-only and says why.
+	f.host.noLead = fmt.Errorf("%w: the server gave no answer", pane.ErrNoPane)
+	if got, err = Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil || !got.Lead.IsZero() || !slices.ContainsFunc(f.warns, func(w string) bool { return strings.Contains(w, "the server gave no answer") }) {
+		t.Fatalf("lead %s, warned %q, %v", got.Lead, f.warns, err)
 	}
 	report(got, "soldier-1 fresh", "reviewer-1.r1 running", "reviewer-2.r1 running")
 	noErr(t, os.WriteFile(hp, y, 0o600))
@@ -2681,7 +2687,7 @@ func TestQueueDispatchReplay(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
 		ctx := context.Background()
-		k := queuedStart{ID: "next", UUID: "u", Brief: "x", Project: "p", Host: f.e.Config.Host("p"), Layout: "stand"}
+		k := queuedStart{ID: "next", UUID: "u", Brief: "x", Project: "p", Host: f.e.Config.Host("p"), Layout: "stand", Lead: pane.LeadAddr("%9")}
 		for _, tc := range []struct {
 			name string
 			set  func(k *queuedStart, o *StartOpts)
@@ -2702,7 +2708,7 @@ func TestQueueDispatchReplay(t *testing.T) {
 			if tc.err == "" && !o.DryRun {
 				after = k
 			}
-			if q, err := readQueue(f.e.Home); err != nil || !reflect.DeepEqual(q, []queuedStart{after}) || tc.err == "" && (tk.UUID != "u" || tk.Queued == nil) {
+			if q, err := readQueue(f.e.Home); err != nil || !reflect.DeepEqual(q, []queuedStart{after}) || tc.err == "" && (tk.UUID != "u" || tk.Queued == nil || tk.Lead != k.Lead) {
 				t.Fatalf("%s: queue %+v, %v; want %+v", tc.name, q, err, after)
 			}
 		}
@@ -2720,7 +2726,7 @@ func TestQueueDispatchReplay(t *testing.T) {
 		ctx := context.Background()
 		f.mustStart("t1")
 		k, err := Start(ctx, f.e, StartOpts{ID: "next", Project: "p", Brief: "x", After: []string{"t1"}})
-		if err != nil || k.Queued == nil {
+		if err != nil || k.Queued == nil || k.Lead != f.host.lead {
 			t.Fatalf("start did not queue: %v, %v", k, err)
 		}
 		if _, err := Stop(ctx, f.e, "t1", StopOpts{}); err != nil {

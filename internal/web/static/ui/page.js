@@ -3,6 +3,7 @@
 // tabs, follows journals and keeps the workflow editor's draft.
 import { html, admitted, request, useChannel, useState, useEffect, useLayoutEffect, useMemo, useRef } from "./lib.js";
 import { Outcome, Btn } from "./kit.js";
+import { Graph } from "./graph.js";
 
 const { htmx } = window;
 const HEAD = { Accept: "text/html", "X-Requested-With": "munsu" };
@@ -72,6 +73,7 @@ class Content {
     // held is the focus each request on its way gives back, by its xhr: a refresh may be answered
     // before what a person sent.
     this.held = new WeakMap();
+    this.graph = new Graph(box);
   }
 
   own(id) { return id && this.prefix + id; }
@@ -90,6 +92,7 @@ class Content {
     this.box.replaceChildren(...main.childNodes);
     this.on.shown(main.dataset.page || "");
     htmx.process(this.box);
+    this.graph.drawn(true);
     this.settle();
     this.jump(this.own(this.path.split("#")[1]));
   }
@@ -176,6 +179,7 @@ class Content {
     const box = this.box.querySelector("[data-diagram]"), slot = e.detail.target, held = this.held.get(e.detail.xhr);
     if (box && this.scrolled) [box.scrollLeft, box.scrollTop] = this.scrolled;
     this.scrolled = null;
+    this.graph.drawn();
     this.settle();
     if (held && document.activeElement === document.body) {
       const { el, caret } = held;
@@ -242,6 +246,8 @@ class Content {
     form.setAttribute("data-dirty", "");
     const note = form.querySelector("[data-unsaved]");
     if (note) note.hidden = false;
+    // An Undo keeps the name.
+    if (e.target.name !== "formula") this.graph.touched();
     this.on.settled();
   }
 }
@@ -293,8 +299,9 @@ export function Page({ path, was, visible, beat, run, open, go, moved, onTitle, 
 
   useLayoutEffect(() => {
     const made = content.current = new Content(box.current);
-    const el = box.current, bind = { "htmx:beforeRequest": (e) => made.asks(e), "htmx:beforeSwap": (e) => made.swaps(e), "htmx:afterSettle": (e) => made.swapped(e),
-      "htmx:sendError": (e) => made.unanswered(e), "htmx:responseError": (e) => made.unanswered(e), submit: (e) => made.submit(e), click: (e) => made.click(e), input: (e) => made.touched(e), change: (e) => made.touched(e),
+    const el = box.current, bind = { "htmx:configRequest": (e) => made.graph.sends(e), "htmx:beforeRequest": (e) => made.asks(e), "htmx:beforeSwap": (e) => made.swaps(e), "htmx:afterSettle": (e) => made.swapped(e),
+      "htmx:sendError": (e) => made.unanswered(e), "htmx:responseError": (e) => made.unanswered(e), submit: (e) => made.submit(e), click: (e) => { made.graph.click(e); made.click(e); }, keydown: (e) => made.graph.key(e),
+      pointerdown: (e) => made.graph.down(e), pointermove: (e) => made.graph.move(e), pointerup: (e) => made.graph.up(e), pointercancel: (e) => made.graph.up(e), input: (e) => made.touched(e), change: (e) => made.touched(e),
       compositionstart: () => { made.composing = true; }, compositionend: () => { made.composing = false; } };
     for (const [k, f] of Object.entries(bind)) el.addEventListener(k, (e) => (made.closed ? made.ignores(e) : f(e)));
     return () => {

@@ -262,8 +262,35 @@ func TestRewind(t *testing.T) {
 
 func TestDoorbellLadder(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
+		// Both starts have the lead pane in their env, but only hear1's runs in it, so munsu rings
+		// that pane for hear1 alone.
+		r.must("start", "deaf1", "-m", "soldier: true")
+		run, lead := "PATH="+r.path("bin")+":$PATH munsu start hear1 -m 'soldier: true'", ""
+		if r.host == "tmux" {
+			r.tmux("-S", r.path("tmux", "lead"), "send-keys", "-t", leadSession(r.root), run, "Enter")
+		} else {
+			for _, kv := range r.env {
+				if p, ok := strings.CutPrefix(kv, "HERDR_PANE_ID="); ok {
+					lead = p
+				}
+			}
+			c := exec.Command(r.path("bin", "herdr"), "pane", "run", lead, run)
+			c.Env = r.env
+			noErr(t, c.Run())
+		}
+		r.waitFor("both starts, hear1's led from its pane", time.Minute, func() bool {
+			var ls struct{ Tasks []struct{ ID, Lead string } }
+			noErr(t, json.Unmarshal([]byte(r.must("ls")), &ls))
+			led := map[string]string{}
+			for _, tk := range ls.Tasks {
+				led[tk.ID] = tk.Lead
+			}
+			if led["deaf1"] != "" {
+				t.Fatalf("deaf1, started outside the pane, is led from %q", led["deaf1"])
+			}
+			return strings.HasPrefix(led["hear1"], "lead:"+lead)
+		})
 		for _, id := range []string{"deaf1", "hear1"} {
-			r.must("start", id, "-m", "soldier: true")
 			r.waitFor(id+"'s step done", time.Minute, func() bool { return strings.Contains(read(r.fake(id, "soldier-1", "log")), " step 1 rc=0") })
 		}
 		noErr(t, os.WriteFile(r.fake("deaf1", "soldier-1", "deaf"), nil, 0o600))

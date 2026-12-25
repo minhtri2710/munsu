@@ -2,7 +2,9 @@ package formula
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,15 +30,15 @@ type mergeRig struct {
 	id   string
 }
 
-const mergeHarness = "name: fake\nversion_cmd: [echo, '1.0']\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\nprompt_arg: ['{prompt}']\nheadless: {args: [--print], format: claude-stream-json}\n"
+const mergeHarness = "name: fake\nversion_cmd: [echo, '1.0']\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\nmodel: [--model, '{model}']\nprompt_arg: ['{prompt}']\nheadless: {args: [--print], format: claude-stream-json}\n"
 
 func newMerge(t *testing.T, checks []config.RequiredCheck, steps string) *mergeRig {
 	t.Helper()
-	return newMergeIn(t, "git-worktree", checks, steps)
+	return newMergeIn(t, "git-worktree", "", checks, steps)
 }
 
-// newMergeIn is newMerge with the writers' trees of provider.
-func newMergeIn(t *testing.T, provider string, checks []config.RequiredCheck, steps string) *mergeRig {
+// newMergeIn is newMerge with the writers' trees of provider and more in its layout.
+func newMergeIn(t *testing.T, provider, more string, checks []config.RequiredCheck, steps string) *mergeRig {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	noErr(t, err)
@@ -54,7 +56,7 @@ func newMergeIn(t *testing.T, provider string, checks []config.RequiredCheck, st
 		h.Harnesses("fake.yaml"): mergeHarness,
 		h.Verified():             "rows:\n- {harness: fake, version: '1.0', provider: git-worktree, args: " + key + ", headless: true}\n- {harness: fake, version: '1.0', provider: " + provider + ", args: " + key + ", headless: true, writer: true}\n",
 		h.Layouts("one.yaml"): "name: one\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, headless: true, worktree: " + provider + ", prompt: soldier.md}\n" +
-			"  reviewer: {harness: fake, count: 1, access: read, headless: true, prompt: reviewer.md}\n",
+			"  reviewer: {harness: fake, count: 1, access: read, headless: true, prompt: reviewer.md}\n" + more,
 		h.Formulas("f.yaml"): "name: f\nsteps:\n" + steps,
 	} {
 		noErr(t, os.MkdirAll(filepath.Dir(p), 0o700))
@@ -499,6 +501,133 @@ func TestStepStart(t *testing.T) {
 }
 
 // TestMergeNoHandIn: a step whose layout hands nothing in is done once stopped, and merges nothing.
+// TestStepSeatFailed: a step whose writer or reader met a provider's error is held until that seat
+// starts again, with munsu's words for a known kind and the provider's for another. It is never
+// retried, no reader's failure is a verdict, and what is handed in is not held. A model it cannot
+// use ends with a new attempt on another.
+func TestStepSeatFailed(t *testing.T) {
+	t.Parallel()
+	m := newMerge(t, nil, "  - {id: a, brief: a}\n  - {id: b, needs: [a], brief: b}\n")
+	// fail ends seat's run gen as its collect and its exit notice leave it.
+	fail := func(seat, class string, kept bool) {
+		t.Helper()
+		sd := m.dir("a").Seat(seat)
+		st, _, err := sd.ReadSeat()
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if st == nil || st.Role == "" {
+			st = &taskdir.Seat{Role: "reviewer", Harness: "fake", Gen: 1}
+		}
+		st.Collected, st.Failure = st.Gen, &taskdir.Failure{Gen: st.Gen, Class: class, Text: "said the provider"}
+		noErr(t, os.MkdirAll(filepath.Dir(sd.SeatYAML()), 0o700))
+		noErr(t, m.dir("a").WriteYAML(sd.SeatYAML(), st))
+		if kept {
+			noErr(t, sd.KeepExit(st.Gen, taskdir.ExitedOwn))
+		}
+	}
+	fail("soldier-1", harness.FailedLimit, false)
+	m.want("a", StateRunning)
+	fail("soldier-1", harness.FailedLimit, true)
+	s := m.want("a", StateHeld, "/soldier-1: ", "wait until it ends", "munsu restart "+m.step("a").Task+"/soldier-1")
+	if _, err := Retry(m.e, m.id, "a", ""); s.SeatFailed.Seat != "soldier-1" || s.SeatFailed.Gen != 1 || strings.Contains(s.Error, "provider") || err == nil || len(m.step("a").Attempts) != 1 {
+		t.Fatalf("held as %q, retry %v", s.Error, err)
+	}
+	fail("soldier-1", harness.FailedUnknown, true)
+	m.want("a", StateHeld, "It said: said the provider")
+	fail("soldier-1", harness.FailedModel, true)
+	m.want("a", StateHeld, "munsu stop "+s.Task+" --discard", "munsu formula retry "+m.id+" a")
+	var ad harness.Adapter
+	noErr(t, store.DecodeYAML([]byte(mergeHarness), &ad))
+	for p, edit := range map[string][2]string{
+		m.e.Home.Layouts("one.yaml"): {"write, hand_in", "write, model: m2, hand_in"},
+		m.e.Home.Verified():          {"rows:\n", "rows:\n- {harness: fake, version: '1.0', provider: git-worktree, args: " + ad.ArgsKey("m2", "", nil) + ", headless: true, writer: true}\n"},
+	} {
+		b, err := os.ReadFile(p)
+		noErr(t, err)
+		noErr(t, os.WriteFile(p, []byte(strings.Replace(string(b), edit[0], edit[1], 1)), 0o600))
+	}
+	_, err := task.Stop(context.Background(), m.e, s.Task, task.StopOpts{Discard: true})
+	noErr(t, err)
+	m.want("a", StateFailed)
+	_, err = Retry(m.e, m.id, "a", "")
+	noErr(t, err)
+	m.pump()
+	s = m.want("a", StateRunning)
+	if tk, err := task.Load(m.e, s.Task); err != nil || tk.Layout.Roles["soldier"].Model != "m2" || len(s.Attempts) != 2 {
+		t.Fatalf("attempts %+v, %v", s.Attempts, err)
+	}
+	fail("soldier-1", harness.FailedBilling, true)
+	m.want("a", StateHeld)
+	noErr(t, task.Restart(context.Background(), m.e, s.Task, "soldier-1", false, "", ""))
+	m.want("a", StateRunning)
+
+	sha := m.handIn("a", "a.txt", "a\n")
+	fail("reviewer-1.r1", harness.FailedLogin, true)
+	m.want("a", StateHeld, "/reviewer-1.r1: ", "log in")
+	if rs, err := m.dir("a").Rounds(); err != nil || rs[len(rs)-1].Outcome != taskdir.RoundOpen {
+		t.Fatalf("rounds %+v, %v", rs, err)
+	}
+	noErr(t, m.dir("a").Seat("reviewer-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass}))
+	m.want("a", StateRunning)
+	fail("soldier-1", harness.FailedLimit, true)
+	m.want("a", StateHeld, "/soldier-1: ")
+	st, _, err := m.dir("a").Seat("soldier-1").ReadSeat()
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		noErr(t, err)
+	}
+	in := m.dir("a").Seat("soldier-1").AnsweredHandin()
+	noErr(t, os.MkdirAll(in, 0o700))
+	noErr(t, m.dir("a").WriteYAML(filepath.Join(in, "h1"), taskdir.Answer{Handin: taskdir.Handin{Sha: sha, Gen: st.Gen}, Result: "ok"}))
+	m.want("a", StateRunning)
+	m.round("a", sha, taskdir.RoundPass)
+	m.pump()
+	m.want("a", StateDone)
+	m.want("b", StateRunning)
+}
+
+// TestStepRoundsUp: a plan's step stops at three failed hand-ins and is held until the Human
+// allows one more; a formula's has no limit its layout does not set.
+func TestStepRoundsUp(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, plan, layout string
+		held               int
+	}{
+		{"a plan", "plan: {id: 838a01ea-7517-4c05-a4f8-c92aba805da1, project: p, goal: g}\n", "", 3},
+		{"a plan whose layout sets it", "plan: {id: 838a01ea-7517-4c05-a4f8-c92aba805da1, project: p, goal: g}\n", "limits: {max_rounds: 1}\n", 1},
+		{"a formula", "", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := newMergeIn(t, "git-worktree", tc.layout, nil, "  - {id: a, brief: a}\n  - {id: b, needs: [a], brief: b}\n"+tc.plan)
+			var sha string
+			for n := 1; n <= 4; n++ {
+				m.want("a", StateRunning)
+				sha = m.handIn("a", fmt.Sprint(n), "x\n")
+				m.round("a", sha, taskdir.RoundFail)
+				if n == tc.held {
+					break
+				}
+			}
+			if tc.held == 0 {
+				m.want("a", StateRunning)
+				return
+			}
+			s := m.want("a", StateHeld, "max_rounds", "munsu review "+m.step("a").Task+" --one-more "+sha)
+			if _, err := Retry(m.e, m.id, "a", ""); err == nil {
+				t.Fatal("a step at its max_rounds was retried")
+			}
+			m.pump()
+			m.want("b", StatePending)
+			noErr(t, task.OneMore(m.e, s.Task, sha))
+			m.want("a", StateRunning)
+			m.deliver("a", "last", "x\n")
+			m.want("a", StateDone)
+		})
+	}
+}
+
 func TestMergeNoHandIn(t *testing.T) {
 	t.Parallel()
 	m := newMerge(t, nil, "  - {id: a, brief: a}\n")
@@ -557,7 +686,7 @@ func TestMergeClone(t *testing.T) {
 	const two = "  - {id: b, brief: b}\n  - {id: c, brief: c}\n  - {id: d, needs: [b, c], brief: d}\n"
 	t.Run("diamond", func(t *testing.T) {
 		t.Parallel()
-		m := newMergeIn(t, "clone", nil, diamond)
+		m := newMergeIn(t, "clone", "", nil, diamond)
 		for _, s := range []string{"a", "b", "c", "d"} {
 			m.deliver(s, s+".txt", s+"\n")
 			m.want(s, StateDone)
@@ -568,7 +697,7 @@ func TestMergeClone(t *testing.T) {
 	})
 	t.Run("a conflict", func(t *testing.T) {
 		t.Parallel()
-		m := newMergeIn(t, "clone", nil, two)
+		m := newMergeIn(t, "clone", "", nil, two)
 		m.deliver("b", "same.txt", "b\n")
 		m.deliver("c", "same.txt", "c\n")
 		m.want("c", StateHeld, "conflicts", "same.txt", "git fetch origin munsu/run-"+m.id)
@@ -579,7 +708,7 @@ func TestMergeClone(t *testing.T) {
 	})
 	t.Run("commits past the hand-in that passed", func(t *testing.T) {
 		t.Parallel()
-		m := newMergeIn(t, "clone", nil, two)
+		m := newMergeIn(t, "clone", "", nil, two)
 		sha := m.handIn("c", "c.txt", "c\n")
 		git(t, m.tree("c"), "commit", "-q", "--allow-empty", "-m", "more")
 		m.round("c", sha, taskdir.RoundPass)

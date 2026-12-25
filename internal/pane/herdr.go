@@ -185,8 +185,13 @@ func (h *herdr) labelled(tag string, match func(hpane, int) bool) (int, error) {
 	return 0, cmp.Or(failed, ErrGone)
 }
 
+func (h *herdr) reach() error {
+	_, err := h.hr("workspace", "list")
+	return unreached("the herdr server does not answer", "start herdr", err)
+}
+
 func (h *herdr) Can() Caps {
-	return Caps{Report: h.report, ReportNeeds: h.reportNeeds, LeadRead: h.leadRead, LeadRing: h.leadRing, Husks: h.husks,
+	return Caps{Reach: h.reach, Report: h.report, ReportNeeds: h.reportNeeds, LeadRead: h.leadRead, LeadRing: h.leadRing, Husks: h.husks,
 		Type: h.typeIn, View: h.view}
 }
 
@@ -437,6 +442,9 @@ func (h *herdr) Adopt() (Addr, error) {
 	id := h.env("HERDR_PANE_ID")
 	if id == "" {
 		return Addr{}, ErrNoPane
+	}
+	if err := h.inside(h.pid(id)); err != nil {
+		return Addr{}, err
 	}
 	return LeadAddr(id), nil
 }

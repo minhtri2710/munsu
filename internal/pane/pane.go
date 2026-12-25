@@ -49,6 +49,9 @@ type Host interface {
 
 // Caps is what a host can do beyond Host; a nil func is an ability it lacks.
 type Caps struct {
+	// Reach asks the server Spawn would use to answer, and changes nothing there. Its refusal holds
+	// no server address and nothing the host printed. A host without it starts its own server.
+	Reach func() error
 	// Report shows a seat's summary and progress beside its pane, and ReportNeeds how many seats
 	// need the Human beside munsu's workspace; "" clears one. Only herdr has a sidebar.
 	Report      func(a Addr, id proc.Ident, summary, progress string) error
@@ -217,9 +220,35 @@ type deps struct {
 	// fg probes the process in the foreground of pid's terminal.
 	fg   func(pid int) (proc.Ident, error)
 	feed feeder
+	// within reports whether this munsu is process pid or runs below it.
+	within func(pid int) (bool, error)
+}
+
+// inside is nil once the pane the env names, whose process is pid, is proven the caller's own. A
+// daemon started in a pane hands the pane's variables to all it starts, so the env alone proves
+// nothing. What cannot be proven, err included, is ErrNoPane.
+func (d deps) inside(pid int, err error) error {
+	ok := false
+	if err == nil {
+		ok, err = d.within(pid)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrNoPane, err)
+	}
+	if !ok {
+		return ErrNoPane
+	}
+	return nil
 }
 
 var ErrNotInstalled = errors.New("pane host not installed")
+
+func unreached(why, step string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &refusal.Refusal{Why: why, Step: step, Cause: err}
+}
 
 func NotInstalled(name string) error {
 	return &refusal.Refusal{Why: "pane host " + name + " is not installed", Step: "install it", Cause: ErrNotInstalled}
@@ -244,7 +273,7 @@ func New(name string, h store.Home) (Host, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pane host %s: %w", name, err)
 	}
-	d := deps{execRun(callWait), proc.Probe, os.Getenv, time.Now, proc.Foreground, execFeed(callWait)}
+	d := deps{execRun(callWait), proc.Probe, os.Getenv, time.Now, proc.Foreground, execFeed(callWait), proc.Within}
 	switch name {
 	case Tmux:
 		sock := h.TmuxSock()

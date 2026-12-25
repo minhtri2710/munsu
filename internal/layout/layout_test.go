@@ -83,7 +83,8 @@ func TestValidateRefusals(t *testing.T) {
 		{"council true", roles(rd) + "council: true\n", ""},
 		{"negative max_seats", roles(w, rd) + "limits: {max_seats: -1}\n", "max_seats and max_depth…negative"},
 		{"negative max_depth", roles(w, rd) + "limits: {max_depth: -1}\n", "max_seats and max_depth…negative"},
-		{"unset limits", roles(w, rd) + "limits: {max_seats: 0, max_depth: 0}\n", ""},
+		{"negative max_rounds", roles(w, rd) + "limits: {max_rounds: -1}\n", "max_rounds…negative"},
+		{"unset limits", roles(w, rd) + "limits: {max_seats: 0, max_depth: 0, max_rounds: 0}\n", ""},
 		{"negative max_cost_usd", roles(w, rd) + "limits: {max_cost_usd: -0.01}\n", "max_cost_usd and max_tokens…finite and not negative"},
 		{"NaN max_cost_usd", roles(w, rd) + "limits: {max_cost_usd: .nan}\n", "max_cost_usd and max_tokens…finite and not negative"},
 		{"infinite max_cost_usd", roles(w, rd) + "limits: {max_cost_usd: .inf}\n", "max_cost_usd and max_tokens…finite and not negative"},
@@ -466,7 +467,7 @@ roles:
   soldier: {harness: [pi], count: 1, access: write, hand_in: true, prompt: soldier.md, args: [--a], model: m, effort: high,
     worktree: clone, project_config: true, can_start: true, can_spawn: [helper], can_manage: [helper], reports_to: lead}
   helper: {count: 2, access: read}
-limits: {max_seats: 3, max_depth: 2, max_cost_usd: 1.5, max_tokens: 100000}
+limits: {max_seats: 3, max_depth: 2, max_cost_usd: 1.5, max_tokens: 100000, max_rounds: 3}
 watch: {silent_after: 10m, review_timeout: 1h}
 children: {layouts: [solo], projects: [app], max: 2, depth: 2}
 `

@@ -62,9 +62,11 @@ type editorView struct {
 	// YAML is the preview, Previewed its digest, which a save must match.
 	YAML, Previewed string
 	Loss            string
-	Result          *outcome
-	Saved           bool
-	Diagram         diagramView
+	// Profiles are those config.yaml has.
+	Profiles []choice
+	Result   *outcome
+	Saved    bool
+	Diagram  diagramView
 }
 
 func (s *server) createWorkflow(w http.ResponseWriter, r *http.Request) {
@@ -101,6 +103,12 @@ func (s *server) editWorkflow(w http.ResponseWriter, r *http.Request) {
 // editor renders v, whole or, for the workspace's own request, the editor alone.
 func (s *server) editor(w http.ResponseWriter, r *http.Request, status int, v editorView) {
 	v.Draft = draftOf(v.Def)
+	if e, _ := s.readEnv(r); e.Config != nil {
+		for _, n := range slices.Sorted(maps.Keys(e.Config.Profiles)) {
+			p := e.Config.Profiles[n]
+			v.Profiles = append(v.Profiles, choice{Value: n, Label: strings.Join(strings.Fields(n+": "+p.Harness+" "+p.Model+" "+p.Effort), " ") + " · " + p.Use})
+		}
+	}
 	v.Sel = max(0, min(v.Sel, len(v.Def.Steps)-1))
 	check := v.Def
 	// A new workflow with no name yet is checked for everything else.
@@ -156,12 +164,18 @@ func (s *server) postWorkflow(w http.ResponseWriter, r *http.Request) {
 	v := editorView{Def: d, Opened: field(r, "opened"), Dirty: field(r, "dirty") != ""}
 	v.Sel, _ = strconv.Atoi(field(r, "sel"))
 	before := draftOf(v.Def)
+	action, arg, _ := strings.Cut(r.PostForm.Get("do"), ":")
+	applied := true
+	if action == "undo" {
+		// The page sent an earlier draft; what is typed goes with the change.
+		v.Dirty = true
+	} else {
+		applied = v.applyStep(r)
+		v.applyVars(r)
+	}
 	if v.Opened == "" {
 		v.Def.Name = field(r, "formula")
 	}
-	action, arg, _ := strings.Cut(r.PostForm.Get("do"), ":")
-	applied := v.applyStep(r)
-	v.applyVars(r)
 	v.NewVar = field(r, "newvar")
 	status := http.StatusOK
 	n, argErr := strconv.Atoi(arg)
@@ -172,7 +186,15 @@ func (s *server) postWorkflow(w http.ResponseWriter, r *http.Request) {
 		v.Sel = n
 	case action == "add":
 		v.addStep()
+	case action == "connect":
+		from, to, _ := strings.Cut(arg, ":")
+		if !v.connect(from, to) {
+			status = http.StatusBadRequest
+		}
 	case action == "remove":
+		if argErr == nil {
+			v.Sel = n
+		}
 		v.Removing = removalEffects(v.Def.Steps, v.Sel)
 	case action == "remove-confirm":
 		v.removeStep()
@@ -342,6 +364,7 @@ func (v *editorView) applyStep(r *http.Request) bool {
 	}
 	st.Brief = typed(r, "brief", st.Brief, false)
 	st.Layout = typed(r, "layout", st.Layout, true)
+	st.Profile = typed(r, "profile", st.Profile, true)
 	st.Of = typed(r, "of", st.Of, true)
 	st.Join = formula.Join(typed(r, "join", string(st.Join), true))
 	if r.PostForm.Has("has-trigger") {
@@ -393,6 +416,16 @@ func (v *editorView) applyStep(r *http.Request) bool {
 			st.When = nil
 		}
 	}
+	for _, id := range append(slices.Clone(st.Needs), st.Of) {
+		if id == "" || id == was.Of || slices.Contains(was.Needs, id) {
+			continue
+		}
+		if loop := v.loop(id, st.ID); loop != "" {
+			v.Notes, ok = append(v.Notes, loop), false
+			st.Needs, st.Of, st.When, st.Join = was.Needs, was.Of, was.When, was.Join
+			break
+		}
+	}
 	if st.Join == formula.JoinAny && len(st.Needs) < 2 && len(was.Needs) >= 2 {
 		st.Join = ""
 		v.Notes = append(v.Notes, st.ID+" has fewer than 2 needs, so it no longer joins any.")
@@ -403,6 +436,73 @@ func (v *editorView) applyStep(r *http.Request) bool {
 	v.Def.Steps[v.Sel] = st
 
 	return ok
+}
+
+// loop says why the step to cannot wait on the step from: from waits on to already. It is "" when it can.
+func (v *editorView) loop(from, to string) string {
+	chain := formula.Chain(v.Def.Steps, from, to)
+	if chain == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s cannot wait on %s, which would close a cycle: %s.", to, from, strings.Join(append([]string{to}, chain...), " waits on "))
+}
+
+// connect makes the step at index to wait on the one at from, or no longer wait on it if it does.
+// A gate with no target takes the task it is connected to as its target.
+func (v *editorView) connect(from, to string) bool {
+	i, err := strconv.Atoi(from)
+	j, err2 := strconv.Atoi(to)
+	if err != nil || err2 != nil || min(i, j) < 0 || max(i, j) >= len(v.Def.Steps) {
+		v.Notes = append(v.Notes, "Nothing connected: there is no such step.")
+		return false
+	}
+	st, id := &v.Def.Steps[j], v.Def.Steps[i].ID
+	if slices.Contains(st.Needs, id) || st.Of == id {
+		v.Sel, v.Notes = j, append(append(v.Notes, st.ID+" no longer waits on "+id+"."), unlinkEffects(*st, id)...)
+		unlink(st, id)
+		return true
+	}
+	if loop := v.loop(id, st.ID); loop != "" {
+		v.Notes = append(v.Notes, loop)
+		return false
+	}
+	if slices.Contains(gateKinds, st.Kind) && st.Of == "" && kindName(v.Def.Steps[i]) == string(formula.KindTask) {
+		st.Of = id
+	} else {
+		st.Needs = append(slices.Clone(st.Needs), id)
+	}
+	v.Sel, v.Notes = j, append(v.Notes, st.ID+" now waits on "+id+".")
+	return true
+}
+
+// unlinkEffects says what unlink takes from st besides its wait on the step id.
+func unlinkEffects(st formula.Step, id string) (out []string) {
+	if st.Join == formula.JoinAny && len(st.Needs) == 2 && slices.Contains(st.Needs, id) {
+		out = append(out, st.ID+" no longer joins any.")
+	}
+	if st.When != nil && st.When.Step == id {
+		out = append(out, st.ID+" loses its condition and runs whatever the outcome.")
+	}
+	if st.Of == id {
+		out = append(out, st.ID+" loses its gate target; choose another task before saving.")
+	}
+	return out
+}
+
+// unlink drops every reference of st to the step id.
+func unlink(st *formula.Step, id string) {
+	if slices.Contains(st.Needs, id) {
+		st.Needs = slices.DeleteFunc(slices.Clone(st.Needs), func(n string) bool { return n == id })
+		if st.Join == formula.JoinAny && len(st.Needs) < 2 {
+			st.Join = ""
+		}
+	}
+	if st.When != nil && st.When.Step == id {
+		st.When = nil
+	}
+	if st.Of == id {
+		st.Of = ""
+	}
 }
 
 // dropForKind drops the fields st's kind cannot have, and says which.
@@ -417,9 +517,10 @@ func (v *editorView) dropForKind(st *formula.Step) {
 	case slices.Contains(gateKinds, st.Kind):
 		drop(st.Brief != "", "brief")
 		drop(st.Layout != "", "layout")
+		drop(st.Profile != "", "profile")
 		drop(st.Retry != 0, "retry")
 		drop(st.Repair != 0, "repair")
-		st.Brief, st.Layout, st.Retry, st.Repair = "", "", 0, 0
+		st.Brief, st.Layout, st.Profile, st.Retry, st.Repair = "", "", "", 0, 0
 		if st.Kind == formula.KindApproval {
 			drop(st.Trigger, "trigger")
 			st.Trigger = false
@@ -488,18 +589,9 @@ func removalEffects(steps []formula.Step, i int) []string {
 			continue
 		}
 		if slices.Contains(st.Needs, id) {
-			note := st.ID + " no longer needs " + id
-			if st.Join == formula.JoinAny && len(st.Needs) == 2 {
-				note += " and no longer joins any"
-			}
-			out = append(out, note+".")
+			out = append(out, st.ID+" no longer needs "+id+".")
 		}
-		if st.When != nil && st.When.Step == id {
-			out = append(out, st.ID+" loses its condition and runs whatever the outcome.")
-		}
-		if st.Of == id {
-			out = append(out, st.ID+" loses its gate target; choose another task before saving.")
-		}
+		out = append(out, unlinkEffects(st, id)...)
 	}
 	return out
 }
@@ -517,19 +609,7 @@ func (v *editorView) removeStep() {
 		return
 	}
 	for i := range v.Def.Steps {
-		st := &v.Def.Steps[i]
-		if slices.Contains(st.Needs, id) {
-			st.Needs = slices.DeleteFunc(slices.Clone(st.Needs), func(n string) bool { return n == id })
-			if st.Join == formula.JoinAny && len(st.Needs) < 2 {
-				st.Join = ""
-			}
-		}
-		if st.When != nil && st.When.Step == id {
-			st.When = nil
-		}
-		if st.Of == id {
-			st.Of = ""
-		}
+		unlink(&v.Def.Steps[i], id)
 	}
 }
 
@@ -637,6 +717,10 @@ func whenChoices(d formula.Definition, st formula.Step) []choice {
 		value = st.When.Step + "|" + string(st.When.Outcome)
 	}
 	return chosen(cs, value)
+}
+
+func profileChoices(profiles []choice, st formula.Step) []choice {
+	return chosen(append([]choice{{Value: "", Label: "none: as the layout and config.yaml say"}}, profiles...), st.Profile)
 }
 
 func joinChoices(st formula.Step) []choice {

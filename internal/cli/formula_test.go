@@ -87,6 +87,9 @@ func TestFormulaInputs(t *testing.T) {
 			if tc.command != "run" || tc.seat != "" {
 				return
 			}
+			if warned := strings.Contains(r.err.String(), noRing); warned != (tc.want == "") {
+				t.Fatalf("a run from no pane warns: %v, stderr %s", warned, r.err.String())
+			}
 			// A bare status lists the runs there are, so a lost id is found again.
 			want := []string{`"total": 0`, `"runs": []`}
 			if tc.want == "" {

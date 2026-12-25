@@ -230,8 +230,8 @@ func (t procTable) procs() (map[int]Proc, error) {
 	return ps, nil
 }
 
-func (t procTable) ancestry(pid int) ([]string, error) {
-	var cmds []string
+func (t procTable) ancestry(pid int) ([]ancestor, error) {
+	var above []ancestor
 	for seen := map[int]bool{}; !seen[pid]; {
 		s, err := t.stat(t.root, pid)
 		var a string
@@ -240,15 +240,15 @@ func (t procTable) ancestry(pid int) ([]string, error) {
 		}
 		switch {
 		case unseen(err):
-			return cmds, nil
+			return above, nil
 		case err != nil:
 			return nil, err
 		}
 		seen[pid] = true
-		cmds = append(cmds, command(a, s))
+		above = append(above, ancestor{pid, command(a, s)})
 		pid = s.ppid
 	}
-	return cmds, nil
+	return above, nil
 }
 
 func unseen(err error) bool { return errors.Is(err, ErrNoProcess) || errors.Is(err, fs.ErrPermission) }

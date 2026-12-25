@@ -259,7 +259,7 @@ func (darwinTable) procs() (map[int]Proc, error) {
 	return ps, nil
 }
 
-func (darwinTable) ancestry(pid int) ([]string, error) {
+func (darwinTable) ancestry(pid int) ([]ancestor, error) {
 	list, err := readAllKinfo()
 	if err != nil {
 		return nil, err
@@ -268,7 +268,7 @@ func (darwinTable) ancestry(pid int) ([]string, error) {
 	for _, kp := range list {
 		byPID[kp.pid] = kp
 	}
-	var cmds []string
+	var above []ancestor
 	for seen := map[int]bool{}; !seen[pid]; {
 		kp, ok := byPID[pid]
 		if !ok {
@@ -282,10 +282,10 @@ func (darwinTable) ancestry(pid int) ([]string, error) {
 		if cmd == "" {
 			cmd = "(" + kp.comm + ")"
 		}
-		cmds = append(cmds, cmd)
+		above = append(above, ancestor{pid, cmd})
 		pid = kp.ppid
 	}
-	return cmds, nil
+	return above, nil
 }
 
 func (darwinTable) loadAvg() ([]byte, error) {

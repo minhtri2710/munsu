@@ -15,6 +15,7 @@ steps:
     brief: "soldier: echo wf > wf.txt && git add wf.txt && git commit -qm wf && munsu done -m wf"
   - {id: go, kind: approval, of: build}
   - {id: ship, needs: [go], when: {step: go, outcome: approved}, layout: webloop, brief: "Wait for \${topic}."}
+  - {id: shipped, kind: approval, of: ship}
 `;
 
 test("a workflow run awaits the lead, who approves it", async ({ page, rig, allowed }, info) => {
@@ -45,6 +46,14 @@ test("a workflow run awaits the lead, who approves it", async ({ page, rig, allo
   await expect(page.locator('[data-step="ship"]')).toHaveAttribute("data-state", "waiting");
   // The diagram's box holds what it says of the awaiting step, uncut.
   expect(await page.locator('[data-box="go"] .dg-sub').evaluate((e) => [e.textContent, e.scrollWidth - e.clientWidth])).toEqual(["approval · awaiting you", 0]);
+  await expect(page.locator('[data-need="build"]').getByRole("link")).toHaveAttribute("href", "/tasks/" + build + "/inbox");
+  const { sha } = status().steps[1];
+  // A hand-in opens its task with the changes panel at it.
+  await page.locator('[data-step="build"]').getByRole("link", { name: "Changes of build" }).click();
+  await expect(page).toHaveURL((u) => u.pathname === "/tasks/" + build);
+  await expect(page.locator(info.project.name === "phone" ? "#sheet" : "#panel")).toContainText(sha.slice(0, 7));
+  await page.goBack();
+  await expect(page).toHaveURL(rig.base + "/workflows/" + run.id);
   const decision = page.locator('[data-decision="go"]');
   await expect(decision).toContainText(build);
   await checkView(page, info, "workflow-run");
@@ -80,6 +89,26 @@ test("a workflow run awaits the lead, who approves it", async ({ page, rig, allo
   expect(await kept.same(), "the run page reloaded").toBe(true);
   await checkView(page, info, "workflow-approved");
 
+  // A live step says who works on it and for how long, and leads to its tabs.
+  const live = page.locator('[data-step="ship"]');
+  await expect(live.locator("[data-took]")).toHaveText(/^(<1|\d+)m$/, { timeout: 60_000 });
+  await expect(page.locator('[data-box="ship"] .dg-run')).toHaveText(/^\S+ · (<1|\d+)m$/);
+  expect(await page.locator('[data-box="ship"]').evaluate((e) => e.scrollHeight - e.clientHeight), "the box cuts its text").toBeLessThanOrEqual(0);
+  await expect(live.getByRole("link", { name: "Changes of ship" }), "it has no hand-in").toHaveCount(0);
+  // The approved step is merged into the run's branch and stopped before the next one starts.
+  await expect(page.locator('[data-step="build"]')).toHaveAttribute("data-state", "done");
+  expect(rig.task(build), "the merged step's task still runs").toBeFalsy();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await checkView(page, info, "workflow-live-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  const { task } = status().steps[2];
+  for (const [link, path] of [["Conversation of soldier-1", task + "/seats/soldier-1/chat"], ["Terminal of soldier-1", task + "/seats/soldier-1/terminal"]]) {
+    await page.locator("[data-step]").getByRole("link", { name: link }).last().click();
+    await expect(page).toHaveURL((u) => u.pathname === "/tasks/" + path);
+    await page.goBack();
+    await expect(page).toHaveURL(rig.base + "/workflows/" + run.id);
+  }
+
   const ship = status().steps[2].task;
   for (const id of [build, ship]) {
     if (id && rig.task(id)) rig.munsu("stop", id, "--discard");
@@ -93,6 +122,8 @@ test("a failed workflow step can be retried twice on one page", async ({ page, r
 steps:
   - {id: build, brief: Wait.}
   - {id: test, needs: [build], brief: Wait for build.}
+  - {id: built, kind: approval, of: build}
+  - {id: tested, kind: approval, of: test}
 `, { mode: 0o600 });
   const run = rig.json("formula", "run", "retryweb", "--project", "app");
   const build = run.steps[0].task;
@@ -122,6 +153,41 @@ steps:
   await checkView(page, info, "workflow-retried");
   rig.munsu("queue", "cancel", step().task);
   rig.munsu("stop", build, "--discard");
+});
+
+test("a step whose provider refused it needs you until its seat is restarted", async ({ page, rig }, info) => {
+  const formulas = path.join(rig.munsuHome, "formulas");
+  fs.mkdirSync(formulas, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(rig.munsuHome, "layouts", "webhl.yaml"), `name: webhl
+roles:
+  soldier: {harness: fake, count: 1, access: write, hand_in: true, headless: true, worktree: git-worktree, prompt: soldier.md}
+  reviewer: {harness: fake, count: 1, access: read, headless: true, prompt: reviewer.md}
+`, { mode: 0o600 });
+  fs.writeFileSync(path.join(formulas, "limitweb.yaml"), `name: limitweb
+steps:
+  - id: build
+    layout: webhl
+    brief: 'soldier: if [ -e "$FAKE_DIR/limit" ]; then rm "$FAKE_DIR/limit"; echo l > l.txt; git add l.txt; git commit -qm l; munsu done -m l; else echo "over the limit" > "$FAKE_DIR/limit"; fi'
+`, { mode: 0o600 });
+  rig.munsu("harness", "verify", "fake", "--project", "app", "--layout", "webhl", "--headless");
+  const run = rig.json("formula", "run", "limitweb", "--project", "app");
+  const build = run.steps[0].task;
+  await openHome(page, rig);
+  await page.goto(rig.base + "/workflows/" + run.id);
+  const row = page.locator('[data-step="build"]');
+  await expect(row).toHaveAttribute("data-state", "held", { timeout: 60_000 });
+  await expect(row.locator(".pill").first()).toHaveText("needs you");
+  await expect(row.getByRole("button", { name: "Retry build" })).toHaveCount(0);
+  const need = page.locator('[data-need="build"]');
+  await expect(need).toContainText("wait until it ends");
+  await expect(need).toContainText("munsu restart " + build + "/soldier-1");
+  await checkView(page, info, "workflow-held");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await checkView(page, info, "workflow-held-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  rig.munsu("restart", build + "/soldier-1");
+  await expect(row).toHaveAttribute("data-state", "done", { timeout: 60_000 });
+  await expect(need).toHaveCount(0);
 });
 
 test("a schedule can be paused, resumed, run and removed", async ({ page, rig }, info) => {

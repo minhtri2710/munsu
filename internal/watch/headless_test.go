@@ -51,6 +51,7 @@ func TestHeadlessReader(t *testing.T) {
 		{"a munsu done before the run ends", "FAIL: later", "PASS ", "", "PASS", false, false, false},
 		{"an ACP munsu done before the run ends", "FAIL: later", "PASS ", "", "PASS", true, false, false},
 		{"a munsu done, then a run that hangs", "FAIL: later", "PASS ", "", "PASS", false, true, false},
+		{"a turn its provider refuses", "FAIL: 401 rate limit, key sk-live0123456789abcdef", "", "ended with no verdict: its harness reported a failed turn, a refused login: log in to the harness again.", "", false, false, false},
 		{"an ACP turn that hangs, deaf to its cancel, past its deadline", "looking", "", "its output cannot be read", "", true, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -58,6 +59,10 @@ func TestHeadlessReader(t *testing.T) {
 			f := newFixture(t)
 			bin := filepath.Join(filepath.Dir(f.primary), "bin")
 			result := `{"type":"result","subtype":"success","is_error":false,"result":"` + tc.reply + `","total_cost_usd":0.5,"usage":{"input_tokens":7,"output_tokens":3}}`
+			refused := strings.Contains(tc.name, "refuses")
+			if refused {
+				result = strings.Replace(result, `"is_error":false`, `"is_error":true,"api_error_status":401`, 1)
+			}
 			noErr(t, os.MkdirAll(bin, 0o700))
 			// fakeagent prints a stream-json run and records its argv; fakeacp records its argv
 			// and the client's messages, and answers them as an ACP agent whose turn ends. A run
@@ -164,6 +169,9 @@ func TestHeadlessReader(t *testing.T) {
 			// Each run adds once; one ended before its turn did is incomplete.
 			n := int64(runs)
 			usage, last := taskdir.Usage{InputTokens: 7 * n, OutputTokens: 3 * n, CostUSD: 0.5 * float64(n), Runs: runs}, tc.reply+"\n"
+			if refused {
+				last = ""
+			}
 			if tc.hang {
 				usage, last = taskdir.Usage{Runs: 1, TokensIncomplete: 1, CostIncomplete: 1}, ""
 			}
@@ -236,6 +244,8 @@ func TestHeadlessReader(t *testing.T) {
 				wantKinds = append(wantKinds, "round.closed PASS", "headless.completed reviewer-1.r1failed r1 gen=1 "+st.Harness+" 0/0 $0 incomplete=1,1")
 			case tc.done != "":
 				wantKinds = append(wantKinds, "round.closed PASS", completed)
+			case refused:
+				wantKinds = append(wantKinds, strings.Replace(completed, "reviewer-1.r1 ", "reviewer-1.r1failed ", 1))
 			case tc.verdict != "":
 				wantKinds = append(wantKinds, completed, "round.closed PASS")
 			default:
@@ -265,6 +275,8 @@ func TestHeadlessReader(t *testing.T) {
 				if tc.hang {
 					// A turn that hangs leaves no reply, only the reason in the notice.
 					reply = "cannot be read"
+				} else if refused {
+					reply = "a refused login"
 				}
 				if got, all := found(reply, false), found(reply, true); got != nil || !slices.Equal(all, []string{task.SearchConversation}) {
 					t.Fatalf("%q, never handed in, found as %q, with conversations %q", reply, got, all)
@@ -351,6 +363,7 @@ func TestHeadlessWriter(t *testing.T) {
 		{"a run that slept past review_timeout, then ran past it", "hang", "ended with no hand-in: munsu ended its run once it had run review_timeout", ""},
 		{"a run that slept past review_timeout, then replied", "reply", "ended with no hand-in: its run made no munsu done", ""},
 		{"a run past review_timeout", "hang", "ended with no hand-in: munsu ended its run once it had run review_timeout", ""},
+		{"a provider's limit, then a restart that commits, told by a new watcher", "limit", "ended with no hand-in: its run made no munsu done; its harness reported a failed turn, a rate, usage or load limit: wait until it ends.", "commit"},
 		// The first run's answer, its mtime past the restart, is not the second run's.
 		{"a run that commits, then a restart that only replies", "commit", "", "reply"},
 		{"a run that commits, then a restart that hands the same sha in", "commit", "", "same"},
@@ -366,6 +379,7 @@ func TestHeadlessWriter(t *testing.T) {
 			agent := "#!/bin/sh\nd=$(dirname \"$0\")\n" +
 				"echo '{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"sk-live-SECRET123456\"},{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"cat sk-live-SECRET123456\"}}]}}'\ncase \"$(cat \"$d/mode-$MUNSU_SEAT\" 2>/dev/null)\" in\n" +
 				"hang) while :; do sleep 1; done;;\n" +
+				"limit) echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"api_error_status\":429,\"result\":\"over the limit, Authorization: Bearer sk-ant-0123456789abcdef0123456789" + strings.Repeat(" wait", 1000) + "\",\"usage\":{\"input_tokens\":7,\"output_tokens\":3}}'; exit 1;;\n" +
 				"same) printf 'sha: %s\\ngen: %s\\nbody: again\\n' \"$(git rev-parse HEAD)\" \"$MUNSU_GEN\" > \"$(dirname \"$MUNSU_BUSY\")/done\";;\n" +
 				"commit) date > work.txt && git add work.txt && git commit -qm work && printf 'sha: %s\\ngen: %s\\nbody: did it\\n' \"$(git rev-parse HEAD)\" \"$MUNSU_GEN\" > \"$(dirname \"$MUNSU_BUSY\")/done\";;\nesac\n" +
 				"echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"PASS done\",\"usage\":{\"input_tokens\":7,\"output_tokens\":3}}'\n"
@@ -404,6 +418,9 @@ func TestHeadlessWriter(t *testing.T) {
 			feed := func() *snapshot.Feed { fd := &snapshot.Feed{}; fd.Follow("t1/soldier-1"); return fd }
 			kept := feed()
 			want := []string{"run 1", "reply", "tool Bash", "ended, 7 in · 3 out tokens"}
+			if tc.mode == "limit" {
+				want[3] = "failed, 7 in · 3 out tokens"
+			}
 			run := func() proc.Ident {
 				t.Helper()
 				f.files()
@@ -475,6 +492,13 @@ func TestHeadlessWriter(t *testing.T) {
 			if (tc.exit == "") != (exit == "") || !strings.Contains(exit, tc.exit) {
 				t.Fatalf("exit notice %q, want %q; logs %q", exit, tc.exit, f.logs)
 			}
+			// The provider's words come only in the evidence frame, with no key.
+			head, said, _ := strings.Cut(exit, task.ScreenFrame)
+			failed := f.seat("t1", "soldier-1").Failed()
+			if limit := tc.mode == "limit"; limit != strings.Contains(said, "over the limit") || strings.Contains(head, "over the limit") || strings.Contains(exit, "0123456789abcdef") || limit != (failed != nil) ||
+				limit && (failed.Class != harness.FailedLimit || len(failed.Text) != 2<<10 || strings.Contains(failed.Text, "0123456789abcdef")) {
+				t.Fatalf("exit notice %q, failure %+v", exit, failed)
+			}
 			// The ended run is never run again by a pass; a message to it waits for a restart.
 			if again, err := w.ReadIdent(); err != nil || again != first || f.seat("t1", "soldier-1").Gen != 1 {
 				t.Fatalf("ident %+v %v after later passes, want %+v", again, err, first)
@@ -497,6 +521,9 @@ func TestHeadlessWriter(t *testing.T) {
 					noErr(t, os.Chtimes(filepath.Join(w.AnsweredHandin(), d.Name()), later, later))
 				}
 				noErr(t, task.Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""))
+				if failed := f.seat("t1", "soldier-1").Failed(); failed != nil {
+					t.Fatalf("a seat started again still has failure %+v", failed)
+				}
 				if tc.again == "reply" {
 					// An answer that cannot be read keeps no end and tells nothing; a pass once it
 					// can tells it.
@@ -511,10 +538,11 @@ func TestHeadlessWriter(t *testing.T) {
 					f.files()
 				}
 				exit := f.read(filepath.Join(f.sd("t1", "lead").Inbox(), f.key("exit", "t1", "soldier-1", 2)))
-				if why, _ := w.ExitWhy(2); why == "" || (tc.again == "reply") != strings.Contains(exit, "ended with no hand-in: its run made no munsu done") || id.PID == first.PID {
+				if why, _ := w.ExitWhy(2); why == "" || (tc.again == "reply") != strings.Contains(exit, "ended with no hand-in: its run made no munsu done.") || id.PID == first.PID || f.seat("t1", "soldier-1").Failed() != nil {
 					t.Fatalf("second run's exit %q, notice %q", why, exit)
 				}
 				// The view kept open reads the new generation's run alone.
+				want[3] = "ended, 7 in · 3 out tokens"
 				if got, _ := view(kept); !slices.Equal(got, append([]string{"run 2"}, want[1:]...)) {
 					t.Fatalf("the kept view read %q after a restart", got)
 				}

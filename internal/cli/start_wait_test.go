@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/layout"
-	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -34,7 +33,7 @@ func (r *rig) waiters(t *testing.T) {
 		l, err := layout.Load(c.layout, t.TempDir())
 		noErr(t, err)
 		d := taskdir.Dir(r.h.Tasks(c.id))
-		tk := task.Task{ID: c.id, UUID: "u-" + c.id, Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1"), Parent: c.parent}
+		tk := task.Task{ID: c.id, UUID: "u-" + c.id, Project: "app", Host: "tmux", BaseBranch: "main", Parent: c.parent}
 		if c.parent != "" {
 			tk.Dynamic = map[string]int{pcSeat: 1}
 			write(t, d.Seat(pcSeat).Ident(), proc.Ident{PID: 1, Program: "claude"})
@@ -274,10 +273,10 @@ func TestStartWaitText(t *testing.T) {
 		{name: "a plugin notice prints and the wait goes on", id: "sc1", plugin: true,
 			wants: []string{"sc1 resumed", "N-start", "hello from sc1", "the council concluded; munsu stops sc1 now"}, nots: []string{"munsu inbox sc1 --wait"}},
 		{name: "another message keeps next", id: "so1", args: []string{"--wait"}, wants: []string{"so1 resumed", "Next: munsu inbox so1 --wait --timeout 5m"}, nots: []string{"concluded"}},
-		{name: "without waiting the lead gets the inbox hint", id: "so1", wants: []string{"so1 resumed", "never in your pane", "Next: munsu inbox so1 --wait --timeout 5m"}, nots: []string{"hello from so1", "soldier-1  "}},
+		{name: "without waiting the lead gets the inbox hint", id: "so1", wants: []string{"so1 resumed", "never in your pane", "only wait in your inbox", "Next: munsu inbox so1 --wait --timeout 5m"}, nots: []string{"hello from so1", "soldier-1  "}},
 		{name: "a resume reports each seat before next", id: "so1", uncertain: true, wants: []string{"so1 resumed", "never in your pane", "soldier-1  uncertain", "munsu restart so1/soldier-1", "Next: munsu inbox so1 --wait --timeout 5m"}},
 		{name: "a resume's report in json", id: "so1", args: []string{"--json"}, uncertain: true, wants: []string{`"resumed": [`, `"seat": "soldier-1"`, `"outcome": "uncertain"`, `"note": "munsu restart so1/soldier-1"`}},
-		{name: "a dry run reports no seat", id: "so1", args: []string{"--dry-run", "--json"}, uncertain: true, wants: []string{"\"valid\""}, nots: []string{"resumed", "uncertain"}},
+		{name: "a dry run reports no seat", id: "so1", args: []string{"--dry-run", "--json"}, uncertain: true, wants: []string{"\"valid\""}, nots: []string{"resumed", "uncertain", "only wait in your inbox"}},
 		{name: "dry-run skips even the parent inbox hint", id: "pc1", args: []string{"--dry-run"}, wants: []string{"pc1 valid"}, nots: []string{"boss/captain", "munsu inbox pc1 --wait"}},
 		{name: "a passed round names the integrate step", id: "so1", args: []string{"--wait"}, outcome: "PASS",
 			wants: []string{"so1 resumed", "task so1 round 1: PASS.", "round 1 passed; integrate the passed sha " + strings.Repeat("1", 40) + " as the notice says, then munsu stop so1"}, nots: []string{"munsu inbox so1 --wait"}},
@@ -291,7 +290,7 @@ func TestStartWaitText(t *testing.T) {
 			wants: []string{"so1 resumed", "task so1 round 1: FAIL.", "task so1 round 2: PASS.", "round 2 passed; integrate the passed sha " + strings.Repeat("2", 40)}, nots: []string{"munsu inbox so1 --wait", "round 1 passed"}},
 		{name: "a timeout keeps the start line and next", id: "sc1", args: []string{"--timeout", "60ms"}, empty: true, code: exitTimeout,
 			wants: []string{"sc1 resumed", "munsu inbox sc1 --wait --timeout 5m"}, nots: []string{"concluded"}, err: "no message arrived within 60ms"},
-		{name: "a parented council names its result's inbox", id: "pc1", wants: []string{"pc1 resumed", "boss/captain"}, nots: []string{"munsu inbox pc1 --wait", "hello from pc1"}},
+		{name: "a parented council names its result's inbox", id: "pc1", wants: []string{"pc1 resumed", "boss/captain"}, nots: []string{"only wait in your inbox", "munsu inbox pc1 --wait", "hello from pc1"}},
 		{name: "a council seat that does not start keeps the start line", id: "sc1", unborn: true, code: 1,
 			wants: []string{"sc1 resumed"}, nots: []string{"hello from sc1", "munsu inbox sc1 --wait"}, err: "seat sc1/scout-1.r1"},
 		{name: "a wait that read a message before the task stopped names the record", id: "so1", args: []string{"--wait"}, failed: "stop", code: 1,

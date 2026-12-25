@@ -35,6 +35,8 @@ type QueueTask struct {
 	TaskRef
 	Brief, Layout, Profile, Harness, Workflow string
 	After                                     []TaskRef
+	// MaxRounds is the task's max_rounds where its layout sets none.
+	MaxRounds int
 }
 
 type queuedStart struct {
@@ -50,6 +52,7 @@ type queuedStart struct {
 	After      []TaskRef   `yaml:"after,omitempty"`
 	NormalStop bool        `yaml:"normal_stop,omitempty"`
 	Workflow   string      `yaml:"workflow,omitempty"`
+	MaxRounds  int         `yaml:"max_rounds,omitempty"`
 	BudgetWait *BudgetWait `yaml:"budget_wait,omitempty"`
 	Starting   bool        `yaml:"starting,omitempty"`
 	Failure    string      `yaml:"failure,omitempty"`
@@ -638,7 +641,7 @@ func retryQueued(e Env, o StartOpts) (t *Task, err error) {
 		}
 		q[i].Failure = ""
 		v := viewQueue(e, q).status(q[i])
-		t = &Task{ID: o.ID, UUID: q[i].UUID, Project: q[i].Project, Queued: &v}
+		t = &Task{ID: o.ID, UUID: q[i].UUID, Project: q[i].Project, Lead: q[i].Lead, Queued: &v}
 		if o.DryRun {
 			return nil, nil
 		}
@@ -690,7 +693,7 @@ func AdoptLead(e Env, project string, layouts []string) (string, error) {
 			host = h
 		}
 	}
-	lead, err := adopt(host)
+	lead, err := e.adopt(host)
 	return lead.String(), err
 }
 
@@ -731,7 +734,7 @@ func EnqueueBatch(e Env, project, lead string, tasks []QueueTask) error {
 		}
 		for _, t := range tasks {
 			k := queuedStart{ID: t.ID, UUID: t.UUID, Brief: t.Brief, Layout: t.Layout, Profile: t.Profile,
-				Project: project, Harness: t.Harness, Host: hostName, Lead: addr, NormalStop: true, Workflow: t.Workflow}
+				Project: project, Harness: t.Harness, Host: hostName, Lead: addr, NormalStop: true, Workflow: t.Workflow, MaxRounds: t.MaxRounds}
 			for _, d := range t.After {
 				if d.ID == t.ID {
 					return nil, &refusal.Refusal{Why: "task " + t.ID + " cannot depend on itself", Step: "drop it from its own prerequisites"}
@@ -828,9 +831,10 @@ func queueStart(e Env, t *Task, o StartOpts, resolvedHarness string, force bool)
 			if err != nil {
 				return nil, err
 			}
-			if k.Lead, err = adopt(host); err != nil {
+			if k.Lead, err = e.adopt(host); err != nil {
 				return nil, err
 			}
+			t.Lead = k.Lead
 		} else {
 			k.Lead = t.Lead
 		}

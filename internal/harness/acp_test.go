@@ -56,6 +56,8 @@ func TestRunACP(t *testing.T) {
 		{"an agent of another protocol version", [][]string{{strings.Replace(init, `"protocolVersion":1`, `"protocolVersion":2`, 1)}}, "", Usage{}, "ACP version 2", nil, false},
 		{"a turn past its deadline that the agent cancels", [][]string{{init}, {sess}, {say("looking"), cost}, {`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}`}},
 			"", Usage{CostUSD: 0.25, Cost: true}, "ended with cancelled", []string{`"method":"session/cancel"`, `"sessionId":"s1"`}, true},
+		{"a turn past its deadline that the agent then fails", [][]string{{init}, {sess}, {say("looking"), cost}, {`{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"overloaded"}}`}},
+			"", Usage{CostUSD: 0.25, Cost: true}, "did not answer session/prompt before its deadline", []string{`"method":"session/cancel"`}, true},
 		{"an agent deaf to its cancel", [][]string{{init}, {sess}, {say("looking"), cost}}, "", Usage{CostUSD: 0.25, Cost: true}, "did not answer session/prompt before its deadline", []string{`"method":"session/cancel"`}, true},
 		{"an agent that hangs before its session", [][]string{{init}}, "", Usage{}, "did not answer session/new before its deadline", nil, true},
 	} {
@@ -115,6 +117,10 @@ func TestRunACP(t *testing.T) {
 			// format's, tells none.
 			asked := strings.Count(fmt.Sprint(tc.turns), "session/request_permission") + strings.Count(fmt.Sprint(tc.turns), "fs/write_text_file")
 			end := string(ACPLine(r, err))
+			// Only an agent's own error is a failed turn, never its answer to munsu's cancel.
+			if failed := strings.Contains(end, "agent_error"); failed != (tc.name == "a prompt the agent fails") {
+				t.Fatalf("a turn the agent failed: %v, in %s", failed, end)
+			}
 			if got, _ := ParseHeadless(FormatACP, []byte(end)); r.Denied == nil || *r.Denied != asked || got.Denied == nil || *got.Denied != asked ||
 				strings.Count(act.String(), acpDenied) != asked || strings.Contains(act.String(), "write_text_file") {
 				t.Fatalf("denied %v, read back %v, want %d; activity %q", r.Denied, got.Denied, asked, act.String())

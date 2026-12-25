@@ -53,6 +53,8 @@ type detailView struct {
 	// Mail is whether a stopped run holds lead mail that is not acked, or may.
 	Mail       bool
 	Unreviewed string
+	// OneMore is the hand-in the lead may allow one more round on, set at the task's max_rounds.
+	OneMore string
 	// HandedIn is the latest hand-in the watcher took, "" for none.
 	HandedIn string
 	// Blocked is the hand-in required checks hold back, nil for none.
@@ -166,6 +168,15 @@ func (s *server) view(e task.Env, cfgErr error, id, pin string) (detailView, err
 	if v.Live {
 		if t.Run != nil {
 			v.SendTo = soleWriter(t.Run)
+			switch err := t.Run.RoundsUp(); {
+			case errors.Is(err, task.ErrRounds):
+				if v.OneMore, err = t.Run.HandInSha(); err == nil {
+					break
+				}
+				fallthrough
+			case err != nil:
+				v.Notes = append(v.Notes, "the review rounds cannot be read: "+oneLine(err.Error()))
+			}
 		}
 		if v.Blocked, err = task.BlockedHandin(e, t.ID, t.UUID); err != nil {
 			v.Notes = append(v.Notes, "a hand-in the checks may hold back cannot be read: "+oneLine(err.Error()))
@@ -256,6 +267,9 @@ func (v detailView) step() string {
 	}
 	if v.Decide != "" {
 		return "Step " + v.Decide + " of a workflow awaits your decision on " + short(v.HandedIn) + ": read its diff and checks, then approve or reject it."
+	}
+	if v.OneMore != "" {
+		return "The task's review rounds are used up: read the findings on " + short(v.OneMore) + ", then allow one more round, dismiss a FAIL that is wrong, or stop the task."
 	}
 	if v.Unreviewed != "" {
 		return "Hand-in " + short(v.Unreviewed) + " is unreviewed: read its diff and checks, then open a review round."
