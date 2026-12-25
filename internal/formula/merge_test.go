@@ -286,7 +286,7 @@ func TestMergeHeld(t *testing.T) {
 			} else {
 				retry(m, "")
 			}
-			m.want("c", StateHeld, head, to, "update-ref")
+			m.want("c", StateHeld, head, to, "something else moved it", "update-ref")
 			if m.tip() != to {
 				t.Fatalf("munsu moved the branch from %q to %q", to, m.tip())
 			}
@@ -620,6 +620,21 @@ func TestMergeStopMoved(t *testing.T) {
 		noErr(t, err)
 		m.pump()
 		m.want("a", StateDone)
+	}
+}
+
+// TestMergeAlreadyIn: a hand-in the run's branch holds already is recorded as merged and moves nothing.
+func TestMergeAlreadyIn(t *testing.T) {
+	t.Parallel()
+	m := newMerge(t, nil, "  - {id: b, brief: b}\n  - {id: c, brief: c}\n")
+	m.deliver("b", "b.txt", "b\n")
+	head := m.tip()
+	git(t, m.tree("c"), "merge", "-q", "--ff-only", head)
+	m.round("c", head, taskdir.RoundOpen)
+	m.round("c", head, taskdir.RoundPass)
+	m.pump()
+	if in := m.want("c", StateDone).Integration; in == nil || in.State != Merged || in.Merge != head || m.tip() != head || m.run().Head != head {
+		t.Fatalf("integration %+v, tip %s, want %s", in, m.tip(), head)
 	}
 }
 
