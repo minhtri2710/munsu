@@ -134,7 +134,8 @@ func (r RunRing) Claim(e Env) error {
 	return dropRings(e.Home, r.msgs)
 }
 
-// Unclaim owes r again, once its host is known to have typed nothing.
+// Unclaim owes r again, once its host is known to have typed nothing. Mail the lead read since the
+// claim but did not ack then rings once for nothing.
 func (r RunRing) Unclaim(e Env) error {
 	for _, n := range r.msgs {
 		if err := store.WriteYAML(owedRing(e.Home, n), r); err != nil {

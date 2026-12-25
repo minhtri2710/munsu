@@ -463,6 +463,20 @@ func TestRoundEnds(t *testing.T) {
 	}
 }
 
+// TestRunCouncil: munsu merges nothing of a run's step that hands nothing in, and only its lead ends
+// it, so its PASS is told him.
+func TestRunCouncil(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.start("t1", "poll")
+	noErr(t, os.WriteFile(f.dir("t1").TaskYAML(), []byte(f.read(f.dir("t1").TaskYAML())+"workflow: r1/ask\n"), 0o600))
+	for _, s := range []string{"advisor-1.r1", "advisor-2.r1", "advisor-3.r1"} {
+		f.vote("t1", s, "PASS")
+	}
+	f.files()
+	f.notice("t1", f.key("council", "t1", "1"), []string{": PASS."}, nil)
+}
+
 // TestReviewBlocks: outside a council a round waits for every reader, so two PASS of three
 // decide nothing and a late FAIL fails it; once the lead dismisses that FAIL on the round's sha
 // the round passes, and a restarted watcher posts nothing more for it.
