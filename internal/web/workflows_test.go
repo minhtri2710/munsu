@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -343,6 +344,26 @@ func TestStepsNowSettled(t *testing.T) {
 	s.stepsNow(task.Env{Home: store.Home{Root: t.TempDir()}}, &sv)
 	if sv.Steps[0].Took != "3h 0m" || sv.Steps[0].Harness != "first agent fake" {
 		t.Errorf("ended step: %+v", sv.Steps[0])
+	}
+	// A full cache takes the span of another ended run and does not grow past its bound.
+	e, name := task.Env{Home: store.Home{Root: t.TempDir()}}, "old.1."+strconv.FormatInt(time.Now().Unix(), 10)
+	old := taskdir.Dir(e.Home.Done(name))
+	noErr(t, task.IndexDone(e, name))
+	noErr(t, os.MkdirAll(string(old), 0o700))
+	noErr(t, store.WriteYAML(old.TaskYAML(), task.Task{ID: "old.1", UUID: "u8", Project: "app"}))
+	noErr(t, os.WriteFile(old.LayoutYAML(), []byte("name: solo\nroles:\n  writer: {count: 1, access: write, hand_in: true}\n"), 0o600))
+	for i := range spansKept {
+		s.spans.m["full"+strconv.Itoa(i)] = ended
+	}
+	delete(s.spans.m, "u9")
+	if sp, err := s.spans.of(e, "old.1", "u8"); err != nil || sp.End.IsZero() || s.spans.m["u8"] != sp || len(s.spans.m) > spansKept {
+		t.Errorf("a full cache: span %+v, %v, %d kept", sp, err, len(s.spans.m))
+	}
+	// A step's error is a provider's words or git's: no control and no key of it is shown.
+	const key = "ghp_0123456789abcdefghij"
+	said := workflowOf(&formula.Run{Steps: []formula.RunStep{{Step: formula.Step{ID: "build"}, State: formula.StateHeld, Error: "refused \x1b[31m" + key}}}, "")
+	if all := said.Steps[0].Why + said.Needs[0].Text; strings.Count(all, "refused ") != 2 || strings.Contains(all, "\x1b") || strings.Contains(all, key) {
+		t.Errorf("a step's error is shown as %q", all)
 	}
 	// A held step says itself what it waits for.
 	v := workflowOf(&formula.Run{Steps: []formula.RunStep{{Step: formula.Step{ID: "build"}, State: formula.StateHeld, Error: "it\nconflicts"}}}, "")
