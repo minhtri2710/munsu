@@ -59,6 +59,7 @@ were skipped. A failed or blocked need blocks every step after it.`, Args: args(
 	run.Flags().StringVar(&opts.Harness, "harness", "", "harness for roles with no harness set")
 	run.Flags().StringArrayVar(&vars, "var", nil, "set a formula variable (name=value, repeatable)")
 	run.Flags().StringVar(&opts.Digest, "digest", "", "run only if the formula still has this digest, as munsu formula show printed it")
+	var attempt string
 	retry := &cobra.Command{Use: "retry <run-id> <step>", Short: "Start a new attempt of a failed task step",
 		Long: `Start a new attempt of the task step <step> of the run <run-id>, once its current attempt
 failed for good (its launch failed, or it stopped other than with munsu stop) or was cancelled.
@@ -69,7 +70,7 @@ N lets the watcher do this itself up to N times, but never for a cancel or a dis
 			if a.e.Seat != "" {
 				return errors.New("munsu formula retry runs outside a seat; " + task.Step(a.e.Up(), "ask %s"))
 			}
-			r, err := formula.Retry(a.e, as[0], as[1], "")
+			r, err := formula.Retry(a.e, as[0], as[1], attempt)
 			if err != nil {
 				return err
 			}
@@ -77,6 +78,7 @@ N lets the watcher do this itself up to N times, but never for a cancel or a dis
 			a.emitFormula(r)
 			return nil
 		}}
+	retry.Flags().StringVar(&attempt, "attempt", "", "retry only while this is the step's attempt, as munsu formula status named it")
 	decide := func(approve bool) *cobra.Command {
 		var ask formula.Ask
 		verb := map[bool]string{true: "approve", false: "reject"}[approve]
@@ -190,15 +192,15 @@ munsu formula retry 838a01ea-7517-4c05-a4f8-c92aba805da1 build`, run, retry, dec
 			}},
 		&cobra.Command{Use: "status [<run-id>]", Short: "List recent runs, or show the steps and states of one", Long: "List the " + strconv.Itoa(runsShown) + " runs that changed last, newest first, or with <run-id> show the steps and states of one run.", Args: args(0, 1), Annotations: opens(openWarn),
 			Example: "munsu formula status\nmunsu formula status 838a01ea-7517-4c05-a4f8-c92aba805da1",
-			RunE: func(_ *cobra.Command, as []string) error {
+			RunE: func(c *cobra.Command, as []string) error {
 				if len(as) == 0 {
 					return a.formulaRuns()
 				}
-				r, err := formula.ReadRun(a.e, as[0])
+				r, err := formula.Report(c.Context(), a.e, as[0])
 				if err != nil {
 					return err
 				}
-				a.emitFormula(r)
+				a.emit(r, func(w io.Writer) { formulaText(w, r.Run) })
 				return nil
 			}})
 	c.GroupID = "task"
@@ -314,48 +316,51 @@ func (a *app) emitFormula(r *formula.Run) {
 	a.emit(struct {
 		*formula.Run
 		State formula.State `json:"state"`
-	}{r, r.State()}, func(w io.Writer) {
-		fmt.Fprintf(w, "%s %s (%s): %s\n", r.ID, r.Formula, esc.OneLine(r.Project), r.State())
-		for _, s := range r.Steps {
-			fmt.Fprintf(w, "%s %s", s.ID, s.State)
-			if s.Outcome != "" {
-				fmt.Fprintf(w, " %s", s.Outcome)
-			}
-			if s.Task != "" {
-				fmt.Fprintf(w, " (%s", s.Task)
-				if a := len(s.Attempts); a > 1 && (s.Kind == "" || s.Kind == formula.KindTask) {
-					fmt.Fprintf(w, ", attempt %d", a)
-				}
-				fmt.Fprint(w, ")")
-			}
-			if s.Kind != "" && s.Kind != formula.KindTask {
-				fmt.Fprintf(w, " %s of %s", s.Kind, s.Of)
-				if s.Sha != "" {
-					fmt.Fprintf(w, " at %s revision %d", s.Sha, len(s.Attempts))
-				}
-			}
-			if p := s.Repairing; p != nil {
-				fmt.Fprintf(w, " repairs %d/%d", p.Used, p.Max)
-				if p.State != "" {
-					fmt.Fprintf(w, " %s", p.State)
-				}
-				if p.Note != "" {
-					fmt.Fprintf(w, ": %s", esc.OneLine(esc.Strip(p.Note)))
-				}
-			}
-			if len(s.Needs) != 0 {
-				fmt.Fprintf(w, " needs %s", strings.Join(s.Needs, ", "))
-				if s.Join == formula.JoinAny {
-					fmt.Fprint(w, " (any)")
-				}
-			}
-			if s.When != nil {
-				fmt.Fprintf(w, " when %s is %s", s.When.Step, s.When.Outcome)
-			}
-			if s.Error != "" {
-				fmt.Fprint(w, ": ", esc.OneLine(s.Error))
-			}
-			fmt.Fprintln(w)
+	}{r, r.State()}, func(w io.Writer) { formulaText(w, r) })
+}
+
+// formulaText prints r's steps and states, a line each.
+func formulaText(w io.Writer, r *formula.Run) {
+	fmt.Fprintf(w, "%s %s (%s): %s\n", r.ID, r.Formula, esc.OneLine(r.Project), r.State())
+	for _, s := range r.Steps {
+		fmt.Fprintf(w, "%s %s", s.ID, s.State)
+		if s.Outcome != "" {
+			fmt.Fprintf(w, " %s", s.Outcome)
 		}
-	})
+		if s.Task != "" {
+			fmt.Fprintf(w, " (%s", s.Task)
+			if a := len(s.Attempts); a > 1 && (s.Kind == "" || s.Kind == formula.KindTask) {
+				fmt.Fprintf(w, ", attempt %d", a)
+			}
+			fmt.Fprint(w, ")")
+		}
+		if s.Kind != "" && s.Kind != formula.KindTask {
+			fmt.Fprintf(w, " %s of %s", s.Kind, s.Of)
+			if s.Sha != "" {
+				fmt.Fprintf(w, " at %s revision %d", s.Sha, len(s.Attempts))
+			}
+		}
+		if p := s.Repairing; p != nil {
+			fmt.Fprintf(w, " repairs %d/%d", p.Used, p.Max)
+			if p.State != "" {
+				fmt.Fprintf(w, " %s", p.State)
+			}
+			if p.Note != "" {
+				fmt.Fprintf(w, ": %s", esc.OneLine(esc.Strip(p.Note)))
+			}
+		}
+		if len(s.Needs) != 0 {
+			fmt.Fprintf(w, " needs %s", strings.Join(s.Needs, ", "))
+			if s.Join == formula.JoinAny {
+				fmt.Fprint(w, " (any)")
+			}
+		}
+		if s.When != nil {
+			fmt.Fprintf(w, " when %s is %s", s.When.Step, s.When.Outcome)
+		}
+		if s.Error != "" {
+			fmt.Fprint(w, ": ", esc.OneLine(s.Error))
+		}
+		fmt.Fprintln(w)
+	}
 }

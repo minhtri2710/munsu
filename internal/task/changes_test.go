@@ -259,4 +259,23 @@ func TestHandInCards(t *testing.T) {
 			t.Errorf("a reader directory linked %s: %+v", name, cards)
 		}
 	}
+
+	// What a run's lead reads of the step: the writer's text without what only its lead keeps,
+	// the failing reader's, and the files, each without controls or keys.
+	w := tk.SeatDir(tk.HandinSeat())
+	noErr(t, tk.Dir().Mkdir(w.AnsweredHandin()))
+	noErr(t, tk.Dir().Mkdir(w.Files()))
+	noErr(t, tk.Dir().WriteYAML(filepath.Join(w.AnsweredHandin(), "h1"), taskdir.Answer{Handin: taskdir.Handin{Sha: sha}, Result: "ok"}))
+	noErr(t, tk.Dir().WriteFile(w.Body("h1"), []byte("built \x1b[31mit\x1b[0m token=abc123def456\n## Remember\nprivate note\n"), 0o600))
+	noErr(t, tk.Dir().AppendRounds(taskdir.Round{N: 3, Sha: sha, Outcome: taskdir.RoundOpen}, taskdir.Round{N: 3, Sha: sha, Outcome: taskdir.RoundFail}))
+	rd := tk.SeatDir(tk.Readers(3)[0])
+	noErr(t, tk.Dir().Mkdir(rd.Files()))
+	noErr(t, rd.WriteMark(taskdir.Mark{Verdict: taskdir.VerdictFail, Rest: "q"}))
+	noErr(t, tk.Dir().WriteFile(rd.Body("q"), []byte("a.go:1 leaks password=hunter2hunter2\x07"), 0o600))
+	rec, err := StepRecordsOf(context.Background(), f.e, "t1", tk.UUID)
+	noErr(t, err)
+	if all := rec.Summary + strings.Join(rec.Reasons, ""); rec.Sha != sha || !strings.Contains(rec.Summary, "built it") || len(rec.Reasons) != 1 || !strings.Contains(rec.Reasons[0], "a.go:1") ||
+		strings.ContainsAny(all, "\x1b\x07") || strings.Contains(all, "abc123") || strings.Contains(all, "hunter2") || strings.Contains(all, "private note") || rec.Files == 0 || len(rec.Paths) != rec.Files {
+		t.Errorf("step records: %+v", rec)
+	}
 }

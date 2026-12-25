@@ -308,19 +308,27 @@ func decision(e task.Env, run, step string, f func(r *Run, s *RunStep, o Attempt
 			return &refusal.Refusal{Why: fmt.Sprintf("formula run %s has no step %q", run, step), Step: "read the run again with munsu formula status " + run}
 		}
 		s := &r.Steps[i]
-		switch {
-		case s.kind() != KindApproval:
-			return stale(run, step, fmt.Sprintf("it is a %s step; only an approval step is decided", s.kind()))
-		case len(s.Attempts) >= maxDecisions:
-			return stale(run, step, fmt.Sprintf("it holds %d decisions, its most; retry its task step %s", maxDecisions, s.Of))
-		case s.State != StateRunning:
-			return stale(run, step, fmt.Sprintf("it is %s, not awaiting a decision", s.State))
-		case s.Sha == "":
-			return stale(run, step, s.Error)
+		if err := s.awaits(run); err != nil {
+			return err
 		}
 		o, _ := r.Steps[stepIndex(r.Steps, s.Of)].current()
 		return f(r, s, o)
 	})
+}
+
+// awaits is why step s of run awaits no decision of the lead, nil when it awaits one.
+func (s RunStep) awaits(run string) error {
+	switch {
+	case s.kind() != KindApproval:
+		return stale(run, s.ID, fmt.Sprintf("it is a %s step; only an approval step is decided", s.kind()))
+	case len(s.Attempts) >= maxDecisions:
+		return stale(run, s.ID, fmt.Sprintf("it holds %d decisions, its most; retry its task step %s", maxDecisions, s.Of))
+	case s.State != StateRunning:
+		return stale(run, s.ID, fmt.Sprintf("it is %s, not awaiting a decision", s.State))
+	case s.Sha == "":
+		return stale(run, s.ID, s.Error)
+	}
+	return nil
 }
 
 // DeliveryGate is task.Env.WorkflowGate: a delivery of t at sha goes on only while t is its
