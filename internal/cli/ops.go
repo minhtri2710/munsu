@@ -236,7 +236,7 @@ const gcOlder = "720h"
 func (a *app) gcCmd() *cobra.Command {
 	var typed string
 	var dry bool
-	c := &cobra.Command{Use: "gc", Short: "Remove the state of tasks stopped longer ago than --older", Long: "Remove the state of tasks stopped longer ago than --older. That state includes the lead's mail the lead never acked, which goes with it:\neach task is listed with its count of unacked lead mails (munsu ls names each stopped task that holds some, with the munsu inbox <id> --uuid U that reads and acks them), so run --dry-run first. A task whose stop apply is pending is listed as skipped, with the munsu stop that runs it.\n\ngc renames a record to <record>.gc before it deletes it. A delete that fails leaves that dir, lists the record with the dir it left (\"left\" in --json), and exits 1; the next gc finishes it. A leftover whose task.yaml is gone has an unknown count of unacked lead mails, null in --json.\n\nA tasks/.done with no index, which no command reads, is first moved aside to tasks/.done.unindexed, or .done.unindexed.<n> when that is taken (\"set_aside\" in --json); the next stop starts a new one. --dry-run moves nothing.", Args: args(0, 0), GroupID: "admin",
+	c := &cobra.Command{Use: "gc", Short: "Remove the state of tasks stopped longer ago than --older", Long: "Remove the state of tasks stopped longer ago than --older. That state includes the lead's mail the lead never acked, which goes with it:\neach task is listed with its count of unacked lead mails (munsu ls names each stopped task that holds some, with the munsu inbox <id> --uuid U that reads and acks them), so run --dry-run first. A task whose stop apply is pending is listed as skipped, with the munsu stop that runs it.\n\ngc renames a record to <record>.gc before it deletes it. A delete that fails leaves that dir, lists the record with the dir it left (\"left\" in --json), and exits 1; the next gc finishes it. A leftover whose task.yaml is gone has an unknown count of unacked lead mails, null in --json.\n\nA tasks/.done with no index, which no command reads, is first moved aside to tasks/.done.unindexed, or .done.unindexed.<n> when that is taken (\"set_aside\" in --json); the next stop starts a new one. --dry-run moves nothing.\n\nA formula run that ended as long ago goes with its branch, its plan and its mail once your base branch holds its result or you deleted its branch. Any other is listed as kept (\"runs\" in --json, with \"why\" and \"next\"): one that awaits your approval, one with a task live or queued, or one whose branch holds what the base branch does not, as after a squash merge: delete that branch once you need it no more. The records of a run's tasks stay as long as the run does.", Args: args(0, 0), GroupID: "admin",
 		Example: `munsu gc --dry-run
 munsu gc --older 168h`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -253,13 +253,24 @@ munsu gc --older 168h`,
 					return err
 				}
 			}
-			gone, skipped, err := task.GC(a.e, older, dry)
-			if err != nil && len(gone) == 0 {
+			// First, as a run reads how it ended from its tasks' records.
+			runs, err := formula.GC(cmd.Context(), a.e, older, dry)
+			if err != nil {
+				return err
+			}
+			var going []string
+			for _, c := range runs {
+				if c.Why == "" {
+					going = append(going, c.Run)
+				}
+			}
+			gone, skipped, err := task.GC(a.e, older, dry, going...)
+			if err != nil && len(gone) == 0 && len(runs) == 0 {
 				return err
 			}
 			verb := map[bool]string{true: "would remove", false: "removed"}[dry]
 			key := map[bool]string{true: "would_remove", false: "removed"}[dry]
-			res := map[string]any{key: append([]task.Removed{}, gone...), "skipped": append([]task.Skipped{}, skipped...), "dry_run": dry}
+			res := map[string]any{key: append([]task.Removed{}, gone...), "skipped": append([]task.Skipped{}, skipped...), "runs": append([]formula.Collected{}, runs...), "dry_run": dry}
 			if aside != "" {
 				res["set_aside"] = aside
 			}
@@ -293,7 +304,19 @@ munsu gc --older 168h`,
 					}
 					out = append(out, r.Panel("Skipped", ui.KV(r.W-4, kv), r.W, 0, ui.Warning))
 				}
-				if dry && len(gone) > 0 {
+				if len(runs) > 0 {
+					kv := make([][2]string, len(runs))
+					for i, c := range runs {
+						if c.Why != "" {
+							kv[i] = [2]string{ui.Mark(ui.Warning, "kept"), c.Run + " · " + esc.Strip(c.Why)}
+							steps = append(steps, esc.Strip(c.Next))
+							continue
+						}
+						kv[i] = [2]string{ui.Mark(map[bool]ui.Kind{true: ui.Warning, false: ui.OK}[dry], verb), c.Run + lost(c.Lost) + mail(&c.Unacked, map[bool]string{true: "would be removed", false: "removed"}[dry])}
+					}
+					out = append(out, r.Panel("Formula runs", ui.KV(r.W-4, kv), r.W, 0))
+				}
+				if dry && (len(gone) > 0 || len(going) > 0) {
 					run := "munsu gc"
 					if cmd.Flags().Changed("older") {
 						run += " --older " + typed
@@ -350,6 +373,14 @@ func mail(n *int, gone string) string {
 		return fmt.Sprintf(" · %s never acked", task.Count(*n, "lead mail"))
 	}
 	return fmt.Sprintf(" · %s never acked, %s too", task.Count(*n, "lead mail"), gone)
+}
+
+// lost names the head that no branch may hold once its formula run is removed.
+func lost(sha string) string {
+	if sha == "" {
+		return ""
+	}
+	return " · its result " + sha + " is not in your base branch, and its branch is gone"
 }
 
 // leftOn says a record's delete failed and its dir is still on disk.

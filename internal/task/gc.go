@@ -97,8 +97,10 @@ func SetAsideDone(e Env) (string, error) {
 // a failed move touches nothing. A failed delete leaves the record listed as removed, with the
 // count read before the move, and gc goes on; the error it returns at the end names each dir to
 // delete by hand. A record or leftover whose delete failed carries Left, the dir still on disk. A
-// leftover whose task.yaml is gone has no count, and its Note says so.
-func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped, err error) {
+// leftover whose task.yaml is gone has no count, and its Note says so. A formula run reads how it
+// ended from its tasks' records, so they stay as long as it does, unless it is one of runs, which
+// this gc removes too.
+func GC(e Env, older time.Duration, dry bool, runs ...string) (gone []Removed, skipped []Skipped, err error) {
 	if e.Seat != "" {
 		return nil, nil, &refusal.Refusal{
 			Why:  fmt.Sprintf("only the lead runs gc, and %s/%s is a seat", e.Task, e.Seat),
@@ -184,6 +186,11 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 		t, ok := readRecord(e, r.id, p)
 		if !ok {
 			continue
+		}
+		if run, _, ok := strings.Cut(t.Workflow, "/"); ok && !slices.Contains(runs, run) {
+			if _, err := os.Lstat(e.Home.FormulaRuns(run, "run.yaml")); !errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
 		}
 		if referenced[TaskRef{r.id, t.UUID}] {
 			held, why[r.name] = append(held, r.name), "referenced by the task queue"

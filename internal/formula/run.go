@@ -423,9 +423,31 @@ const activeDir = ".active"
 func ActiveRuns(h store.Home) string { return h.FormulaRuns(activeDir) }
 
 func lockRun(e task.Env, id string) (*os.File, error) {
-	return store.LockFile(syscall.LOCK_EX, func() (*os.File, error) {
-		return os.OpenFile(e.Home.FormulaRuns(id, "run.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
-	})
+	return lockRunFile(e, id, syscall.LOCK_EX, os.O_CREATE)
+}
+
+// lockRunFile locks the run.lock that is there once it has it: gc may have removed the one it waited
+// on, and a creation of the same ID made another.
+func lockRunFile(e task.Env, id string, how, flag int) (*os.File, error) {
+	path := e.Home.FormulaRuns(id, "run.lock")
+	for {
+		f, err := store.LockFile(how, func() (*os.File, error) {
+			f, err := os.OpenFile(path, flag|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+			killPoint("locking")
+			return f, err
+		})
+		if err != nil {
+			return nil, err
+		}
+		held, err := f.Stat()
+		if now, serr := os.Lstat(path); err == nil && serr == nil && os.SameFile(held, now) {
+			return f, nil
+		}
+		store.Unflock(f)
+		if err != nil {
+			return nil, err
+		}
+	}
 }
 
 // ValidRunID is whether id has the form of a run id munsu formula run prints.

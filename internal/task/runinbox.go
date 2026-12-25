@@ -65,11 +65,11 @@ func runBoxes(e Env, wait bool) ([]inboxDir, error) {
 		}
 		in, ack := RunInbox(e.Home, id)
 		if wait {
-			unacked, err := unackedRun(e.Home, id)
+			unacked, err := UnackedRun(e.Home, id)
 			if err != nil {
 				return nil, err
 			}
-			if _, moves := os.Lstat(e.Home.FormulaRuns(".active", id)); moves != nil && !unacked {
+			if _, moves := os.Lstat(e.Home.FormulaRuns(".active", id)); moves != nil && unacked == 0 {
 				continue
 			}
 		} else if _, err := os.Lstat(in); err != nil {

@@ -150,6 +150,7 @@ func TestDropStopRefused(t *testing.T) {
 	m.pump()
 	m.want("a", StateDropped, "still runs", "munsu formula retry "+m.id+" a")
 	m.want("fix", StateRunning)
+	m.wantTold("step a dropped at "+sha, "step a dropped at "+sha+" and its task still runs")
 	if got, _ := os.ReadFile(filepath.Join(tree, "a.txt")); string(got) != "later\n" || !task.IsTask(m.e.Home, a) {
 		t.Fatalf("the uncommitted work is %q", got)
 	}
@@ -169,6 +170,8 @@ func TestDropStopRefused(t *testing.T) {
 		t.Fatalf("the run is %s, or does not say that task %s still runs", st, a)
 	}
 	noErr(t, m.approve(m.e, m.tip()))
+	git(t, m.repo, "merge", "-q", "--no-ff", "-m", "result", m.tip())
+	m.gc(false, "munsu stop "+a)
 	git(t, tree, "commit", "-q", "-am", "later")
 	_, err := Retry(m.e, m.id, "a", "", "")
 	noErr(t, err)

@@ -69,6 +69,14 @@ func (r *Run) branched() error {
 	return nil
 }
 
+// known refuses a run whose project left config.yaml: git would then run where munsu was called.
+func (r *Run) known(e task.Env) error {
+	if e.Config.Projects[r.Project].Path == "" {
+		return &refusal.Refusal{Why: "project " + task.Quote(r.Project) + " of formula run " + r.ID + " is not in config.yaml, so its branch cannot be read", Step: "add it there again"}
+	}
+	return nil
+}
+
 func (r *Run) branch() task.RunBranch { return task.RunBranch{Project: r.Project, Name: r.Branch} }
 
 // base sets the branch r works on: its own, from where the project's base is now.
