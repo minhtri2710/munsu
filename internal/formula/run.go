@@ -81,8 +81,8 @@ type RunStep struct {
 	launch   *Launch
 	// SeatFailed is the failed seat a held step waits on, nil for one held for its merge.
 	SeatFailed *task.SeatFailure `yaml:"-" json:"-"`
-	// roundsUp is whether a held step waits on the lead at its max_rounds.
-	roundsUp bool
+	// roundsUp is the hand-in a held step waits on the lead for at its max_rounds, "" for none.
+	roundsUp string
 }
 
 // Attempt is one try of a step. Task and UUID name the task it ran, or for a gate the task of its
@@ -529,7 +529,7 @@ const planRounds = 3
 func (r *Run) failures(e task.Env) {
 	for i := range r.Steps {
 		s := &r.Steps[i]
-		s.SeatFailed, s.roundsUp = nil, false
+		s.SeatFailed, s.roundsUp = nil, ""
 		// One with a launch is about to be merged or repaired, as when the Human approved a hand-in
 		// its review failed, and waits on nobody.
 		if s.kind() != KindTask || s.State != StateRunning || s.launch != nil {
@@ -546,7 +546,10 @@ func (r *Run) failures(e task.Env) {
 				err = t.RoundsUp()
 			}
 			if errors.Is(err, task.ErrRounds) {
-				s.State, s.roundsUp = StateHeld, true
+				// RoundsUp read that hand-in to refuse.
+				if sha, herr := t.HandInSha(); herr == nil {
+					s.State, s.roundsUp = StateHeld, sha
+				}
 			}
 			if err != nil {
 				s.Error = cmp.Or(s.Error, err.Error())
@@ -837,7 +840,7 @@ func (s RunStep) CheckRetry() error {
 	switch {
 	case s.kind() != KindTask:
 		return fmt.Errorf("step %q is a %s step; retry the task step %q it gates", s.ID, s.kind(), s.Of)
-	case s.State == StateHeld && (s.SeatFailed != nil || s.roundsUp):
+	case s.State == StateHeld && (s.SeatFailed != nil || s.roundsUp != ""):
 		return fmt.Errorf("step %q keeps its attempt: %s", s.ID, s.Error)
 	case s.State == StateHeld || s.State == StateDropped && s.Dropped.Error != "":
 		return nil

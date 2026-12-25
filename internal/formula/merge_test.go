@@ -530,6 +530,16 @@ func TestStepSeatFailed(t *testing.T) {
 	m.want("a", StateRunning)
 	fail("soldier-1", harness.FailedLimit, true)
 	s := m.want("a", StateHeld, "/soldier-1: ", "wait until it ends", "munsu restart "+m.step("a").Task+"/soldier-1")
+	// The report names the restart of that seat at that generation, and none where it would not help.
+	next := func() []Next {
+		t.Helper()
+		rep, err := Report(context.Background(), m.e, m.id)
+		noErr(t, err)
+		return rep.Steps[0].Next
+	}
+	if n := next(); len(n) != 1 || n[0] != (Next{"munsu restart " + s.Task + "/soldier-1 --uuid " + s.uuid() + " --gen 1", false}) {
+		t.Fatalf("next of a failed seat: %+v", n)
+	}
 	if _, err := Retry(m.e, m.id, "a", ""); s.SeatFailed.Seat != "soldier-1" || s.SeatFailed.Gen != 1 || strings.Contains(s.Error, "provider") || err == nil || len(m.step("a").Attempts) != 1 {
 		t.Fatalf("held as %q, retry %v", s.Error, err)
 	}
@@ -539,6 +549,9 @@ func TestStepSeatFailed(t *testing.T) {
 	}
 	fail("soldier-1", harness.FailedModel, true)
 	m.want("a", StateHeld, "munsu stop "+s.Task+" --discard", "munsu formula retry "+m.id+" a")
+	if n := next(); len(n) != 0 {
+		t.Fatalf("next of a model the seat cannot use: %+v", n)
+	}
 	var ad harness.Adapter
 	noErr(t, store.DecodeYAML([]byte(mergeHarness), &ad))
 	for p, edit := range map[string][2]string{
@@ -632,6 +645,11 @@ func TestStepRoundsUp(t *testing.T) {
 			s := m.want("a", StateHeld, "max_rounds", "munsu review "+m.step("a").Task+" --one-more "+sha)
 			if _, err := Retry(m.e, m.id, "a", ""); err == nil {
 				t.Fatal("a step at its max_rounds was retried")
+			}
+			rep, err := Report(context.Background(), m.e, m.id)
+			noErr(t, err)
+			if n := rep.Steps[0].Next; len(n) != 1 || n[0] != (Next{"munsu review " + s.Task + " --one-more " + sha, false}) {
+				t.Fatalf("next at max_rounds: %+v", n)
 			}
 			m.pump()
 			m.want("b", StatePending)

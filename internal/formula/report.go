@@ -223,7 +223,13 @@ func (s RunStep) next(run string) []Next {
 		}
 		return c
 	}
-	switch {
+	switch f := s.SeatFailed; {
+	case s.roundsUp != "":
+		return []Next{{"munsu review " + task.ShellArg(s.Task) + " --one-more " + s.roundsUp, false}}
+	case f != nil && !f.Restarts():
+		return nil
+	case f != nil:
+		return []Next{{"munsu restart " + task.ShellArg(s.Task+"/"+f.Seat) + " --uuid " + s.uuid() + " --gen " + strconv.Itoa(f.Gen), false}}
 	case s.kind() == KindTask && s.CheckRetry() == nil:
 		return []Next{{cmd("retry", "--attempt", s.uuid()), false}}
 	case s.kind() == KindApproval && s.awaits(run) == nil:

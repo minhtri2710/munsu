@@ -215,8 +215,14 @@ func FailedWhy(f *taskdir.Failure) string {
 type SeatFailure struct {
 	Seat string
 	Gen  int
-	Why  string
+	// Class is the harness's kind of failure.
+	Class string
+	Why   string
 }
+
+// Restarts is whether starting the seat again can end the failure: it keeps its model, so not
+// one it cannot use.
+func (f *SeatFailure) Restarts() bool { return f.Class != harness.FailedModel }
 
 // StepFailure is the failed turn of a headless seat whose hand-in, or verdict in the open round,
 // run ref still lacks, with what the Human does about it; nil for none. Why is munsu's words, and
@@ -254,7 +260,7 @@ func StepFailure(e Env, ref TaskRef) (*SeatFailure, error) {
 		if f.Class == harness.FailedUnknown {
 			why += ". It said: " + capText(esc.OneLine(f.Text), 300)
 		}
-		return &SeatFailure{Seat: name, Gen: f.Gen, Why: why}, nil
+		return &SeatFailure{Seat: name, Gen: f.Gen, Class: f.Class, Why: why}, nil
 	}
 	return nil, err
 }
