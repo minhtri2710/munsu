@@ -248,8 +248,9 @@ func TestRepair(t *testing.T) {
 			t.Fatalf("go %+v, note %q, notices %q", r.step("go"), s.Repairing.Note, r.notices())
 		}
 	})
-	row("with no approval step munsu merges what passes", func(t *testing.T) {
+	row("with no approval step munsu merges what passes, in the one slot its task holds", func(t *testing.T) {
 		r := newRepair(t, "2", passAtTwo, func(f *fixture) {
+			f.e.Config.MaxRunTasks = 1
 			p := f.e.Home.Formulas("rp.yaml")
 			noErr(t, os.WriteFile(p, []byte(strings.Replace(f.read(p), "  - {id: go, kind: approval, of: build, needs: [rv]}\n", "", 1)), 0o600))
 		})

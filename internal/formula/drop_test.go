@@ -151,6 +151,14 @@ func TestDropStopRefused(t *testing.T) {
 	m.want("a", StateDropped, "still runs", "munsu formula retry "+m.id+" a")
 	m.want("fix", StateRunning)
 	m.wantTold("step a dropped at "+sha, "step a dropped at "+sha+" and its task still runs")
+	m.e.Config.MaxRunTasks = 2
+	noErr(t, task.EnqueueBatch(m.e, "p", "", []task.QueueTask{{TaskRef: task.TaskRef{ID: "late", UUID: task.NewUUID()}, Brief: "x", Workflow: m.id + "/late"}}))
+	q, err := task.Queue(m.e)
+	if noErr(t, err); len(q) != 1 || len(q[0].Blocked) != 1 || !strings.Contains(q[0].Blocked[0], "max_run_tasks 2, with step a, fix live") {
+		t.Fatalf("a dropped step whose task runs holds no slot: %+v", q)
+	}
+	noErr(t, task.CancelQueued(m.e, "late"))
+	m.e.Config.MaxRunTasks = 0
 	if got, _ := os.ReadFile(filepath.Join(tree, "a.txt")); string(got) != "later\n" || !task.IsTask(m.e.Home, a) {
 		t.Fatalf("the uncommitted work is %q", got)
 	}
@@ -173,7 +181,7 @@ func TestDropStopRefused(t *testing.T) {
 	git(t, m.repo, "merge", "-q", "--no-ff", "-m", "result", m.tip())
 	m.gc(false, "munsu stop "+a)
 	git(t, tree, "commit", "-q", "-am", "later")
-	_, err := Retry(m.e, m.id, "a", "", "")
+	_, err = Retry(m.e, m.id, "a", "", "")
 	noErr(t, err)
 	m.pump()
 	if m.want("a", StateDropped); task.IsTask(m.e.Home, a) || m.tip() != m.run().Head {

@@ -30,6 +30,10 @@
     "value": 16,
     "source": "default"
   },
+  "max_run_tasks": {
+    "value": 8,
+    "source": "default"
+  },
   "max_load": {
     "value": 2,
     "source": "set"

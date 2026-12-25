@@ -30,6 +30,10 @@ One run on one 8-core Mac, without `-race` and with a warm file cache, scanned 1
 
 If a headless turn hangs, inspect `munsu ls <id> --spend` and let the watcher enforce its timeout or run `munsu stop <id>`. For an uncertain launch with no ident, verify externally that the process ended before stopping the task; munsu cannot prove that from its records. Stop collects an identified turn after ending it. A cut result or a launch that could not be collected leaves the affected budget unknown, not zero. A stopped record cannot be collected later. After checking the actual cost, set `since` **later than the stop second** in the affected budget to exclude the record. This excludes **every earlier stopped run too**.
 
+## Live tasks
+
+`max_tasks` (16 unless set) is how many live tasks this home may have, and `max_run_tasks` (8 unless set) how many of them one formula run may have. Both are top-level keys; a formula or plan sets neither. A step over `max_run_tasks` stays queued without failing, and other runs and tasks go on; `munsu queue` and `munsu formula status` name the steps that hold the slots. A slot is held until the step's task is stopped, also while it waits for you, while it is repaired, or when it was dropped and its task still runs. A new attempt needs a slot of its own.
+
 ## Schedules
 
 The [workbench](workbench.md#schedules) can add, pause, resume, run and remove schedules.

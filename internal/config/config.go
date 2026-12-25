@@ -49,6 +49,8 @@ type Config struct {
 	Defaults Defaults
 	Labels   map[string]string
 	MaxTasks int `yaml:"max_tasks"`
+	// MaxRunTasks is how many live tasks one formula run may have; a step over it waits in the queue.
+	MaxRunTasks int `yaml:"max_run_tasks,omitempty"`
 	// MaxLoad is the 1-minute load average per CPU over which start and spawn refuse; 0 is unset.
 	MaxLoad  float64 `yaml:"max_load"`
 	Plugins  PluginConfig
@@ -313,10 +315,19 @@ func Parse(h store.Home, data []byte) (*Config, error) {
 	if c.MaxTasks == 0 {
 		c.MaxTasks = DefaultMaxTasks
 	}
+	if c.MaxRunTasks < 0 {
+		return nil, badConfig{fmt.Errorf("%s: max_run_tasks %d is below 0; set how many live tasks one formula run may have, or remove it for %d", h.Config(), c.MaxRunTasks, DefaultMaxRunTasks), true}
+	}
+	if c.MaxRunTasks == 0 {
+		c.MaxRunTasks = DefaultMaxRunTasks
+	}
 	return c, nil
 }
 
-const DefaultMaxTasks = 16
+const (
+	DefaultMaxTasks    = 16
+	DefaultMaxRunTasks = 8
+)
 
 // DefaultLayout is the layout of a project and home that set none: one writer, reviewed only
 // when the lead asks.

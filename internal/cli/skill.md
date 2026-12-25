@@ -444,10 +444,10 @@ and so does retiring a seat with live children (`munsu stop <id> --seat <seat> -
 Reparent hands them to the root task's lead, so their mail reaches your inbox. Only a role with `can_start` (the `fleet` captain) can start children from a seat.
 A child defaults to its parent's project. A different `--project` must be in the parent's `children.projects`; list other projects there in a copy of the layout.
 When a child with a hand-in seat passes, the PASS also reaches you, naming the branch, its sha
-and the primary to push it from. `max_tasks` (default 16) counts live tasks, including those not yet stopped. When full, your new tasks queue; a captain's start is refused.
+and the primary to push it from. `max_tasks` (default 16) counts live tasks, including those not yet stopped. When full, your new tasks queue; a captain's start is refused. `max_run_tasks` (default 8) counts those of one formula run: a step over it waits in the queue until one of them ends, also one that waits on you.
 Use `--after <id>` (repeatable) to wait for existing prerequisites to stop without discarding their work. A queued start returns immediately; use `munsu queue` to see why it waits. After a failed one, fix the reason and run a bare `munsu start <id>`: it queues the same brief and run again.
 `max_load`, unset by default, is the 1-minute load average per CPU above which immediate new starts and spawns refuse as `host_busy`; queued starts wait for room.
-Both are top-level keys of `config.yaml`, shown by `munsu config show`.
+All three are top-level keys of `config.yaml`, shown by `munsu config show`.
 A seat's `start`, `spawn`, `review`, `restart` and `stop` are requests; the result reaches its inbox.
 You get no notice of a spawn, start or managed stop it asked for, only of one that failed to start; read them in `munsu ls`.
 The `fleet` captain runs your harness. To pin one, use `munsu layout new mine --from fleet`, set `harness:` on `captain` in a copy of its YAML, apply it with `munsu layout edit mine --file PATH`, and start with `--layout mine`.
