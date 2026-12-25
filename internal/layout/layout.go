@@ -43,19 +43,21 @@ type Layout struct {
 }
 
 type Role struct {
-	Harness       config.Names `yaml:",omitempty"`
-	Count         int          `yaml:"count"`
-	Access        Access       `yaml:",omitempty"`
-	HandIn        bool         `yaml:"hand_in,omitempty"`
-	Prompt        string       `yaml:",omitempty"`
-	ReportsTo     string       `yaml:"reports_to,omitempty"`
-	CanSpawn      []string     `yaml:"can_spawn,omitempty"`
-	CanStart      bool         `yaml:"can_start,omitempty"`
-	CanManage     []Verb       `yaml:"can_manage,omitempty"`
-	Args          []string     `yaml:",omitempty"`
-	Model, Effort string       `yaml:",omitempty"`
-	Worktree      string       `yaml:",omitempty"`
-	ProjectConfig bool         `yaml:"project_config,omitempty"`
+	Harness   config.Names `yaml:",omitempty"`
+	Count     int          `yaml:"count"`
+	Access    Access       `yaml:",omitempty"`
+	HandIn    bool         `yaml:"hand_in,omitempty"`
+	Prompt    string       `yaml:",omitempty"`
+	ReportsTo string       `yaml:"reports_to,omitempty"`
+	CanSpawn  []string     `yaml:"can_spawn,omitempty"`
+	CanStart  bool         `yaml:"can_start,omitempty"`
+	CanManage []Verb       `yaml:"can_manage,omitempty"`
+	// CanPlan lets the role's one seat propose plans for its project and run those it proposed.
+	CanPlan       bool     `yaml:"can_plan,omitempty"`
+	Args          []string `yaml:",omitempty"`
+	Model, Effort string   `yaml:",omitempty"`
+	Worktree      string   `yaml:",omitempty"`
+	ProjectConfig bool     `yaml:"project_config,omitempty"`
 	// Headless runs each seat of the role with no pane: the watcher runs its harness's headless
 	// mode once per generation and records its token usage. A read role's reply can give its
 	// verdict; a hand-in writer, in a tree of its own, hands in only with munsu done.
@@ -364,6 +366,9 @@ func (l *Layout) Validate(f Facts) error {
 		if !l.Standing && (r.CanStart || len(r.CanManage) > 0) {
 			bad("role %s: can_start and can_manage appear only in a standing layout", name)
 		}
+		if r.CanPlan && (!l.Standing || r.Count != 1 || r.CanStart) {
+			bad("role %s: can_plan needs a standing layout, count 1 and no can_start", name)
+		}
 		if len(r.CanManage) > 0 && !r.CanStart {
 			bad("role %s: can_manage needs can_start", name)
 		}
@@ -523,6 +528,16 @@ func (l *Layout) Profile(name string, p config.Profile) (*Layout, error) {
 		applied.Roles[rn] = r
 	}
 	return &applied, nil
+}
+
+// Plans reports whether a role of l has can_plan.
+func (l *Layout) Plans() bool {
+	for _, r := range l.Roles {
+		if r.CanPlan {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *Layout) Slots() int {

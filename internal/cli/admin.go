@@ -297,6 +297,7 @@ func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) str
 		{"CAN SPAWN", func(x layout.Role) string { return list(x.CanSpawn) }, nil},
 		{"CAN START", func(x layout.Role) string { return yes(x.CanStart) }, func(x layout.Role) bool { return x.CanStart }},
 		{"CAN MANAGE", func(x layout.Role) string { return list(x.CanManage) }, nil},
+		{"CAN PLAN", func(x layout.Role) string { return yes(x.CanPlan) }, func(x layout.Role) bool { return x.CanPlan }},
 		{"PROJECT CONFIG", func(x layout.Role) string { return yes(x.ProjectConfig) }, func(x layout.Role) bool { return x.ProjectConfig }},
 		{"HEADLESS", func(x layout.Role) string { return yes(x.Headless) }, func(x layout.Role) bool { return x.Headless }},
 	}

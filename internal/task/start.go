@@ -133,6 +133,30 @@ func (o StartOpts) applied(e Env, raw *layout.Layout) (*layout.Layout, error) {
 	return l.Profile(o.Profile, p)
 }
 
+// SupervisorID is the one task id at which a layout that plans runs for project.
+func SupervisorID(project string) string { return "sup-" + project }
+
+// supervisor refuses a start that would give a project a second planning seat, give one to a
+// seat's child, or take a supervisor's id for other work.
+func (o StartOpts) supervisor(e Env, l *layout.Layout) error {
+	id := SupervisorID(o.Project)
+	switch {
+	case !l.Plans():
+		for p := range e.Config.Projects {
+			if o.ID == SupervisorID(p) {
+				return &refusal.Refusal{Why: fmt.Sprintf("task id %s is kept for project %s's supervisor, and layout %s has no can_plan role", o.ID, p, l.Name), Step: "pick another id"}
+			}
+		}
+	case o.parent != "":
+		return &refusal.Refusal{Why: fmt.Sprintf("layout %s has a can_plan role, which only the lead starts", l.Name), Step: "ask the lead to start it"}
+	case ValidateID(id) != nil:
+		return &refusal.Refusal{Why: fmt.Sprintf("layout %s plans as task sup-<project>, and project name %q does not fit a task id", l.Name, o.Project), Step: "record the project under a name of lowercase letters, digits and hyphens with munsu init --project NAME"}
+	case o.ID != id:
+		return &refusal.Refusal{Why: fmt.Sprintf("layout %s plans for project %s, which has one such task, %s", l.Name, o.Project, id), Step: fmt.Sprintf("run munsu start %s --layout %s", id, l.Name)}
+	}
+	return nil
+}
+
 // fixCheck is the step for a user file that does not load, whose errors munsu check names.
 const fixCheck = "fix it, then run munsu check"
 
@@ -305,6 +329,9 @@ func planStart(e Env, o StartOpts) (*startPlan, error) {
 	if o.fork != nil {
 		t.Layout = o.fork.layout
 	} else if t.Layout, err = o.newLayout(e); err != nil {
+		return nil, err
+	}
+	if err := o.supervisor(e, t.Layout); err != nil {
 		return nil, err
 	}
 	if o.Gate != nil {
