@@ -40,6 +40,8 @@ type RepairStatus struct {
 	// reservation or a brief to take back.
 	kind string
 	tidy bool
+	// stuck is that it waits on the lead alone: it cannot be judged, or its rounds are used up.
+	stuck bool
 }
 
 // The states of a RepairStatus: due has a job for the watcher, the others only report.
@@ -156,7 +158,7 @@ func (r *Run) repairs(e task.Env) {
 			continue
 		}
 		if err := r.assess(e, s, a, p); err != nil {
-			p.State, p.Note = RepairWaiting, fmt.Sprintf("repair of task %s cannot be judged: %v", a.Task, err)
+			p.State, p.stuck, p.Note = RepairWaiting, true, fmt.Sprintf("repair of task %s cannot be judged: %v", a.Task, err)
 			continue
 		}
 		if p.State == RepairDue || p.kind != "" && !told(e, a, p) || p.tidy {
@@ -257,7 +259,7 @@ func (r *Run) assess(e task.Env, s *RunStep, a Attempt, p *RepairStatus) error {
 	switch {
 	case up != nil:
 		// The FAIL's notice told the lead.
-		p.State, p.Note = RepairWaiting, up.Error()
+		p.State, p.stuck, p.Note = RepairWaiting, true, up.Error()
 	case len(s.Repairs) >= s.Repair:
 		ended("limit", fmt.Sprintf("%d of %d repairs are used", len(s.Repairs), s.Repair))
 	case w.Gen > w.LastGen:

@@ -1083,6 +1083,10 @@ func (s *RunStep) settle(r *Run, progress func(task.TaskRef) task.QueueProgress,
 	p := task.QueueProgress{State: task.QueuePending}
 	if a.Queued {
 		p = progress(task.TaskRef{ID: a.Task, UUID: a.UUID})
+		if a.Replaced != nil && p.State == task.QueueDone {
+			// Whoever stopped it, its work is given up.
+			p = task.QueueProgress{State: task.QueueFailed, Error: "its task ended for a new attempt", Final: true}
+		}
 	}
 	unstarted := !a.Queued || !p.Absent && (p.State == task.QueuePending || p.State == task.QueueBlocked)
 	switch {

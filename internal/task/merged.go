@@ -25,15 +25,19 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 	t, o, again := p.t, p.o, p.again
 	proj := e.Config.Projects[t.Project]
 	g := e.Git(proj.Path, proj.CacheEnv)
+	var adrift func(open []string) error
 	if p.base = cmp.Or(o.Base, "refs/heads/"+t.BaseBranch); o.Base == "" && t.Workflow != "" {
 		var err error
-		if p.base, err = t.atRunHead(ctx, e, g, again); err != nil {
+		if p.base, adrift, err = t.runHolds(ctx, e, o, again); err != nil {
 			return err
 		}
 	}
 	c := p.collectTips(ctx, e, g)
 	if len(c.open) == 0 {
 		return errors.Join(c.bad...)
+	}
+	if adrift != nil {
+		return errors.Join(append([]error{adrift(c.open)}, c.bad...)...)
 	}
 	o.Discard = true
 	passed, _, err := t.Passed()
@@ -83,24 +87,31 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 	return errors.Join(append([]error{&refusal.Refusal{Why: why, Step: strings.Join(steps, "; ")}}, c.bad...)...)
 }
 
-// atRunHead is the commit t's formula run recorded, while its branch is there: else what the run
-// merged may be on no branch, and the seats' are all that hold it. A merge can move both between
-// the two reads, so a difference is read again once.
-func (t *Task) atRunHead(ctx context.Context, e Env, g worktree.Git, again string) (string, error) {
+// runHolds is what holds the work of t's formula run: the commit the run recorded, while its branch
+// is there. Else the seats' branches may be all that hold what the run merged, unless the branch the
+// Human takes the result into holds it: then that one, and adrift refuses what it lacks. A merge
+// can move both between the two reads, so a difference is read again once.
+func (t *Task) runHolds(ctx context.Context, e Env, o StopOpts, again string) (base string, adrift func(open []string) error, err error) {
 	for try := 0; ; try++ {
 		h, err := t.runHead(e)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
-		tip, err := g.Run(ctx, "rev-parse", "--verify", "-q", "refs/heads/"+h.Branch)
-		if err != nil && !worktree.NoRef(err) {
-			return "", err
+		tip, err := RunBranch{t.Project, h.Branch}.Tip(ctx, e)
+		if err != nil {
+			return "", nil, err
 		}
 		if tip != "" && (tip == h.Sha || tip == h.Next) {
-			return h.Sha, nil
+			return h.Sha, nil, nil
 		}
 		if try > 0 {
-			return "", h.Moved(e, t.Project, tip, "run "+again)
+			o.Discard = true
+			return "refs/heads/" + h.Base, func(open []string) error {
+				r := h.Moved(e, t.Project, tip, "run "+again)
+				r.Why += fmt.Sprintf("; %s does not hold %s, which may be all that holds the run's work", h.Base, strings.Join(open, ", "))
+				r.Step += fmt.Sprintf("; or, if %s holds that work as other commits, as after a squash merge, drop these with %s", h.Base, o.cmd(t.ID))
+				return r
+			}, nil
 		}
 	}
 }

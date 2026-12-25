@@ -264,8 +264,22 @@ func TestReplaceRaces(t *testing.T) {
 			t.Fatalf("attempts %+v", s.Attempts)
 		}
 	}
+	// One the lead stops himself before the watcher does is not done either, and hands nothing on.
+	m := newMerge(t, nil, "  - {id: a, brief: a}\n  - {id: b, needs: [a], brief: b}\n")
+	m.e.StepNeeds = Needs
+	_, err := replace(m.e, m.id, "a", m.uuid("a"), "", allow)
+	noErr(t, err)
+	_, err = task.Stop(t.Context(), m.e, m.step("a").Task, task.StopOpts{})
+	noErr(t, err)
+	if err := task.DispatchQueue(t.Context(), m.e); !errors.Is(err, task.ErrNeedAgain) || task.IsTask(m.e.Home, m.step("b").Task) {
+		t.Fatalf("b started without a's work: %v", err)
+	}
+	m.pump()
+	if s := m.want("a", StateRunning); len(s.Attempts) != 2 || m.step("b").State != StatePending {
+		t.Fatalf("attempts %+v, b %s", s.Attempts, m.step("b").State)
+	}
 	// One allowed another round meanwhile waits on nobody.
-	m := newMergeIn(t, "git-worktree", "limits: {max_rounds: 1}\n", nil, "  - {id: a, brief: a}\n")
+	m = newMergeIn(t, "git-worktree", "limits: {max_rounds: 1}\n", nil, "  - {id: a, brief: a}\n")
 	sha := m.handIn("a", "a.txt", "a\n")
 	m.round("a", sha, taskdir.RoundFail)
 	at("tried", func() { noErr(t, task.OneMore(m.e, m.step("a").Task, sha)) })

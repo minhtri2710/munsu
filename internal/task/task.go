@@ -145,7 +145,7 @@ type HandedOn struct {
 
 // RunHead is a formula run's branch and the commit the run recorded there: the branch in git is a
 // copy a seat can move. Next is the merge the watcher is moving it to, "" for none.
-type RunHead struct{ Branch, Sha, Next string }
+type RunHead struct{ Branch, Sha, Next, Base string }
 
 // runHead is where the branch of t's formula run stands.
 func (t *Task) runHead(e Env) (RunHead, error) {

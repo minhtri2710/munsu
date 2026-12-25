@@ -12,7 +12,7 @@ import (
 // task and keeps Branches, then the next attempt starts; Error is why it could not be stopped.
 type Replaced struct {
 	Branches []string `yaml:"branches,omitempty" json:"branches,omitempty"`
-	Error    string   `yaml:"error,omitempty" json:"error,omitempty"`
+	Error    string   `yaml:"error,omitempty" json:"-"`
 }
 
 // replacing is whether s's attempt was given up and its task still runs.

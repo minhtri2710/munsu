@@ -654,13 +654,13 @@ func (t *Task) runBase(ctx context.Context, e Env, again string) error {
 
 // Moved is the refusal of a run branch of project found at tip, "" when it is gone, in place of the
 // commit munsu left it at; then is what to do once it is back.
-func (h RunHead) Moved(e Env, project, tip, then string) error {
-	at := "is at " + tip
+func (h RunHead) Moved(e Env, project, tip, then string) *refusal.Refusal {
+	at, drops := "is at "+tip, ", which drops what is there now"
 	if tip == "" {
-		at = "is gone"
+		at, drops = "is gone", ""
 	}
 	return &refusal.Refusal{Why: fmt.Sprintf("branch %s %s, and munsu left it at %s, so something else moved it", h.Branch, at, h.Sha),
-		Step: fmt.Sprintf("put it back with git -C %s update-ref --no-deref refs/heads/%s %s, which drops what is there now, then %s", ShellArg(e.Config.Projects[project].Path), h.Branch, h.Sha, then)}
+		Step: fmt.Sprintf("put it back with git -C %s update-ref --no-deref refs/heads/%s %s%s, then %s", ShellArg(e.Config.Projects[project].Path), h.Branch, h.Sha, drops, then)}
 }
 
 // startBase sets t's base, branch base or else the project's, and refuses a seat branch of t.ID.

@@ -94,6 +94,14 @@ func (r repairRig) refused() {
 	}
 }
 
+// told is whether a message of the run to its lead holds text.
+func (r repairRig) told(text string) bool {
+	r.t.Helper()
+	mail, err := task.Inbox(r.e, "", "", true, true)
+	noErr(r.t, err)
+	return slices.ContainsFunc(mail, func(m task.Message) bool { return m.Task == r.run && strings.Contains(m.Text, text) })
+}
+
 // notices are the paths of the repair notices in the lead's inbox.
 func (r repairRig) notices() (out []string) {
 	for _, n := range r.inbox(r.task, "lead") {
@@ -230,8 +238,8 @@ func TestRepair(t *testing.T) {
 				"  - {id: go, kind: approval, of: build, needs: [ci, rv]}\n"), 0o600))
 		})
 		s := r.until("a repaired pass", func(s formula.RunStep) bool { return s.Repairing.State == formula.RepairPassed })
-		if mail, err := task.Inbox(r.e, "", "", true, true); err != nil || slices.ContainsFunc(mail, func(m task.Message) bool { return m.Task == r.run && strings.Contains(m.Text, "blocked") }) {
-			t.Errorf("told of what the repair turned: %+v, %v", mail, err)
+		if r.told("blocked") {
+			t.Error("told of what the repair turned")
 		}
 		for range 3 {
 			r.files()
@@ -245,8 +253,8 @@ func TestRepair(t *testing.T) {
 		if s := r.ended("1 of 1 repairs"); len(s.Repairs) != 1 {
 			t.Fatalf("claims %+v", s.Repairs)
 		}
-		if mail, err := task.Inbox(r.e, "", "", true, true); err != nil || !slices.ContainsFunc(mail, func(m task.Message) bool { return m.Task == r.run && strings.Contains(m.Text, "step ship blocked") }) {
-			t.Errorf("not told of what the ended repair left: %+v, %v", mail, err)
+		if !r.told("step ship blocked") {
+			t.Error("not told of what the ended repair left")
 		}
 	})
 	row("max_rounds, until the lead allows one more", func(t *testing.T) {
@@ -261,6 +269,9 @@ func TestRepair(t *testing.T) {
 			})
 			for range 3 {
 				r.files()
+			}
+			if !r.told("step build held, attempt 1, at its max_rounds on "+s.Repairing.Sha) || !r.told("step ship blocked") {
+				t.Error("not told of max_rounds with what it holds up")
 			}
 			if s = r.step("build"); s.State != formula.StateHeld || len(s.Repairs) != claims || r.seat(r.task, "soldier-1").Gen != claims+1 {
 				t.Fatalf("claims %+v, %s", s.Repairs, s.State)
@@ -393,6 +404,21 @@ func TestRepair(t *testing.T) {
 			t.Fatalf("with a round open: %v", err)
 		}
 	})
+	row("a repair that cannot be judged is told with what it holds up", func(t *testing.T) {
+		r := newRepair(t, "2", sameEach, nil)
+		r.heldFail()
+		if r.files(); r.told("ship") {
+			t.Fatal("told of what the held repair may turn")
+		}
+		answered := r.sd(r.task, "soldier-1").AnsweredHandin()
+		noErr(t, os.Rename(answered, answered+".aside"))
+		noErr(t, os.WriteFile(answered, nil, 0o600))
+		r.files()
+		r.files()
+		if s := r.step("build"); !r.told("the repair of step build, attempt 1 cannot be judged") || !r.told("step ship blocked") {
+			t.Fatalf("not told: %+v, ship %+v", s.Repairing, r.step("ship"))
+		}
+	})
 	row("a stopped task is not repaired", func(t *testing.T) {
 		r := newRepair(t, "2", sameEach, nil)
 		r.heldFail()
@@ -430,6 +456,13 @@ func TestRepair(t *testing.T) {
 		}, "the review never failed")
 		for range 10 {
 			r.files()
+		}
+		// munsu opens the triggered review and merges the pass; the lead alone answers a FAIL.
+		mail, err := task.Inbox(r.e, r.task, "", true, true)
+		noErr(t, err)
+		if len(mail) != 2 || !strings.Contains(mail[0].Text, "unreviewed. A triggered review of step build starts by itself; with none, open one with munsu review "+r.task+".") ||
+			!strings.Contains(mail[1].Text, "Restart: munsu restart "+r.task+"/soldier-1. Dismiss: munsu dismiss") {
+			t.Fatalf("the lead's mail of the step: %+v", mail)
 		}
 		if got := r.records(); got != unrepaired || r.seat(r.task, "soldier-1").Gen != 1 {
 			t.Fatalf("records\n%s", got)

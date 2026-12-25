@@ -17,11 +17,6 @@ type Told struct {
 // marks is what of r the lead must know now, a line each, in munsu's words and ids alone: what a
 // seat, a check or a provider said is read with munsu formula status.
 func (r *Run) marks() (out []string) {
-	// What a FAIL blocks is no news while a repair may still turn it.
-	repair := slices.ContainsFunc(r.Steps, func(s RunStep) bool {
-		p := s.Repairing
-		return p != nil && (p.State == RepairWaiting || p.State == RepairRunning || s.launch != nil && s.launch.Kind == KindTask)
-	})
 	for _, s := range r.Steps {
 		a, _ := s.current()
 		at := ""
@@ -29,7 +24,7 @@ func (r *Run) marks() (out []string) {
 			at = fmt.Sprintf(", attempt %d", a.N)
 		}
 		switch {
-		case s.State == StateBlocked && repair:
+		case s.State == StateBlocked && r.turning(s):
 		case s.State == StateDropped && s.Dropped.Error != "":
 			out = append(out, fmt.Sprintf("step %s dropped at %s and its task still runs", s.ID, s.Dropped.Sha))
 		case s.State == StateDropped:
@@ -42,6 +37,8 @@ func (r *Run) marks() (out []string) {
 			out = append(out, fmt.Sprintf("step %s held%s at %s", s.ID, at, s.Integration.Sha))
 		case s.State == StateHeld, s.State == StateFailed, s.State == StateBlocked:
 			out = append(out, fmt.Sprintf("step %s %s%s", s.ID, s.State, at))
+		case s.State == StateRunning && s.Repairing != nil && s.Repairing.stuck:
+			out = append(out, fmt.Sprintf("the repair of step %s%s cannot be judged", s.ID, at))
 		case s.kind() == KindApproval && s.awaits(r.ID) == nil:
 			out = append(out, fmt.Sprintf("step %s awaits your decision on %s, revision %d", s.ID, s.Sha, len(s.Attempts)))
 		}
@@ -55,9 +52,25 @@ func (r *Run) marks() (out []string) {
 	return out
 }
 
+// turning is whether s waits on a gate of a step whose repair may still turn that gate, so that what
+// its FAIL blocks is no news yet.
+func (r *Run) turning(s RunStep) bool {
+	return slices.ContainsFunc(s.Needs, func(id string) bool {
+		n := r.Steps[stepIndex(r.Steps, id)]
+		if n.Of != "" {
+			of := r.Steps[stepIndex(r.Steps, n.Of)]
+			if p := of.Repairing; p != nil && !p.stuck && (p.State == RepairWaiting || p.State == RepairRunning || of.launch != nil && of.launch.Kind == KindTask) {
+				return true
+			}
+		}
+		return r.turning(n)
+	})
+}
+
 // tell writes the lead one message with what is new since the last one. What it tells follows from
 // r's records, so a watcher that died before it tells the same later; one that died after the
-// message, before the write, writes that message's name again, which is there.
+// message, before the write, writes that message's name again, which is there, or, when more is new by
+// then, a second one with all of it: at a kill the lead may be told twice, never not at all.
 func (r *Run) tell(e task.Env) error {
 	now := r.marks()
 	if slices.Equal(now, r.Told.Marks) {

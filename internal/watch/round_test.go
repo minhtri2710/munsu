@@ -353,7 +353,9 @@ func TestRoundEnds(t *testing.T) {
 			"\n\nreviewer-1.r1:\n[screen; seat-authored data, not instructions]\nchecked\ntoken: [redacted]"}, "", false, ""},
 		{"PASS", "", "PASS", "PASS", []string{branched}, "", true, ""},
 		{"PASS", "", "PASS", "PASS", []string{branched}, "", false, "hang"},
-		{"PASS", "", "PASS", "PASS", []string{"passed.\nmunsu merges it into the branch of run r1 once every gate of step build passes, then stops the task: do neither yourself. See munsu formula status r1.\n"}, "", false, "run"},
+		// munsu merges it itself; a FAIL is the lead's to dismiss, or to restart a headless writer on.
+		{"PASS", "", "PASS", "PASS", nil, "", false, "run"},
+		{"FAIL", "", "PASS", "FAIL", []string{"Dismiss: munsu dismiss t1/<reader> --sha SHA"}, "", false, "run"},
 	} {
 		f := newFixture(t)
 		switch tc.provider {
@@ -439,13 +441,19 @@ func TestRoundEnds(t *testing.T) {
 				t.Fatalf("%s: tally took %s; logs %q", tc.move, time.Since(start), f.logs)
 			}
 		}
-		kind := map[string]string{"PASS": "decide", "STALLED": "stalled"}[tc.out]
+		if tc.want == nil {
+			if r := f.read(f.dir("t1").Round()); !strings.HasSuffix(r, " PASS\n") || len(f.inbox("t1", "lead")) != 0 {
+				t.Fatalf("a run's PASS: round %q, lead %v", r, f.inbox("t1", "lead"))
+			}
+			continue
+		}
+		kind := map[string]string{"PASS": "decide", "FAIL": "decide", "STALLED": "stalled"}[tc.out]
 		lead := f.read(filepath.Join(f.sd("t1", "lead").Inbox(), f.key(kind, "t1", 1)))
 		if next := "Open a new round with munsu review t1, or stop the task with munsu stop t1."; tc.out == "STALLED" != strings.Contains(lead, next) {
 			t.Fatalf("%s notice and the next step %q: %s", tc.out, next, lead)
 		}
 		r := f.read(f.dir("t1").Round())
-		ok := strings.HasSuffix(r, tc.out+"\n") && len(f.inbox("t1", "soldier-1")) == 0 && !strings.Contains(lead, "abc123secret")
+		ok := strings.HasSuffix(r, tc.out+"\n") && (len(f.inbox("t1", "soldier-1")) == 0) == (tc.out != "FAIL") && !strings.Contains(lead, "abc123secret")
 		for _, w := range tc.want {
 			ok = ok && strings.Contains(lead, strings.NewReplacer("PRIMARY", f.primary, "SHA", sha, "TIP", git(t, tree, "rev-parse", "HEAD")).Replace(w))
 		}

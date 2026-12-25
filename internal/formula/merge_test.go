@@ -1,6 +1,7 @@
 package formula
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -789,35 +790,103 @@ func TestMergeClone(t *testing.T) {
 	})
 }
 
-// TestMergeStopMoved: a branch something else moved after a merge keeps the task from stopping, as
-// its own branch may be all that holds the work.
+// TestMergeStopMoved: a run branch something else moved or deleted after a merge keeps the task from
+// stopping, as its own branch may be all that holds the work, unless the base branch holds it.
 func TestMergeStopMoved(t *testing.T) {
 	t.Cleanup(func() { killPoint = func(string) {} })
-	for _, back := range []bool{true, false} {
+	for _, tc := range []struct {
+		name  string
+		to    func(m *mergeRig, ref string) string
+		stops bool
+	}{
+		{"back", func(m *mergeRig, _ string) string { return m.run().Base }, false},
+		{"on", func(m *mergeRig, ref string) string {
+			return git(m, m.repo, "commit-tree", ref+"^{tree}", "-p", ref, "-m", "x")
+		}, false},
+		{"gone", func(*mergeRig, string) string { return "" }, false},
+		{"gone, squashed into the base", func(m *mergeRig, ref string) string {
+			git(m, m.repo, "update-ref", "refs/heads/main", git(m, m.repo, "commit-tree", ref+"^{tree}", "-p", "main", "-m", "all"))
+			return ""
+		}, false},
+		{"gone, merged into the base", func(m *mergeRig, ref string) string {
+			git(m, m.repo, "update-ref", "refs/heads/main", ref)
+			return ""
+		}, true},
+	} {
 		m := newMerge(t, nil, "  - {id: a, brief: a}\n")
 		ref := "refs/heads/munsu/run-" + m.id
+		var tip string
 		killPoint = func(p string) {
 			if p != "merged" {
 				return
 			}
 			killPoint = func(string) {}
-			to := m.run().Base
-			if !back {
-				to = git(t, m.repo, "commit-tree", ref+"^{tree}", "-p", ref, "-m", "x")
+			if tip = tc.to(m, ref); tip == "" {
+				git(t, m.repo, "update-ref", "-d", ref)
+			} else {
+				git(t, m.repo, "update-ref", ref, tip)
 			}
-			git(t, m.repo, "update-ref", ref, to)
 		}
 		sha := m.deliver("a", "a.txt", "a\n")
-		head := m.run().Head
-		m.want("a", StateHeld, head, m.tip(), "update-ref")
-		if got := git(t, m.repo, "rev-parse", "munsu/"+m.step("a").Task+"-soldier-1"); got != sha {
-			t.Fatalf("the seat's branch is at %s, want %s", got, sha)
+		if tc.stops {
+			m.want("a", StateDone)
+			continue
+		}
+		head, branch := m.run().Head, "munsu/"+m.step("a").Task+"-soldier-1"
+		s := m.want("a", StateHeld, cmp.Or(tip, "is gone"), "update-ref --no-deref "+ref+" "+head, "main does not hold "+branch, "squash", "munsu stop "+m.step("a").Task+" --discard")
+		if drops := strings.Contains(s.Error, "drops what is there now"); drops != (tip != "") {
+			t.Errorf("%s: %s", tc.name, s.Error)
+		}
+		if got := git(t, m.repo, "rev-parse", branch); got != sha {
+			t.Fatalf("%s: the seat's branch is at %s, want %s", tc.name, got, sha)
 		}
 		git(t, m.repo, "update-ref", ref, head)
 		_, err := Retry(m.e, m.id, "a", "", "")
 		noErr(t, err)
 		m.pump()
 		m.want("a", StateDone)
+	}
+}
+
+// TestStopWhileMerging: the lead stops a task that holds nothing past the run's head while another
+// step's merge moves the branch: before the new head is recorded, and between the stop's two reads.
+func TestStopWhileMerging(t *testing.T) {
+	t.Cleanup(func() { killPoint = func(string) {} })
+	for _, between := range []bool{false, true} {
+		m := newMerge(t, nil, "  - {id: a, brief: a}\n  - {id: b, needs: [a], brief: b}\n  - {id: c, needs: [a], brief: c}\n")
+		m.deliver("a", "a.txt", "a\n")
+		old, err := Head(m.e, m.id)
+		noErr(t, err)
+		m.round("c", m.handIn("c", "c.txt", "c\n"), taskdir.RoundPass)
+		e := m.e
+		if between {
+			m.pump()
+			e.RunHead = func(e task.Env, id string) (task.RunHead, error) {
+				h := old
+				old, err = Head(e, id)
+				return h, err
+			}
+		} else {
+			killPoint = func(p string) {
+				if p == "moved" {
+					panic(p)
+				}
+			}
+			func() {
+				defer func() {
+					killPoint = func(string) {}
+					if recover() == nil {
+						t.Fatal("nothing moved")
+					}
+				}()
+				m.pump()
+			}()
+			if m.run().Head == m.tip() {
+				t.Fatal("the new head is recorded")
+			}
+		}
+		_, err = task.Stop(t.Context(), e, m.step("b").Task, task.StopOpts{})
+		noErr(t, err)
 	}
 }
 

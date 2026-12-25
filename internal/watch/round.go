@@ -268,8 +268,12 @@ func passSteps(t *task.Task, rd taskdir.Round, b, primary string, direct, pinned
 // instead. Their keys hold the round, so a second tell posts nothing. reads are the readers'
 // screens, and tip the hand-in branch as a PASS found it in the primary, "" when unread, which
 // reads as unmoved; with tipUnknown the notice pushes the passed sha, as for a moved branch, and
-// names no tip. A verdict it cannot read, logged, posts nothing. The caller holds the flock.
+// names no tip. A verdict it cannot read, logged, posts nothing, nor does the PASS of a formula run's
+// step: munsu merges it, and the run tells its lead what it needs. The caller holds the flock.
 func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, reads []*paneRead, tip string) {
+	if t.Workflow != "" && out == taskdir.RoundPass && t.HandinSeat() != "" {
+		return
+	}
 	readers := t.Readers(rd.N)
 	in, verdicts, ok := w.votes(t, rd.N)
 	if !ok {
@@ -287,9 +291,7 @@ func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, read
 		}
 		msg += " " + passed + "\n"
 	}
-	if run, step, ok := strings.Cut(t.Workflow, "/"); ok && out == taskdir.RoundPass && hs != "" {
-		msg += fmt.Sprintf("munsu merges it into the branch of run %s once every gate of step %s passes, then stops the task: do neither yourself. See munsu formula status %s.", run, step, run)
-	} else if out == taskdir.RoundPass && hs != "" {
+	if out == taskdir.RoundPass && hs != "" {
 		b, primary, moved := t.Branch(hs), w.e.Config.Projects[t.Project].Path, tip != "" && tip != rd.Sha && tip != tipUnknown
 		pinned := moved || tip == tipUnknown
 		st, _, _ := w.seatDir(t, hs).ReadSeat()
