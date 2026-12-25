@@ -251,6 +251,9 @@ func TestRunReach(t *testing.T) {
 		c.Projects[n] = config.Project{Path: f.primary, Host: n}
 	}
 	noErr(t, store.WriteYAML(f.e.Home.Config(), &c))
+	var logs bytes.Buffer
+	f.sys.log = log.New(&logs, "", 0)
+	failed := 0
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		f.sys.now, f.sys.sleep = time.Now, time.Sleep
@@ -261,7 +264,8 @@ func TestRunReach(t *testing.T) {
 			case "herdr":
 				return reachHost{f.host, func() error { <-release; return nil }}, nil
 			}
-			return nil, errors.New("open /private/sock")
+			failed++
+			return nil, fmt.Errorf("open /private/sock, try %d", failed)
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
@@ -299,6 +303,9 @@ func TestRunReach(t *testing.T) {
 			t.Errorf("herdr reads %+v, %v once it answered; want reached", h, ok)
 		}
 	})
+	if n := strings.Count(logs.String(), "/private/sock"); failed < 2 || n != 1 {
+		t.Errorf("%d failures, each with its own text, logged %d times; want once", failed, n)
+	}
 }
 
 // It is not parallel: Run logs through the default logger.

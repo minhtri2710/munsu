@@ -470,7 +470,9 @@ func (w *watcher) reach() {
 				got.Why, got.Step = r.Why, r.Step
 			} else if err != nil {
 				got.Why, got.Step = "pane host "+n+" cannot be used", "read the watcher's log"
-				w.once("", key{"reach", err.Error()}, "pane host "+n+": "+err.Error())
+				w.once("", key{"reach", n}, "pane host "+n+": "+err.Error())
+			} else {
+				delete(w.logged, key{"reach", n})
 			}
 			w.hmu.Lock()
 			defer w.hmu.Unlock()
