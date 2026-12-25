@@ -124,6 +124,17 @@ func TestReport(t *testing.T) {
 	if s := rep.Steps[0]; s.Merge != nil || strings.Contains(string(mustJSON(t, rep)), "integration") {
 		t.Fatalf("another attempt's merge shown: %+v", s.Merge)
 	}
+	// A run whose steps all settled well names the approval of its result, the Human's to decide,
+	// and no longer once it is approved.
+	settled := onBranch(Run{ID: task.NewUUID(), Project: "app"}, sha1)
+	settled.Steps = []RunStep{{Step: Step{ID: "build", Brief: "b"}, State: StateDone}}
+	if rep := settled.report(ctx, e); rep.State != StateAwaiting || len(rep.Next) != 1 || rep.Next[0] != (Next{"munsu formula accept " + settled.ID + " --sha " + sha1, true}) {
+		t.Fatalf("an awaiting run: %s %+v", rep.State, rep.Next)
+	}
+	settled.Approved = &Approval{Sha: sha1}
+	if rep := settled.report(ctx, e); rep.State != StateDone || len(rep.Next) != 0 {
+		t.Fatalf("an approved run: %s %+v", rep.State, rep.Next)
+	}
 	// A repair's note can hold a refusal's or git's words: quoted, like the step's error.
 	held.Steps[0].Repairing = &RepairStatus{Used: 1, Max: 2, State: RepairEnded, Note: "refused\x1b[31m token=abc123def456"}
 	if b := string(mustJSON(t, held.report(ctx, e))); !strings.Contains(b, `"note":{"quoted":"refused`) || strings.Contains(b, "abc123") || strings.Contains(b, `\u001b`) {

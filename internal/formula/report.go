@@ -111,6 +111,8 @@ type RunReport struct {
 	Steps []StepReport `json:"steps"`
 	// Merge is how the result goes into the base branch, once every step settled well.
 	Merge *MergeCommand `json:"merge,omitempty"`
+	// Next is the command that takes the run itself further: the approval of its result.
+	Next []Next `json:"next,omitempty"`
 }
 
 // Report reads run id for its lead: each step's state, what its attempt handed in and why it
@@ -165,6 +167,9 @@ func (r *Run) report(ctx context.Context, e task.Env) *RunReport {
 			m.Notes = append(m.Notes, cut(task.Quote("munsu cannot read the project's repository: "+err.Error()), errorCap).Quoted)
 		}
 		out.Merge = &m
+	}
+	if out.State == StateAwaiting {
+		out.Next = []Next{{"munsu formula accept " + r.ID + " --sha " + r.Head, true}}
 	}
 	return out
 }
