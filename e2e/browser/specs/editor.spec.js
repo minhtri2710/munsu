@@ -182,7 +182,9 @@ test("a workflow is created, edited and run from the browser", async ({ page, ri
   expect(fs.readFileSync(file, "utf8")).toContain("Wait to ship.");
 
   // A file changed on disk since is not overwritten, and the draft stays on screen.
-  const outside = fs.readFileSync(file, "utf8") + "\n";
+  // The change adds the approvals without which nothing would review ship and fix.
+  const saved = fs.readFileSync(file, "utf8"), indent = saved.match(/^ *(?=- )/m)[0];
+  const outside = saved + ["ship", "fix"].map((of) => `${indent}- {id: ${of}-ok, kind: approval, of: ${of}}\n`).join("");
   fs.writeFileSync(file, outside);
   await page.locator("[id$=__step-brief]").fill("My unsaved brief.");
   allowed.push(/status of 409 .*\/workflows\/editor\)$/);
