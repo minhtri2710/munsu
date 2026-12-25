@@ -863,7 +863,7 @@ func (a *app) inboxCmd() *cobra.Command {
 	var uuid string
 	var timeout time.Duration
 	c := &cobra.Command{Use: "inbox [<id>]", Short: "Print and ack messages",
-		Long: "Print and ack messages: in a seat its own inbox, else the lead's of every live task, or with <id> of that task alone. A stopped task's lead mail is read and acked with the --uuid munsu ls names for it.", Args: args(0, 1), Annotations: opens(openWarn), GroupID: "seat",
+		Long: "Print and ack messages: in a seat its own inbox, else the lead's of every live task and formula run, or with <id> of that task alone. A stopped task's lead mail is read and acked with the --uuid munsu ls names for it.", Args: args(0, 1), Annotations: opens(openWarn), GroupID: "seat",
 		Example: `munsu inbox
 munsu inbox fix.login --all
 # wait for a message: ` + ui.Dur(inboxWait) + ` by default

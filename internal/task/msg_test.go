@@ -898,7 +898,7 @@ func TestWaitInboxNoTasks(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	_, err := WaitInbox(f.e, "", "", false, false, time.Second, time.Millisecond)
-	want(t, err, "stopped waiting: no live task to wait on")
+	want(t, err, "stopped waiting: no live task or formula run to wait on")
 }
 
 // TestWaitInboxFastWake verifies WaitInbox wakes promptly via directory watch even when poll is large:

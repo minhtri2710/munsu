@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -127,6 +128,11 @@ branch: munsu/run-UUID
 base_branch: main
 base: SHA
 head: SHA
+told:
+    "n": 1
+    marks:
+        - step go blocked
+        - step ship blocked
 steps:
     - id: build
       layout: hw
@@ -224,6 +230,9 @@ func TestRepair(t *testing.T) {
 				"  - {id: go, kind: approval, of: build, needs: [ci, rv]}\n"), 0o600))
 		})
 		s := r.until("a repaired pass", func(s formula.RunStep) bool { return s.Repairing.State == formula.RepairPassed })
+		if mail, err := task.Inbox(r.e, "", "", true, true); err != nil || slices.ContainsFunc(mail, func(m task.Message) bool { return m.Task == r.run && strings.Contains(m.Text, "blocked") }) {
+			t.Errorf("told of what the repair turned: %+v, %v", mail, err)
+		}
 		for range 3 {
 			r.files()
 		}
@@ -235,6 +244,9 @@ func TestRepair(t *testing.T) {
 		r := newRepair(t, "1", newEach, nil)
 		if s := r.ended("1 of 1 repairs"); len(s.Repairs) != 1 {
 			t.Fatalf("claims %+v", s.Repairs)
+		}
+		if mail, err := task.Inbox(r.e, "", "", true, true); err != nil || !slices.ContainsFunc(mail, func(m task.Message) bool { return m.Task == r.run && strings.Contains(m.Text, "step ship blocked") }) {
+			t.Errorf("not told of what the ended repair left: %+v, %v", mail, err)
 		}
 	})
 	row("a repeated finding", func(t *testing.T) {
