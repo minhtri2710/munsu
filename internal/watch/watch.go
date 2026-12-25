@@ -84,6 +84,7 @@ type watcher struct {
 	sent        map[string][]time.Time  // each seat's capped sends in the last minute
 	shown       map[string]string       // each seat's sidebar value last sent, by seenKey
 	needs       map[string]string       // each host's sidebar count last sent, by host
+	hmu         sync.Mutex              // guards hosts and hostsNew, so the beat waits for no job that holds mu
 	hosts       map[string]beat.Host    // each pane host in use, as reach last found it
 	hostsNew    bool                    // hosts says something the last beat did not
 	noted       string                  // watch.needs as last read or written
@@ -451,7 +452,9 @@ func (w *watcher) reach() {
 			used[n] = true
 		}
 	}
+	w.hmu.Lock()
 	maps.DeleteFunc(w.hosts, func(n string, _ beat.Host) bool { return !used[n] })
+	w.hmu.Unlock()
 	for n := range used {
 		w.job("reach "+n, key{"reach", n}, func() {
 			open := w.e.Host
@@ -469,6 +472,8 @@ func (w *watcher) reach() {
 				got.Why, got.Step = "pane host "+n+" cannot be used", "read the watcher's log"
 				w.once("", key{"reach", err.Error()}, "pane host "+n+": "+err.Error())
 			}
+			w.hmu.Lock()
+			defer w.hmu.Unlock()
 			old, ok := w.hosts[n]
 			w.hostsNew = w.hostsNew || !ok || old.Why != got.Why || old.Step != got.Step
 			w.hosts[n] = got
@@ -478,8 +483,8 @@ func (w *watcher) reach() {
 
 // reached is what reach found, and whether the last beat lacks it.
 func (w *watcher) reached() (map[string]beat.Host, bool) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
+	w.hmu.Lock()
+	defer w.hmu.Unlock()
 	fresh := w.hostsNew
 	w.hostsNew = false
 	return maps.Clone(w.hosts), fresh

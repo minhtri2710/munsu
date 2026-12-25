@@ -235,6 +235,16 @@ func (h reachHost) Can() pane.Caps { return pane.Caps{Reach: h.reach} }
 func TestRunReach(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
+	// A job that holds mu does not hold up what the beat reads.
+	got := make(chan struct{})
+	f.w.mu.Lock()
+	go func() { f.w.reached(); close(got) }()
+	select {
+	case <-got:
+	case <-time.After(5 * time.Second):
+		t.Error("the beat's read of the hosts waits for mu")
+	}
+	f.w.mu.Unlock()
 	c := *f.e.Config
 	c.Projects = map[string]config.Project{}
 	for _, n := range []string{"rex", "herdr", "tmux", "fake"} {
