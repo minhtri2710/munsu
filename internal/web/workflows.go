@@ -19,6 +19,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // workflowsShown bounds the runs the list reads, newest first.
@@ -42,6 +43,11 @@ type workflowView struct {
 	// Branch and Head are of what munsu merged of the run, and Failed the steps that fail it.
 	Branch, Head string
 	Failed       []string
+	// Result is whether every step settled well, so that Sha awaits the Human's yes or, Approved,
+	// has it. Notes are what to know before the merge, and Merge its command.
+	Result, Approved bool
+	Sha, Merge       string
+	Notes            []string
 	// Needs are the steps that wait on the Human or its lead.
 	Needs   []stepNeed
 	Diagram diagramView
@@ -147,6 +153,9 @@ func (s *server) workflows(w http.ResponseWriter, r *http.Request) {
 		}
 		if d.Plan != nil {
 			row.Goal = task.Quote(oneLine(d.Plan.Goal))
+			if errors.Is(d.Ran(e.Home), formula.ErrPlanRan) {
+				row.Run = d.Plan.ID
+			}
 			v.Plans = append(v.Plans, row)
 			continue
 		}
@@ -158,7 +167,7 @@ func (s *server) workflows(w http.ResponseWriter, r *http.Request) {
 			row.State, row.Tone, row.Err = "unreadable", "bad", oneLine(l.Err.Error())
 		} else {
 			wv := workflowOf(l.Run, "")
-			row.Formula, row.Project, row.State, row.Tone, row.Steps, row.Awaiting = wv.Formula, wv.Project, wv.State, wv.Tone, len(wv.Steps), len(wv.Decisions)
+			row.Formula, row.Project, row.State, row.Tone, row.Steps, row.Awaiting = wv.Formula, wv.Project, wv.State, wv.Tone, len(wv.Steps), wv.awaiting()
 			for _, st := range wv.Steps {
 				if st.State == string(formula.StateDone) || st.State == string(formula.StateSkipped) || st.State == string(formula.StateDropped) {
 					row.Done++
@@ -191,12 +200,103 @@ func (s *server) workflow(w http.ResponseWriter, r *http.Request) {
 	}
 	v := workflowOf(run, note)
 	s.stepsNow(e, &v)
+	if v.Result {
+		m, err := run.MergeCommand(r.Context(), e)
+		if err != nil {
+			m.Notes = append(m.Notes, "munsu cannot read the project's repository: "+oneLine(err.Error()))
+		}
+		for _, n := range m.Notes {
+			v.Notes = append(v.Notes, task.Quote(n))
+		}
+		v.Merge = m.Command
+	}
 	v.draw(run)
 	if r.Header.Get("HX-Request") != "" {
 		s.render(w, r, http.StatusOK, workflowState(v))
 		return
 	}
 	s.render(w, r, http.StatusOK, workflowPage(v))
+}
+
+// runChanges is what a run's branch changes, and of the file path names its diff at the sha that
+// listed it.
+func (s *server) runChanges(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !formula.ValidRunID(id) {
+		s.render(w, r, http.StatusNotFound, notFoundPage())
+		return
+	}
+	e, _ := s.readEnv(r)
+	v := runChangesView{ID: id}
+	c, err := formula.Changes(r.Context(), e, id)
+	if q := r.URL.Query(); err == nil && q.Get("path") != "" {
+		v.Diff = new(task.FileDiff)
+		*v.Diff, err = formula.Diff(r.Context(), e, id, q.Get("sha"), q.Get("path"))
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		s.render(w, r, http.StatusNotFound, notFoundPage())
+		return
+	}
+	if err != nil {
+		status, o := s.classify(r, "Changes", err)
+		s.render(w, r, status, errorPage("Changes", o.Why+"; "+o.Step))
+		return
+	}
+	v.RunChanges = c
+	s.render(w, r, http.StatusOK, runChangesPage(v))
+}
+
+type runChangesView struct {
+	ID string
+	formula.RunChanges
+	Diff *task.FileDiff
+}
+
+func (v runChangesView) href(path string) string {
+	return "/workflows/changes/" + v.ID + "?" + url.Values{"sha": {v.Sha}, "path": {path}}.Encode()
+}
+
+// diffText is d as unified text without terminal controls.
+func diffText(d *task.FileDiff) string {
+	var b strings.Builder
+	for _, l := range d.Lines {
+		b.WriteString(map[string]string{"add": "+", "del": "-", "ctx": " "}[l.K] + task.Quote(l.T) + "\n")
+	}
+	return b.String()
+}
+
+// accept is munsu formula accept of the sha the run page showed.
+func (s *server) accept(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !formula.ValidRunID(id) {
+		s.render(w, r, http.StatusNotFound, notFoundPage())
+		return
+	}
+	title, back := "Approve the result", "/workflows/"+id
+	if !s.form(w, r, title, back) {
+		return
+	}
+	sha := field(r, "sha")
+	if !taskdir.ValidSHA(sha) {
+		s.respond(w, r, http.StatusBadRequest, title, back, bad("the approval lacks the sha it is for", "open the run again and approve from its page"))
+		return
+	}
+	ws := &warnings{}
+	e, ok := s.env(w, r, title, back, ws)
+	if !ok {
+		return
+	}
+	_, err := formula.ApproveRun(r.Context(), e, id, sha)
+	if errors.Is(err, fs.ErrNotExist) {
+		s.render(w, r, http.StatusNotFound, notFoundPage())
+		return
+	}
+	if err != nil {
+		s.fail(w, r, title, back, err, ws)
+		return
+	}
+	s.respond(w, r, http.StatusOK, title, back, outcome{Kind: kindDone, Title: "Result approved", Lines: []line{{Subject: short(sha), Text: " is approved; the run page gives the command that merges it"}},
+		Warnings: ws.all(), Link: back, LinkText: "Back to the run"})
 }
 
 // decide is munsu formula approve|reject on the attempt, hand-in and revision the run page
@@ -382,6 +482,12 @@ func workflowOf(run *formula.Run, note string) workflowView {
 	if run.Head != run.Base {
 		v.Head = run.Head
 	}
+	if v.Result = st == formula.StateAwaiting || st == formula.StateDone; v.Result {
+		v.Sha, v.Approved = run.Head, st == formula.StateDone
+	}
+	if st == formula.StateAwaiting {
+		v.Needs = append(v.Needs, stepNeed{"result", "the run's result awaits your approval", "#result"})
+	}
 	byID := map[string]formula.RunStep{}
 	for _, s := range run.Steps {
 		byID[s.ID] = s
@@ -468,12 +574,21 @@ func workflowOf(run *formula.Run, note string) workflowView {
 	return v
 }
 
+// awaiting counts what of the run only the Human's decision ends.
+func (v workflowView) awaiting() int {
+	n := len(v.Decisions)
+	if v.Result && !v.Approved {
+		n++
+	}
+	return n
+}
+
 // stepTone is the pill tone of a state; a gate that ended its other outcome warns.
 func stepTone(s formula.State, o formula.Outcome) string {
 	switch {
 	case s == formula.StateFailed || s == formula.StateBlocked:
 		return "bad"
-	case s == formula.StateDropped, s == formula.StateDone && (o == formula.OutcomeFail || o == formula.OutcomeRejected):
+	case s == formula.StateDropped, s == formula.StateAwaiting, s == formula.StateDone && (o == formula.OutcomeFail || o == formula.OutcomeRejected):
 		return "warn"
 	case s == formula.StateDone:
 		return "notice"
@@ -487,8 +602,8 @@ func stepTone(s formula.State, o formula.Outcome) string {
 
 type formulaRow struct {
 	Name, Err string
-	// Goal is a plan's.
-	Goal string
+	// Goal is a plan's, and Run its run once it has one, which refuses another and any edit.
+	Goal, Run string
 	// Edit is whether the editor can open it: it reads as a definition.
 	Edit bool
 }

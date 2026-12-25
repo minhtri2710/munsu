@@ -180,7 +180,7 @@ type boardView struct {
 	ArchiveOff, ArchiveMore int
 	ArchiveNote             string
 	Paged                   bool
-	// Runs is Cards as the tree shows them, Awaiting the workflow steps that await a decision and
+	// Runs is Cards as the tree shows them, Awaiting the workflow steps and results that await a decision and
 	// RunsNote why the workflow runs do not read; set with the archive.
 	Runs     []treeRun
 	Awaiting int

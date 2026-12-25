@@ -115,6 +115,40 @@ test("a workflow run awaits the lead, who approves it", async ({ page, rig, allo
   }
 });
 
+test("a settled run awaits the one approval of its result", async ({ page, rig }, info) => {
+  fs.mkdirSync(path.join(rig.munsuHome, "formulas"), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(rig.munsuHome, "formulas", "wfresult.yaml"), formulaYAML.replace("wfweb", "wfresult").replace(/  - \{id: ship,[^]*$/, ""), { mode: 0o600 });
+  const run = rig.json("formula", "run", "wfresult", "--project", "app", "--var", "topic=x");
+  const status = () => rig.json("formula", "status", run.id);
+  await rig.waitFor("the build hand-in", 90_000, () => status().steps[1].sha);
+  const go = status().steps[1];
+  const ask = rig.json("formula", "approve", run.id, "go", "--task", go.task, "--sha", go.sha, "--revision", "0");
+  rig.munsu("formula", "confirm", run.id, "go", "--request", ask.id);
+  await openHome(page, rig);
+  await page.goto(rig.base + "/workflows/" + run.id);
+  // Once every step settled the run's result awaits the one approval, below what to know of it.
+  const result = tab(page).locator("[id$=__result]");
+  await expect(result).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator("[data-run-state]")).toHaveText("awaiting you");
+  const { head } = status();
+  await checkView(page, info, "workflow-result");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await checkView(page, info, "workflow-result-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await result.getByRole("link", { name: "Changes of the run" }).click();
+  await expect(page).toHaveURL(rig.base + "/workflows/changes/" + run.id);
+  await tab(page).locator(".rows a").first().click();
+  await expect(tab(page).locator("[data-diff] pre")).toContainText("+");
+  await checkView(page, info, "workflow-changes");
+  await page.goto(rig.base + "/workflows/" + run.id);
+  await result.getByRole("button", { name: "Approve result " + head.slice(0, 7) }).click();
+  await expect(tab(page).locator("[id$=__outcome]")).toContainText("Result approved");
+  await expect(result.locator("[data-merge-command]")).toContainText("merge --no-ff " + head, { timeout: 10_000 });
+  await expect(page.locator('[data-need="result"]')).toHaveCount(0);
+  expect(status().approved.sha).toBe(head);
+  await checkView(page, info, "workflow-result-approved");
+});
+
 test("a failed workflow step can be retried twice on one page", async ({ page, rig }, info) => {
   const formulas = path.join(rig.munsuHome, "formulas");
   fs.mkdirSync(formulas, { recursive: true, mode: 0o700 });

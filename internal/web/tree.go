@@ -50,7 +50,7 @@ type treeView struct {
 	Projects []string      `json:"projects"`
 	Runs     []treeRun     `json:"runs"`
 	Stopped  []treeStopped `json:"stopped"`
-	// Inbox counts the lead's unacked messages and Awaiting the workflow steps that await a decision.
+	// Inbox counts the lead's unacked messages and Awaiting the workflow steps and results that await a decision.
 	Inbox    int `json:"inbox"`
 	Awaiting int `json:"awaiting"`
 	// More is whether stopped runs older than Stopped exist.
@@ -261,7 +261,7 @@ func (s *server) readTree() treeView {
 }
 
 // runsOf is cards as the tree shows them, each with what of it waits on the Human, and how many
-// workflow steps await a decision; note is why the runs do not read.
+// workflow steps and results await a decision; note is why the runs do not read.
 func (s *server) runsOf(e task.Env, cards []card, runs []formula.Listed, runsErr error) (out []treeRun, awaiting int, note string) {
 	decide := map[string]string{}
 	if runsErr != nil {
@@ -271,8 +271,9 @@ func (s *server) runsOf(e task.Env, cards []card, runs []formula.Listed, runsErr
 		if l.Err != nil {
 			continue
 		}
-		for _, d := range workflowOf(l.Run, "").Decisions {
-			awaiting++
+		v := workflowOf(l.Run, "")
+		awaiting += v.awaiting()
+		for _, d := range v.Decisions {
 			decide[d.UUID] = decideNeed(d)
 		}
 	}

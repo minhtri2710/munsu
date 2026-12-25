@@ -3,6 +3,8 @@ package web
 import (
 	"strconv"
 	"strings"
+
+	"github.com/minhtri2710/munsu/internal/task"
 )
 
 // workflowsPage lists the newest formula runs, each with its state and the decisions it awaits.
@@ -72,13 +74,15 @@ templ formulaRows(rows []formulaRow) {
 			<li class="row">
 				if f.Err != "" {
 					<p class="note warn">{ f.Name + ": " + f.Err }</p>
+				} else if f.Run != "" {
+					<a class="task-id link" href={ templ.SafeURL("/workflows/" + f.Run) }>Open the run of { f.Name }</a>
 				} else {
 					<a class="task-id link" href={ templ.SafeURL("/workflows/new/" + f.Name) }>Run { f.Name }</a>
 				}
 				if f.Goal != "" {
 					<p>{ f.Goal }</p>
 				}
-				if f.Edit {
+				if f.Edit && f.Run == "" {
 					<p class="links"><a class="link" href={ templ.SafeURL("/workflows/edit/" + f.Name) }>Edit { f.Name }</a></p>
 				}
 			</li>
@@ -106,6 +110,82 @@ func workflowSig(v workflowView) string {
 	return b.String()
 }
 
+// runResult is a settled run's result: what to know of it, then the one approval it needs, and
+// once it has that the merge command.
+templ runResult(v workflowView) {
+	<section id="result" class="panel" aria-labelledby="result-h">
+		<h2 id="result-h">Result</h2>
+		<p>
+			<span class="mono" title={ v.Sha }>{ short(v.Sha) }</span>
+			if v.Approved {
+				is approved.
+			} else {
+				awaits your approval, which merges nothing.
+			}
+			<a class="link" href={ templ.SafeURL("/workflows/changes/" + v.ID) }>Changes of the run</a>
+		</p>
+		for _, n := range v.Notes {
+			<p class="note warn" data-result-note>{ n }</p>
+		}
+		if !v.Approved {
+			<form class="form-actions" method="post" action={ templ.SafeURL("/workflows/accept/" + v.ID) } hx-post={ "/workflows/accept/" + v.ID } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+				<input type="hidden" name="sha" value={ v.Sha }/>
+				<button type="submit" class="primary">Approve result { short(v.Sha) }</button>
+			</form>
+		} else if v.Merge != "" {
+			<p class="muted">To merge it, run:</p>
+			<pre class="scroll" tabindex="0" aria-label="Merge command" data-merge-command>{ v.Merge }</pre>
+		}
+	</section>
+}
+
+// runChangesPage lists the files a run's branch changes, above the diff of one.
+templ runChangesPage(v runChangesView) {
+	@shell("Changes of a run") {
+		<section class="panel">
+			<p class="links"><a class="link" href={ templ.SafeURL("/workflows/" + v.ID) }>Back to the run</a></p>
+			<p class="muted">From <span class="mono" title={ v.Base }>{ short(v.Base) }</span> to <span class="mono" title={ v.Sha }>{ short(v.Sha) }</span></p>
+			if v.Cut != "" {
+				<p class="note warn">{ v.Cut }</p>
+			}
+			if len(v.Files) == 0 {
+				<p class="muted">The run changed no file.</p>
+			}
+			<ul class="rows">
+				for _, f := range v.Files {
+					<li class="row">
+						<a class="link mono" href={ templ.SafeURL(v.href(f.Path)) }>{ task.Quote(f.Path) }</a>
+						<span class="muted">
+							{ f.Status }
+							if f.Old != "" {
+								from { task.Quote(f.Old) }
+							}
+							+{ strconv.Itoa(f.Add) } −{ strconv.Itoa(f.Del) }
+						</span>
+					</li>
+				}
+			</ul>
+		</section>
+		if d := v.Diff; d != nil {
+			<section class="panel" data-diff>
+				<h2 class="mono">{ task.Quote(d.File.Path) }</h2>
+				if d.File.Binary {
+					<p class="muted">A binary file.</p>
+				}
+				if d.File.Unopened != "" {
+					<p class="note warn">{ d.File.Unopened }</p>
+				}
+				if d.Cut != "" {
+					<p class="note warn">{ d.Cut }</p>
+				}
+				if len(d.Lines) > 0 {
+					<pre class="scroll" tabindex="0" aria-label="Diff">{ diffText(d) }</pre>
+				}
+			</section>
+		}
+	}
+}
+
 // workflowState is the part of the run page a poll refreshes. A decision form holds no typed
 // text, only its binding, so a refresh renders it again from the run as it stands; data-sig
 // changes when the run moves, which ui/page.js reads to clear an outcome it made stale.
@@ -115,7 +195,7 @@ templ workflowState(v workflowView) {
 			<div class="task-main">
 				<span class="task-id">{ cmpOr(v.Formula, v.ID) }</span>
 				<span class={ "pill", "pill-" + v.Tone } data-run-state={ v.State }>
-					if len(v.Decisions) > 0 {
+					if v.awaiting() > 0 {
 						awaiting you
 					} else if len(v.Needs) > 0 {
 						needs you
@@ -148,36 +228,40 @@ templ workflowState(v workflowView) {
 				<p class="note warn" data-need={ n.Step }><strong>{ n.Step }</strong> <a class="link" href={ templ.SafeURL(n.Href) }>{ n.Text }</a></p>
 			}
 		</div>
-		<section class="panel" aria-labelledby="decide-h">
-			<h2 id="decide-h">Awaiting your decision <span class="muted">{ strconv.Itoa(len(v.Decisions)) }</span></h2>
-			if len(v.Decisions) == 0 {
-				<p class="muted" data-none>No step awaits a decision.</p>
-			}
-			for _, d := range v.Decisions {
-				<div class="decision" data-decision={ d.Step }>
-					<p>
-						<strong>{ d.Step }</strong> approves the hand-in of <a class="link mono" href={ templ.SafeURL(d.TaskHref) }>{ d.Task }</a>
-						at <a class="link mono" title={ d.Sha } href={ templ.SafeURL(d.Handin) }>{ short(d.Sha) }</a>
-					</p>
-					<p class="muted">Each asks you to confirm; a new hand-in, attempt or decision since refuses it.</p>
-					<div class="form-actions decision-actions">
-						for _, op := range []string{"approve", "reject"} {
-							<form method="post" action={ templ.SafeURL("/workflows/" + d.Run + "/steps/" + d.Step + "/decide") } hx-post={ "/workflows/" + d.Run + "/steps/" + d.Step + "/decide" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
-								<input type="hidden" name="decision" value={ op }/>
-								<input type="hidden" name="task" value={ d.Task }/>
-								<input type="hidden" name="sha" value={ d.Sha }/>
-								<input type="hidden" name="revision" value={ strconv.Itoa(d.Revision) }/>
-								if op == "approve" {
-									<button type="submit" class="primary">Approve { short(d.Sha) }</button>
-								} else {
-									<button type="submit" class="danger">Reject { short(d.Sha) }</button>
-								}
-							</form>
-						}
+		if v.Result {
+			@runResult(v)
+		} else {
+			<section class="panel" aria-labelledby="decide-h">
+				<h2 id="decide-h">Awaiting your decision <span class="muted">{ strconv.Itoa(len(v.Decisions)) }</span></h2>
+				if len(v.Decisions) == 0 {
+					<p class="muted" data-none>No step awaits a decision.</p>
+				}
+				for _, d := range v.Decisions {
+					<div class="decision" data-decision={ d.Step }>
+						<p>
+							<strong>{ d.Step }</strong> approves the hand-in of <a class="link mono" href={ templ.SafeURL(d.TaskHref) }>{ d.Task }</a>
+							at <a class="link mono" title={ d.Sha } href={ templ.SafeURL(d.Handin) }>{ short(d.Sha) }</a>
+						</p>
+						<p class="muted">Each asks you to confirm; a new hand-in, attempt or decision since refuses it.</p>
+						<div class="form-actions decision-actions">
+							for _, op := range []string{"approve", "reject"} {
+								<form method="post" action={ templ.SafeURL("/workflows/" + d.Run + "/steps/" + d.Step + "/decide") } hx-post={ "/workflows/" + d.Run + "/steps/" + d.Step + "/decide" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+									<input type="hidden" name="decision" value={ op }/>
+									<input type="hidden" name="task" value={ d.Task }/>
+									<input type="hidden" name="sha" value={ d.Sha }/>
+									<input type="hidden" name="revision" value={ strconv.Itoa(d.Revision) }/>
+									if op == "approve" {
+										<button type="submit" class="primary">Approve { short(d.Sha) }</button>
+									} else {
+										<button type="submit" class="danger">Reject { short(d.Sha) }</button>
+									}
+								</form>
+							}
+						</div>
 					</div>
-				</div>
-			}
-		</section>
+				}
+			</section>
+		}
 		<section class="panel" aria-labelledby="graph-h">
 			<h2 id="graph-h">Diagram</h2>
 			@diagram(v.Diagram, false)

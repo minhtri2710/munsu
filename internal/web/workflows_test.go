@@ -1,8 +1,10 @@
 package web
 
 import (
+	"html"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -197,6 +199,14 @@ func TestWorkflows(t *testing.T) {
 	if _, list := do(t, browser, r.srv, call{"GET", "/workflows", nil, nil}); !strings.Contains(list[max(0, strings.Index(list, "data-plans")):], "Run plan-1</a> <p>fix &lt;it&gt;</p>") || strings.Count(list, "Run plan-1") != 1 {
 		t.Fatalf("plans are not listed apart: %s", list)
 	}
+	// One that had its run can be neither run again nor saved.
+	had := formula.Run{ID: "838a01ea-7517-4c05-a4f8-c92aba805da1", Formula: "plan-1", Project: "app", Branch: "munsu/run-838a01ea-7517-4c05-a4f8-c92aba805da1", Base: sha, Head: sha,
+		Steps: []formula.RunStep{{Step: formula.Step{ID: "build", Brief: "b"}, Attempts: []formula.Attempt{{N: 1, Task: "build.3", UUID: "u3", Queued: true}}}}}
+	noErr(t, os.MkdirAll(r.h.FormulaRuns(had.ID), 0o700))
+	noErr(t, store.WriteYAML(r.h.FormulaRuns(had.ID, "run.yaml"), had))
+	if _, list := do(t, browser, r.srv, call{"GET", "/workflows", nil, nil}); !strings.Contains(list, "href=\"/workflows/"+had.ID+"\">Open the run of plan-1</a>") || strings.Contains(list, "/new/plan-1") || strings.Contains(list, "/edit/plan-1") {
+		t.Fatalf("a plan that had its run: %s", list)
+	}
 	if _, list := do(t, browser, r.srv, call{"GET", "/workflows", nil, nil}); !strings.Contains(list, create) || !strings.Contains(list, "broken:") || strings.Contains(list, "/new/broken") {
 		t.Fatalf("formula list %s", list)
 	}
@@ -361,5 +371,80 @@ func TestStepsNowSettled(t *testing.T) {
 	}
 	if v.Steps[2].Merge != "" || v.Steps[2].Shown != "running" || !slices.Equal(v.Failed, []string{"bad"}) {
 		t.Errorf("an old attempt's merge %q, failed %q", v.Steps[2].Merge, v.Failed)
+	}
+}
+
+// TestRunResult: a settled run stands among what awaits the Human until its result is approved at
+// the sha on the page, with the notes above the button, what it changes as text and then the merge
+// command. A read approves nothing.
+func TestRunResult(t *testing.T) {
+	r := newActionRig(t)
+	browser := client(t)
+	hx := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin", "HX-Request": "true"}
+	id := task.NewUUID()
+	c, err := config.Load(r.h)
+	noErr(t, err)
+	repo := c.Projects["app"].Path
+	branch := "munsu/run-" + id
+	git(t, repo, "switch", "-q", "-c", branch)
+	name := "a <b>\x1b[31m.txt"
+	noErr(t, os.WriteFile(filepath.Join(repo, name), []byte("<i>new\x1b[31m\n"), 0o600))
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "work")
+	head := git(t, repo, "rev-parse", "HEAD")
+	git(t, repo, "switch", "-q", "main")
+	noErr(t, os.MkdirAll(r.h.FormulaRuns(id), 0o700))
+	dropped := formula.RunStep{Step: formula.Step{ID: "try", Brief: "b"}, Attempts: []formula.Attempt{{N: 1, Task: "try.1", UUID: "u1", Queued: true}},
+		Dropped: &formula.Dropped{UUID: "u1", Sha: strings.Repeat("c", 40), Gate: "rv", Outcome: formula.OutcomeFail}}
+	noErr(t, store.WriteYAML(r.h.FormulaRuns(id, "run.yaml"), formula.Run{ID: id, Formula: "ship", Project: "app", Branch: branch, BaseBranch: "main", Base: r.sha, Head: head, Steps: []formula.RunStep{dropped}}))
+	page := "/workflows/" + id
+	get := func(path string, code int, want ...string) string {
+		t.Helper()
+		res, body := do(t, browser, r.srv, call{"GET", path, nil, nil})
+		if res.StatusCode != code {
+			t.Fatalf("%s: %d %s", path, res.StatusCode, body)
+		}
+		for _, w := range want {
+			if !strings.Contains(body, w) {
+				t.Fatalf("%s lacks %q: %s", path, w, body)
+			}
+		}
+		if strings.Contains(body, "\x1b") || strings.Contains(body, "<b>") || strings.Contains(body, "<i>new") {
+			t.Fatalf("%s holds raw text: %q", path, body)
+		}
+		return body
+	}
+	accept := func(sha string, h map[string]string, code int, want string) {
+		t.Helper()
+		res, body := do(t, browser, r.srv, call{"POST", "/workflows/accept/" + id, h, url.Values{"sha": {sha}}})
+		if res.StatusCode != code || !strings.Contains(body, want) {
+			t.Fatalf("accept %s: %d %s", sha, res.StatusCode, body)
+		}
+	}
+	get("/workflows", 200, "1 awaiting you", "pill-warn\">awaiting<")
+	get("/ui/tree", 200, "\"awaiting\":1")
+	body := get(page, 200, "data-need=\"result\"", "pill-warn\" data-run-state=\"awaiting\">awaiting you<", "name=\"sha\" value=\""+head+"\"")
+	if note := strings.Index(body, "the work of step try is NOT in the result"); note < 0 || note > strings.Index(body, "Approve result") || strings.Contains(body, "data-merge-command") {
+		t.Fatalf("the notes are not above the button, or a merge is offered before the approval: %s", body)
+	}
+	list := get("/workflows/changes/"+id, 200, "a &lt;b&gt;.txt</a>", "+1 −0")
+	link := regexp.MustCompile(`href="([^"]*path=[^"]*)"`).FindStringSubmatch(list)
+	if link == nil {
+		t.Fatalf("no file link: %s", list)
+	}
+	diff := html.UnescapeString(link[1])
+	get(diff, 200, "data-diff", "+&lt;i&gt;new\n")
+	get(strings.Replace(diff, head, r.sha, 1), 409, "is "+head+", not "+r.sha)
+	get("/workflows/changes/"+task.NewUUID(), 404)
+	accept(head, map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}, 403, "")
+	accept("", hx, 400, "lacks the sha")
+	accept(r.sha, hx, 409, "not "+r.sha)
+	get(page, 200, "Approve result")
+	accept(head, hx, 200, "Result approved")
+	if body := get(page, 200, "is approved.", "data-merge-command>git -C ", "merge --no-ff "+head); strings.Contains(body, "Approve result") || strings.Contains(body, "data-need") {
+		t.Fatalf("an approved result still awaits: %s", body)
+	}
+	if run, err := formula.ReadRun(task.Env{Home: r.h, Config: c, Sys: task.OS()}, id); err != nil || run.Approved == nil || run.Approved.Sha != head || git(t, repo, "rev-parse", "main") != r.sha {
+		t.Fatalf("approved %+v, %v", run, err)
 	}
 }

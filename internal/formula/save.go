@@ -121,7 +121,7 @@ func save(h store.Home, d Definition, opened string, confirmed bool, may func(ol
 			if !may(nil) {
 				return "", block
 			}
-			if err := d.ran(h); err != nil {
+			if err := d.Ran(h); err != nil {
 				return "", err
 			}
 		}
@@ -151,7 +151,7 @@ func save(h store.Home, d Definition, opened string, confirmed bool, may func(ol
 	if !may(was.Plan) {
 		return "", block
 	}
-	if err := was.ran(h); err != nil {
+	if err := was.Ran(h); err != nil {
 		return "", err
 	}
 	if loss := losses(old); loss != nil && !confirmed {
@@ -167,8 +167,8 @@ func save(h store.Home, d Definition, opened string, confirmed bool, may func(ol
 	return digestOf(data), nil
 }
 
-// ran refuses a save of plan d once the run its id names exists.
-func (d Definition) ran(h store.Home) error {
+// Ran refuses a save of plan d once the run its id names exists.
+func (d Definition) Ran(h store.Home) error {
 	if d.Plan == nil {
 		return nil
 	}
