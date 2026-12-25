@@ -69,6 +69,10 @@ For roles with no harness set in the layout or config, `formula run` records the
 
 All steps enter the task queue together; `munsu queue` shows waiting steps and their prerequisites. The watcher starts each step once all its dependencies are done and capacity allows. Review and integrate its work as usual, then run `munsu stop <task-id>` to complete the step. A hand-in alone does not complete it. If a stop plugin leaves work pending, the step waits until you retry the stop successfully. A discarded or cancelled step or a start that creates no task fails; dependent steps are blocked, but independent branches continue. If a task was created and only a seat failed to start, fix the cause and resume it with `munsu start <task-id>`. Dependencies control ordering, not artifact transfer or branch merging. The queue survives watcher restarts; editing the formula does not change an instantiated run. Status reads the queue and task records; after `munsu gc` deletes a stopped record, status can no longer report that step as completed.
 
+### Plans
+
+A plan is a formula file with a `plan` block: its id, project, goal and, when a seat proposed it, that seat. munsu writes the block; no save in the editor adds, changes or removes it. A plan runs once, in its project, under its id, so a second approval finds the first run. Once it has its run it can no longer be saved, and a change is a new plan. A seat can run only the plans it proposed; the lead can run any. The block is not proof of who wrote it: any process of your user can edit the file by hand.
+
 ### Bounded repair
 
 `repair: N` on a task step (0, the default, is off; at most 8) lets the watcher restart the step's writer on a commit that failed. It needs a layout with `review_on_demand: true` and a headless hand-in role, a check or review step of the task step with `trigger: true`, an approval step of it, and no step that branches on the fail of those gates.

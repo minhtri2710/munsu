@@ -351,7 +351,11 @@ func (s *server) newWorkflow(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, 404, errorPage("Run workflow", err.Error()))
 		return
 	}
-	s.workflowForm(w, r, e, d, task.NewUUID(), 200, nil)
+	id := task.NewUUID()
+	if d.Plan != nil {
+		id = d.Plan.ID
+	}
+	s.workflowForm(w, r, e, d, id, 200, nil)
 }
 
 func (s *server) workflowForm(w http.ResponseWriter, r *http.Request, e task.Env, d formula.Definition, id string, status int, problem *outcome) {

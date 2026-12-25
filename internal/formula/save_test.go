@@ -8,8 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
 )
 
 func TestSave(t *testing.T) {
@@ -86,6 +89,107 @@ func TestSave(t *testing.T) {
 				t.Fatalf("second save: %v", err)
 			}
 		})
+	}
+}
+
+// TestPlan: munsu alone writes a plan's block, a plan's run closes it, and it runs once, in its
+// project, for the lead or the seat that proposed it.
+func TestPlan(t *testing.T) {
+	h := store.Home{Root: t.TempDir()}
+	e := task.Env{Home: h, Config: &config.Config{Projects: map[string]config.Project{"app": {Path: h.Root}, "other": {Path: h.Root}}}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
+	seat := Supervisor{Task: "sup-app", UUID: "u-1", Seat: "supervisor-1"}
+	plan := func(change func(*Plan)) Definition {
+		p := Plan{ID: "838a01ea-7517-4c05-a4f8-c92aba805da1", Project: "app", Goal: " fix: the #1 loader\n", By: &seat}
+		if change != nil {
+			change(&p)
+		}
+		return Definition{Name: "plan-1", Plan: &p, Steps: []Step{{ID: "a", Brief: "x"}}}
+	}
+	plain := plan(nil)
+	plain.Plan = nil
+	refused := func(what string, err error, want string) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", what, err, want)
+		}
+	}
+	_, err := Save(h, plan(nil), "", false)
+	refused("a formula save making a plan", err, "plan block")
+	_, err = SavePlan(h, plain, "")
+	refused("a plan with no block", err, "plan block")
+	for _, bad := range []func(*Plan){func(p *Plan) { p.ID = "x" }, func(p *Plan) { p.Project = "" }, func(p *Plan) { p.Goal = " " },
+		func(p *Plan) { p.Goal = strings.Repeat("g", maxGoal+1) }, func(p *Plan) { p.By = &Supervisor{Task: "sup-app"} }} {
+		_, err := SavePlan(h, plan(bad), "")
+		refused("a malformed block", err, "plan ")
+	}
+	digest, err := SavePlan(h, plan(nil), "")
+	noErr(t, err)
+	if d, err := Load(h, "plan-1"); err != nil || !reflect.DeepEqual(d.Plan, plan(nil).Plan) {
+		t.Fatalf("loaded %+v, %v", d.Plan, err)
+	}
+	later := seat
+	later.UUID = "u-2"
+	for _, tc := range []struct {
+		what   string
+		change func(*Plan)
+		// revise is whether a revision by munsu may make the change.
+		revise bool
+	}{
+		{"id", func(p *Plan) { p.ID = task.NewUUID() }, false},
+		{"project", func(p *Plan) { p.Project = "other" }, false},
+		{"seat", func(p *Plan) { p.By = &later }, false},
+		{"no seat", func(p *Plan) { p.By = nil }, false},
+		{"goal", func(p *Plan) { p.Goal = "g" }, true},
+	} {
+		_, err := Save(h, plan(tc.change), digest, true)
+		refused("a save changing the "+tc.what, err, "plan block")
+		if !tc.revise {
+			_, err = SavePlan(h, plan(tc.change), digest)
+			refused("a revision changing the "+tc.what, err, "plan block")
+			continue
+		}
+		digest, err = SavePlan(h, plan(tc.change), digest)
+		noErr(t, err)
+	}
+	_, err = Save(h, plain, digest, true)
+	refused("a save removing the block", err, "plan block")
+	formula := plain
+	formula.Name = "ship"
+	old, err := Save(h, formula, "", false)
+	noErr(t, err)
+	formula.Plan = plan(nil).Plan
+	_, err = Save(h, formula, old, true)
+	refused("a save adding a block", err, "plan block")
+	_, err = SavePlan(h, formula, old)
+	refused("a revision adding a block", err, "plan block")
+	edited := plan(func(p *Plan) { p.Goal = "g" })
+	edited.Steps = append(edited.Steps, Step{ID: "b", Brief: "y"})
+	digest, err = Save(h, edited, digest, false)
+	noErr(t, err)
+
+	run := func(name, project, id string, by *Supervisor) error {
+		_, err := Instantiate(e, name, nil, RunOptions{StartOpts: task.StartOpts{Project: project, Harness: "fake"}, ID: id, Supervisor: by})
+		return err
+	}
+	refused("another project", run("plan-1", "other", "", nil), "for project app")
+	refused("another run ID", run("plan-1", "app", task.NewUUID(), nil), "runs once")
+	refused("an earlier run's plan", run("plan-1", "app", "", &later), "earlier run")
+	refused("a formula by a seat", run("ship", "app", "", &seat), "no plan")
+	if ents, err := os.ReadDir(h.FormulaRuns()); !os.IsNotExist(err) {
+		t.Fatalf("runs after the refusals: %v, %v", ents, err)
+	}
+	noErr(t, run("plan-1", "app", "", &seat))
+	if err := run("plan-1", "app", "", nil); !errors.Is(err, ErrRunExists) || !strings.Contains(err.Error(), edited.Plan.ID) {
+		t.Fatalf("second run: %v", err)
+	}
+	if _, n, err := Runs(e, 1); err != nil || n != 1 {
+		t.Fatalf("%d runs, %v", n, err)
+	}
+	if _, err := Save(h, edited, digest, true); !errors.Is(err, ErrPlanRan) {
+		t.Fatalf("save after the run: %v", err)
+	}
+	if _, err := SavePlan(h, edited, digest); !errors.Is(err, ErrPlanRan) {
+		t.Fatalf("revision after the run: %v", err)
 	}
 }
 

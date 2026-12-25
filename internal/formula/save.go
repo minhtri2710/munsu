@@ -26,6 +26,8 @@ var (
 	ErrExists = errors.New("formula already exists")
 	// ErrStale refuses a save over a file that changed or went since it was opened.
 	ErrStale = errors.New("formula file changed since it was opened")
+	// ErrPlanRan refuses a save over a plan that has its run.
+	ErrPlanRan = errors.New("plan already has its run")
 )
 
 // LossError refuses a save over a file that holds more than a save writes back, until the loss is
@@ -50,8 +52,22 @@ func (e *LossError) Error() string {
 //
 // Saves through munsu take turns on a lock of the formulas dir. A text editor does not take it:
 // a new formula still never replaces a file, but a write made outside munsu between the digest
-// check and the rename of an edit is overwritten.
+// check and the rename of an edit is overwritten. The plan block of the file stays as it is.
 func Save(h store.Home, d Definition, opened string, confirmed bool) (string, error) {
+	return save(h, d, opened, confirmed, func(old *Plan) bool {
+		return old == nil && d.Plan == nil || old != nil && d.Plan != nil && old.same(d.Plan) && old.Goal == d.Plan.Goal
+	})
+}
+
+// SavePlan is Save of a plan munsu makes, or revises with its id, project and seat kept.
+func SavePlan(h store.Home, d Definition, opened string) (string, error) {
+	return save(h, d, opened, false, func(old *Plan) bool {
+		return d.Plan != nil && (opened == "" || old != nil && old.same(d.Plan))
+	})
+}
+
+// save writes d if may accepts its plan block over old, that of the file it replaces.
+func save(h store.Home, d Definition, opened string, confirmed bool, may func(old *Plan) bool) (string, error) {
 	if err := validName(d.Name); err != nil {
 		return "", err
 	}
@@ -99,7 +115,11 @@ func Save(h store.Home, d Definition, opened string, confirmed bool) (string, er
 	}
 	defer rt.Close()
 
+	block := &refusal.Refusal{Why: "a save cannot add, change or remove the plan block of formula " + d.Name, Step: "propose a new plan, or save the steps as a formula with no plan block"}
 	if opened == "" {
+		if _, err := rt.Lstat(file); errors.Is(err, fs.ErrNotExist) && !may(nil) {
+			return "", block
+		}
 		err := store.WriteFileExclAt(rt, file, data, 0o600)
 		if errors.Is(err, fs.ErrExist) {
 			return "", &refusal.Refusal{Why: fmt.Sprintf("formula %q already exists", d.Name), Step: "choose another name, or open it to edit it", Cause: ErrExists}
@@ -118,6 +138,20 @@ func Save(h store.Home, d Definition, opened string, confirmed bool) (string, er
 	}
 	if digestOf(old) != opened {
 		return "", &refusal.Refusal{Why: fmt.Sprintf("formula %q changed since it was opened", d.Name), Step: "open it again and redo the edit", Cause: ErrStale}
+	}
+	var was Definition
+	if err := store.DecodeYAML(old, &was); err != nil {
+		return "", err
+	}
+	if !may(was.Plan) {
+		return "", block
+	}
+	if p := was.Plan; p != nil {
+		if _, err := os.Lstat(h.FormulaRuns(p.ID, "run.yaml")); err == nil {
+			return "", &refusal.Refusal{Why: fmt.Sprintf("plan %s already has its run %s", d.Name, p.ID), Step: "propose a new plan for the change", Cause: ErrPlanRan}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
 	}
 	if loss := losses(old); loss != nil && !confirmed {
 		return "", loss
@@ -172,6 +206,11 @@ func Encode(d Definition) ([]byte, error) {
 	}
 	for i := range d.Steps {
 		d.Steps[i].Layout, d.Steps[i].Brief = hold(d.Steps[i].Layout), hold(d.Steps[i].Brief)
+	}
+	if d.Plan != nil {
+		p := *d.Plan
+		p.Project, p.Goal = hold(p.Project), hold(p.Goal)
+		d.Plan = &p
 	}
 	if d.Vars != nil {
 		vars := make(map[string]Variable, len(d.Vars))

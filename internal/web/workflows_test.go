@@ -201,14 +201,14 @@ func TestWorkflows(t *testing.T) {
 		{"project", "", 400, []string{"&lt;private&gt;"}},
 		{"harness", "other", 409, []string{"live pass"}},
 		{"var.tag", "", 201, []string{"watcher is stopped"}},
-		{"id", unfinished, 409, []string{"first submit", "Workflows", "open the form again"}},
+		{"id", unfinished, 201, []string{"/workflows/" + unfinished}},
 		{"id", id, 200, []string{"already submitted", "/workflows/" + id}},
 	} {
 		old := input.Get(tc.key)
 		input.Set(tc.key, tc.value)
 		res, out := do(t, browser, r.srv, call{"POST", create, same, input})
 		input.Set(tc.key, old)
-		if res.StatusCode != tc.code || strings.Contains(out, "<private>") || strings.Contains(out, "/workflows/"+unfinished) {
+		if res.StatusCode != tc.code || strings.Contains(out, "<private>") || strings.Contains(out, "/workflows/"+unfinished) != (tc.value == unfinished) {
 			t.Fatalf("%s want %d got %d %s", tc.key, tc.code, res.StatusCode, out)
 		}
 		for _, token := range tc.want {

@@ -271,6 +271,29 @@ func TestWorkflowEditor(t *testing.T) {
 		t.Fatalf("no word of the name: %s", body)
 	}
 
+	// A plan keeps the block munsu wrote, whatever the page posts for it, and runs under its own ID.
+	plan := formula.Definition{Name: "plan-1", Plan: &formula.Plan{ID: "838a01ea-7517-4c05-a4f8-c92aba805da1", Project: "app", Goal: "<b>ship</b>"}, Steps: []formula.Step{{ID: "a", Brief: "x"}}}
+	_, err = formula.SavePlan(r.h, plan, "")
+	noErr(t, err)
+	get("/workflows/edit/plan-1", 200)
+	post("apply", url.Values{"brief": {"edited"}}, 200)
+	kept = draftIn(t, body)
+	kept.Plan.Project = "other"
+	forged, err := json.Marshal(kept)
+	noErr(t, err)
+	own := editorFields(t, body).Get("draft")
+	post("preview", url.Values{"draft": {string(forged)}}, 200)
+	post("save", nil, 409, "plan block")
+	post("preview", url.Values{"draft": {own}}, 200)
+	post("save", nil, 200, "Saved plan-1")
+	if d, err := formula.Load(r.h, "plan-1"); err != nil || d.Steps[0].Brief != "edited" || *d.Plan != *plan.Plan {
+		t.Fatalf("saved plan %+v, %v", d, err)
+	}
+	get("/workflows/new/plan-1", 200)
+	if id := hiddenField(t, body, "id"); id != plan.Plan.ID {
+		t.Fatalf("run form of a plan has id %s", id)
+	}
+
 	// The same guards as every changing route.
 	get("/workflows/create", 200)
 	form := editorFields(t, body)
