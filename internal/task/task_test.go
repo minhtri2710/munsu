@@ -2652,6 +2652,37 @@ func TestQueueDispatchReplay(t *testing.T) {
 			}
 		})
 	}
+	// A step of a run starts with what its needs hand on at the end of its brief, or not at all.
+	for name, needs := range map[string]error{"needs read": nil, "needs unread": errors.New("step \"a\": no task a.1")} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			asked, base := "", git(t, f.primary, "rev-parse", "HEAD")
+			f.e.RunHead = func(Env, string) (RunHead, error) { return RunHead{Branch: "main", Sha: base}, nil }
+			f.e.StepNeeds = func(_ context.Context, _ Env, workflow string) (string, []HandedOn, error) {
+				asked = workflow
+				return "\nfrom a", []HandedOn{{Step: "a", State: "done"}}, needs
+			}
+			noErr(t, store.WriteYAML(f.e.Home.Queue(), []queuedStart{{ID: "next", UUID: NewUUID(), Brief: "x", Project: "p", Host: f.e.Config.Host("p"), Layout: "duo", Workflow: "run1/b"}}))
+			err := DispatchQueue(context.Background(), f.e)
+			q, qerr := Queue(f.e)
+			noErr(t, qerr)
+			if needs != nil {
+				if err == nil || !strings.Contains(err.Error(), "no task a.1") || len(q) != 1 || q[0].State != QueueFailed || IsTask(f.e.Home, "next") {
+					t.Fatalf("%v, queue %+v; want next failed on its needs and not started", err, q)
+				}
+				return
+			}
+			noErr(t, err)
+			tk, lerr := Load(f.e, "next")
+			noErr(t, lerr)
+			b, rerr := os.ReadFile(tk.Dir().Brief())
+			noErr(t, rerr)
+			if asked != "run1/b" || !strings.HasSuffix(string(b), "\n\nx\nfrom a\n") || len(tk.Handed) != 1 || tk.Handed[0].Step != "a" {
+				t.Fatalf("asked %q, brief %q, handed %+v", asked, b, tk.Handed)
+			}
+		})
+	}
 	t.Run("a bare start tries a failed one again", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)

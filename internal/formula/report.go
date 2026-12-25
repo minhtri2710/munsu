@@ -122,6 +122,11 @@ func Report(ctx context.Context, e task.Env, id string) (*RunReport, error) {
 	if err != nil {
 		return nil, err
 	}
+	return r.report(ctx, e), nil
+}
+
+// report is r as read, with what its steps' tasks hold.
+func (r *Run) report(ctx context.Context, e task.Env) *RunReport {
 	out := &RunReport{Run: r, State: r.State(), Steps: make([]StepReport, len(r.Steps))}
 	for i, s := range r.Steps {
 		v := StepReport{RunStep: s, Sha: s.Sha, Next: s.next(r.ID)}
@@ -152,7 +157,7 @@ func Report(ctx context.Context, e task.Env, id string) (*RunReport, error) {
 		}
 		out.Steps[i] = v
 	}
-	return out, nil
+	return out
 }
 
 // cut is s quoted, its first n bytes up to a rune's start when it is longer; nil for no text.

@@ -424,7 +424,8 @@ Before you split:
 - Settle with the Human what is wanted, its limits and the trade-offs that are theirs. Ask when a wrong guess would change the plan.
 - A step is an outcome with a check of its own. A part that cannot be checked without another belongs in that part's step. A goal that does not split is one step; do not invent more.
 - Steps with no path of `needs` between them run side by side, so they must change separate files. What several steps build on, such as an interface or a format, is an earlier step they need.
-- A brief gives the outcome, the bounds, what is uncertain and the check that proves it. It marks the choices that are only today's design, and gives no guessed cause and no ready answer.
+- A brief gives the outcome, the bounds, what is uncertain and the check that proves it. It marks the choices that are only today's design, and gives no guessed cause and no ready answer. It cannot hold what an earlier step will find: munsu adds to a step's brief, when it starts, what the steps it needs handed in.
+- The steps' seats do the plan's work. Do no step yourself and give none to your harness's own subagents: only work that goes through munsu has its own tree, its review and its place in the run's branch, and counts against the Human's limits.
 
 The loop:
 1. Write the steps to a file as `steps: [{id, needs, brief, layout, profile}]` and nothing else, then `munsu plan --project P -m GOAL --file F` (`-` reads stdin). Name the layout `isolated` unless the Human wants another: it gives the writer a git worktree in any project, and a refusal lists the layouts that fit. `profile` is optional and names one of `config.yaml`'s profiles (`munsu config show`), which sets the writer's harness and model. A refusal names the step, the field and what to change; fix the file and run it again. Each call writes a new plan: if you did not see its answer, look for the plan in `munsu formula list` before you propose it again.
