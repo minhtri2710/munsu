@@ -476,11 +476,7 @@ func (w *watcher) exited(t *task.Task, s string, st *taskdir.Seat, a *harness.Ad
 	if err == nil && len(rd.Lines) > 0 {
 		w.save(t, s, rd)
 	} else {
-		data, err := store.ReadNoFollow(w.seatDir(t, s).Screen(), 1<<20)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			w.log(fmt.Sprintf("read the saved screen of %s: %v; its exit notice shows no last screen", seatTag(t, s), err))
-		}
-		last = strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+		last = w.savedScreen(t, s, "exit")
 	}
 	if code, ok := a.Attention(last, harness.Window{Exited: true}); ok {
 		w.attention(t, s, st, code, last, why)
@@ -532,6 +528,16 @@ func (w *watcher) attention(t *task.Task, s string, st *taskdir.Seat, code strin
 	recorded := w.saveSeat(t, s, st)
 	w.tellFlag(t, s, st, code, screen, exited, recorded)
 	return recorded
+}
+
+// savedScreen is the screen last saved of seat s, for its notice of kind what; one that cannot be
+// read is logged and shows nothing.
+func (w *watcher) savedScreen(t *task.Task, s, what string) []string {
+	data, err := store.ReadNoFollow(w.seatDir(t, s).Screen(), 1<<20)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		w.log(fmt.Sprintf("read the saved screen of %s: %v; its %s notice shows no last screen", seatTag(t, s), err, what))
+	}
+	return strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 }
 
 // tellFlag is attention once seat.yaml recorded the code, or could not. Told again, as by

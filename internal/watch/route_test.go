@@ -3026,6 +3026,11 @@ func TestFlagUntold(t *testing.T) {
 	}{
 		{"a flag never told", "soldier-1", func(*fixture, string) {}, true},
 		{"a reader's, its absence not counted yet", "reviewer-1.r1", func(*fixture, string) {}, true},
+		{"a flag whose saved screen cannot be read", "soldier-1", func(f *fixture, _ string) {
+			p := f.sd("t1", "soldier-1").Screen()
+			noErr(f.t, errors.Join(os.Remove(p), os.Mkdir(p, 0o700)))
+		}, true},
+		{"a flag with no saved screen", "soldier-1", func(f *fixture, _ string) { noErr(f.t, os.Remove(f.sd("t1", "soldier-1").Screen())) }, true},
 		{"a flag told and acked", "soldier-1", func(f *fixture, k string) {
 			sd := f.sd("t1", taskdir.Lead)
 			noErr(f.t, errors.Join(os.WriteFile(filepath.Join(sd.Inbox(), k), []byte("told"), 0o600), os.WriteFile(filepath.Join(sd.Ack(), k), nil, 0o600)))
@@ -3052,6 +3057,7 @@ func TestFlagUntold(t *testing.T) {
 			k := f.key("attention", "t1", tc.seat, st.Gen, f.clock.UnixNano())
 			tc.then(f, k)
 			f.w = newWatcher(context.Background(), f.e, f.sys)
+			f.w.log = func(l string) { f.logs = append(f.logs, l) }
 			f.files()
 			f.files()
 			n := slices.DeleteFunc(f.inbox("t1", taskdir.Lead), func(n string) bool { return !strings.HasPrefix(n, "attention_") })
@@ -3059,7 +3065,15 @@ func TestFlagUntold(t *testing.T) {
 				if !slices.Equal(n, []string{k}) {
 					t.Fatalf("lead %v, want %s", n, k)
 				}
-				f.notice("t1", k, []string{"seat t1/" + tc.seat + " is blocked: fake shows trust_gate.", "TRUST?"}, nil)
+				want, not := []string{"seat t1/" + tc.seat + " is blocked: fake shows trust_gate.", "TRUST?"}, []string(nil)
+				if f.read(sd.Screen()) == "" {
+					want, not = want[:1], []string{"[screen;"}
+				}
+				f.notice("t1", k, want, not)
+				logged := slices.ContainsFunc(f.logs, func(l string) bool { return strings.HasPrefix(l, "read the saved screen of t1/"+tc.seat) })
+				if logged != strings.Contains(tc.row, "cannot be read") {
+					t.Fatalf("logs %q", f.logs)
+				}
 			} else if u := f.unacked("t1", taskdir.Lead); slices.ContainsFunc(u, func(n string) bool { return strings.HasPrefix(n, "attention_") }) || slices.Contains(n, k) && f.read(filepath.Join(lead.Inbox(), k)) != "told" {
 				t.Fatalf("lead %v, unacked %v", n, u)
 			}

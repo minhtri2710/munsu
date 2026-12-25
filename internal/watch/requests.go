@@ -550,8 +550,7 @@ func (w *watcher) leftovers(t *task.Task) {
 			continue
 		}
 		if why, ok := w.exitWhy(t, s, st.Gen); ok && why == "" {
-			screen, _ := store.ReadNoFollow(w.seatDir(t, s).Screen(), 1<<20)
-			w.tellFlag(t, s, st, st.Attention, strings.Split(strings.TrimRight(string(screen), "\n"), "\n"), "", true)
+			w.tellFlag(t, s, st, st.Attention, w.savedScreen(t, s, "attention"), "", true)
 		}
 	}
 	w.silenced(t)
