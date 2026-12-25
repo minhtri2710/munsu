@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/beat"
-	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -240,7 +239,7 @@ func soleWriter(t *task.Task) (to string) {
 	}
 	for _, n := range seats {
 		st, err := t.SeatDir(n).Seat()
-		if err != nil || st.Retired || t.Layout.Roles[st.Role].Access == layout.AccessRead {
+		if err != nil || st.Retired || t.Layout.Roles[st.Role].Access == "read" {
 			continue
 		}
 		if to != "" {
