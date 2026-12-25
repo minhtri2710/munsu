@@ -11,9 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/formula"
-	"github.com/minhtri2710/munsu/internal/task"
 )
 
 // editorFields is what a browser would post from the editor body shows: every hidden, text and
@@ -243,31 +241,20 @@ func TestWorkflowEditor(t *testing.T) {
 
 	// A plan keeps the block munsu wrote, whatever the page posts for it, and runs under its own ID.
 	plan := formula.Definition{Name: "plan-1", Plan: &formula.Plan{ID: "838a01ea-7517-4c05-a4f8-c92aba805da1", Project: "app", Goal: "<b>ship</b>"}, Steps: []formula.Step{{ID: "a", Brief: "x"}}}
-	c, err := config.Load(r.h)
-	noErr(t, err)
-	_, err = formula.SavePlan(task.Env{Home: r.h, Config: c}, plan, "")
+	_, err = formula.SavePlan(r.h, plan, "")
 	noErr(t, err)
 	get("/workflows/edit/plan-1", 200)
 	post("apply", url.Values{"brief": {"edited"}}, 200)
 	kept = draftIn(t, body)
 	kept.Plan.Project = "other"
-	kept.Plan.Agents = nil
 	forged, err := json.Marshal(kept)
 	noErr(t, err)
-	mine := draftIn(t, body)
-	mine.Plan.Agents = map[string]task.Agents{"a": {"soldier": {Model: "forged"}}}
-	posted, err := json.Marshal(mine)
-	noErr(t, err)
-	post("preview", url.Values{"draft": {string(posted)}}, 200)
-	if text := html.UnescapeString(body); !strings.Contains(text, "agents:") || strings.Contains(text[strings.Index(text, "agents:"):], "model: forged") {
-		t.Fatalf("the preview does not show the agents a save writes: %s", body)
-	}
-	own := string(posted)
+	own := editorFields(t, body).Get("draft")
 	post("preview", url.Values{"draft": {string(forged)}}, 200)
 	post("save", nil, 409, "plan block")
 	post("preview", url.Values{"draft": {own}}, 200)
 	post("save", nil, 200, "Saved plan-1")
-	if d, err := formula.Load(r.h, "plan-1"); err != nil || d.Steps[0].Brief != "edited" || d.Plan.ID != plan.Plan.ID || d.Plan.Project != "app" || d.Plan.Goal != plan.Plan.Goal || len(d.Plan.Agents) != 1 || d.Plan.Agents["a"]["soldier"].Model == "forged" {
+	if d, err := formula.Load(r.h, "plan-1"); err != nil || d.Steps[0].Brief != "edited" || *d.Plan != *plan.Plan {
 		t.Fatalf("saved plan %+v, %v", d, err)
 	}
 	get("/workflows/new/plan-1", 200)

@@ -13,7 +13,6 @@ import (
 	"sync"
 
 	"github.com/minhtri2710/munsu/internal/store"
-	"github.com/minhtri2710/munsu/internal/task"
 )
 
 const (
@@ -43,9 +42,6 @@ type Plan struct {
 	// Goal is checked here for size only: package plan refuses its control and invisible
 	// characters, and whoever draws it strips them.
 	Goal string `yaml:"goal" json:"goal"`
-	// Agents are what each task step's write roles ran as when the plan was saved. Every save
-	// writes them anew, and no step starts with others.
-	Agents map[string]task.Agents `yaml:"agents,omitempty" json:"agents,omitempty"`
 }
 
 const maxGoal = 2 << 10

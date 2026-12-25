@@ -144,14 +144,6 @@ func TestWrite(t *testing.T) {
 		t.Fatalf("after a new default: %+v, %v", got, err)
 	}
 	e.Config.Defaults.Layout = "team"
-	// A role's model changes: the same request still answers with the plan as it was shown.
-	e.Config.Defaults.Roles = map[string]config.Role{"w": {Model: "big"}}
-	again, err = Write(e, req)
-	want(t, err, "")
-	if again.Digest != d.Digest || again.Plan.Agents["a"]["w"].Model != "" {
-		t.Fatalf("replay after a new model gave %s with %v", again.Digest, again.Plan.Agents)
-	}
-	e.Config.Defaults.Roles = nil
 
 	rev := req
 	rev.ID, rev.Name, rev.Digest, rev.Text = task.NewUUID(), d.Name, d.Digest, []byte("steps: [{id: a, brief: y}]\n")
@@ -181,7 +173,7 @@ func TestWrite(t *testing.T) {
 		r.Digest = d2.Digest
 		tc.edit(&r)
 		if tc.name == "a formula that is no plan" {
-			_, err := formula.Save(e, formula.Definition{Name: "plain", Steps: []formula.Step{{ID: "a", Brief: "x"}}}, "", false)
+			_, err := formula.Save(h, formula.Definition{Name: "plain", Steps: []formula.Step{{ID: "a", Brief: "x"}}}, "", false)
 			want(t, err, "")
 		}
 		if _, err := Write(e, r); err == nil {
@@ -200,13 +192,13 @@ func TestWrite(t *testing.T) {
 	}
 	// The Human adds a retry in the editor: a write of steps would drop it, so it is refused.
 	d3.Steps[0].Retry = 1
-	edited, err := formula.Save(e, d3, d3.Digest, false)
+	edited, err := formula.Save(h, d3, d3.Digest, false)
 	want(t, err, "")
 	rev.Digest = edited
 	_, err = Write(e, rev)
 	want(t, err, `step "a" of plan…holds fields the Human set`)
 	d3.Steps[0].Retry = 0
-	plain, err := formula.Save(e, d3, edited, false)
+	plain, err := formula.Save(h, d3, edited, false)
 	want(t, err, "")
 	rev.Digest = plain
 	_, err = Write(e, rev)
