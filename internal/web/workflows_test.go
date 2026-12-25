@@ -218,12 +218,12 @@ func TestWorkflows(t *testing.T) {
 	const key = "ghp_0123456789abcdefghij"
 	hostile := "ship <b>it</b> \\e[31m" + key
 	noErr(t, os.WriteFile(r.h.Formulas("plan-2.yaml"), []byte("name: plan-2\nplan: {id: "+task.NewUUID()+", project: zed, goal: \"the goal: "+hostile+"\"}\nsteps:\n"+
-		"  - {id: a, brief: \"short: "+hostile+"\", layout: solo, profile: fast}\n  - {id: b, needs: [a], brief: \""+strings.Repeat("long ", briefOpen/5)+hostile+"\"}\n  - {id: ok, kind: approval, of: a}\n"), 0o600))
+		"  - {id: a, brief: \"short: "+hostile+"\", layout: \"solo \\e[31m"+key+"\", profile: fast}\n  - {id: b, needs: [a], brief: \""+strings.Repeat("long ", briefOpen/5)+hostile+"\"}\n  - {id: c, needs: [a, b], join: any, brief: c}\n  - {id: ok, kind: approval, of: a}\n"), 0o600))
 	d2, err := formula.Load(r.h, "plan-2")
 	noErr(t, err)
 	_, planPage := do(t, browser, r.srv, call{"GET", "/workflows/new/plan-2", nil, nil})
 	for _, want := range []string{"the goal: ship &lt;b&gt;it&lt;/b&gt; [redacted]</p>", "<details class=\"brief\" open><summary>Brief of a</summary>", "short: ship &lt;b&gt;it&lt;/b&gt; [redacted]</pre>",
-		"<details class=\"brief\"><summary>Brief of b</summary>", "long ship &lt;b&gt;", "<dt>layout</dt><dd>solo<", "<dt>profile</dt><dd>fast<", "waits for your decision", "value=\"" + d2.Digest + "\"", "<option value=\"zed\">"} {
+		"<details class=\"brief\"><summary>Brief of b</summary>", "long ship &lt;b&gt;", "<dt>layout</dt><dd>solo [redacted]<", "a, b (any)", "<dt>profile</dt><dd>fast<", "waits for your decision", "value=\"" + d2.Digest + "\"", "<option value=\"zed\">"} {
 		if !strings.Contains(planPage, want) {
 			t.Errorf("the page of a plan lacks %q: %s", want, planPage)
 		}
@@ -434,12 +434,12 @@ func TestRepairNeeds(t *testing.T) {
 		{"refused, a run that does not read", nil, func() { refuse(2); noErr(t, os.WriteFile(file, []byte("["), 0o600)) }, []string{blocked + "2)"}, ""},
 		{"refused, the first hand-in", unclaimed, func() { refuse(2); noErr(t, os.Remove(d.Round())); noErr(t, os.Remove(d.HandedIn())) }, nil, "0 of 2 used, due"},
 		{"no repair", func(s *formula.RunStep) { s.Repair, s.Repairs = 0, nil }, nil, []string{failed}, ""},
-		{"a held step", func(s *formula.RunStep) { s.Attempts[0].Replaced = &formula.Replaced{Error: "it does not stop"} }, nil, []string{failed}, ""},
+		{"a held step", func(s *formula.RunStep) { s.Attempts[1].Replaced = &formula.Replaced{Error: "it does not stop"} }, nil, []string{failed}, ""},
 		{"a run that does not read", nil, func() { noErr(t, os.WriteFile(file, []byte("["), 0o600)) }, []string{failed}, ""},
 	} {
 		at := run
 		at.Steps = slices.Clone(run.Steps)
-		at.Steps[0].Attempts = slices.Clone(run.Steps[0].Attempts)
+		at.Steps[0].Attempts = []formula.Attempt{{N: 1, Task: "build.1", UUID: "u1", Withdrawn: true}, {N: 2, Task: "build.2", UUID: "u2", Queued: true}}
 		if c.step != nil {
 			c.step(&at.Steps[0])
 		}
