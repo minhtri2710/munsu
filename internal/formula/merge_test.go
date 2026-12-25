@@ -521,7 +521,7 @@ func TestStepSeatFailed(t *testing.T) {
 	m.want("a", StateRunning)
 	fail("soldier-1", harness.FailedLimit, true)
 	s := m.want("a", StateHeld, "/soldier-1: ", "wait until it ends", "munsu restart "+m.step("a").Task+"/soldier-1")
-	if _, err := Retry(m.e, m.id, "a", ""); strings.Contains(s.Error, "provider") || err == nil || len(m.step("a").Attempts) != 1 {
+	if _, err := Retry(m.e, m.id, "a", ""); s.SeatFailed.Seat != "soldier-1" || s.SeatFailed.Gen != 1 || strings.Contains(s.Error, "provider") || err == nil || len(m.step("a").Attempts) != 1 {
 		t.Fatalf("held as %q, retry %v", s.Error, err)
 	}
 	fail("soldier-1", harness.FailedUnknown, true)

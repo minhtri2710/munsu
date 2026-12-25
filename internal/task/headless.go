@@ -211,13 +211,20 @@ func FailedWhy(f *taskdir.Failure) string {
 	}[f.Class]
 }
 
-// StepFailure is why run ref waits for the Human: the failed turn of a headless seat whose
-// hand-in, or verdict in the open round, it still lacks, with the seat's restart; "" for none. The
-// words are munsu's, and the provider's only for a failure of no known kind.
-func StepFailure(e Env, ref TaskRef) (string, error) {
+// SeatFailure is a seat's failed turn at generation Gen, and Why a step waits for the Human on it.
+type SeatFailure struct {
+	Seat string
+	Gen  int
+	Why  string
+}
+
+// StepFailure is the failed turn of a headless seat whose hand-in, or verdict in the open round,
+// run ref still lacks, with what the Human does about it; nil for none. Why is munsu's words, and
+// the provider's only for a failure of no known kind.
+func StepFailure(e Env, ref TaskRef) (*SeatFailure, error) {
 	t, err := LoadAs(e, ref.ID, ref.UUID)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	seats, err := t.seats()
 	for _, name := range seats {
@@ -247,9 +254,9 @@ func StepFailure(e Env, ref TaskRef) (string, error) {
 		if f.Class == harness.FailedUnknown {
 			why += ". It said: " + capText(esc.OneLine(f.Text), 300)
 		}
-		return why, nil
+		return &SeatFailure{Seat: name, Gen: f.Gen, Why: why}, nil
 	}
-	return "", err
+	return nil, err
 }
 
 // capText cuts text to n bytes at a rune start.

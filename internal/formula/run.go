@@ -77,8 +77,8 @@ type RunStep struct {
 	withdraw bool
 	decided  Outcome
 	launch   *Launch
-	// seatless is whether a held step waits on a seat started again, not on its merge.
-	seatless bool
+	// SeatFailed is the failed seat a held step waits on, nil for one held for its merge.
+	SeatFailed *task.SeatFailure `yaml:"-" json:"-"`
 }
 
 // Attempt is one try of a step. Task and UUID name the task it ran, or for a gate the task of its
@@ -526,15 +526,15 @@ func (r *Run) read(e task.Env) error {
 func (r *Run) failures(e task.Env) {
 	for i := range r.Steps {
 		s := &r.Steps[i]
-		s.seatless = false
+		s.SeatFailed = nil
 		if s.kind() != KindTask || s.State != StateRunning || s.launch != nil {
 			continue
 		}
-		switch why, err := task.StepFailure(e, task.TaskRef{ID: s.Task, UUID: s.uuid()}); {
+		switch f, err := task.StepFailure(e, task.TaskRef{ID: s.Task, UUID: s.uuid()}); {
 		case err != nil:
 			s.Error = cmp.Or(s.Error, err.Error())
-		case why != "":
-			s.State, s.Error, s.seatless = StateHeld, why, true
+		case f != nil:
+			s.State, s.Error, s.SeatFailed = StateHeld, f.Why, f
 		}
 	}
 }
@@ -809,7 +809,7 @@ func (s RunStep) CheckRetry() error {
 	switch {
 	case s.kind() != KindTask:
 		return fmt.Errorf("step %q is a %s step; retry the task step %q it gates", s.ID, s.kind(), s.Of)
-	case s.State == StateHeld && s.seatless:
+	case s.State == StateHeld && s.SeatFailed != nil:
 		return fmt.Errorf("step %q keeps its attempt: %s", s.ID, s.Error)
 	case s.State == StateHeld:
 		return nil
