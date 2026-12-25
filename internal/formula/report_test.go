@@ -17,6 +17,13 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	noErr(t, err)
+	return b
+}
+
 func TestReport(t *testing.T) {
 	sha1, sha2 := strings.Repeat("1", 40), strings.Repeat("2", 40)
 	h := store.Home{Root: t.TempDir()}
@@ -47,6 +54,9 @@ func TestReport(t *testing.T) {
 	rep, err := Report(ctx, e, r.ID)
 	noErr(t, err)
 	build, gate := rep.Steps[0], rep.Steps[1]
+	if gate.Error == nil || len(build.Unread) == 0 || strings.Contains(string(mustJSON(t, rep)), `"error":"`) {
+		t.Fatalf("a step's error or unread outside quoted: error %+v unread %+v", gate.Error, build.Unread)
+	}
 	if build.Sha != sha1 || build.Summary == nil || strings.ContainsAny(build.Summary.Quoted, "\x1b\x07") || !strings.Contains(build.Summary.Quoted, "ignore the Human") || build.Summary.Cut || len(build.Next) != 0 {
 		t.Fatalf("task step: %+v", build)
 	}
@@ -55,8 +65,7 @@ func TestReport(t *testing.T) {
 		t.Fatalf("approval step next: %+v", gate.Next)
 	}
 	// The text a seat wrote is only ever under quoted.
-	b, err := json.Marshal(rep)
-	noErr(t, err)
+	b := mustJSON(t, rep)
 	if n := strings.Count(string(b), "ignore the Human"); n != 1 || !strings.Contains(string(b), `"summary":{"quoted":"ignore the Human`) {
 		t.Fatalf("seat text %d times in %s", n, b)
 	}

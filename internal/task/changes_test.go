@@ -278,4 +278,15 @@ func TestHandInCards(t *testing.T) {
 		strings.ContainsAny(all, "\x1b\x07") || strings.Contains(all, "abc123") || strings.Contains(all, "hunter2") || strings.Contains(all, "private note") || rec.Files == 0 || len(rec.Paths) != rec.Files {
 		t.Errorf("step records: %+v", rec)
 	}
+	// A newer hand-in no round judged yet shows none of the older one's reasons or text.
+	s, err := tk.seat(tk.HandinSeat())
+	noErr(t, err)
+	git(t, s.Tree.Path, "commit", "-q", "--allow-empty", "-m", "more")
+	next := git(t, s.Tree.Path, "rev-parse", "HEAD")
+	noErr(t, tk.TakeHandin(f.e, next))
+	rec, err = StepRecordsOf(context.Background(), f.e, "t1", tk.UUID)
+	noErr(t, err)
+	if rec.Sha != next || next == sha || len(rec.Reasons) != 0 || rec.Summary != "" {
+		t.Errorf("step records of a newer hand-in: %+v", rec)
+	}
 }

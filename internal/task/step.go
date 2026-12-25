@@ -28,6 +28,10 @@ type StepRecords struct {
 	Partial []string
 }
 
+// Quote is s as a reader of a run is shown text munsu did not write: without terminal controls
+// and without what reads as a secret.
+func Quote(s string) string { return shown(s) }
+
 // StepRecordsOf reads the records of run uuid of task id. It holds no lock, so its parts may be
 // of different moments; Sha says which hand-in they were read for.
 func StepRecordsOf(ctx context.Context, e Env, id, uuid string) (StepRecords, error) {
@@ -56,7 +60,7 @@ func StepRecordsOf(ctx context.Context, e Env, id, uuid string) (StepRecords, er
 	}
 	r.Checks, r.Partial = v.Evidence.Results, v.Evidence.Partial
 	if r.Summary, err = t.handInBody(seat, r.Sha); err != nil {
-		r.Partial = append(r.Partial, "hand-in text: "+err.Error())
+		r.Partial = append(r.Partial, "hand-in text: "+shown(err.Error()))
 	}
 	if n := len(v.Rounds); n > 0 && v.Rounds[n-1].Outcome == taskdir.RoundFail {
 		for _, rd := range t.Readers(v.Rounds[n-1].N) {
@@ -74,12 +78,12 @@ func StepRecordsOf(ctx context.Context, e Env, id, uuid string) (StepRecords, er
 	}
 	g, err := t.changeGit(ctx, e, r.Sha)
 	if err != nil {
-		r.Partial = append(r.Partial, "files: "+err.Error())
+		r.Partial = append(r.Partial, "files: "+shown(err.Error()))
 		return r, nil
 	}
 	files, cut, err := changedFiles(ctx, g, t.BaseSha, r.Sha)
 	if err != nil {
-		r.Partial = append(r.Partial, "files: "+err.Error())
+		r.Partial = append(r.Partial, "files: "+shown(err.Error()))
 	} else if cut != "" {
 		r.Partial = append(r.Partial, "files: "+cut)
 	}

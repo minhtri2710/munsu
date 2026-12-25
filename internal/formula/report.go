@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"unicode/utf8"
 
-	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/task"
 )
@@ -19,6 +18,8 @@ const (
 	reasonCap  = 2 << 10
 	reasonsCap = 8 << 10
 	replyCap   = 8 << 10
+	errorCap   = 2 << 10
+	unreadCap  = 512
 	pathsShown = 50
 )
 
@@ -44,17 +45,19 @@ type Next struct {
 }
 
 // StepReport is a step of a run with what its current attempt left. Sha is the hand-in the rest
-// was read for.
+// was read for. Error is why the step stands where it does: munsu's sentence, which can end in
+// what a launch, a plugin or a file read said, so it is quoted too.
 type StepReport struct {
 	RunStep
 	Sha     string               `json:"sha,omitempty"`
+	Error   *Quoted              `json:"error,omitempty"`
 	Summary *Quoted              `json:"summary,omitempty"`
 	Reasons []Quoted             `json:"reasons,omitempty"`
 	Checks  []task.CheckEvidence `json:"checks,omitempty"`
 	Files   *Files               `json:"files,omitempty"`
 	Report  *Quoted              `json:"report,omitempty"`
-	// Unread is what munsu could not read of the attempt.
-	Unread []string `json:"unread,omitempty"`
+	// Unread is what munsu could not read of the attempt, each with the error it got.
+	Unread []Quoted `json:"unread,omitempty"`
 	Next   []Next   `json:"next,omitempty"`
 }
 
@@ -82,33 +85,43 @@ func Report(ctx context.Context, e task.Env, id string) (*RunReport, error) {
 		if a, ok := s.current(); ok && s.kind() == KindTask && a.Queued && (s.State == StateRunning || s.State == StateDone || s.State == StateFailed) && !s.last.Absent {
 			rec, err := task.StepRecordsOf(ctx, e, a.Task, a.UUID)
 			if err != nil {
-				rec.Partial = []string{esc.Strip(esc.OneLine(err.Error()))}
+				rec.Partial = []string{err.Error()}
 			}
 			v.quote(rec, reportCap/len(r.Steps))
 		}
+		v.Error = cut(task.Quote(s.Error), errorCap)
 		out.Steps[i] = v
 	}
 	return out, nil
 }
 
-// quote fills v from rec, at most room bytes of quoted text.
+// cut is s quoted, its first n bytes up to a rune's start when it is longer; nil for no text.
+func cut(s string, n int) *Quoted {
+	if s == "" {
+		return nil
+	}
+	if len(s) <= n {
+		return &Quoted{Quoted: s}
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return &Quoted{s[:n], true}
+}
+
+// quote fills v from rec, at most room bytes of the text its seats and repository wrote.
 func (v *StepReport) quote(rec task.StepRecords, room int) {
 	take := func(s string, n int) *Quoted {
-		n = min(n, room)
-		if s == "" {
-			return nil
+		q := cut(s, min(n, room))
+		if q != nil {
+			room -= len(q.Quoted)
 		}
-		q := Quoted{Quoted: s}
-		if len(s) > n {
-			for n > 0 && !utf8.RuneStart(s[n]) {
-				n--
-			}
-			q = Quoted{s[:n], true}
-		}
-		room -= len(q.Quoted)
-		return &q
+		return q
 	}
-	v.Sha, v.Checks, v.Unread = rec.Sha, rec.Checks, rec.Partial
+	v.Sha, v.Checks = rec.Sha, rec.Checks
+	for _, why := range rec.Partial {
+		v.Unread = append(v.Unread, *cut(task.Quote(why), unreadCap))
+	}
 	v.Summary = take(rec.Summary, summaryCap)
 	left := reasonsCap
 	for _, why := range rec.Reasons {
