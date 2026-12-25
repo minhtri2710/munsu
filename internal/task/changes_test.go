@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -235,6 +236,15 @@ func TestHandInCards(t *testing.T) {
 	d := tk.SeatDir(readers[0])
 	noErr(t, os.MkdirAll(filepath.Dir(d.Verdict()), 0o700))
 	noErr(t, d.WriteMark(taskdir.Absent("saw token=abc123def456")))
+	// Linux can stamp the verdict's file up to a tick before the hand-in's recorded time.
+	events, err := tk.Dir().ReadEvents(0)
+	noErr(t, err)
+	i := slices.IndexFunc(events, func(ev taskdir.Event) bool { return ev.Kind == taskdir.EventHandinUnreviewed })
+	if i < 0 {
+		t.Fatalf("no hand-in event: %+v", events)
+	}
+	at := events[i].Time.Add(time.Second)
+	noErr(t, os.Chtimes(d.Verdict(), at, at))
 	writer, err := HandInCards(f.e, "t1", tk.UUID, tk.HandinSeat())
 	noErr(t, err)
 	reader, err := HandInCards(f.e, "t1", tk.UUID, readers[0])
