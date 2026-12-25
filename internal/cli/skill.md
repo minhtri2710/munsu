@@ -322,7 +322,7 @@ that seat's saved capture or transcript there. `munsu inbox <id>` of a stopped t
 `munsu start <id>` without a brief resumes a live task (a stopped id needs a brief), so `--project` is ignored.
 `munsu gc` removes the state of tasks stopped more than {{.GCOlder}} ago, the default `--older`;
 `--older D` takes a Go duration, such as `720h` or `90m`; `d` and `w` are refused. It removes the
-lead mail never acked too; each task is listed with that count, its `task` the id and its `at` the record's stop time in `--json` (a text view adds the stop time where records share an id). Preview with `munsu gc --dry-run --older D`. `gc` renames a record to `<record>.gc` before it deletes it. A delete that fails leaves that dir, lists the record with `left: <dir>` in `--json`, names a path it could not delete, and exits 1; the next `munsu gc` finishes it, and `munsu doctor` lists it as `gc_leftover`. A leftover has a `note` saying so; one whose `task.yaml` is gone has `unacked: null`.
+lead mail never acked too; each task is listed with that count, its `task` the id and its `at` the record's stop time in `--json` (a text view adds the stop time where records share an id). Preview with `munsu gc --dry-run --older D`. `gc` renames a record to `<record>.gc` before it deletes it. A delete that fails leaves that dir, lists the record with `left: <dir>` in `--json`, names a path it could not delete, and exits 1; the next `munsu gc` finishes it, and `munsu doctor` lists it as `gc_leftover`. An ended formula run as old goes with its branch, plan and mail once the base branch holds its result; any other is listed as kept, with why. A leftover has a `note` saying so; one whose `task.yaml` is gone has `unacked: null`.
 
 ## Rules
 

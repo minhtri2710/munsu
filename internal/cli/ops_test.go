@@ -462,7 +462,25 @@ func TestGCDefault(t *testing.T) {
 	for _, m := range []string{"m1", "m2"} {
 		write(t, taskdir.Dir(r.h.Done("t1.1700000000")).Seat("lead").Inbox()+"/"+m, []byte("hi"))
 	}
-	if code := r.run("gc"); code != 0 || !strings.Contains(r.out.String(), `"task": "t1"`) || !strings.Contains(r.out.String(), `"unacked": 2`) || strings.Contains(r.out.String(), `"t2"`) || strings.Contains(r.out.String(), "set_aside") {
+	// What a formula run's creation left goes too, but for one the watcher has still to drop.
+	left, kept := task.NewUUID(), task.NewUUID()
+	write(t, r.h.FormulaRuns(".active", kept), []byte{})
+	for _, id := range []string{left, kept} {
+		write(t, r.h.FormulaRuns(id, "run.lock"), []byte{})
+		old := time.Now().Add(-31 * 24 * time.Hour)
+		noErr(t, os.Chtimes(r.h.FormulaRuns(id), old, old))
+	}
+	runs := func() bool {
+		_, err := os.Stat(r.h.FormulaRuns(kept))
+		return err == nil && strings.Contains(r.out.String(), left) && strings.Contains(r.out.String(), "its creation did not end")
+	}
+	if code := r.run("gc", "--dry-run"); code != 0 || !runs() {
+		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
+	if _, err := os.Stat(r.h.FormulaRuns(left)); err != nil {
+		t.Fatalf("a dry run removed the run: %v", err)
+	}
+	if code := r.run("gc"); code != 0 || !runs() || !strings.Contains(r.out.String(), `"task": "t1"`) || !strings.Contains(r.out.String(), `"unacked": 2`) || strings.Contains(r.out.String(), `"t2"`) || strings.Contains(r.out.String(), "set_aside") {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
 	// An indexed tasks/.done stays where it is.

@@ -169,6 +169,8 @@ func TestDropStopRefused(t *testing.T) {
 		t.Fatalf("the run is %s, or does not say that task %s still runs", st, a)
 	}
 	noErr(t, m.approve(m.e, m.tip()))
+	git(t, m.repo, "merge", "-q", "--no-ff", "-m", "result", m.tip())
+	m.gc(false, "munsu stop "+a)
 	git(t, tree, "commit", "-q", "-am", "later")
 	_, err := Retry(m.e, m.id, "a", "", "")
 	noErr(t, err)

@@ -55,16 +55,34 @@ func dropRings(h store.Home, names []string) (err error) {
 	return err
 }
 
-func unackedRun(h store.Home, id string) (bool, error) {
+// UnackedRun counts the messages of run id its lead has not acked.
+func UnackedRun(h store.Home, id string) (n int, err error) {
 	in, ack := RunInbox(h, id)
 	told, err := taskdir.SendOrder(in)
 	if errors.Is(err, fs.ErrNotExist) {
 		err = nil
 	}
-	return slices.ContainsFunc(told, func(m os.DirEntry) bool {
-		_, err := os.Lstat(filepath.Join(ack, m.Name()))
-		return err != nil
-	}), err
+	for _, m := range told {
+		if _, err := os.Lstat(filepath.Join(ack, m.Name())); err != nil {
+			n++
+		}
+	}
+	return n, err
+}
+
+// DropRunRings drops what munsu still owes the lead of run id, whose record goes.
+func DropRunRings(h store.Home, id string) error {
+	ents, err := os.ReadDir(h.FormulaRuns(".ring"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	var names []string
+	for _, d := range ents {
+		if strings.HasPrefix(d.Name(), taskdir.NoticeName("run", id, "")) {
+			names = append(names, d.Name())
+		}
+	}
+	return cmp.Or(err, dropRings(h, names))
 }
 
 // RunRings are the rings still owed, one for each run. Those for acked mail, or past the run_rings
@@ -161,8 +179,8 @@ func QuietRuns(e Env) (out []Finding, err error) {
 			continue
 		}
 		rung, read, rerr := runRings(e.Home, d.Name())
-		unacked, uerr := unackedRun(e.Home, d.Name())
-		if err = cmp.Or(err, rerr, uerr); unacked && rung-read >= limit {
+		unacked, uerr := UnackedRun(e.Home, d.Name())
+		if err = cmp.Or(err, rerr, uerr); unacked > 0 && rung-read >= limit {
 			out = append(out, Finding{Kind: "unread_run", Next: "read its mail with munsu inbox --peek",
 				Detail: fmt.Sprintf("munsu rang the lead of formula run %s %d times and nobody read its mail, so it rings no more for it", d.Name(), rung-read)})
 		}
