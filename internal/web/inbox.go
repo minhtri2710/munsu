@@ -21,7 +21,9 @@ import (
 // msgRow is one inbox message as the inbox shows it.
 type msgRow struct {
 	ID, Task, From, Kind, Text, Cut string
-	Acked                           bool
+	// Page is the page of what it is about: its task, or the formula run munsu wrote it for.
+	Page  string
+	Acked bool
 }
 
 // inboxView is one inbox page: the lead's mail of one task (Task set) or of every live task, or
@@ -83,9 +85,13 @@ func msgRows(msgs []task.Message, lead bool) []msgRow {
 	rows := make([]msgRow, 0, len(msgs))
 	for _, m := range msgs {
 		c := m.Compact()
-		row := msgRow{Task: c.Task, From: c.From, Kind: c.Kind, Text: c.Text, Cut: c.Cut, Acked: m.Acked}
+		row := msgRow{Task: c.Task, From: c.From, Kind: c.Kind, Text: c.Text, Cut: c.Cut, Page: "/tasks/" + c.Task, Acked: m.Acked}
 		if lead {
 			row.ID = c.ID
+		}
+		// Only a run's box has the run's own ID for its uuid.
+		if strings.HasPrefix(c.ID, c.Task+":") {
+			row.Page = "/workflows/" + c.Task
 		}
 		rows = append(rows, row)
 	}

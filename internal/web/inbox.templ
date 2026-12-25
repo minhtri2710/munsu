@@ -84,9 +84,9 @@ templ inboxBody(v inboxView) {
 						<span class="mono">{ m.From }</span>
 						<span class={ "pill", "pill-" + kindTone(m.Kind) }>{ m.Kind }</span>
 						if v.Task == "" {
-							<a class="link mono" href={ templ.SafeURL("/tasks/" + m.Task) }>{ m.Task }</a>
+							<a class="link mono" href={ templ.SafeURL(m.Page) }>{ m.Task }</a>
 						} else if v.Seat == "" && m.Task != "" && !v.Stopped {
-							<a class="link msg-open" href={ templ.SafeURL("/tasks/" + m.Task) }>Act on the task page</a>
+							<a class="link msg-open" href={ templ.SafeURL(m.Page) }>Act on the task page</a>
 						}
 						if m.Acked {
 							<span class="pill pill-quiet">acked</span>

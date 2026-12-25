@@ -104,7 +104,7 @@ func TestInbox(t *testing.T) {
 				return ""
 			}},
 		{"inbox across live tasks lists it too, as a refresh fragment", call{"GET", "/inbox", map[string]string{"HX-Request": "true"}, nil}, 200,
-			[]string{"id=\"inbox\"", "looks stuck", "href=\"/tasks/fix.login\"", "step ship failed"}, []string{"<!doctype html>"}, func() string {
+			[]string{"id=\"inbox\"", "looks stuck", "href=\"/tasks/fix.login\"", "step ship failed", "href=\"/workflows/" + runID + "\""}, []string{"<!doctype html>", "/tasks/" + runID}, func() string {
 				rings, err := task.RunRings(e)
 				_, read := os.Lstat(r.h.FormulaRuns(runID, "read"))
 				if err != nil || len(rings) != 1 || !os.IsNotExist(read) {
@@ -112,6 +112,7 @@ func TestInbox(t *testing.T) {
 				}
 				return ""
 			}},
+		{"the page of a run whose record is gone says so", call{"GET", "/workflows/" + runID, nil, nil}, 404, []string{"Nothing here"}, nil, nil},
 		{"seat inbox is read-only and acks nothing", call{"GET", "/tasks/fix.login/seats/soldier-1/inbox", nil, nil}, 200,
 			[]string{"conflict marker", "read-only", "never acks"}, []string{"action=\"/inbox/ack\"", "looks stuck"}, func() string {
 				if acked("soldier-1", seatKey) {
