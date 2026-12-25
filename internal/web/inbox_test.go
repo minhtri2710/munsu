@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"html"
 	"net/url"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
@@ -42,6 +44,11 @@ func TestInbox(t *testing.T) {
 		return err == nil
 	}
 	leadID := tk.UUID + ":lead:" + leadKey.String()
+	// A formula run owes its lead a ring, after one he has not read.
+	runID, e := task.NewUUID(), task.Env{Home: r.h, Config: &config.Config{}}
+	noErr(t, os.MkdirAll(r.h.FormulaRuns(runID), 0o700))
+	noErr(t, task.TellRun(e, runID, "app", "lead:%1", 1, "step ship failed"))
+	noErr(t, os.WriteFile(r.h.FormulaRuns(runID, "rung"), []byte("1\n"), 0o600))
 	outbox := func() []string {
 		ents, _ := os.ReadDir(tk.SeatDir(taskdir.Lead).Outbox())
 		var out []string
@@ -97,7 +104,14 @@ func TestInbox(t *testing.T) {
 				return ""
 			}},
 		{"inbox across live tasks lists it too, as a refresh fragment", call{"GET", "/inbox", map[string]string{"HX-Request": "true"}, nil}, 200,
-			[]string{"id=\"inbox\"", "looks stuck", "href=\"/tasks/fix.login\""}, []string{"<!doctype html>"}, nil},
+			[]string{"id=\"inbox\"", "looks stuck", "href=\"/tasks/fix.login\"", "step ship failed"}, []string{"<!doctype html>"}, func() string {
+				rings, err := task.RunRings(e)
+				_, read := os.Lstat(r.h.FormulaRuns(runID, "read"))
+				if err != nil || len(rings) != 1 || !os.IsNotExist(read) {
+					return fmt.Sprintf("a look at the page counted as the lead's read: %d rings owed, %v, read %v", len(rings), err, read)
+				}
+				return ""
+			}},
 		{"seat inbox is read-only and acks nothing", call{"GET", "/tasks/fix.login/seats/soldier-1/inbox", nil, nil}, 200,
 			[]string{"conflict marker", "read-only", "never acks"}, []string{"action=\"/inbox/ack\"", "looks stuck"}, func() string {
 				if acked("soldier-1", seatKey) {
