@@ -105,6 +105,7 @@ func (r *Run) drop(e task.Env) (dropped bool, unlock func(), err error) {
 	if err := r.read(e); err != nil {
 		return false, unlock, err
 	}
+	killPoint("judged")
 	at := time.Now().UTC().Truncate(time.Second)
 	for i := range r.Steps {
 		if o := r.refused(&r.Steps[i]); o != nil && slices.Contains(ids, o.Task) {
