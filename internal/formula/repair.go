@@ -42,6 +42,13 @@ type RepairStatus struct {
 	tidy bool
 	// stuck is that it waits on the lead alone: it cannot be judged, or its rounds are used up.
 	stuck bool
+	// onHold is that it waits for the lead to release its writer.
+	onHold bool
+}
+
+// Acting is whether munsu itself takes the repair further; else what failed waits on the lead.
+func (p *RepairStatus) Acting() bool {
+	return p != nil && !p.stuck && !p.onHold && (p.State == RepairDue || p.State == RepairWaiting || p.State == RepairRunning)
 }
 
 // The states of a RepairStatus: due has a job for the watcher, the others only report.
@@ -276,7 +283,7 @@ func (r *Run) assess(e task.Env, s *RunStep, a Attempt, p *RepairStatus) error {
 	case repeated != "":
 		ended("repeated", repeated)
 	case w.Held:
-		p.State, p.Note = RepairWaiting, "the writer is on hold; releasing it starts the repair, and dismissing the FAIL or stopping the task prevents it"
+		p.State, p.onHold, p.Note = RepairWaiting, true, "the writer is on hold; releasing it starts the repair, and dismissing the FAIL or stopping the task prevents it"
 	case open:
 		p.State, p.Note = RepairWaiting, "a review round is open"
 	case w.Busy:

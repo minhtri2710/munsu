@@ -308,8 +308,8 @@ func TestRepair(t *testing.T) {
 		r := newRepair(t, "2", sameEach, nil)
 		r.heldFail()
 		s := r.step("build")
-		if len(s.Repairs) != 0 {
-			t.Fatalf("claimed on hold: %+v", s.Repairs)
+		if len(s.Repairs) != 0 || s.Repairing.Acting() {
+			t.Fatalf("claimed on hold: %+v, or munsu acts: %+v", s.Repairs, s.Repairing)
 		}
 		sha := r.step("rv").Sha
 		_, err := task.DismissFinding(r.e, r.task, "reviewer-1.r1", sha, "F1", "wrong")
