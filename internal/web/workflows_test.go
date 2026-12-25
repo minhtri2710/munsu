@@ -161,6 +161,24 @@ func TestWorkflows(t *testing.T) {
 	if bad := unsafeIDs(body); len(bad) > 0 {
 		t.Errorf("run page ids %v", bad)
 	}
+	// What a step's task does now: its time and agent, what waits on the Human, and the way there.
+	noErr(t, os.MkdirAll(string(d.Seat("writer-1")), 0o700))
+	noErr(t, store.WriteYAML(d.Seat("writer-1").SeatYAML(), taskdir.Seat{Role: "writer", Gen: 1}))
+	for _, ev := range []taskdir.Event{{Kind: taskdir.EventTaskStarted, Time: time.Now().Add(-125 * time.Minute)}, {Kind: taskdir.EventSeatLaunched, Seat: "writer-1", Harness: "fake"}} {
+		_, err := d.AppendEvent(ev)
+		noErr(t, err)
+	}
+	do(t, browser, r.srv, call{"GET", "/ui/tree", nil, nil})
+	_, body = do(t, browser, r.srv, call{"GET", page, nil, nil})
+	for _, want := range []string{"aria-label=\"build, task, needs you, fake · 2h 5m\"", "data-need=\"build\"", "href=\"/tasks/build.1/seats/writer-1/chat\">writer-1 exited</a>",
+		"href=\"/tasks/build.1/seats/writer-1/terminal\"", "href=\"/tasks/build.1/handin/" + sha + "?uuid=u1\" aria-label=\"Changes of build\"", "aria-label=\"go, approval, done approved\""} {
+		if !strings.Contains(body, want) {
+			t.Errorf("run page of a live step lacks %q: %s", want, body)
+		}
+	}
+	if strings.Contains(body, "awaits your decision on") {
+		t.Error("the build step repeats what its approval step says")
+	}
 	fix := repairing(t, r.h)
 	if _, body := do(t, browser, r.srv, call{"GET", "/workflows/" + fix.ID, nil, nil}); !strings.Contains(body, "data-repair>1 of 2 used, due: a repair is in progress or was interrupted<") {
 		t.Errorf("run page lacks the repair: %s", body)

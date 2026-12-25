@@ -165,7 +165,11 @@ Limits:
   each step, and the run page keeps its list.
 
 **Open run** shows the same diagram, taken from the steps the run started with and coloured and
-labelled by each step's state, then the steps, their tasks and any approval awaiting a decision. **Retry**
+labelled by each step's state, then the steps, their tasks and any approval awaiting a decision. A
+step that started shows its agent and the time from its start to its stop, or to now. While its task
+is live, the step links to each agent's **Conversation** and **Terminal** and, once it handed in, to its **Changes**; a
+headless agent has no terminal. A step whose task waits on you reads **needs you**, and the top of the
+page says why and links there. **Retry**
 queues another attempt of a failed task step only if the attempt shown can still be replaced.
 Runs and retries wait in the queue if the watcher is not ready; the page warns you.
 

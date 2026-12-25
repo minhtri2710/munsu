@@ -80,6 +80,26 @@ test("a workflow run awaits the lead, who approves it", async ({ page, rig, allo
   expect(await kept.same(), "the run page reloaded").toBe(true);
   await checkView(page, info, "workflow-approved");
 
+  // A live step says who works on it and for how long, and leads to its tabs.
+  const live = page.locator('[data-step="ship"]');
+  await expect(live.locator("[data-took]")).toHaveText(/^(<1|\d+)m$/, { timeout: 60_000 });
+  await expect(page.locator('[data-box="ship"] .dg-run')).toHaveText(/^\S+ · (<1|\d+)m$/);
+  expect(await page.locator('[data-box="ship"]').evaluate((e) => e.scrollHeight - e.clientHeight), "the box cuts its text").toBeLessThanOrEqual(0);
+  await expect(live.getByRole("link", { name: "Changes of ship" }), "it has no hand-in").toHaveCount(0);
+  await expect(page.locator('[data-need="build"]').getByRole("link")).toHaveAttribute("href", "/tasks/" + build + "/inbox");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await checkView(page, info, "workflow-live-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  const { task } = status().steps[2], { sha } = status().steps[1];
+  for (const [link, path] of [["Conversation of soldier-1", task + "/seats/soldier-1/chat"], ["Terminal of soldier-1", task + "/seats/soldier-1/terminal"], ["Changes of build", build]]) {
+    await page.locator("[data-step]").getByRole("link", { name: link }).last().click();
+    await expect(page).toHaveURL((u) => u.pathname === "/tasks/" + path);
+    // A hand-in opens its task with the changes panel at it.
+    if (path === build) await expect(page.locator(info.project.name === "phone" ? "#sheet" : "#panel")).toContainText(sha.slice(0, 7));
+    await page.goBack();
+    await expect(page).toHaveURL(rig.base + "/workflows/" + run.id);
+  }
+
   const ship = status().steps[2].task;
   for (const id of [build, ship]) {
     if (id && rig.task(id)) rig.munsu("stop", id, "--discard");

@@ -1796,8 +1796,15 @@ func TestStopReusedID(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	var last string
+	spans := map[string]Span{}
 	for i := range 2 {
 		tk := f.mustStart("t1")
+		live, err := SpanOf(f.e, "t1", tk.UUID)
+		noErr(t, err)
+		if live.Start.IsZero() || !live.End.IsZero() || live.Harness == "" {
+			t.Fatalf("span of the live run %+v, want a start, a harness and no end", live)
+		}
+		spans[tk.UUID] = live
 		// Records of t1 at this second and the next, as an earlier stop of t1 in it leaves.
 		// The clock is read once: two reads that straddle a second would leave a gap.
 		now := time.Now().UTC().Unix()
@@ -1811,6 +1818,14 @@ func TestStopReusedID(t *testing.T) {
 			t.Fatalf("stop %d left t1 live: %v", i+1, err)
 		}
 		last = tk.UUID
+	}
+	for uuid, live := range spans {
+		if sp, err := SpanOf(f.e, "t1", uuid); err != nil || !sp.Start.Equal(live.Start) || sp.End.IsZero() {
+			t.Errorf("span of stopped run %s is %+v, %v, want the start %v and an end", uuid, sp, err, live.Start)
+		}
+	}
+	if sp, err := SpanOf(f.e, "t1", NewUUID()); sp != (Span{}) || err != nil {
+		t.Errorf("a run that never was has span %+v, %v", sp, err)
 	}
 	r, err := Stopped(f.e, "t1")
 	if err != nil || r.UUID != last {

@@ -38,8 +38,15 @@ type workflowView struct {
 	ID, Formula, Project, State, Tone, Note string
 	Steps                                   []stepView
 	Decisions                               []decisionForm
-	Diagram                                 diagramView
+	// Needs are the steps whose task waits on the Human.
+	Needs   []stepNeed
+	Diagram diagramView
 }
+
+type stepNeed struct{ Step, Text, Href string }
+
+// stepAgent is a live seat of a step's task; Terminal is "" for a headless one.
+type stepAgent struct{ Name, Harness, Label, Chat, Terminal string }
 
 // stepView is one step of a run as the page shows it: its place in the graph, its state, its
 // current attempt or revision, the task and hand-in it is on, why it waits and what runs next.
@@ -53,6 +60,10 @@ type stepView struct {
 	Sha, Handin        string
 	Why, Retry, Repair string
 	Warn               bool
+	// Agents and Changes are of a live task, and Harness and Took of one that started.
+	Agents                 []stepAgent
+	Changes, Harness, Took string
+	uuid                   string
 }
 
 // decisionForm is an approval step awaiting the lead: it carries the run, step, attempt,
@@ -139,6 +150,8 @@ func (s *server) workflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := workflowOf(run, note)
+	s.stepsNow(e, &v)
+	v.draw(run)
 	if r.Header.Get("HX-Request") != "" {
 		s.render(w, r, http.StatusOK, workflowState(v))
 		return
@@ -231,6 +244,96 @@ func (s *server) confirm(w http.ResponseWriter, r *http.Request) {
 		Warnings: ws.all(), Link: back, LinkText: "Back to the run"})
 }
 
+// stepsNow adds what the task of each step does now, in the workspace tree's words.
+func (s *server) stepsNow(e task.Env, v *workflowView) {
+	_, runs := s.treeRead(treePoll / 2)
+	for i := range v.Steps {
+		st := &v.Steps[i]
+		if st.Kind != string(formula.KindTask) || st.Task == "" {
+			continue
+		}
+		sp, err := task.SpanOf(e, st.Task, st.uuid)
+		if err != nil {
+			s.cfg.Log.Printf("web: read the times of %s: %v", st.Task, err)
+		}
+		if !sp.Start.IsZero() {
+			end := sp.End
+			if end.IsZero() {
+				end = time.Now()
+			}
+			st.Harness, st.Took = sp.Harness, took(end.Sub(sp.Start))
+		}
+		at := slices.IndexFunc(runs, func(r treeRun) bool { return r.Live && r.UUID == st.uuid })
+		if at < 0 {
+			continue
+		}
+		r, base := runs[at], "/tasks/"+url.PathEscape(st.Task)
+		seat := func(name string) string { return base + "/seats/" + url.PathEscape(name) }
+		if r.Sha != "" {
+			st.Changes = pinned(base+"/handin/"+url.PathEscape(r.Sha), st.uuid)
+		}
+		for _, a := range r.Seats {
+			sa := stepAgent{Name: a.Name, Harness: a.Harness, Label: a.Label, Chat: seat(a.Name) + "/chat"}
+			if !a.Headless {
+				sa.Terminal = seat(a.Name) + "/terminal"
+			}
+			st.Agents = append(st.Agents, sa)
+		}
+		// An approval step says itself whether it waits, and the tree may be older than the run.
+		needs := slices.DeleteFunc(slices.Clone(r.Needs), func(n string) bool {
+			return slices.ContainsFunc(v.Steps, func(g stepView) bool {
+				return g.Kind == string(formula.KindApproval) && g.Of == st.ID && (n == decideNeed(decisionForm{Step: g.ID, Sha: g.Sha}) || n == unreviewedNeed(g.Sha))
+			})
+		})
+		if len(needs) == 0 {
+			continue
+		}
+		need := stepNeed{st.ID, needs[0], base}
+		if r.Lead != "" {
+			need.Href = seat(r.Lead) + "/chat"
+		} else if r.Mail > 0 && len(needs) == 1 {
+			need.Href = base + "/inbox"
+		}
+		v.Needs = append(v.Needs, need)
+		if st.State == string(formula.StateRunning) {
+			st.Shown, st.Tone = "needs you", "warn"
+		}
+		v.Tone = "warn"
+	}
+}
+
+func took(d time.Duration) string {
+	switch m := int(d.Minutes()); {
+	case m < 1:
+		return "<1m"
+	case m < 60:
+		return itoa(m) + "m"
+	case m < 24*60:
+		return itoa(m/60) + "h " + itoa(m%60) + "m"
+	default:
+		return itoa(m/(24*60)) + "d " + itoa(m/60%24) + "h"
+	}
+}
+
+// draw lays out the diagram of run, whose steps v shows.
+func (v *workflowView) draw(run *formula.Run) {
+	defs := make([]formula.Step, len(run.Steps))
+	for i, s := range run.Steps {
+		defs[i] = s.Step
+	}
+	v.Diagram = diagramOf(defs, func(i int) (string, string) {
+		s := v.Steps[i]
+		return strings.TrimSpace(s.Shown + " " + s.Outcome), s.Tone
+	})
+	for i, s := range v.Steps {
+		if s.Took != "" && i < len(v.Diagram.Nodes) {
+			n := &v.Diagram.Nodes[i]
+			n.Run = strings.TrimPrefix(s.Harness+" · "+s.Took, " · ")
+			n.Label += ", " + n.Run
+		}
+	}
+}
+
 // workflowOf is the view of run.
 func workflowOf(run *formula.Run, note string) workflowView {
 	st := run.State()
@@ -279,6 +382,7 @@ func workflowOf(run *formula.Run, note string) workflowView {
 				uuid = o.Attempts[len(o.Attempts)-1].UUID
 			}
 		}
+		sv.uuid = uuid
 		if s.Task != "" {
 			sv.TaskHref = pinned("/tasks/"+url.PathEscape(s.Task), uuid)
 		}
@@ -294,14 +398,6 @@ func workflowOf(run *formula.Run, note string) workflowView {
 		}
 		v.Steps = append(v.Steps, sv)
 	}
-	defs := make([]formula.Step, len(run.Steps))
-	for i, s := range run.Steps {
-		defs[i] = s.Step
-	}
-	v.Diagram = diagramOf(defs, func(i int) (string, string) {
-		s := v.Steps[i]
-		return strings.TrimSpace(s.Shown + " " + s.Outcome), s.Tone
-	})
 	return v
 }
 

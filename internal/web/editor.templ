@@ -292,6 +292,9 @@ templ diagram(v diagramView, edit bool) {
 							<a class={ "dg-box", "dg-" + n.Tone } href={ templ.SafeURL("#step-" + n.ID) } title={ n.Label } aria-label={ n.Label } data-box={ n.ID }>
 								<span class="dg-id">{ n.ID }</span>
 								<span class="dg-sub">{ n.Sub }</span>
+								if n.Run != "" {
+									<span class="dg-run">{ n.Run }</span>
+								}
 							</a>
 						}
 					</foreignObject>
