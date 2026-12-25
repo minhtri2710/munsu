@@ -23,7 +23,14 @@ test("a named run shows its name, its step readable", async ({ page, rig }, info
   await expect(page.getByRole("textbox", { name: "Message to " + id + "/soldier-1" })).toBeVisible();
   await page.evaluate(async ([src, id, name]) => {
     const { ws, change } = await import(src);
-    change(() => { ws.tree.runs.find((r) => r.id === id).name = name; });
+    // Each new tree of the stream gets the name too.
+    let tree = ws.tree;
+    Object.defineProperty(ws, "tree", { get: () => tree, set: (t) => {
+      const run = t.runs.find((r) => r.id === id);
+      if (run) run.name = name;
+      tree = t;
+    } });
+    change(() => { ws.tree = tree; });
   }, [src, id, name]);
   const phone = info.project.name === "phone";
   const where = phone ? page.locator(".title-btn") : page.getByRole("treeitem", { name: new RegExp("^a-formula") }).locator(".name");

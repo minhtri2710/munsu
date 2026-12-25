@@ -63,8 +63,11 @@ test("a workflow run awaits the lead, who approves it", async ({ page, rig, allo
   // page stays as it was.
   const kept = await mark(page);
   allowed.push(/status of 409 .*\/decide\)$/);
-  await decision.locator("form").first().evaluate((f) => { f.querySelector('[name="revision"]').value = "7"; });
-  await decision.getByRole("button", { name: /^Approve/ }).click();
+  // In one step: the poll renders the form again, with its own revision.
+  await decision.getByRole("button", { name: /^Approve/ }).evaluate((b) => {
+    b.form.querySelector('[name="revision"]').value = "7";
+    b.form.requestSubmit(b);
+  });
   await expect(tab(page).locator("[id$=__outcome] .outcome-refused")).toContainText("revision 0, not 7");
   await checkView(page, info, "workflow-refused");
 
@@ -270,7 +273,7 @@ steps:
   const next = tab(page).locator(".next"), blocked = "is blocked by required checks: readme (exit 1)";
   await expect(next).toContainText(blocked + ". munsu repairs it, 1 of 1 used, running");
   await checkView(page, info, "task-repairing");
-  // What munsu told the lead of the refusal and of the run's end is mail, a need until the lead reads it.
+  // What munsu told the lead of the refusal, and at times of the run's end, is mail, a need until read.
   rig.munsu("inbox", build);
   await page.goto(rig.base + "/workflows/" + run.id);
   await expect(page.locator('[data-step="build"] [data-repair]')).toContainText("1 of 1 used, running");
