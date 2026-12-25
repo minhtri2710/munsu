@@ -31,7 +31,7 @@ import (
 var skillText string
 
 // skillTopics are the reference sections of skill.md, each printed alone by munsu skill <topic>.
-var skillTopics = []string{"setup", "start", "watch", "steer", "review", "integrate", "stop", "rules", "seats", "fleet", "plugins", "commands"}
+var skillTopics = []string{"setup", "start", "watch", "steer", "review", "integrate", "stop", "rules", "seats", "plan", "fleet", "plugins", "commands"}
 
 // skillAgents are the coding agents --install writes for: an agent's home dir under $HOME says it
 // is installed, and skills is the user skills dir it reads. Codex and pi both read the shared
