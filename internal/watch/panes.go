@@ -1206,9 +1206,14 @@ func (w *watcher) leadRing(k [2]string, g *leadMail) {
 		return
 	}
 	w.off(func() { err = ring(g.lead, l) })
-	if !errors.Is(err, pane.ErrHeld) {
-		w.leadRang(g, err)
+	if errors.Is(err, pane.ErrHeld) {
+		// A run's last message has none after it to ring again.
+		err = nil
+		for _, r := range g.runs {
+			err = cmp.Or(err, r.Unclaim(w.e))
+		}
 	}
+	w.leadRang(g, err)
 }
 
 // leadClaim claims the mail of g, and reports whether it claimed any.

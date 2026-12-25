@@ -116,6 +116,20 @@ func (r RunRing) Claim(e Env) error {
 	return dropRings(e.Home, r.msgs)
 }
 
+// Unclaim owes r again, once its host is known to have typed nothing.
+func (r RunRing) Unclaim(e Env) error {
+	for _, n := range r.msgs {
+		if err := store.WriteYAML(owedRing(e.Home, n), r); err != nil {
+			return err
+		}
+	}
+	rung, read, err := runRings(e.Home, r.ID)
+	if err != nil {
+		return err
+	}
+	return setRings(e.Home, r.ID, "rung", max(read, rung-1))
+}
+
 // runRead counts run id as read by its lead, who is about to read its inbox, and drops the rings owed
 // for the messages there.
 func runRead(h store.Home, id string) error {
