@@ -327,7 +327,7 @@ func planStart(e Env, o StartOpts) (*startPlan, error) {
 	}
 	var err error
 	if o.fork != nil {
-		t.Layout = o.fork.layout
+		t.Layout, t.Profile = o.fork.layout, o.fork.profile
 	} else if t.Layout, err = o.newLayout(e); err != nil {
 		return nil, err
 	}
