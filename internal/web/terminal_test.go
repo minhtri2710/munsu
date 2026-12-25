@@ -227,6 +227,14 @@ func TestSeatTerminal(t *testing.T) {
 	if _, body := do(t, browser, r.srv, call{"GET", "/tasks/term.t", nil, nil}); !strings.Contains(body, "workbench") {
 		t.Error("the task page does not say the workbench holds the seat")
 	}
+	// That hold is no need, and hides none: a failed round stays one.
+	rounds, err := os.ReadFile(tk.Dir().Round())
+	noErr(t, err)
+	noErr(t, tk.Dir().AppendRounds(taskdir.Round{N: 1, Sha: r.sha, Outcome: taskdir.RoundFail}))
+	if _, body := do(t, browser, r.srv, call{"GET", "/ui/runs/term.t", nil, nil}); !strings.Contains(body, "\"needs\":[\"round 1 failed on "+r.sha[:7]+"\"]") {
+		t.Errorf("needs while the lead types: %s", body)
+	}
+	noErr(t, os.WriteFile(tk.Dir().Round(), rounds, 0o600))
 	// The seat's page offers no way to take that hold off under the typing, and a post is refused.
 	seatPage := strings.TrimSuffix(base, "/terminal")
 	off := call{"POST", seatPage + "/hold", hx, url.Values{"uuid": {tk.UUID}, "gen": {"1"}, "off": {"1"}}}
