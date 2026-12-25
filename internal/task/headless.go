@@ -211,6 +211,42 @@ func FailedWhy(f *taskdir.Failure) string {
 	}[f.Class]
 }
 
+// StepFailure is why run ref waits for the Human: the failed turn of a headless seat whose
+// hand-in, or verdict in the open round, it still lacks, with the seat's restart; "" for none. The
+// words are munsu's, and the provider's only for a failure of no known kind.
+func StepFailure(e Env, ref TaskRef) (string, error) {
+	t, err := LoadAs(e, ref.ID, ref.UUID)
+	if err != nil {
+		return "", err
+	}
+	seats, err := t.seats()
+	for _, name := range seats {
+		st, serr := t.seat(name)
+		if serr != nil || st.Retired || st.Failed() == nil {
+			continue
+		}
+		role := t.Layout.Roles[st.Role]
+		// Until its end is kept, what the run handed in may not be read yet.
+		ended, xerr := t.SeatDir(name).ExitWhy(st.Gen)
+		if err = cmp.Or(err, xerr); ended == "" || !role.HandIn && role.Access != layout.AccessRead || t.ReaderFinal(name, st) {
+			continue
+		}
+		if role.HandIn {
+			if why, werr := t.WriterEnd(name, st.Gen, proc.Ident{}, time.Time{}); why == "" {
+				err = cmp.Or(err, werr)
+				continue
+			}
+		}
+		f, tag := st.Failed(), t.ID+"/"+name
+		why := tag + ": " + FailedWhy(f) + "; then munsu restart " + tag
+		if f.Class == harness.FailedUnknown {
+			why += ". It said: " + capText(esc.OneLine(f.Text), 300)
+		}
+		return why, nil
+	}
+	return "", err
+}
+
 // capText cuts text to n bytes at a rune start.
 func capText(text string, n int) string {
 	if len(text) <= n {

@@ -13,7 +13,8 @@
 # its screen and goes on, writing no hook state for it. On each doorbell it runs the brief's
 # "<role>-bell: <command>" lines after reading its inbox into FAKE_DIR/inbox. With --headless it
 # runs its role's lines once, and a writer verify's commit and hand-in, then prints a stream-json
-# result whose reply is FAKE_DIR/reply, or PASS, with fixed usage, and exits.
+# result whose reply is FAKE_DIR/reply, or PASS, with fixed usage, and exits; with a FAKE_DIR/limit
+# it prints that text as a provider's rate limit instead, and exits 1.
 if [ "$1" = --version ]; then
 	echo "fake 1.0.0"
 	exit 0
@@ -47,6 +48,10 @@ if [ "$mode" = headless ]; then
 	r=PASS
 	[ -s "$FAKE_DIR/reply" ] && r=$(cat "$FAKE_DIR/reply")
 	echo '{"type":"system"}'
+	if [ -s "$FAKE_DIR/limit" ]; then
+		printf '{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"%s"}\n' "$(cat "$FAKE_DIR/limit")"
+		exit 1
+	fi
 	printf '{"type":"result","subtype":"success","is_error":false,"result":"%s","total_cost_usd":0.25,"usage":{"input_tokens":5,"output_tokens":2}}\n' "$r"
 	exit 0
 fi

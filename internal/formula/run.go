@@ -77,6 +77,8 @@ type RunStep struct {
 	withdraw bool
 	decided  Outcome
 	launch   *Launch
+	// seatless is whether a held step waits on a seat started again, not on its merge.
+	seatless bool
 }
 
 // Attempt is one try of a step. Task and UUID name the task it ran, or for a gate the task of its
@@ -107,7 +109,8 @@ const (
 	StatePending State = "pending"
 	// StateRunning is a task that runs or has a stop apply pending, or a gate awaiting its outcome.
 	StateRunning State = "running"
-	// StateHeld is a task whose passed hand-in munsu could not merge or stop, and Error says why.
+	// StateHeld is a task whose passed hand-in munsu could not merge or stop, or that waits on a
+	// seat whose harness failed, and Error says why.
 	StateHeld   State = "held"
 	StateDone   State = "done"
 	StateFailed State = "failed"
@@ -514,7 +517,26 @@ func (r *Run) read(e task.Env) error {
 	}
 	r.repairs(e)
 	r.merges(e)
+	r.failures(e)
 	return nil
+}
+
+// failures holds each running task step that waits on a seat whose harness reported a failed turn,
+// until the Human starts that seat again.
+func (r *Run) failures(e task.Env) {
+	for i := range r.Steps {
+		s := &r.Steps[i]
+		s.seatless = false
+		if s.kind() != KindTask || s.State != StateRunning || s.launch != nil {
+			continue
+		}
+		switch why, err := task.StepFailure(e, task.TaskRef{ID: s.Task, UUID: s.uuid()}); {
+		case err != nil:
+			s.Error = cmp.Or(s.Error, err.Error())
+		case why != "":
+			s.State, s.Error, s.seatless = StateHeld, why, true
+		}
+	}
 }
 
 // write saves r, whose run lock the caller holds.
@@ -782,6 +804,8 @@ func (s RunStep) CheckRetry() error {
 	switch {
 	case s.kind() != KindTask:
 		return fmt.Errorf("step %q is a %s step; retry the task step %q it gates", s.ID, s.kind(), s.Of)
+	case s.State == StateHeld && s.seatless:
+		return fmt.Errorf("step %q keeps its attempt: %s", s.ID, s.Error)
 	case s.State == StateHeld:
 		return nil
 	case s.State != StateFailed:

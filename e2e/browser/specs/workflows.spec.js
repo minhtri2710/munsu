@@ -155,6 +155,41 @@ steps:
   rig.munsu("stop", build, "--discard");
 });
 
+test("a step whose provider refused it needs you until its seat is restarted", async ({ page, rig }, info) => {
+  const formulas = path.join(rig.munsuHome, "formulas");
+  fs.mkdirSync(formulas, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(rig.munsuHome, "layouts", "webhl.yaml"), `name: webhl
+roles:
+  soldier: {harness: fake, count: 1, access: write, hand_in: true, headless: true, worktree: git-worktree, prompt: soldier.md}
+  reviewer: {harness: fake, count: 1, access: read, headless: true, prompt: reviewer.md}
+`, { mode: 0o600 });
+  fs.writeFileSync(path.join(formulas, "limitweb.yaml"), `name: limitweb
+steps:
+  - id: build
+    layout: webhl
+    brief: 'soldier: if [ -e "$FAKE_DIR/limit" ]; then rm "$FAKE_DIR/limit"; echo l > l.txt; git add l.txt; git commit -qm l; munsu done -m l; else echo "over the limit" > "$FAKE_DIR/limit"; fi'
+`, { mode: 0o600 });
+  rig.munsu("harness", "verify", "fake", "--project", "app", "--layout", "webhl", "--headless");
+  const run = rig.json("formula", "run", "limitweb", "--project", "app");
+  const build = run.steps[0].task;
+  await openHome(page, rig);
+  await page.goto(rig.base + "/workflows/" + run.id);
+  const row = page.locator('[data-step="build"]');
+  await expect(row).toHaveAttribute("data-state", "held", { timeout: 60_000 });
+  await expect(row.locator(".pill").first()).toHaveText("needs you");
+  await expect(row.getByRole("button", { name: "Retry build" })).toHaveCount(0);
+  const need = page.locator('[data-need="build"]');
+  await expect(need).toContainText("wait until it ends");
+  await expect(need).toContainText("munsu restart " + build + "/soldier-1");
+  await checkView(page, info, "workflow-held");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await checkView(page, info, "workflow-held-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  rig.munsu("restart", build + "/soldier-1");
+  await expect(row).toHaveAttribute("data-state", "done", { timeout: 60_000 });
+  await expect(need).toHaveCount(0);
+});
+
 test("a schedule can be paused, resumed, run and removed", async ({ page, rig }, info) => {
   await openHome(page, rig);
   await openPage(page, info, "Schedules");

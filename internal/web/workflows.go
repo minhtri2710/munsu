@@ -388,6 +388,10 @@ func workflowOf(run *formula.Run, note string) workflowView {
 			sv.Handin = pinned("/tasks/"+url.PathEscape(s.Task)+"/handin/"+url.PathEscape(s.Sha), uuid)
 		}
 		sv.Shown = sv.State
+		if s.State == formula.StateHeld {
+			sv.Shown, sv.Tone, sv.Warn, v.Tone = "needs you", "warn", true, "warn"
+			v.Needs = append(v.Needs, stepNeed{s.ID, oneLine(s.Error), sv.TaskHref})
+		}
 		if kind == formula.KindApproval && s.State == formula.StateRunning && s.Sha != "" && s.Task != "" {
 			sv.Shown, sv.Tone, v.Tone = "awaiting you", "warn", "warn"
 			rev := len(s.Attempts)

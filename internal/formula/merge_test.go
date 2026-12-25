@@ -2,7 +2,9 @@ package formula
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -490,6 +492,54 @@ func TestStepStart(t *testing.T) {
 }
 
 // TestMergeNoHandIn: a step whose layout hands nothing in is done once stopped, and merges nothing.
+// TestStepSeatFailed: a step whose writer or reader met a provider's error is held until that seat
+// starts again, with munsu's words for a known kind and the provider's for another. It is never
+// retried, no reader's failure is a verdict, and what is handed in is not held.
+func TestStepSeatFailed(t *testing.T) {
+	t.Parallel()
+	m := newMerge(t, nil, "  - {id: a, brief: a}\n  - {id: b, needs: [a], brief: b}\n")
+	// fail ends seat's run gen as its collect and its exit notice leave it.
+	fail := func(seat, class string, kept bool) {
+		t.Helper()
+		sd := m.dir("a").Seat(seat)
+		st, _, err := sd.ReadSeat()
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if st == nil || st.Role == "" {
+			st = &taskdir.Seat{Role: "reviewer", Harness: "fake", Gen: 1}
+		}
+		st.Collected, st.Failure = st.Gen, &taskdir.Failure{Gen: st.Gen, Class: class, Text: "said the provider"}
+		noErr(t, os.MkdirAll(filepath.Dir(sd.SeatYAML()), 0o700))
+		noErr(t, m.dir("a").WriteYAML(sd.SeatYAML(), st))
+		if kept {
+			noErr(t, sd.KeepExit(st.Gen, taskdir.ExitedOwn))
+		}
+	}
+	fail("soldier-1", harness.FailedLimit, false)
+	m.want("a", StateRunning)
+	fail("soldier-1", harness.FailedLimit, true)
+	s := m.want("a", StateHeld, "/soldier-1: ", "wait until it ends", "munsu restart "+m.step("a").Task+"/soldier-1")
+	if _, err := Retry(m.e, m.id, "a", ""); strings.Contains(s.Error, "provider") || err == nil || len(m.step("a").Attempts) != 1 {
+		t.Fatalf("held as %q, retry %v", s.Error, err)
+	}
+	fail("soldier-1", harness.FailedUnknown, true)
+	m.want("a", StateHeld, "It said: said the provider")
+	noErr(t, task.Restart(context.Background(), m.e, s.Task, "soldier-1", false, "", ""))
+	m.want("a", StateRunning)
+
+	sha := m.handIn("a", "a.txt", "a\n")
+	fail("reviewer-1.r1", harness.FailedLogin, true)
+	m.want("a", StateHeld, "/reviewer-1.r1: ", "log in")
+	if rs, err := m.dir("a").Rounds(); err != nil || rs[len(rs)-1].Outcome != taskdir.RoundOpen {
+		t.Fatalf("rounds %+v, %v", rs, err)
+	}
+	m.round("a", sha, taskdir.RoundPass)
+	m.pump()
+	m.want("a", StateDone)
+	m.want("b", StateRunning)
+}
+
 func TestMergeNoHandIn(t *testing.T) {
 	t.Parallel()
 	m := newMerge(t, nil, "  - {id: a, brief: a}\n")
