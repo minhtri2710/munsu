@@ -39,7 +39,9 @@ type Definition struct {
 type Plan struct {
 	ID      string `yaml:"id" json:"id"`
 	Project string `yaml:"project" json:"project"`
-	Goal    string `yaml:"goal" json:"goal"`
+	// Goal is checked here for size only: whoever takes it from a seat refuses its control and
+	// invisible characters, and whoever draws it strips them.
+	Goal string `yaml:"goal" json:"goal"`
 	// By is the seat that proposed it, nil for the lead.
 	By *Supervisor `yaml:"by,omitempty" json:"by,omitempty"`
 }

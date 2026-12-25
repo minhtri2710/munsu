@@ -174,8 +174,9 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 		if !ValidRunID(id) {
 			return nil, fmt.Errorf("invalid formula run ID %q", id)
 		}
-		// Replays still name the original run after the formula has changed.
-		if _, err := os.Lstat(e.Home.FormulaRuns(id, "run.yaml")); err == nil {
+		// Replays still name the original run after the formula has changed. One that names no digest
+		// is compared by the definition as it is now, below.
+		if _, err := os.Lstat(e.Home.FormulaRuns(id, "run.yaml")); err == nil && opts.Digest != "" {
 			lk, err := lockRun(e, id)
 			if err != nil {
 				return nil, err
@@ -185,7 +186,7 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 			if err != nil {
 				return nil, err
 			}
-		} else if !errors.Is(err, fs.ErrNotExist) {
+		} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
 	}
@@ -196,6 +197,7 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 	if err != nil {
 		return nil, err
 	}
+	killPoint("loaded")
 	if err := d.allows(opts); err != nil {
 		return nil, err
 	}
@@ -218,9 +220,17 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 	for _, s := range steps {
 		r.Steps = append(r.Steps, RunStep{Step: s})
 	}
+	handsIn := map[string]bool{}
 	for i, s := range steps {
 		if s.kind() != KindTask {
 			continue
+		}
+		l, err := task.RunLayout(e, opts.Project, s.Layout)
+		if err != nil {
+			return nil, fmt.Errorf("step %q: %w", s.ID, err)
+		}
+		for _, role := range l.Roles {
+			handsIn[s.ID] = handsIn[s.ID] || role.HandIn
 		}
 		h, ok := harnesses[s.Layout]
 		if !ok {
@@ -240,6 +250,11 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 			if err := task.RepairLayout(e, opts.Project, s.Layout); err != nil {
 				return nil, fmt.Errorf("step %q: %w", s.ID, err)
 			}
+		}
+	}
+	for _, s := range steps {
+		if s.kind().gate() && !handsIn[s.Of] {
+			return nil, &refusal.Refusal{Why: fmt.Sprintf("step %q gates step %q, whose layout has no hand-in role, so there is no commit to judge", s.ID, s.Of), Step: "drop the gate, or name a layout with a hand-in role on the step"}
 		}
 	}
 	if r.Lead, err = task.AdoptLead(e, r.Project, layouts); err != nil {
@@ -274,7 +289,8 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 	}
 	// The run exists once run.yaml does. It is active before that and until after an undo removed
 	// it, so a crash anywhere leaves a run the watcher continues, or a marker it drops. The dir and
-	// its lock stay: another creation of the ID may wait on them.
+	// its lock stay: another creation of the ID may wait on them. A run.yaml that cannot be removed
+	// is a run, so the caller gets it with the error.
 	undo := func(err error) (*Run, error) {
 		if rerr := os.Remove(e.Home.FormulaRuns(id, "run.yaml")); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
 			return r, errors.Join(err, rerr)
@@ -302,10 +318,12 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 }
 
 // allows is why opts may not run d: a plan runs only in its project and under its own ID, and a
-// seat runs only the plans it proposed.
+// seat runs only the plans it proposed, by the digest it showed.
 func (d Definition) allows(opts RunOptions) error {
 	p := d.Plan
 	switch {
+	case opts.Supervisor != nil && opts.Digest == "":
+		return &refusal.Refusal{Why: "a seat's run of " + d.Name + " names no digest, so it is not bound to the plan the Human saw", Step: "show the plan again and run the digest shown"}
 	case p == nil && opts.Supervisor != nil:
 		return &refusal.Refusal{Why: "formula " + d.Name + " is no plan, and a seat runs only plans it proposed", Step: "propose the steps as a plan"}
 	case p == nil:
@@ -320,7 +338,7 @@ func (d Definition) allows(opts RunOptions) error {
 	return nil
 }
 
-// killPoint lets tests end a process between two writes.
+// killPoint lets tests end a process, or act, between two steps of a creation.
 var killPoint = func(string) {}
 
 // askedOf is a digest of what opts and assignments ask of a formula, whatever the order of the

@@ -1154,6 +1154,25 @@ func stopOne(e Env, p *Task, seat string, ts []*Task, why string) error {
 	return &refusal.Refusal{Why: why, Step: step, Own: step}
 }
 
+// RunLayout is layout name, "" for the project's default, as a step of a formula run in project
+// has it, or why no step can: a run's steps work apart from the primary checkout, and a standing
+// task has no end for the steps after it to wait on.
+func RunLayout(e Env, project, name string) (*layout.Layout, error) {
+	l, err := StartOpts{Project: project, Layout: name}.newLayout(e)
+	if err != nil {
+		return nil, err
+	}
+	l = l.Apply(e.Config, project)
+	switch t := (&Task{Project: project, Layout: l}); {
+	case l.Standing:
+		return nil, &refusal.Refusal{Why: "layout " + l.Name + " is standing, so a step with it never ends", Step: "name a layout that is not standing on the step"}
+	case t.direct(e):
+		return nil, &refusal.Refusal{Why: fmt.Sprintf("a writer of layout %s works in the primary checkout of project %s, and the steps of a run work apart from it", l.Name, project),
+			Step: fmt.Sprintf("set projects.%s.worktree to git-worktree with %s, or name a layout whose write roles set worktree: git-worktree", project, EditConfig)}
+	}
+	return l, nil
+}
+
 // ResolveLayoutHarness normally defers layout and live-pass errors to each
 // step's start. A caller asking for verification sees them before queuing.
 func (o StartOpts) ResolveLayoutHarness(e Env, command string, verify bool) (string, error) {
