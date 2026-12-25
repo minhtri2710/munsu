@@ -32,6 +32,12 @@ const mergeHarness = "name: fake\nversion_cmd: [echo, '1.0']\ncommand: [fakeagen
 
 func newMerge(t *testing.T, checks []config.RequiredCheck, steps string) *mergeRig {
 	t.Helper()
+	return newMergeIn(t, "git-worktree", checks, steps)
+}
+
+// newMergeIn is newMerge with the writers' trees of provider.
+func newMergeIn(t *testing.T, provider string, checks []config.RequiredCheck, steps string) *mergeRig {
+	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	noErr(t, err)
 	h := store.Home{Root: filepath.Join(dir, "home")}
@@ -46,8 +52,8 @@ func newMerge(t *testing.T, checks []config.RequiredCheck, steps string) *mergeR
 	key := a.ArgsKey("", "", nil)
 	for p, body := range map[string]string{
 		h.Harnesses("fake.yaml"): mergeHarness,
-		h.Verified():             "rows:\n- {harness: fake, version: '1.0', provider: git-worktree, args: " + key + ", headless: true}\n- {harness: fake, version: '1.0', provider: git-worktree, args: " + key + ", headless: true, writer: true}\n",
-		h.Layouts("one.yaml"): "name: one\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, headless: true, worktree: git-worktree, prompt: soldier.md}\n" +
+		h.Verified():             "rows:\n- {harness: fake, version: '1.0', provider: git-worktree, args: " + key + ", headless: true}\n- {harness: fake, version: '1.0', provider: " + provider + ", args: " + key + ", headless: true, writer: true}\n",
+		h.Layouts("one.yaml"): "name: one\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, headless: true, worktree: " + provider + ", prompt: soldier.md}\n" +
 			"  reviewer: {harness: fake, count: 1, access: read, headless: true, prompt: reviewer.md}\n",
 		h.Formulas("f.yaml"): "name: f\nsteps:\n" + steps,
 	} {
@@ -123,7 +129,10 @@ func (m *mergeRig) handIn(step, file, body string) string {
 	noErr(m, os.WriteFile(filepath.Join(m.tree(step), file), []byte(body), 0o600))
 	git(m, m.tree(step), "add", "-A")
 	git(m, m.tree(step), "commit", "-q", "-m", file)
-	sha := git(m, m.tree(step), "rev-parse", "HEAD")
+	t, err := task.Load(m.e, m.step(step).Task)
+	noErr(m, err)
+	sha, err := t.Tip(context.Background(), m.e, "soldier-1")
+	noErr(m, err)
 	m.round(step, sha, taskdir.RoundOpen)
 	return sha
 }
@@ -539,4 +548,45 @@ func TestMergeOldGit(t *testing.T) {
 	if refs := git(t, m.repo, "for-each-ref", "--format=%(refname)", "refs/heads/munsu/run-*"); refs != "refs/heads/munsu/run-"+m.id {
 		t.Fatalf("branches %s", refs)
 	}
+}
+
+// TestMergeClone: a writer in a clone, which knows neither the run's merges nor their branch, is
+// merged and held as one in a worktree is.
+func TestMergeClone(t *testing.T) {
+	t.Parallel()
+	const two = "  - {id: b, brief: b}\n  - {id: c, brief: c}\n  - {id: d, needs: [b, c], brief: d}\n"
+	t.Run("diamond", func(t *testing.T) {
+		t.Parallel()
+		m := newMergeIn(t, "clone", nil, diamond)
+		for _, s := range []string{"a", "b", "c", "d"} {
+			m.deliver(s, s+".txt", s+"\n")
+			m.want(s, StateDone)
+		}
+		if got := git(t, m.repo, "ls-tree", "--name-only", m.tip()); got != "a.txt\nb.txt\nbase.txt\nc.txt\nd.txt" {
+			t.Fatalf("merged %q", got)
+		}
+	})
+	t.Run("a conflict", func(t *testing.T) {
+		t.Parallel()
+		m := newMergeIn(t, "clone", nil, two)
+		m.deliver("b", "same.txt", "b\n")
+		m.deliver("c", "same.txt", "c\n")
+		m.want("c", StateHeld, "conflicts", "same.txt", "git fetch origin munsu/run-"+m.id)
+		git(t, m.tree("c"), "fetch", "-q", "origin", "munsu/run-"+m.id)
+		git(t, m.tree("c"), "merge", "-q", "-s", "ours", "FETCH_HEAD", "-m", "merge the run")
+		m.deliver("c", "same.txt", "both\n")
+		m.want("c", StateDone)
+	})
+	t.Run("commits past the hand-in that passed", func(t *testing.T) {
+		t.Parallel()
+		m := newMergeIn(t, "clone", nil, two)
+		sha := m.handIn("c", "c.txt", "c\n")
+		git(t, m.tree("c"), "commit", "-q", "--allow-empty", "-m", "more")
+		m.round("c", sha, taskdir.RoundPass)
+		m.pump()
+		m.want("c", StateHeld, sha, "later commits")
+		if m.tip() != m.run().Base {
+			t.Fatalf("merged %s", m.tip())
+		}
+	})
 }
