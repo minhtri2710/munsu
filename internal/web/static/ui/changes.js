@@ -260,7 +260,7 @@ export function Diff(props) {
   return html`<${FileDiff} key=${props.run.uuid + " " + props.sha} ...${props} />`;
 }
 
-function FileDiff({ run, sha, file, visible, open }) {
+function FileDiff({ run, sha, file, visible, front, open }) {
   const list = useRead(changesPath(run, sha), visible).body;
   const { body: d, error } = useRead(taskPath(run.id) + "/changes/file?uuid=" + enc(run.uuid) + "&sha=" + enc(sha) + "&path=" + enc(file), visible);
   // A hidden view keeps the lines it read.
@@ -269,7 +269,7 @@ function FileDiff({ run, sha, file, visible, open }) {
   const shown = d || (!error && kept.current?.file === file ? kept.current.d : null);
   const box = useRef(null);
   useLayoutEffect(() => {
-    if (visible && !document.activeElement?.closest("input, textarea, select")) box.current?.focus({ preventScroll: true });
+    if (visible && front && !document.activeElement?.closest("input, textarea, select")) box.current?.focus({ preventScroll: true });
   }, []);
   useLayoutEffect(() => {
     if (box.current) box.current.scrollTop = 0;

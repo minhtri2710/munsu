@@ -191,6 +191,8 @@ function Menu({ menu }) {
   </div>`;
 }
 
+// giving is true while a dialog gives the focus back, which is no move of the person's.
+export let giving = false;
 // modal opens dialog el and returns what ends it: the focus goes back once, to what had it, unless
 // something else took it since.
 export function modal(el) {
@@ -202,8 +204,10 @@ export function modal(el) {
     // in Chrome without the caret, so a text field that has the focus takes no keys.
     el.remove();
     if (!ours) return;
+    giving = true;
     if (from?.isConnected && from !== document.body) from.focus();
     else over.lost();
+    giving = false;
   };
 }
 

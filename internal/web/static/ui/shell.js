@@ -2,7 +2,7 @@
 // a time. A tab's body is placed over its pane rather than inside it, so moving a tab or splitting
 // a pane never builds it again and nothing typed in it is lost.
 import { html, render, api, startStream, useFeed, useMedia, useState, useEffect, useLayoutEffect, useReducer, useRef, useErrorBoundary, seatURL, paired, onSignedOut } from "./lib.js";
-import { Overlays, Icon, IconBtn, Btn, Chip, Mark, Name, Empty, Outcome, modal, openMenu, toneOf, RUN_TONE } from "./kit.js";
+import { Overlays, Icon, IconBtn, Btn, Chip, Mark, Name, Empty, Outcome, giving, modal, openMenu, toneOf, RUN_TONE } from "./kit.js";
 import { Conversation, AccessSetting } from "./conversation.js";
 import { Composer, clearDrafts } from "./composer.js";
 import { Terminal } from "./terminal.js";
@@ -86,7 +86,7 @@ function Tab({ tab, style, visible, focused, on, phone }) {
     if (x.kind === "page") return x.page === "/settings" ? html`<${Settings} />` : page();
     if (x.kind === "task") return run?.queued ? html`<${Queued} run=${run} />` : page();
     if (!run) return html`<div class="body"><div class="column">${error ? html`<${Outcome} data=${error} />` : html`<p class="muted" role="status">Loading…</p>`}</div></div>`;
-    if (x.kind === "diff") return html`<${Diff} key=${run.uuid} run=${run} sha=${x.sha} file=${x.file} visible=${visible} open=${open} />`;
+    if (x.kind === "diff") return html`<${Diff} key=${run.uuid} run=${run} sha=${x.sha} file=${x.file} visible=${visible} front=${focused} open=${open} />`;
     const seat = run.seats.find((s) => s.name === x.seat);
     if (!seat) return html`<${Empty} title=${"No agent " + x.seat + " in " + run.id}><p><${Btn} kind="sm" onClick=${() => open(taskURL(x.task, x.uuid))}>Open ${run.id}<//></p><//>`;
     return html`<${Seat} key=${[run.uuid, seat.name, seat.gen].join(" ")} run=${run} seat=${seat} view=${x.view} visible=${visible} phone=${phone} banner=${focused && visible && html`<${Banner} on=${on} />`} />`;
@@ -187,7 +187,7 @@ function Panes({ phone, wide }) {
     if (id && !single) focus(+id);
   };
   const tabs = all.flatMap((p) => p.tabs).filter((t) => ws.drawn.has(t.id)).sort((a, b) => a.id - b.id);
-  return html`<main id="panes" onDragOver=${over} onDrop=${drop} onPointerDown=${touch} onFocusIn=${touch}><div class="panes">
+  return html`<main id="panes" onDragOver=${over} onDrop=${drop} onPointerDown=${touch} onfocusin=${(e) => { if (!giving) touch(e); }}><div class="panes">
     ${!phone && shown.map((p) => html`<section key=${"pane" + p.id} class=${"pane" + (p === front && !single ? " focused" : "") + (ws.over === p.id ? " drop" : "")} aria-label=${"Pane " + (all.indexOf(p) + 1)} data-pane=${p.id} style=${panes.get(p.id)}><${Strip} pane=${p} n=${all.indexOf(p) + 1} single=${single && all.length > 1} /></section>`)}
     ${seps.map((s) => html`<${Sep} key=${"sep" + s.at} sep=${s} />`)}
     ${tabs.map((t) => {

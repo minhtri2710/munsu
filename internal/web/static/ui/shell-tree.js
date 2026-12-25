@@ -140,7 +140,7 @@ function Tree() {
     e.preventDefault();
     to?.focus();
   };
-  return html`<div class="tree" role="tree" aria-label="Projects, tasks and agents" ref=${box} onKeyDown=${keys} onFocusIn=${(e) => { if (e.target.role === "treeitem") for (const r of box.current.querySelectorAll("[role=treeitem]")) r.tabIndex = r === e.target ? 0 : -1; }}>
+  return html`<div class="tree" role="tree" aria-label="Projects, tasks and agents" ref=${box} onKeyDown=${keys} onfocusin=${(e) => { if (e.target.role === "treeitem") for (const r of box.current.querySelectorAll("[role=treeitem]")) r.tabIndex = r === e.target ? 0 : -1; }}>
     ${rows()}${!runsOf().some((r) => test(ws.filter)(r) && matches(r)) && !stoppedOf().length && (ws.query || ws.filter !== "all") && html`<${Empty} title="Nothing matches"><p>Clear the filter to see every task.</p><//>`}</div>`;
 }
 

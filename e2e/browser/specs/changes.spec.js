@@ -120,6 +120,16 @@ test("the changes panel shows a hand-in and decides it", async ({ page, rig }, i
   }
   await page.goto(handin + "?file=notes.txt");
   await expect(diff.locator(".ln.a")).toHaveText(["1+one", "2+<i>two</i>"]);
+  if (!phone) {
+    // A diff in another pane leaves the focused one as it was over a reload.
+    const panes = page.locator("[data-pane]");
+    await expect(panes.last()).toHaveClass(/focused/);
+    await panes.first().getByRole("tab", { selected: true }).click();
+    await expect(panes.first()).toHaveClass(/focused/);
+    await page.reload();
+    await expect(diff.locator(".ln.a")).toHaveText(["1+one", "2+<i>two</i>"]);
+    await expect(panes.first()).toHaveClass(/focused/);
+  }
   const { uuid } = await (await page.request.get(rig.base + "/tasks/" + id + "/changes")).json();
   rig.munsu("stop", id, "--discard");
   await page.goto(handin + "?uuid=" + uuid);

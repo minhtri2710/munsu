@@ -116,6 +116,45 @@ test("the first Tab offers a way past the tree to the focused pane's message box
   rig.munsu("stop", id, "--discard");
 });
 
+test("the keyboard alone moves between panes and tree rows", async ({ page, rig }, info) => {
+  test.skip(info.project.name === "phone", "a phone shows one screen at a time");
+  const id = "keys.desktop";
+  start(rig, id);
+  await openHome(page, rig);
+  await page.goto(rig.base + "/workflows");
+  const panes = page.locator("[data-pane]"), first = panes.first();
+  const choose = async (name) => {
+    await page.keyboard.press("Control+k");
+    await page.keyboard.type(name);
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  };
+  await first.getByRole("button", { name: "Split right", exact: true }).click();
+  await expect(panes.last()).toHaveClass(/focused/);
+  await choose("Schedules");
+  await expect(panes.last().getByRole("tab", { name: "Schedules" })).toHaveAttribute("aria-selected", "true");
+  // What is chosen next opens in the pane the focus went to.
+  const back = first.getByRole("tab", { name: "Workflows" });
+  for (let i = 0; i < 40 && !(await back.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Shift+Tab");
+  await expect(back).toBeFocused();
+  await expect(first).toHaveClass(/focused/);
+  await choose("Devices");
+  await expect(first.getByRole("tab", { name: "Devices" })).toHaveAttribute("aria-selected", "true");
+  // One that is open in the other pane goes there and stays, though the dialog gives the focus back.
+  await first.getByRole("tab", { name: "Devices" }).focus();
+  await choose("Schedules");
+  await expect.poll(() => page.evaluate(() => document.activeElement.closest("[data-tab]")?.getAttribute("aria-label"))).toBe("Schedules");
+  await expect(panes.last()).toHaveClass(/focused/);
+
+  // The row the arrows reached is the tree's one stop, so Shift+Tab leaves the tree.
+  await page.getByRole("treeitem").first().focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("treeitem").nth(1)).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.locator("[role=treeitem]:focus")).toHaveCount(0);
+  rig.munsu("stop", id, "--discard");
+});
+
 test("columns that do not fit show one pane, never slivers", async ({ page, rig }, info) => {
   test.skip(info.project.name === "phone", "a phone shows one screen at a time");
   await openHome(page, rig);
