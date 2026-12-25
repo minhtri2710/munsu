@@ -346,6 +346,41 @@ func TestMergeFailedMeanwhile(t *testing.T) {
 	}
 }
 
+// TestMergeMovedMeanwhile: a commit put on the run's branch after munsu read it and before it moves
+// it is never written over.
+func TestMergeMovedMeanwhile(t *testing.T) {
+	m := newMerge(t, nil, "  - {id: a, brief: a}\n")
+	head := m.run().Head
+	other := git(t, m.repo, "commit-tree", head+"^{tree}", "-p", head, "-m", "x")
+	ref := "refs/heads/" + m.run().Branch
+	t.Cleanup(func() { killPoint = func(string) {} })
+	killPoint = func(p string) {
+		if p == "moving" {
+			git(t, m.repo, "update-ref", ref, other)
+		}
+	}
+	sha := m.deliver("a", "a.txt", "a\n")
+	killPoint = func(string) {}
+	if s := m.want("a", StateHeld, other); m.tip() != other || m.run().Head != head || git(t, m.repo, "for-each-ref", "--points-at", sha, "refs/heads") == "" {
+		t.Fatalf("tip %s, want %s; head %s, want %s; the work of a is on no branch: %+v", m.tip(), other, m.run().Head, head, s)
+	}
+	rep, err := Report(t.Context(), m.e, m.id)
+	if noErr(t, err); len(rep.Steps[0].Next) != 1 || !strings.Contains(rep.Steps[0].Next[0].Command, "munsu formula retry "+m.id+" a") {
+		t.Fatalf("no way on: %+v", rep.Steps[0].Next)
+	}
+	_, err = Retry(m.e, m.id, "a", "", "")
+	noErr(t, err)
+	m.pump()
+	m.want("a", StateHeld, other, "something else moved it", "update-ref")
+	git(t, m.repo, "update-ref", ref, head)
+	_, err = Retry(m.e, m.id, "a", "", "")
+	noErr(t, err)
+	m.pump()
+	if s := m.want("a", StateDone); m.tip() != s.Integration.Merge || m.run().Head != m.tip() {
+		t.Fatalf("tip %s, merge %+v", m.tip(), s.Integration)
+	}
+}
+
 // TestMergeKilled ends the watcher at each point of a merge: the next one ends it once, never runs
 // checks again that may have acted, and the branch and the record agree.
 func TestMergeKilled(t *testing.T) {
