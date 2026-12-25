@@ -967,8 +967,10 @@ func discard(tasks, dir string, st *os.Root) (freed bool, err error) {
 // crash at any step leaves either no tasks/<id> or one a later start reclaims once this process
 // is dead. What is at the id already stays unless reclaimCreating proves it abandoned.
 // The dir it made is returned open, so that a start that fails takes back only it; the caller
-// closes it.
-func makeStartDir(e Env, t *Task, o StartOpts) (made *os.Root, err error) {
+// closes it. held is the dir's flock, the one LockTasks takes, which the caller drops with
+// store.Unflock: it is taken before the rename, which it outlasts, so a tasks/<id> with no
+// task.yaml and no holder is never a running start's.
+func makeStartDir(e Env, t *Task, o StartOpts) (made *os.Root, held *os.File, err error) {
 	err = changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
 		if err := reserved(q, t.ID, o.queueUUID()); err != nil {
 			return nil, err
@@ -997,6 +999,14 @@ func makeStartDir(e Env, t *Task, o StartOpts) (made *os.Root, err error) {
 		// once, real and empty, so the marker goes only into it, and only it is published.
 		st, err := openStage(tasks, stage)
 		if err != nil {
+			return nil, fmt.Errorf("task %s is not made: %w", t.ID, err)
+		}
+		// It waits, though under queue.lock: the dir is new, so only a reader's short probe can
+		// hold it, which takes no other lock meanwhile.
+		lock, err := store.LockFile(syscall.LOCK_EX, func() (*os.File, error) { return st.Open(".") })
+		if err != nil {
+			unstage(st, stage)
+			st.Close()
 			return nil, fmt.Errorf("task %s is not made: %w", t.ID, err)
 		}
 		owner, err := e.Sys.probe(os.Getpid())
@@ -1029,13 +1039,15 @@ func makeStartDir(e Env, t *Task, o StartOpts) (made *os.Root, err error) {
 		}
 		if err != nil {
 			unstage(st, stage)
+			store.Unflock(lock)
 			st.Close()
 			return nil, err
 		}
-		made = st
+		e.Sys.hook(afterStartDir)
+		made, held = st, lock
 		return nil, nil
 	})
-	return made, err
+	return made, held, err
 }
 
 // openStage opens stage, a dir in tasks just made, as a root while it is a real dir and empty.

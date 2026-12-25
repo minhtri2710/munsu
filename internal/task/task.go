@@ -98,6 +98,8 @@ const (
 	beforeLock point = iota
 	// beforeStart is between Child's existence check and Start's.
 	beforeStart
+	// afterStartDir is right after makeStartDir's rename puts a start's dir at tasks/<id>.
+	afterStartDir
 	// beforeSeatClaim is after a create's task flock and before it claims its seats.
 	beforeSeatClaim
 	// beforeStopLock is between a stop's first load and its flocks.
