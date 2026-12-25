@@ -530,6 +530,8 @@ func (r *Run) failures(e task.Env) {
 	for i := range r.Steps {
 		s := &r.Steps[i]
 		s.SeatFailed, s.roundsUp = nil, false
+		// One with a launch is about to be merged or repaired, as when the Human approved a hand-in
+		// its review failed, and waits on nobody.
 		if s.kind() != KindTask || s.State != StateRunning || s.launch != nil {
 			continue
 		}

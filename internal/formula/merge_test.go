@@ -519,7 +519,7 @@ func TestStepSeatFailed(t *testing.T) {
 		if st == nil || st.Role == "" {
 			st = &taskdir.Seat{Role: "reviewer", Harness: "fake", Gen: 1}
 		}
-		st.Collected, st.Failure = st.Gen, &taskdir.Failure{Gen: st.Gen, Class: class, Text: "said the provider"}
+		st.Collected, st.Failure = st.Gen, &taskdir.Failure{Gen: st.Gen, Class: class, Text: "said the provider\n" + strings.Repeat("x", 400)}
 		noErr(t, os.MkdirAll(filepath.Dir(sd.SeatYAML()), 0o700))
 		noErr(t, m.dir("a").WriteYAML(sd.SeatYAML(), st))
 		if kept {
@@ -534,7 +534,9 @@ func TestStepSeatFailed(t *testing.T) {
 		t.Fatalf("held as %q, retry %v", s.Error, err)
 	}
 	fail("soldier-1", harness.FailedUnknown, true)
-	m.want("a", StateHeld, "It said: said the provider")
+	if _, said, _ := strings.Cut(m.want("a", StateHeld).Error, "It said: "); said != "said the provider "+strings.Repeat("x", 300-len("said the provider ")) {
+		t.Fatalf("the provider's words are %q", said)
+	}
 	fail("soldier-1", harness.FailedModel, true)
 	m.want("a", StateHeld, "munsu stop "+s.Task+" --discard", "munsu formula retry "+m.id+" a")
 	var ad harness.Adapter
@@ -561,12 +563,25 @@ func TestStepSeatFailed(t *testing.T) {
 	m.want("a", StateHeld)
 	noErr(t, task.Restart(context.Background(), m.e, s.Task, "soldier-1", false, "", ""))
 	m.want("a", StateRunning)
+	// The restarted run's end is its own, not the failure of the run before it.
+	noErr(t, m.dir("a").Seat("soldier-1").KeepExit(2, taskdir.ExitedOwn))
+	m.want("a", StateRunning)
 
 	sha := m.handIn("a", "a.txt", "a\n")
 	fail("reviewer-1.r1", harness.FailedLogin, true)
 	m.want("a", StateHeld, "/reviewer-1.r1: ", "log in")
 	if rs, err := m.dir("a").Rounds(); err != nil || rs[len(rs)-1].Outcome != taskdir.RoundOpen {
 		t.Fatalf("rounds %+v, %v", rs, err)
+	}
+	rd := m.dir("a").Seat("reviewer-1.r1")
+	gone, _, err := rd.ReadSeat()
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	for _, retired := range []bool{true, false} {
+		gone.Retired = retired
+		noErr(t, m.dir("a").WriteYAML(rd.SeatYAML(), gone))
+		m.want("a", map[bool]State{true: StateRunning, false: StateHeld}[retired])
 	}
 	noErr(t, m.dir("a").Seat("reviewer-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass}))
 	m.want("a", StateRunning)
@@ -626,6 +641,19 @@ func TestStepRoundsUp(t *testing.T) {
 			m.want("a", StateDone)
 		})
 	}
+}
+
+// TestApprovedAtMaxRounds: a hand-in the Human approved is merged though its review used up the
+// rounds, and its step is not shown as held meanwhile.
+func TestApprovedAtMaxRounds(t *testing.T) {
+	t.Parallel()
+	m := newMergeIn(t, "git-worktree", "limits: {max_rounds: 1}\n", nil, "  - {id: a, brief: a}\n  - {id: go, kind: approval, of: a}\n")
+	m.round("a", m.handIn("a", "a.txt", "a\n"), taskdir.RoundFail)
+	m.want("a", StateHeld, "max_rounds")
+	m.decide("go", true)
+	m.want("a", StateRunning)
+	m.pump()
+	m.want("a", StateDone)
 }
 
 func TestMergeNoHandIn(t *testing.T) {

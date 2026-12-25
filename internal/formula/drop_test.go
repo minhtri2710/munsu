@@ -17,10 +17,12 @@ import (
 )
 
 // reject decides the approval step of m against the hand-in it awaits.
-func (m *mergeRig) reject(step string) {
+func (m *mergeRig) reject(step string) { m.Helper(); m.decide(step, false) }
+
+func (m *mergeRig) decide(step string, approve bool) {
 	m.Helper()
 	s := m.step(step)
-	p, err := Request(m.e, Ask{Run: m.id, Step: step, Task: s.Task, Sha: s.Sha, Revision: len(s.Attempts)}, time.Now)
+	p, err := Request(m.e, Ask{Run: m.id, Step: step, Task: s.Task, Sha: s.Sha, Revision: len(s.Attempts), Approve: approve}, time.Now)
 	noErr(m, err)
 	_, err = Confirm(m.e, m.id, step, p.ID, time.Now)
 	noErr(m, err)

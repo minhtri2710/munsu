@@ -321,4 +321,9 @@ func TestStepsNowSettled(t *testing.T) {
 			t.Errorf("%s step: %+v, want %d needs", state, v, needs)
 		}
 	}
+	// A held step says itself what it waits for.
+	v := workflowOf(&formula.Run{Steps: []formula.RunStep{{Step: formula.Step{ID: "build"}, State: formula.StateHeld, Error: "it\nconflicts"}}}, "")
+	if len(v.Needs) != 1 || v.Needs[0].Step != "build" || v.Needs[0].Text != "it conflicts" || v.Tone != "warn" || v.Steps[0].Shown != "needs you" || v.Steps[0].Tone != "warn" {
+		t.Errorf("held step: %+v", v)
+	}
 }

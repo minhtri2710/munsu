@@ -379,7 +379,7 @@ func TestHeadlessWriter(t *testing.T) {
 			agent := "#!/bin/sh\nd=$(dirname \"$0\")\n" +
 				"echo '{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"sk-live-SECRET123456\"},{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"cat sk-live-SECRET123456\"}}]}}'\ncase \"$(cat \"$d/mode-$MUNSU_SEAT\" 2>/dev/null)\" in\n" +
 				"hang) while :; do sleep 1; done;;\n" +
-				"limit) echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"api_error_status\":429,\"result\":\"over the limit, Authorization: Bearer sk-ant-0123456789abcdef0123456789" + strings.Repeat(" wait", 1000) + "\",\"usage\":{\"input_tokens\":7,\"output_tokens\":3}}'; exit 1;;\n" +
+				"limit) echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"api_error_status\":429,\"result\":\"over \\u001b[31mthe limit, Authorization: Bearer sk-ant-0123456789abcdef0123456789" + strings.Repeat(" wait", 1000) + "\",\"usage\":{\"input_tokens\":7,\"output_tokens\":3}}'; exit 1;;\n" +
 				"same) printf 'sha: %s\\ngen: %s\\nbody: again\\n' \"$(git rev-parse HEAD)\" \"$MUNSU_GEN\" > \"$(dirname \"$MUNSU_BUSY\")/done\";;\n" +
 				"commit) date > work.txt && git add work.txt && git commit -qm work && printf 'sha: %s\\ngen: %s\\nbody: did it\\n' \"$(git rev-parse HEAD)\" \"$MUNSU_GEN\" > \"$(dirname \"$MUNSU_BUSY\")/done\";;\nesac\n" +
 				"echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"PASS done\",\"usage\":{\"input_tokens\":7,\"output_tokens\":3}}'\n"
@@ -496,7 +496,7 @@ func TestHeadlessWriter(t *testing.T) {
 			head, said, _ := strings.Cut(exit, task.ScreenFrame)
 			failed := f.seat("t1", "soldier-1").Failed()
 			if limit := tc.mode == "limit"; limit != strings.Contains(said, "over the limit") || strings.Contains(head, "over the limit") || strings.Contains(exit, "0123456789abcdef") || limit != (failed != nil) ||
-				limit && (failed.Class != harness.FailedLimit || len(failed.Text) != 2<<10 || strings.Contains(failed.Text, "0123456789abcdef")) {
+				limit && (failed.Class != harness.FailedLimit || len(failed.Text) != 2<<10 || strings.Contains(failed.Text, "0123456789abcdef") || !strings.Contains(failed.Text, "over the limit") || strings.Contains(exit, "\x1b") || strings.Contains(said, "Bash")) {
 				t.Fatalf("exit notice %q, failure %+v", exit, failed)
 			}
 			// The ended run is never run again by a pass; a message to it waits for a restart.

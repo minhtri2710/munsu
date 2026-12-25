@@ -485,7 +485,7 @@ func (t *Task) Collect(e Env, name string, st *taskdir.Seat) (res harness.Result
 		return res, data, perr, err
 	}
 	st.Usage = taskdir.Sum(st.Usage, &u)
-	st.Collected, st.Collecting, st.Failure = st.Gen, nil, nil
+	st.Collected, st.Collecting = st.Gen, nil
 	if f, ok := errors.AsType[harness.RunFailed](perr); ok {
 		st.Failure = &taskdir.Failure{Gen: st.Gen, Class: f.Class(), Text: capText(redact(esc.Strip(f.Error())), failureCap)}
 	}
