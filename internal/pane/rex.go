@@ -264,7 +264,14 @@ func (r *rex) Alive(a Addr, id proc.Ident) proc.State {
 	return check(b.pid, err, id, r.probe)
 }
 
-func (r *rex) Can() Caps { return Caps{ReadJoined: r.readJoined, Type: r.typeIn, View: r.view} }
+func (r *rex) reach() error {
+	_, err := r.rx("ls", "--json")
+	return unreached("the Rex server REX_SERVER names does not answer", "start Rex, then run munsu from one of its terminals", err)
+}
+
+func (r *rex) Can() Caps {
+	return Caps{Reach: r.reach, ReadJoined: r.readJoined, Type: r.typeIn, View: r.view}
+}
 
 // typeIn sends input through rex send's stdin. Rex replaces bytes that are not UTF-8, so those
 // type nothing; and it discards, without an error, what is sent to a dead block.

@@ -396,7 +396,7 @@ func (s *server) runWorkflow(w http.ResponseWriter, r *http.Request) {
 	status, label := http.StatusCreated, "Created workflow"
 	switch {
 	case errors.Is(err, formula.ErrRunExists):
-		if _, err := formula.ReadRun(e, id); err != nil {
+		if run, err = formula.ReadRun(e, id); err != nil {
 			s.respond(w, r, http.StatusConflict, title, back, outcome{Kind: kindRefused, Title: "Workflow not confirmed",
 				Why: "The first submit is still in progress or failed.", Step: "Check Workflows, then open the form again.", Link: back, LinkText: "Workflows"})
 			return
@@ -424,14 +424,19 @@ func (s *server) runWorkflow(w http.ResponseWriter, r *http.Request) {
 		s.respond(w, r, code, title, back, o)
 		return
 	}
-	s.respond(w, r, status, title, back, queuedWorkflow(e, ws, id, label))
+	s.respond(w, r, status, title, back, queuedWorkflow(e, ws, run, label))
 }
 
-func queuedWorkflow(e task.Env, ws *warnings, id, label string) outcome {
-	if state, _ := beat.Readiness(e.Home, proc.Probe, time.Now()); state != beat.WatcherReady {
+// queuedWorkflow warns of what keeps run's steps from starting, as the watcher, which starts them,
+// finds it: serve may reach a pane host the watcher cannot.
+func queuedWorkflow(e task.Env, ws *warnings, run *formula.Run, label string) outcome {
+	now := time.Now()
+	if state, b := beat.Readiness(e.Home, proc.Probe, now); state != beat.WatcherReady {
 		ws.add("the watcher is " + state + ", so queued tasks wait; " + watcherStep)
+	} else if h, ok := b.Host(e.Config.Host(run.Project), now); ok && h.Why != "" {
+		ws.add("the watcher cannot start a step in a pane: " + h.Why + "; " + h.Step)
 	}
-	return outcome{Kind: kindDone, Title: label, Warnings: ws.all(), Link: "/workflows/" + id, LinkText: "Open run"}
+	return outcome{Kind: kindDone, Title: label, Warnings: ws.all(), Link: "/workflows/" + run.ID, LinkText: "Open run"}
 }
 
 func (s *server) retryWorkflow(w http.ResponseWriter, r *http.Request) {
@@ -454,9 +459,10 @@ func (s *server) retryWorkflow(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, err := formula.Retry(e, id, step, attempt); err != nil {
+	run, err := formula.Retry(e, id, step, attempt)
+	if err != nil {
 		s.respond(w, r, 409, title, back, outcome{Kind: kindRefused, Title: "Retry refused", Why: err.Error(), Step: "refresh the run and review this step"})
 		return
 	}
-	s.respond(w, r, 200, title, back, queuedWorkflow(e, ws, id, "Retry queued"))
+	s.respond(w, r, 200, title, back, queuedWorkflow(e, ws, run, "Retry queued"))
 }

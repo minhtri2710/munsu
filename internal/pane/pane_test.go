@@ -22,6 +22,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/desktop"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/testwait"
 	"go.yaml.in/yaml/v3"
@@ -1488,6 +1489,32 @@ func TestNewRefusals(t *testing.T) {
 				t.Fatalf("New(%q) = %v; ErrNotInstalled only for a missing binary", r.host, err)
 			}
 		})
+	}
+}
+
+func TestReach(t *testing.T) {
+	for _, r := range []struct {
+		host, stderr, step string
+		want               []string
+	}{
+		{"rex", "", "", rexArgs("ls", "--json")},
+		{"rex", "Error: dial " + rexSrv + ": connection refused", "start Rex", rexArgs("ls", "--json")},
+		{"herdr", "", "", []string{"herdr", "workspace", "list"}},
+		{"herdr", "no server at /h/herdr.sock", "start herdr", []string{"herdr", "workspace", "list"}},
+	} {
+		f := &fake{reply: func([]string) (string, error) {
+			if r.stderr != "" {
+				return "", failed(r.host, 1, r.stderr)
+			}
+			return "{}", nil
+		}}
+		h := map[string]Host{"rex": &rex{deps: deps{run: f.run}, server: rexSrv}, "herdr": &herdr{deps: deps{run: f.run}}}[r.host]
+		err := h.Can().Reach()
+		rf, _ := errors.AsType[*refusal.Refusal](err)
+		if (err == nil) != (r.step == "") || err != nil && (rf == nil || !strings.Contains(rf.Step, r.step) || strings.Contains(err.Error(), "/h/")) ||
+			!reflect.DeepEqual(f.calls, [][]string{r.want}) {
+			t.Errorf("%s answering %q: Reach = %v after %q", r.host, r.stderr, err, f.calls)
+		}
 	}
 }
 

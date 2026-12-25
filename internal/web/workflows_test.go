@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -228,6 +229,15 @@ func TestWorkflows(t *testing.T) {
 	noErr(t, task.CancelQueued(e, created.Steps[0].Task))
 	_, failed := do(t, browser, r.srv, call{"GET", "/workflows/" + id, nil, nil})
 	attempt := hiddenField(t, failed, "attempt")
+	// serve reaches the project's pane host here; the watcher, which starts the step, does not.
+	cfg, err := os.ReadFile(r.h.Config())
+	noErr(t, err)
+	noErr(t, os.WriteFile(r.h.Config(), append(cfg, "    host: rex\n"...), 0o600))
+	r.up(t)
+	b, err := beat.ReadBeat(r.h)
+	noErr(t, err)
+	b.Hosts = map[string]beat.Host{"rex": {At: b.Time, Why: "no rex for the watcher", Step: "start it there"}}
+	noErr(t, store.WriteYAML(r.h.WatchBeat(), b))
 	for _, tc := range []struct {
 		attempt string
 		code    int
@@ -235,6 +245,9 @@ func TestWorkflows(t *testing.T) {
 		res, out := do(t, browser, r.srv, call{"POST", retry, hx, url.Values{"attempt": {tc.attempt}}})
 		if res.StatusCode != tc.code {
 			t.Fatalf("retry want %d got %d %s", tc.code, res.StatusCode, out)
+		}
+		if tc.code == 200 && !strings.Contains(out, "no rex for the watcher; start it there") {
+			t.Errorf("the retry does not say what the watcher found: %s", out)
 		}
 	}
 }

@@ -22,6 +22,21 @@ type Beat struct {
 	Ready   time.Time
 	Time    time.Time
 	Exe     Exe
+	// Hosts is what the watcher's own process last found of each pane host a project uses.
+	Hosts map[string]Host `yaml:",omitempty"`
+}
+
+// Host is a pane host as the watcher found it at At: reached, or why not and the step.
+type Host struct {
+	At        time.Time
+	Why, Step string `yaml:",omitempty"`
+}
+
+// Host is what b says of pane host name; ok is false, so nothing is known, when b has no result
+// for it or an old one.
+func (b Beat) Host(name string, now time.Time) (h Host, ok bool) {
+	h, ok = b.Hosts[name]
+	return h, ok && now.Sub(h.At) <= StaleAfter
 }
 
 // Exe is an executable file's identity: a file moved over it has another inode, and one
