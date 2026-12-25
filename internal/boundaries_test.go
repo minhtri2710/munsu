@@ -82,7 +82,7 @@ var layers = map[string][]string{
 		"internal/store", "internal/task", "internal/taskdir"},
 	// The watcher advances formula runs, as it runs schedules, before it dispatches the queue.
 	"internal/watch": {"internal/beat", "internal/config", "internal/esc", "internal/formula", "internal/harness", "internal/layout", "internal/pane",
-		"internal/plugin", "internal/plugin/hook", "internal/proc", "internal/refusal", "internal/schedule", "internal/store",
+		"internal/plan", "internal/plugin", "internal/plugin/hook", "internal/proc", "internal/refusal", "internal/schedule", "internal/store",
 		"internal/task", "internal/taskdir", "internal/worktree", "sdk"},
 	// The CLI is the composition root.
 	"internal/cli": {"internal/api", "internal/asset", "internal/beat", "internal/config", "internal/dashboard", "internal/device", "internal/esc",
