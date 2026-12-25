@@ -6,9 +6,12 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/beat"
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/formula"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -236,8 +239,32 @@ func TestWorkflows(t *testing.T) {
 	r.up(t)
 	b, err := beat.ReadBeat(r.h)
 	noErr(t, err)
-	b.Hosts = map[string]beat.Host{"rex": {At: b.Time, Why: "no rex for the watcher", Step: "start it there"}}
-	noErr(t, store.WriteYAML(r.h.WatchBeat(), b))
+	noErr(t, os.MkdirAll(r.h.Layouts(), 0o700))
+	noErr(t, os.WriteFile(r.h.Layouts("quiet.yaml"), []byte("name: quiet\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md, headless: true, worktree: git-worktree}\n"), 0o600))
+	_, err = layout.Load("quiet", r.h.Layouts())
+	noErr(t, err)
+	e.Config, err = config.Load(r.h)
+	noErr(t, err)
+	refused := beat.Host{At: b.Time, Why: "no rex for the watcher", Step: "start it there"}
+	old := refused
+	old.At = b.Time.Add(-beat.StaleAfter - time.Second)
+	for _, tc := range []struct {
+		name, layout string
+		host         beat.Host
+		warns        bool
+	}{
+		{"a host that answered", "", beat.Host{At: b.Time}, false},
+		{"an old refusal", "", old, false},
+		{"a refusal, all steps headless", "quiet", refused, false},
+		{"a refusal, a step in a pane", "", refused, true},
+	} {
+		b.Hosts = map[string]beat.Host{"rex": tc.host}
+		noErr(t, store.WriteYAML(r.h.WatchBeat(), b))
+		run := &formula.Run{Project: "app", Steps: []formula.RunStep{{Step: formula.Step{ID: "build", Layout: tc.layout}}}}
+		if got := queuedWorkflow(e, &warnings{}, run, "").Warnings; (len(got) > 0) != tc.warns {
+			t.Errorf("%s: warnings %q", tc.name, got)
+		}
+	}
 	for _, tc := range []struct {
 		attempt string
 		code    int

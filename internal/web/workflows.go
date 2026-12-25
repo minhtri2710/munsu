@@ -14,6 +14,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/formula"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
@@ -427,13 +428,25 @@ func (s *server) runWorkflow(w http.ResponseWriter, r *http.Request) {
 	s.respond(w, r, status, title, back, queuedWorkflow(e, ws, run, label))
 }
 
+// inPane reports whether a task step of run has a role that runs in a pane. A layout that does not
+// load is left to the step's own start, which refuses it.
+func inPane(e task.Env, run *formula.Run) bool {
+	return slices.ContainsFunc(run.Steps, func(s formula.RunStep) bool {
+		if s.Kind != "" && s.Kind != formula.KindTask {
+			return false
+		}
+		l, err := layout.Load(cmp.Or(s.Layout, e.Config.Layout(run.Project)), e.Home.Layouts())
+		return err == nil && (&task.Task{Layout: l}).PaneRoles()
+	})
+}
+
 // queuedWorkflow warns of what keeps run's steps from starting, as the watcher, which starts them,
 // finds it: serve may reach a pane host the watcher cannot.
 func queuedWorkflow(e task.Env, ws *warnings, run *formula.Run, label string) outcome {
 	now := time.Now()
 	if state, b := beat.Readiness(e.Home, proc.Probe, now); state != beat.WatcherReady {
 		ws.add("the watcher is " + state + ", so queued tasks wait; " + watcherStep)
-	} else if h, ok := b.Host(e.Config.Host(run.Project), now); ok && h.Why != "" {
+	} else if h, ok := b.Host(e.Config.Host(run.Project), now); ok && h.Why != "" && inPane(e, run) {
 		ws.add("the watcher cannot start a step in a pane: " + h.Why + "; " + h.Step)
 	}
 	return outcome{Kind: kindDone, Title: label, Warnings: ws.all(), Link: "/workflows/" + run.ID, LinkText: "Open run"}
