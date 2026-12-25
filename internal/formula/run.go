@@ -215,7 +215,9 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 	if d.Plan == nil {
 		r.Asked = asked
 	}
-	harnesses := make(map[string]string)
+	// A plan is approved to run as shown, so what cannot start refuses it before anything is queued.
+	check := opts.CheckHarness || d.Plan != nil
+	harnesses := make(map[[2]string]string)
 	var layouts []string
 	for _, s := range steps {
 		r.Steps = append(r.Steps, RunStep{Step: s})
@@ -232,14 +234,15 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 		for _, role := range l.Roles {
 			handsIn[s.ID] = handsIn[s.ID] || role.HandIn
 		}
-		h, ok := harnesses[s.Layout]
+		as := [2]string{s.Layout, s.Profile}
+		h, ok := harnesses[as]
 		if !ok {
-			opts.Layout = s.Layout
-			h, err = opts.ResolveLayoutHarness(e, "munsu formula run", opts.CheckHarness)
+			opts.Layout, opts.Profile = s.Layout, s.Profile
+			h, err = opts.ResolveLayoutHarness(e, "munsu formula run", check)
 			if err != nil {
 				return nil, fmt.Errorf("step %q: %w", s.ID, err)
 			}
-			harnesses[s.Layout] = h
+			harnesses[as] = h
 			layouts = append(layouts, s.Layout)
 			if h != "" {
 				opts.Harness = h
@@ -642,7 +645,7 @@ func (r *Run) advance(e task.Env) error {
 		if a.Queued && !(added && !s.last.Absent && (s.last.State == task.QueuePending || s.last.State == task.QueueBlocked)) {
 			continue
 		}
-		k := task.QueueTask{TaskRef: task.TaskRef{ID: a.Task, UUID: a.UUID}, Brief: s.Brief, Layout: s.Layout, Harness: s.Harness}
+		k := task.QueueTask{TaskRef: task.TaskRef{ID: a.Task, UUID: a.UUID}, Brief: s.Brief, Layout: s.Layout, Profile: s.Profile, Harness: s.Harness}
 		if r.gated(s.ID) {
 			k.Workflow = r.ID + "/" + s.ID
 		} else {

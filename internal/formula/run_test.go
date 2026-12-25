@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -265,6 +266,63 @@ func TestInstantiate(t *testing.T) {
 			t.Fatalf("run of a form opened before the save: %v", err)
 		}
 	}
+}
+
+// fakePass gives harness fake a live pass at model in a tree of its own.
+func fakePass(t *testing.T, h store.Home, model string) {
+	t.Helper()
+	noErr(t, os.MkdirAll(h.Harnesses(), 0o700))
+	noErr(t, os.WriteFile(h.Harnesses("fake.yaml"), []byte("name: fake\nversion_cmd: [echo, 1.2.3]\ncommand: [fake]\nmodel: [--model, '{model}']\nisolate: {argv: [--isolated]}\n"), 0o600))
+	a, err := harness.Load("fake", h.Harnesses())
+	noErr(t, err)
+	v, err := harness.LoadVerified(h)
+	noErr(t, err)
+	noErr(t, v.Record(h, harness.VerifiedRow{Harness: "fake", Version: "1.2.3", Provider: "git-worktree", Args: a.ArgsKey(model, "", nil), Date: "2026-12-25"}))
+}
+
+// TestInstantiateProfiles: steps of one layout run as their own profiles, and a plan is refused
+// while one of them has no live pass, which a formula leaves to each step's start.
+func TestInstantiateProfiles(t *testing.T) {
+	h := store.Home{Root: t.TempDir()}
+	e := task.Env{Home: h, Environ: os.Environ(), Host: func(string) (pane.Host, error) { return noPane{}, nil },
+		Config: &config.Config{Defaults: config.Defaults{Worktree: "git-worktree"}, Projects: map[string]config.Project{"app": {Path: h.Root}},
+			Profiles: map[string]config.Profile{"fast": {Harness: "fake", Model: "pm", Use: "x"}}}}
+	noErr(t, os.MkdirAll(h.Layouts(), 0o700))
+	noErr(t, os.WriteFile(h.Layouts("one.yaml"), []byte("name: one\nroles:\n  writer: {count: 1, access: write, hand_in: true}\n"), 0o600))
+	d := Definition{Name: "f", Steps: []Step{{ID: "a", Layout: "one", Profile: "fast", Brief: "x"}, {ID: "b", Layout: "one", Brief: "x"}, {ID: "c", Layout: "one", Profile: "slow", Brief: "x"}}}
+	run := func(want string) *Run {
+		t.Helper()
+		r, err := Instantiate(e, d.Name, nil, RunOptions{StartOpts: task.StartOpts{Project: "app", Harness: "fake"}})
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Fatalf("%s: %v, want %q", d.Name, err, want)
+		}
+		return r
+	}
+	digest, err := Save(h, d, "", false)
+	noErr(t, err)
+	run("slow")
+	d.Steps = d.Steps[:2]
+	_, err = Save(h, d, digest, false)
+	noErr(t, err)
+	r := run("")
+	if r.Steps[0].Harness != "" || r.Steps[1].Harness != "fake" {
+		t.Errorf("harnesses %q and %q, want the profile's own and fake", r.Steps[0].Harness, r.Steps[1].Harness)
+	}
+	var q []map[string]any
+	noErr(t, store.ReadYAML(h.Queue(), 1<<20, &q))
+	if len(q) != 2 || q[0]["profile"] != "fast" || q[1]["profile"] != nil {
+		t.Errorf("queued %+v, want profile fast and none", q)
+	}
+	d.Name, d.Plan = "plan-1", &Plan{ID: task.NewUUID(), Project: "app", Goal: "g"}
+	_, err = SavePlan(h, d, "")
+	noErr(t, err)
+	fakePass(t, h, "")
+	run("--profile fast")
+	if _, n, err := Runs(e, 1); err != nil || n != 1 {
+		t.Fatalf("%d runs after the refusal, %v", n, err)
+	}
+	fakePass(t, h, "pm")
+	run("")
 }
 
 // TestInstantiateLayouts: a run takes only layouts whose steps work apart from the primary checkout

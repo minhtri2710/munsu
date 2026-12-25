@@ -87,9 +87,21 @@ munsu check --task fix.login --sha <sha>`,
 			if err != nil {
 				errs = append(errs, err.Error())
 			}
+			// CheckFiles has named a config.yaml that does not load.
+			c, cerr := config.Load(a.e.Home)
 			for _, name := range names {
-				if _, err := formula.Load(a.e.Home, name); err != nil {
+				d, err := formula.Load(a.e.Home, name)
+				if err != nil {
 					errs = append(errs, err.Error())
+					continue
+				}
+				if cerr != nil {
+					continue
+				}
+				for _, s := range d.Steps {
+					if _, ok := c.Profiles[s.Profile]; s.Profile != "" && !ok {
+						errs = append(errs, fmt.Sprintf("%s: step %s: %v", a.e.Home.Formulas(name+".yaml"), s.ID, task.NoProfile(s.Profile)))
+					}
 				}
 			}
 			if names, err := schedule.Names(a.e.Home); err != nil {

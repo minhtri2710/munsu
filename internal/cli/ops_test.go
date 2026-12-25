@@ -389,6 +389,9 @@ func TestCheck(t *testing.T) {
 		{"profile names no harness adapter", map[string]string{"config.yaml": "profiles: {fast: {harness: nosuch, use: small edits}}\n"}, 1, `unknown harness \"nosuch\"`},
 		{"profile sets a key its harness lacks", map[string]string{"harnesses/fake.yaml": fake, "verified.yaml": passed, "config.yaml": "profiles: {fast: {harness: fake, effort: low, use: small edits}}\n"}, 0, "profiles.fast: harness fake has no effort key"},
 		{"profile its harness takes", map[string]string{"harnesses/fake.yaml": fake, "verified.yaml": passed, "config.yaml": "profiles: {fast: {harness: fake, use: small edits}}\n"}, 0, `"warnings": []`},
+		{"formula step with no such profile", map[string]string{"formulas/flow.yaml": "name: flow\nsteps: [{id: a, profile: fast, brief: work}]\n"}, 1, `flow.yaml: step a: no profile \"fast\"`},
+		{"formula step with a profile", map[string]string{"harnesses/fake.yaml": fake, "verified.yaml": passed, "config.yaml": "profiles: {fast: {harness: fake, use: small edits}}\n",
+			"formulas/flow.yaml": "name: flow\nsteps: [{id: a, profile: fast, brief: work}]\n"}, 0, `"errors": []`},
 		{"empty home on a TTY", nil, 0, "Next: munsu doctor"},
 		{"cyclic formula on a TTY", map[string]string{"formulas/flow.yaml": "name: flow\nsteps: [{id: a, needs: [a], brief: work}]\n"}, 1, "dependency cycle"},
 	} {

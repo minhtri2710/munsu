@@ -97,6 +97,8 @@ func TestSave(t *testing.T) {
 func TestPlan(t *testing.T) {
 	h := store.Home{Root: t.TempDir()}
 	e := task.Env{Home: h, Config: &config.Config{Defaults: config.Defaults{Worktree: "git-worktree"}, Projects: map[string]config.Project{"app": {Path: h.Root}, "other": {Path: h.Root}}}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
+	e.Environ = os.Environ()
+	fakePass(t, h, "")
 	seat := Supervisor{Task: "sup-app", UUID: "u-1", Seat: "supervisor-1"}
 	plan := func(change func(*Plan)) Definition {
 		p := Plan{ID: "838a01ea-7517-4c05-a4f8-c92aba805da1", Project: "app", Goal: " fix: the #1 loader\n", By: &seat}
