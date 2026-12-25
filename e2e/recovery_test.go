@@ -177,9 +177,10 @@ func TestAttentionScrolled(t *testing.T) {
 	inbox := r.inbox("the answered and exit notices", 2*time.Minute, func(in string) bool {
 		return strings.Contains(in, "seat scr1/soldier-1 went on past trust_gate") && strings.Contains(in, "seat scr2/soldier-1 exited on its own") && strings.Contains(in, "seat scr3/soldier-1 went on past needs_input")
 	})
-	// fake writes a hook state only once rung, after the date it logs for the bell.
-	rung, _ := strconv.ParseInt(strings.Fields(read(r.fake("scr3", "soldier-1", "bells")))[0], 10, 64)
-	if fi, err := os.Lstat(r.seatDir("scr3", "soldier-1").Busy()); err != nil || !fi.ModTime().Equal(hook.ModTime()) && fi.ModTime().Unix() < rung || bells() != 1 || !strings.Contains(read(r.fake("scr3", "soldier-1", "inbox")), "hello scr3") {
+	// fake writes a hook state only once rung, after the bell it logs; both mtimes are the file clock's.
+	rung, err := os.Lstat(r.fake("scr3", "soldier-1", "bells"))
+	noErr(t, err)
+	if fi, err := os.Lstat(r.seatDir("scr3", "soldier-1").Busy()); err != nil || !fi.ModTime().Equal(hook.ModTime()) && fi.ModTime().Before(rung.ModTime()) || bells() != 1 || !strings.Contains(read(r.fake("scr3", "soldier-1", "inbox")), "hello scr3") {
 		t.Fatalf("scr3: hook state written before its ring (%v), rung %d times\n%s", err, bells(), r.evidence())
 	}
 	if strings.Contains(inbox, "exited while") || attention("scr1") != "" || attention("scr2") != "" {
