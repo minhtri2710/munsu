@@ -1824,6 +1824,24 @@ func TestStopReusedID(t *testing.T) {
 			t.Errorf("span of stopped run %s is %+v, %v, want the start %v and an end", uuid, sp, err, live.Start)
 		}
 	}
+	// The harness is the writer's, whichever seat launched first; with no hand-in role, the first's.
+	for handsIn, want := range map[bool]Span{true: {Harness: "writes"}, false: {Harness: "reads", First: true}} {
+		tk := f.mustStart(fmt.Sprintf("h%v", handsIn))
+		for name, r := range tk.Layout.Roles {
+			r.HandIn = r.HandIn && handsIn
+			tk.Layout.Roles[name] = r
+		}
+		noErr(t, tk.dir.WriteYAML(tk.dir.LayoutYAML(), tk.Layout))
+		noErr(t, tk.dir.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), taskdir.Seat{Role: "soldier", Harness: "writes", Gen: 1}))
+		noErr(t, os.Remove(tk.dir.Events()))
+		for _, ev := range []taskdir.Event{{Kind: taskdir.EventTaskStarted}, {Kind: taskdir.EventSeatLaunched, Seat: "reviewer-1", Harness: "reads"}} {
+			_, err := tk.dir.AppendEvent(ev)
+			noErr(t, err)
+		}
+		if sp, err := SpanOf(f.e, tk.ID, tk.UUID); err != nil || sp.Harness != want.Harness || sp.First != want.First || sp.Start.IsZero() {
+			t.Errorf("a hand-in role %v: span %+v, %v", handsIn, sp, err)
+		}
+	}
 	if sp, err := SpanOf(f.e, "t1", NewUUID()); sp != (Span{}) || err != nil {
 		t.Errorf("a run that never was has span %+v, %v", sp, err)
 	}

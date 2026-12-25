@@ -165,7 +165,7 @@ func TestWorkflows(t *testing.T) {
 	}
 	// What a step's task does now: its time and agent, what waits on the Human, and the way there.
 	noErr(t, os.MkdirAll(string(d.Seat("writer-1")), 0o700))
-	noErr(t, store.WriteYAML(d.Seat("writer-1").SeatYAML(), taskdir.Seat{Role: "writer", Gen: 1}))
+	noErr(t, store.WriteYAML(d.Seat("writer-1").SeatYAML(), taskdir.Seat{Role: "writer", Harness: "fake", Gen: 1}))
 	for _, ev := range []taskdir.Event{{Kind: taskdir.EventTaskStarted, Time: time.Now().Add(-125 * time.Minute)}, {Kind: taskdir.EventSeatLaunched, Seat: "writer-1", Harness: "fake"}} {
 		_, err := d.AppendEvent(ev)
 		noErr(t, err)

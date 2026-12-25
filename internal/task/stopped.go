@@ -662,10 +662,12 @@ func LoadRecord(e Env, name string) (*Task, error) {
 }
 
 // Span is when a run of a task started and ended, End zero while it is live, and the harness of
-// its first seat. It is empty for a run that has not started.
+// its hand-in seat, or with First, as no role hands in, of its first seat. It is empty for a run
+// that has not started.
 type Span struct {
 	Start, End time.Time
 	Harness    string
+	First      bool
 }
 
 // SpanOf is the Span of run uuid of task id, from its journal.
@@ -691,13 +693,23 @@ func SpanOf(e Env, id, uuid string) (sp Span, err error) {
 		}
 		sp.End = recs[i].At
 	}
+	seat := t.HandinSeat()
+	if sp.First = seat == ""; !sp.First {
+		st, serr := t.seat(seat)
+		if serr != nil && !errors.Is(serr, fs.ErrNotExist) {
+			return Span{}, serr
+		}
+		sp.Harness = st.Harness
+	}
 	page, err := t.dir.EventPage(0, 0, 2)
 	for _, ev := range page.Events {
 		switch ev.Kind {
 		case taskdir.EventTaskStarted:
 			sp.Start = ev.Time
 		case taskdir.EventSeatLaunched:
-			sp.Harness = ev.Harness
+			if sp.First {
+				sp.Harness = ev.Harness
+			}
 		}
 	}
 	return sp, err
