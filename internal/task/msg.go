@@ -670,6 +670,7 @@ func Inbox(e Env, id, uuid string, all, peek bool) ([]Message, error) {
 	if err != nil {
 		return nil, err
 	}
+	readRuns(e, boxes)
 	if uuid != "" && !peek {
 		release, err := holdRecord(e, id, boxes[0].dir)
 		if err != nil {
@@ -679,6 +680,28 @@ func Inbox(e Env, id, uuid string, all, peek bool) ([]Message, error) {
 		defer syncDoneMailIndex(e, id, string(boxes[0].dir))
 	}
 	return readInbox(e, boxes, all, peek)
+}
+
+// LookInbox is the lead's mail as Inbox peeks it for someone else, the Human at the workbench: it leaves
+// the rings of formula runs as they are.
+func LookInbox(e Env, id, uuid string, all bool) ([]Message, error) {
+	boxes, err := inboxDirs(e, id, uuid, true, false)
+	if err != nil {
+		return nil, err
+	}
+	return readInbox(e, boxes, all, true)
+}
+
+// readRuns counts each formula run of boxes as read by its lead, before they are read.
+func readRuns(e Env, boxes []inboxDir) {
+	for _, b := range boxes {
+		if string(b.dir) != e.Home.FormulaRuns(b.id) {
+			continue
+		}
+		if err := runRead(e.Home, b.id); err != nil {
+			e.warn(fmt.Sprintf("munsu may ring again for the mail of formula run %s: %v", b.id, err))
+		}
+	}
 }
 
 // PeekLead is message name of the lead's inbox as Inbox peeks it, or an error once it is acked.
@@ -764,6 +787,7 @@ func waitInbox(e Env, id, uuid string, all, peek bool, timeout, poll time.Durati
 			claim = claim || err != nil
 		}
 		if claim {
+			readRuns(e, boxes)
 			msgs, err := readInbox(e, boxes, all, peek)
 			msgs = append(kept, msgs...)
 			if err != nil || slices.ContainsFunc(msgs, func(m Message) bool { return !m.Acked && (!skip || !m.plugin) }) {

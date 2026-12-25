@@ -66,6 +66,8 @@ func TestConfig(t *testing.T) {
 		{"nonfinite budget", "projects: {p: {budget: {max_cost_usd: .nan}}}", "projects.p.budget"},
 		{"reset budget", "projects: {p: {budget: {max_cost_usd: 1, since: 2026-01-01T00:00:00Z}}}", ""},
 		{"zero max_load loads", "max_load: 0\n", ""},
+		{"negative run_rings refused", "defaults: {run_rings: -1}\n", "defaults.run_rings -1 is below 0; set how many unread rings munsu stops at, 0 for no ring"},
+		{"zero run_rings loads", "defaults: {run_rings: 0}\n", ""},
 		{"valid required_checks loads", "projects:\n  p:\n    required_checks:\n      - name: unit-tests\n        command: [go, test, ./...]\n        timeout: 30s\n", ""},
 		{"unknown required_checks key refused", "projects:\n  p:\n    required_checks:\n      - name: unit\n        cmd: [true]\n", "cmd is not a key in a required_checks entry"},
 		{"empty required_checks name refused", "projects:\n  p:\n    required_checks:\n      - name: \"\"\n        command: [true]\n", "not a valid check name"},

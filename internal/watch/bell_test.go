@@ -210,6 +210,50 @@ func TestRingGuards(t *testing.T) {
 	}
 }
 
+// TestRunRing: two formula runs and a task led from one pane are one ring there, behind the same
+// guards, and a host that cannot ring its lead gets one Notify.
+func TestRunRing(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, held     string
+		bare, task     bool
+		rings, notices int
+	}{
+		{name: "two runs", rings: 1},
+		{name: "two runs and a task", task: true, rings: 1, notices: 1},
+		{name: "held", held: "herdr reads its agent working"},
+		{name: "a host that cannot ring its lead", bare: true, notices: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			lh := &leadHost{fakeHost: f.host, lead: pane.LeadScreen{Held: tc.held, Lines: []string{"> "}}}
+			if !tc.bare {
+				f.w.e.Host = func(string) (pane.Host, error) { return lh, nil }
+			}
+			if tc.task {
+				f.start("t1", "")
+				noErr(t, os.WriteFile(filepath.Join(f.sd("t1", "lead").Inbox(), "m1"), taskdir.Message("t1/soldier-1", "t1/lead", false, []byte("x")), 0o600))
+			}
+			for range 2 {
+				id := task.NewUUID()
+				noErr(t, os.MkdirAll(f.w.e.Home.FormulaRuns(id), 0o700))
+				noErr(t, task.TellRun(f.w.e, id, "app", "lead:%1", 1, "x"))
+			}
+			for range 4 {
+				f.files()
+				f.clock = f.clock.Add(10 * time.Second)
+			}
+			if len(f.host.rings) != tc.rings || len(f.host.notifies) != tc.notices {
+				t.Fatalf("rings %v, notifies %v, logs %q; want %d and %d", f.host.rings, f.host.notifies, f.logs, tc.rings, tc.notices)
+			}
+			if owed, err := task.RunRings(f.w.e); err != nil || (len(owed) > 0) != (tc.held != "") {
+				t.Fatalf("owed %+v, %v", owed, err)
+			}
+		})
+	}
+}
+
 func TestLadder(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

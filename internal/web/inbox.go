@@ -143,7 +143,7 @@ func (s *server) leadInbox(w http.ResponseWriter, r *http.Request) {
 		t, err := task.Load(e, id)
 		v.Stopped = err != nil || t.UUID != uuid
 	}
-	msgs, err := task.Inbox(e, id, uuid, all, true)
+	msgs, err := task.LookInbox(e, id, uuid, all)
 	if err != nil {
 		s.inboxFail(w, r, e, v, back, err, ws)
 		return

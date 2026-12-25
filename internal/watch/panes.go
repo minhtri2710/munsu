@@ -1112,22 +1112,51 @@ type leadQuiet struct {
 // quiet is how long a lead pane shows one proven screen before its ring.
 const quiet = 10 * time.Second
 
+// leadMail is what one lead pane is rung for: the live root tasks led from it, and the formula runs
+// that owe it a ring.
+type leadMail struct {
+	lead  pane.Addr
+	tasks []*task.Task
+	runs  []task.RunRing
+	mail  [][]string // each task's unclaimed mail
+}
+
+// of names g in a log line, and id the task its line is forgotten with, "" for none.
+func (g *leadMail) of() (id, of string) {
+	if len(g.tasks) > 0 {
+		return g.tasks[0].ID, "task " + g.tasks[0].ID
+	}
+	return "", "formula run " + g.runs[0].ID
+}
+
 // leadPanes queues a ring of each lead pane, none while its last one is queued or runs, behind
 // the ring guards, for the mail no ring has claimed in the lead boxes of the live root tasks led
-// from it. It claims that mail before the ring, so a crash loses a ring and never doubles one. A
-// host that cannot ring its lead gives it Notify alone.
+// from it and of the formula runs. It claims that mail before the ring, so a crash loses a ring and
+// never doubles one. A host that cannot ring its lead gives it Notify alone.
 func (w *watcher) leadPanes(ts []*task.Task) {
-	groups := map[[2]string][]*task.Task{}
+	groups := map[[2]string]*leadMail{}
 	var keys [][2]string
+	group := func(host string, lead pane.Addr) *leadMail {
+		k := [2]string{host, lead.String()}
+		if groups[k] == nil {
+			keys, groups[k] = append(keys, k), &leadMail{lead: lead}
+		}
+		return groups[k]
+	}
 	for _, t := range ts {
 		if t.Parent != "" || t.Lead.IsZero() {
 			continue
 		}
-		k := [2]string{t.Host, t.Lead.String()}
-		if groups[k] == nil {
-			keys = append(keys, k)
-		}
-		groups[k] = append(groups[k], t)
+		g := group(t.Host, t.Lead)
+		g.tasks = append(g.tasks, t)
+	}
+	rings, err := task.RunRings(w.e)
+	if err != nil {
+		w.once("", key{"run rings", err.Error()}, err.Error())
+	}
+	for _, r := range rings {
+		g := group(r.Host, r.Lead)
+		g.runs = append(g.runs, r)
 	}
 	for _, k := range keys {
 		g := groups[k]
@@ -1140,13 +1169,27 @@ func (w *watcher) leadPanes(ts []*task.Task) {
 	}
 }
 
-// leadRing is leadPanes for tasks g, led from pane k: one read, then, once one proven screen has
-// shown for quiet, every task's claim, then one ring, each host call off mu. Anything unproven,
-// or a task of g stopped or replaced while the pane was read, types nothing, is not logged, and
-// starts the quiet time over.
-func (w *watcher) leadRing(k [2]string, g []*task.Task) {
-	t, now := g[0], w.sys.now()
-	ring, l, mail, ok := w.leadRead(g)
+// leadRing is leadPanes for g, led from pane k: one read, then, once one proven screen has
+// shown for quiet, every task's and run's claim, then one ring, each host call off mu. Anything
+// unproven, or a task of g stopped or replaced while the pane was read, types nothing, is not
+// logged, and starts the quiet time over.
+func (w *watcher) leadRing(k [2]string, g *leadMail) {
+	host, err := w.e.Host(k[0])
+	if err != nil {
+		return
+	}
+	if c := host.Can(); c.LeadRead == nil || c.LeadRing == nil {
+		// A task's mail has its own Notify.
+		if g.tasks = nil; w.leadClaim(g) {
+			w.off(func() {
+				err = host.Notify(g.lead, "munsu: unread messages for formula run "+g.runs[0].ID+"; run munsu inbox")
+			})
+			w.leadRang(g, err)
+		}
+		return
+	}
+	now := w.sys.now()
+	ring, l, ok := w.leadRead(host.Can(), g)
 	if !ok {
 		delete(w.leads, k)
 		return
@@ -1159,55 +1202,64 @@ func (w *watcher) leadRing(k [2]string, g []*task.Task) {
 		return
 	}
 	delete(w.leads, k)
-	claimed := false
-	for i, t := range g {
-		c, err := t.ClaimLead(mail[i])
+	if !w.leadClaim(g) {
+		return
+	}
+	w.off(func() { err = ring(g.lead, l) })
+	if !errors.Is(err, pane.ErrHeld) {
+		w.leadRang(g, err)
+	}
+}
+
+// leadClaim claims the mail of g, and reports whether it claimed any.
+func (w *watcher) leadClaim(g *leadMail) (claimed bool) {
+	for i, t := range g.tasks {
+		c, err := t.ClaimLead(g.mail[i])
 		if err != nil {
 			w.once(t.ID, key{"lead claim", t.ID}, fmt.Sprintf("claim the lead's mail of task %s: %v", t.ID, err))
 		}
 		claimed = claimed || c
 	}
-	if !claimed {
-		return
+	for _, r := range g.runs {
+		err := r.Claim(w.e)
+		if err != nil {
+			w.once("", key{"lead claim", r.ID}, fmt.Sprintf("claim the lead's mail of formula run %s: %v", r.ID, err))
+		}
+		claimed = claimed || err == nil
 	}
-	var err error
-	w.off(func() { err = ring(t.Lead, l) })
-	if err != nil && !errors.Is(err, pane.ErrHeld) {
-		w.once(t.ID, key{"lead ring", t.ID}, fmt.Sprintf("ring the lead's pane of task %s: %v", t.ID, err))
+	return claimed
+}
+
+func (w *watcher) leadRang(g *leadMail, err error) {
+	if id, of := g.of(); err != nil {
+		w.once(id, key{"lead ring", of}, fmt.Sprintf("ring the lead's pane of %s: %v", of, err))
 	}
 }
 
-// leadRead reads the pane of tasks g with each task's unclaimed mail; ok only when some mail is
-// unclaimed, the host can ring its lead, and its read holds nothing back: the lead waits for
-// input and the adapter of the agent there proves the composer empty.
-func (w *watcher) leadRead(g []*task.Task) (func(pane.Addr, pane.LeadScreen) error, pane.LeadScreen, [][]string, bool) {
-	t := g[0]
-	host, err := w.e.Host(t.Host)
-	if err != nil {
-		return nil, pane.LeadScreen{}, nil, false
-	}
-	c := host.Can()
-	if c.LeadRead == nil || c.LeadRing == nil {
-		return nil, pane.LeadScreen{}, nil, false
-	}
-	mail, unclaimed := make([][]string, len(g)), false
-	for i, t := range g {
-		mail[i], err = t.UnclaimedLead()
+// leadRead reads the pane of g, and each of its tasks' unclaimed mail; ok only when some mail is
+// unclaimed and its read holds nothing back: the lead waits for input and the adapter of the agent
+// there proves the composer empty.
+func (w *watcher) leadRead(c pane.Caps, g *leadMail) (func(pane.Addr, pane.LeadScreen) error, pane.LeadScreen, bool) {
+	unclaimed := len(g.runs) > 0
+	g.mail = make([][]string, len(g.tasks))
+	var err error
+	for i, t := range g.tasks {
+		g.mail[i], err = t.UnclaimedLead()
 		w.inboxErr(box{t, taskdir.Lead}, err)
-		unclaimed = unclaimed || len(mail[i]) > 0
+		unclaimed = unclaimed || len(g.mail[i]) > 0
 	}
 	if !unclaimed {
-		return nil, pane.LeadScreen{}, nil, false
+		return nil, pane.LeadScreen{}, false
 	}
 	var l pane.LeadScreen
-	w.off(func() { l, err = c.LeadRead(t.Lead) })
-	if err != nil {
-		w.once(t.ID, key{"lead read", t.ID}, fmt.Sprintf("read the lead's pane of task %s: %v", t.ID, err))
+	w.off(func() { l, err = c.LeadRead(g.lead) })
+	if id, of := g.of(); err != nil {
+		w.once(id, key{"lead read", of}, fmt.Sprintf("read the lead's pane of %s: %v", of, err))
 	}
-	if err != nil || l.Held != "" || slices.ContainsFunc(g, func(t *task.Task) bool { return !w.same(t) }) {
-		return nil, pane.LeadScreen{}, nil, false
+	if err != nil || l.Held != "" || slices.ContainsFunc(g.tasks, func(t *task.Task) bool { return !w.same(t) }) {
+		return nil, pane.LeadScreen{}, false
 	}
-	return c.LeadRing, l, mail, true
+	return c.LeadRing, l, true
 }
 
 func (w *watcher) alive(b box) (pane.Host, *taskdir.Seat, proc.Ident, proc.State) {
