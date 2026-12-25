@@ -49,8 +49,8 @@ type forkPlan struct {
 	baseBranch, baseSha string
 	// profile is the source's, whose applied layout the fork keeps.
 	profile string
-	seat                string
-	record              *taskdir.Seat
+	seat    string
+	record  *taskdir.Seat
 }
 
 func unforkable(why string) error {
