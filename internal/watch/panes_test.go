@@ -475,22 +475,25 @@ func TestPanes(t *testing.T) {
 			}
 		}
 	})
-	// A full poll the pane pass owes a seat whose light poll still runs is made on the next file
-	// pass, once.
+	// A full poll the pane pass owes a seat, whose light poll still runs or whose task's flock is
+	// held as its read ends, is made on the next file pass that takes the flock, once.
 	t.Run("a light poll that runs as the pane pass comes", func(t *testing.T) {
 		t.Parallel()
 		for _, tc := range []struct {
 			row    string
 			meets  bool // the pane pass comes while the light poll runs, not after it
+			held   bool // the flock is taken in the pane pass's read, of a seat no longer young
 			state  proc.State
 			next   time.Duration // from then to the next file pass
 			first  string        // the notice kind the lead has before that pass, "" for none
 			second string        // and after it
 		}{
-			{"a dialog is flagged on the next file pass", true, proc.Alive, filePoll, "", "attention"},
-			{"a dialog of a seat no longer young by then", true, proc.Alive, quick, "", "attention"},
-			{"an exit is told at once", true, proc.Dead, filePoll, "exit", "exit"},
-			{"the light poll is over", false, proc.Alive, filePoll, "attention", "attention"},
+			{"a dialog is flagged on the next file pass", true, false, proc.Alive, filePoll, "", "attention"},
+			{"a dialog of a seat no longer young by then", true, false, proc.Alive, quick, "", "attention"},
+			{"an exit is told at once", true, false, proc.Dead, filePoll, "exit", "exit"},
+			{"the light poll is over", false, false, proc.Alive, filePoll, "attention", "attention"},
+			{"a dialog read as the flock is held", false, true, proc.Alive, filePoll, "", "attention"},
+			{"an exit read as the flock is held", false, true, proc.Dead, filePoll, "", "exit"},
 		} {
 			f := newFixture(t)
 			f.host.start = f.clock
@@ -509,6 +512,23 @@ func TestPanes(t *testing.T) {
 					}
 				}}
 				f.files()
+			} else if tc.held {
+				f.advance(quick)
+				var lk *store.Lock
+				f.host.onRead = map[string]func(){"t1/soldier-1": func() {
+					var err error
+					if lk, err = store.TryLockTasks(f.e.Home, []string{"t1"}); err != nil {
+						t.Error(err)
+					}
+				}}
+				f.panes()
+				f.host.onRead = map[string]func(){"t1/soldier-1": func() { t.Errorf("%s: a poll while the flock is held", tc.row) }}
+				for range 3 {
+					f.advance(filePoll)
+					f.files()
+				}
+				f.host.onRead = nil
+				lk.Unlock()
 			} else {
 				f.files()
 				f.panes()
@@ -820,6 +840,74 @@ func TestPanes(t *testing.T) {
 				if v := f.read(f.sd("t1", "reviewer-1.r1").Verdict()); v != tc.verdict || tc.notice != "" && !has(tc.notice) || tc.absent != "" && has(tc.absent) {
 					t.Fatalf("verdict %q, want %q; lead %v", v, tc.verdict, lead)
 				}
+			})
+		}
+	})
+	// review_timeout counts the time the machine was awake.
+	t.Run("a sleep in an open round", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			row   string
+			do    func(f *fixture, open func())
+			moved time.Duration // of the round file's mtime
+			left  time.Duration // from then to review_timeout
+		}{
+			{"a sleep, or the clock set forward", func(f *fixture, _ func()) { f.sleep(8 * time.Hour) }, 8 * time.Hour, 35 * time.Minute},
+			{"short sleeps", func(f *fixture, _ func()) {
+				for range 60 {
+					f.sleep(50 * time.Second)
+					f.files()
+				}
+			}, 50 * time.Minute, 35 * time.Minute},
+			{"the clock set back", func(f *fixture, _ func()) { f.sleep(-time.Hour) }, 0, 95 * time.Minute},
+			{"a round opened after the sleep", func(f *fixture, open func()) { f.sleep(8 * time.Hour); open() }, 0, 45 * time.Minute},
+			{"a round opened after the clock was set back", func(f *fixture, open func()) { f.sleep(-time.Hour); open() }, 0, 45 * time.Minute},
+			{"the flock held in the first passes after it", func(f *fixture, _ func()) {
+				f.sleep(8 * time.Hour)
+				lk, err := store.TryLockTasks(f.e.Home, []string{"t1"})
+				noErr(t, err)
+				f.files()
+				f.panes()
+				lk.Unlock()
+			}, 8 * time.Hour, 35 * time.Minute},
+			{"a new watcher once it is counted", func(f *fixture, _ func()) {
+				f.sleep(8 * time.Hour)
+				f.files()
+				f.w = newWatcher(context.Background(), f.e, f.sys)
+			}, 8 * time.Hour, 35 * time.Minute},
+		} {
+			t.Run(tc.row, func(t *testing.T) {
+				t.Parallel()
+				f := newFixture(t)
+				f.start("t1", "")
+				f.handIn("t1")
+				f.files()
+				open := func() { noErr(t, os.Chtimes(f.dir("t1").Round(), f.clock, f.clock)) }
+				open()
+				f.advance(10 * time.Minute)
+				f.files()
+				opened := func() time.Time {
+					at, err := f.dir("t1").RoundOpened()
+					noErr(t, err)
+					return at
+				}
+				was := opened()
+				tc.do(f, func() { open(); was = f.clock })
+				verdict := func(when, want string) {
+					t.Helper()
+					f.panes()
+					if v := f.read(f.sd("t1", "reviewer-1.r1").Verdict()); v != want {
+						t.Fatalf("%s: verdict %q, want %q", when, v, want)
+					}
+				}
+				verdict("after it", "")
+				if got := opened().Sub(was); got != tc.moved {
+					t.Fatalf("the round's start moved %s, want %s", got, tc.moved)
+				}
+				f.advance(tc.left - time.Second)
+				verdict("before review_timeout", "")
+				f.advance(time.Second)
+				verdict("at review_timeout", "ABSENT review_timeout\n")
 			})
 		}
 	})

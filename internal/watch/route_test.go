@@ -2919,6 +2919,171 @@ func TestNoticeHook(t *testing.T) {
 	}
 }
 
+// A notice whose write failed is posted by a later file pass of the same watcher, once, and its
+// hook runs once; it is dropped with its task, or once its box's round ended.
+func TestNoticeUnsent(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		row, seat string
+		then      func(f *fixture)
+		linked    bool
+	}{
+		{"its inbox is writable again", taskdir.Lead, func(*fixture) {}, true},
+		{"its task stopped", taskdir.Lead, func(f *fixture) { f.stopped("t1") }, false},
+		{"another task at its id", taskdir.Lead, func(f *fixture) {
+			tree := f.seat("t1", "soldier-1").Tree.Path
+			f.stopped("t1")
+			git(f.t, f.primary, "worktree", "remove", "--force", tree)
+			git(f.t, f.primary, "branch", "-D", "munsu/t1-soldier-1")
+			f.start("t1", "")
+		}, false},
+		{"its reader's round ended", "reviewer-1.r1", func(f *fixture) {
+			f.vote("t1", "reviewer-1.r1", "PASS")
+			f.vote("t1", "reviewer-2.r1", "PASS")
+			f.files()
+		}, false},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			dir := f.plugin("pager", "notice", nil)
+			tk := f.start("t1", "")
+			if tc.seat != taskdir.Lead {
+				f.handIn("t1")
+			}
+			f.files()
+			// A request whose act still runs is neither replayed nor refused meanwhile.
+			req := filepath.Join(f.sd("t1", "soldier-1").Req(), m1+".yaml")
+			noErr(t, errors.Join(os.MkdirAll(filepath.Dir(req), 0o700), store.WriteYAML(req, consumed{Request: "spawn: soldier\n", Acting: true})))
+			in, k := f.sd("t1", tc.seat).Inbox(), f.nk(task.NoticeExit, "t1", "soldier-1", 1)
+			noErr(t, errors.Join(os.MkdirAll(in, 0o700), os.Chmod(in, 0o500)))
+			f.w.notice(box{tk, tc.seat}, k, "seat exited")
+			for range 3 {
+				f.files()
+			}
+			if n := len(slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, k.String()) })); n != 1 || slices.Contains(f.inbox("t1", tc.seat), k.String()) {
+				t.Fatalf("while unwritable: %d logs %q, inbox %v", n, f.logs, f.inbox("t1", tc.seat))
+			}
+			tc.then(f)
+			record := taskdir.Dir(f.e.Home.Done(taskdir.RecordName("t1", 1700000000))).Seat(tc.seat).Inbox()
+			for _, p := range []string{in, record} {
+				if err := os.Chmod(p, 0o700); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					t.Fatal(err)
+				}
+			}
+			for range 3 {
+				f.files()
+			}
+			linked := exists(filepath.Join(in, k.String())) || exists(filepath.Join(record, k.String()))
+			calls, _ := os.ReadFile(filepath.Join(dir, "notice.all"))
+			want := map[bool]int{true: 1}[tc.linked]
+			if linked != tc.linked || strings.Count(string(calls), "/notice/"+k.String()+"\"") != want || len(f.w.unsent) != 0 {
+				t.Fatalf("linked %t, hook calls %s, kept %v", linked, calls, f.w.unsent)
+			}
+			if tc.linked && !exists(req) {
+				t.Fatal("the request in flight was answered")
+			}
+		})
+	}
+}
+
+// A queued start that fails has no task whose inbox could hold a notice, so its lead's pane is told
+// once, by this watcher or the next.
+func TestQueuedStartFails(t *testing.T) {
+	t.Parallel()
+	for _, gone := range []bool{true, false} {
+		f := newFixture(t)
+		f.start("t1", "")
+		noErr(t, os.WriteFile(f.e.Home.Layouts("own.yaml"), []byte(strings.Replace(poll, "poll", "own", 1)), 0o600))
+		q, err := task.Start(context.Background(), f.e, task.StartOpts{ID: "t2", Brief: "x", Project: "p", Layout: "own", After: []string{"t1"}})
+		if err != nil || q.Queued == nil {
+			t.Fatalf("start did not queue: %+v, %v", q, err)
+		}
+		if gone {
+			noErr(t, os.Remove(f.e.Home.Layouts("own.yaml")))
+		}
+		_, err = task.Stop(context.Background(), f.e, "t1", task.StopOpts{})
+		noErr(t, err)
+		f.files()
+		f.files()
+		f.w = newWatcher(context.Background(), f.e, f.sys)
+		f.files()
+		told := slices.DeleteFunc(slices.Clone(f.host.notes), func(n string) bool { return !strings.Contains(n, "queued task t2 did not start") })
+		if want := map[bool]int{true: 1}[gone]; len(told) != want || exists(f.path("t2")) == gone {
+			t.Fatalf("layout gone %t: told %q, want %d; logs %q", gone, told, want, f.logs)
+		}
+	}
+}
+
+// A watcher that died once seat.yaml held a flag, before its notice, left what these rows write;
+// the next one tells it.
+func TestFlagUntold(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		row, seat string
+		then      func(f *fixture, k string)
+		told      bool
+	}{
+		{"a flag never told", "soldier-1", func(*fixture, string) {}, true},
+		{"a reader's, its absence not counted yet", "reviewer-1.r1", func(*fixture, string) {}, true},
+		{"a flag whose saved screen cannot be read", "soldier-1", func(f *fixture, _ string) {
+			p := f.sd("t1", "soldier-1").Screen()
+			noErr(f.t, errors.Join(os.Remove(p), os.Mkdir(p, 0o700)))
+		}, true},
+		{"a flag with no saved screen", "soldier-1", func(f *fixture, _ string) { noErr(f.t, os.Remove(f.sd("t1", "soldier-1").Screen())) }, true},
+		{"a flag told and acked", "soldier-1", func(f *fixture, k string) {
+			sd := f.sd("t1", taskdir.Lead)
+			noErr(f.t, errors.Join(os.WriteFile(filepath.Join(sd.Inbox(), k), []byte("told"), 0o600), os.WriteFile(filepath.Join(sd.Ack(), k), nil, 0o600)))
+		}, false},
+		{"a flag cleared since", "soldier-1", func(f *fixture, _ string) {
+			st := f.seat("t1", "soldier-1")
+			st.ClearAttention()
+			noErr(f.t, store.WriteYAML(f.sd("t1", "soldier-1").SeatYAML(), st))
+		}, false},
+		{"a seat restarted since", "soldier-1", func(f *fixture, _ string) {
+			noErr(f.t, task.Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""))
+		}, false},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.start("t1", "")
+			f.handIn("t1")
+			f.files()
+			sd, st := f.sd("t1", tc.seat), f.seat("t1", tc.seat)
+			st.SetAttention("trust_gate", f.clock, "")
+			lead := f.sd("t1", taskdir.Lead)
+			noErr(t, errors.Join(os.MkdirAll(lead.Inbox(), 0o700), os.MkdirAll(lead.Ack(), 0o700), store.WriteYAML(sd.SeatYAML(), st), os.WriteFile(sd.Screen(), []byte("TRUST?\n"), 0o600)))
+			k := f.key("attention", "t1", tc.seat, st.Gen, f.clock.UnixNano())
+			tc.then(f, k)
+			f.w = newWatcher(context.Background(), f.e, f.sys)
+			f.w.log = func(l string) { f.logs = append(f.logs, l) }
+			f.files()
+			f.files()
+			n := slices.DeleteFunc(f.inbox("t1", taskdir.Lead), func(n string) bool { return !strings.HasPrefix(n, "attention_") })
+			if tc.told {
+				if !slices.Equal(n, []string{k}) {
+					t.Fatalf("lead %v, want %s", n, k)
+				}
+				want, not := []string{"seat t1/" + tc.seat + " is blocked: fake shows trust_gate.", "TRUST?"}, []string(nil)
+				if f.read(sd.Screen()) == "" {
+					want, not = want[:1], []string{"[screen;"}
+				}
+				f.notice("t1", k, want, not)
+				logged := slices.ContainsFunc(f.logs, func(l string) bool { return strings.HasPrefix(l, "read the saved screen of t1/"+tc.seat) })
+				if logged != strings.Contains(tc.row, "cannot be read") {
+					t.Fatalf("logs %q", f.logs)
+				}
+			} else if u := f.unacked("t1", taskdir.Lead); slices.ContainsFunc(u, func(n string) bool { return strings.HasPrefix(n, "attention_") }) || slices.Contains(n, k) && f.read(filepath.Join(lead.Inbox(), k)) != "told" {
+				t.Fatalf("lead %v, unacked %v", n, u)
+			}
+			if v := f.read(sd.Verdict()); (tc.seat != "soldier-1") != (v == "ABSENT attention_required trust_gate\n") {
+				t.Fatalf("verdict %q", v)
+			}
+		})
+	}
+}
+
 // The hook's quarantine write waits on the config lock the test holds, so the reload lands
 // while the hook is in flight; -race flags a hook that reads w.e.Plugins itself.
 func TestNoticeHookHost(t *testing.T) {

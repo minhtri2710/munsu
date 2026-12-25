@@ -259,18 +259,24 @@ func (w *watcher) uncertainLaunch(t *task.Task, s string, st *taskdir.Seat, read
 	}
 }
 
+// ranTo is now less the time the machine slept since run id started, as far as this watcher saw.
+func (w *watcher) ranTo(id proc.Ident) time.Time {
+	return w.sys.now().Add(-slept(id.Start, w.napped()))
+}
+
 // linger ends run id, of generation gen, of headless writer s or final headless reader s once it
-// has run for review_timeout from its own start, whatever round opened since. It acquires the
-// task flock around the check and kill so it never races with a concurrent Restart or Collect; a
-// seat that moved on to another run since is left alone.
+// has run for review_timeout from its own start, not counting the machine's sleep, whatever round
+// opened since. It acquires the task flock around the check and kill so it never races with a
+// concurrent Restart or Collect; a seat that moved on to another run since is left alone.
 func (w *watcher) linger(t *task.Task, s string, gen int, id proc.Ident) {
-	if w.sys.now().Before(t.RunDue(id)) {
+	due := func(t *task.Task) bool { return !w.ranTo(id).Before(t.RunDue(id)) }
+	if !due(t) {
 		return
 	}
 	w.job(t.UUID, key{"linger", seatTag(t, s)}, func() {
 		w.locked(w.ctx, t, func(t *task.Task) {
 			st, now, err := w.seatDir(t, s).ReadSeat()
-			if err != nil || st.Gen != gen || !sameRun(gen, id, st.Gen, now) {
+			if err != nil || st.Gen != gen || !sameRun(gen, id, st.Gen, now) || !due(t) {
 				return
 			}
 			e := w.e
@@ -382,7 +388,7 @@ func (w *watcher) written(t *task.Task, s string, st *taskdir.Seat, id proc.Iden
 	if w.handins(t, s); w.pending(t, s) {
 		return
 	}
-	why, err := t.WriterEnd(s, st.Gen, id, w.sys.now())
+	why, err := t.WriterEnd(s, st.Gen, id, w.ranTo(id))
 	switch {
 	case err != nil:
 		w.once(t.ID, key{"answered", seatTag(t, s)}, fmt.Sprintf("%s: read its hand-in answers: %v", seatTag(t, s), err))
@@ -400,11 +406,15 @@ func (w *watcher) pending(t *task.Task, s string) bool {
 	return err != nil && !errors.Is(err, fs.ErrNotExist) || len(ents) > 0 || exists(w.seatDir(t, s).Done())
 }
 
-// headlessEnd keeps that headless seat s's run ended, as a pane seat's exit, and tells the lead
-// why with the end of its output, unless the round counts a reader absent now.
+// headlessEnd tells the lead why headless seat s's run ended, with the end of its output, then
+// keeps the end, as a pane seat's exit: an end whose notice is not written yet is not kept, so a
+// later pass, or the next watcher, tells it. A reader the round counts absent now is only kept.
 func (w *watcher) headlessEnd(t *task.Task, s string, st *taskdir.Seat, why string, tail []string) {
 	reader := t.Layout.Roles[st.Role].Access == layout.AccessRead
-	if !w.keep(t, s, st.Gen, taskdir.ExitedOwn) || reader && w.lapsed(t, s, "exit") {
+	if reader && w.overdue(t) {
+		if w.keep(t, s, st.Gen, taskdir.ExitedOwn) {
+			w.lapsed(t, s, "exit")
+		}
 		return
 	}
 	tag, what := seatTag(t, s), "verdict"
@@ -412,5 +422,9 @@ func (w *watcher) headlessEnd(t *task.Task, s string, st *taskdir.Seat, why stri
 		what = "hand-in"
 	}
 	text := fmt.Sprintf("headless seat %s ended with no %s: %s.", tag, what, why) + task.Evidence(tail) + "\n" + w.e.RestartStep(t, s, "Restart it with munsu restart "+tag)
-	w.toLead(t, t.NoticeKey(task.NoticeExit, s, st.Gen), text)
+	k := t.NoticeKey(task.NoticeExit, s, st.Gen)
+	w.toLead(t, k, text)
+	if lb, err := w.leadBox(t); err != nil || !w.unposted(lb, k) {
+		w.keep(t, s, st.Gen, taskdir.ExitedOwn)
+	}
 }

@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -16,8 +17,8 @@ import (
 
 // TestWatchWakeLatency verifies that on Darwin the real kqueue waker wakes the watcher in <100ms
 // when store.WakeWatch is called, rather than waiting the full 1s filePoll.
+// It is not parallel: it times the watcher, not the package's other tests.
 func TestWatchWakeLatency(t *testing.T) {
-	t.Parallel()
 	f := newFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -74,8 +75,8 @@ func TestWatchWakeLatency(t *testing.T) {
 
 	// Drop a message in soldier-1's outbox directed to lead, then nudge WatchWake.
 	out := f.sd("t1", "soldier-1").Outbox()
-	msg := filepath.Join(out, "m1")
-	noErr(t, os.WriteFile(msg, []byte("to: lead\n\nhi\n"), 0o600))
+	msg := filepath.Join(out, m1)
+	noErr(t, os.WriteFile(msg, []byte("to: t1/lead\n\nhi\n"), 0o600))
 	wakeStart := time.Now()
 	store.WakeWatch(f.e.Home)
 	testwait.Until(t, 100*time.Millisecond, 2*time.Millisecond, func() bool {
@@ -83,6 +84,9 @@ func TestWatchWakeLatency(t *testing.T) {
 	}, "watcher did not wake and route outbox within 100ms")
 	if d := time.Since(wakeStart); d >= 100*time.Millisecond {
 		t.Fatalf("watcher took %s to wake and route, want <100ms", d)
+	}
+	if lead := f.inbox("t1", "lead"); !slices.Contains(lead, m1) {
+		t.Fatalf("lead's inbox %v, want %s routed to it", lead, m1)
 	}
 
 	// Flock contention retry: if a pass skips a task because its flock is held, the watcher

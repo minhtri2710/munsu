@@ -226,7 +226,9 @@ func (w *watcher) poll(k *task.Task, s string, full bool) {
 		})
 	}
 	kill := false
-	w.try(k, func(t *task.Task) { kill = w.polled(t, s, full, r) })
+	if !w.try(k, func(t *task.Task) { kill = w.polled(t, s, full, r) }) && full {
+		w.owed[tag] = true
+	}
 	if kill {
 		w.off(func() { err = host.Kill(at, id) })
 		if err != nil && !errors.Is(err, pane.ErrMismatch) {
@@ -427,8 +429,12 @@ func (w *watcher) lapsed(t *task.Task, s, why string) bool {
 	return true
 }
 
-// overdue reports t's open round past review_timeout; a round file that cannot be read is not.
+// overdue reports t's open round past review_timeout; a round file that cannot be read, or that
+// is owed the machine's sleep, is not. The caller holds the flock.
 func (w *watcher) overdue(t *task.Task) bool {
+	if !w.payRound(t) {
+		return false
+	}
 	due, err := t.RoundDue()
 	return err == nil && !w.sys.now().Before(due)
 }
@@ -470,11 +476,7 @@ func (w *watcher) exited(t *task.Task, s string, st *taskdir.Seat, a *harness.Ad
 	if err == nil && len(rd.Lines) > 0 {
 		w.save(t, s, rd)
 	} else {
-		data, err := store.ReadNoFollow(w.seatDir(t, s).Screen(), 1<<20)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			w.log(fmt.Sprintf("read the saved screen of %s: %v; its exit notice shows no last screen", seatTag(t, s), err))
-		}
-		last = strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+		last = w.savedScreen(t, s, "exit")
 	}
 	if code, ok := a.Attention(last, harness.Window{Exited: true}); ok {
 		w.attention(t, s, st, code, last, why)
@@ -524,6 +526,23 @@ func (w *watcher) save(t *task.Task, s string, rd pane.Screen) {
 func (w *watcher) attention(t *task.Task, s string, st *taskdir.Seat, code string, screen []string, exited string) bool {
 	st.SetAttention(code, w.sys.now(), screenHash(screen))
 	recorded := w.saveSeat(t, s, st)
+	w.tellFlag(t, s, st, code, screen, exited, recorded)
+	return recorded
+}
+
+// savedScreen is the screen last saved of seat s, for its notice of kind what; one that cannot be
+// read is logged and shows nothing.
+func (w *watcher) savedScreen(t *task.Task, s, what string) []string {
+	data, err := store.ReadNoFollow(w.seatDir(t, s).Screen(), 1<<20)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		w.log(fmt.Sprintf("read the saved screen of %s: %v; its %s notice shows no last screen", seatTag(t, s), err, what))
+	}
+	return strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+}
+
+// tellFlag is attention once seat.yaml recorded the code, or could not. Told again, as by
+// leftovers, it posts nothing new.
+func (w *watcher) tellFlag(t *task.Task, s string, st *taskdir.Seat, code string, screen []string, exited string, recorded bool) {
 	tag := seatTag(t, s)
 	head, restart := fmt.Sprintf("seat %s is blocked: %s shows %s.", tag, st.Harness, code), "munsu restart "+tag
 	switch exited {
@@ -586,7 +605,6 @@ func (w *watcher) attention(t *task.Task, s string, st *taskdir.Seat, code strin
 	if read {
 		w.absent(t, s, "attention_required "+code)
 	}
-	return recorded
 }
 
 func (w *watcher) answered(t *task.Task, s string, st *taskdir.Seat) {
@@ -726,9 +744,26 @@ const (
 	wait ringState = iota
 	rang
 	busy
-	typed // someone typed in its pane: the host held the ring
+	typed  // someone typed in its pane: the host held the ring
+	dialog // an attention code shows on its idle screen
+	unsure // its host cannot tell whether it runs
+	unread
+	unrung
+	unloaded
 	dead
 )
+
+// holds is, for each state a lasting hold of a seat's rings is told in, why no ring goes and
+// when one will. A seat never seen ready has none: NoticeStuck tells it.
+var holds = map[ringState][2]string{
+	busy:     {"it stayed busy", "it is free"},
+	typed:    {"someone is typing in its pane", "it is free"},
+	dialog:   {"its screen looks like a dialog, where munsu types nothing", "it no longer does"},
+	unsure:   {"munsu cannot tell whether it still runs", "it can"},
+	unread:   {"munsu cannot read its pane", "it can"},
+	unrung:   {"its host fails the ring", "one goes through"},
+	unloaded: {"its harness file does not load", "it does"},
+}
 
 func (w *watcher) doorbells(t *task.Task, ps *pass) {
 	var boxes []box
@@ -838,8 +873,11 @@ func (w *watcher) doorbell(b box) {
 		case b.t.NewRound(b.seat):
 			again = "; its mail is not carried to a new round, so send it again to the new round's reader; "
 		}
-		w.undelivered(b, "rung "+ringCount+" without an ack; munsu keeps them queued and rings the seat again only once new mail comes, a hold on it ends or the watcher restarts"+again+step, s == proc.Alive, task.NoticeUndelivered)
-		bl.rings++
+		if w.undelivered(b, "rung "+ringCount+" without an ack; munsu keeps them queued and rings the seat again only once new mail comes, a hold on it ends or the watcher restarts"+again+step, s == proc.Alive, task.NoticeUndelivered) {
+			bl.rings++
+		} else {
+			bl.next = w.undel[b.addr()].Add(time.Hour)
+		}
 		return
 	}
 	rs := w.ring(b, bl.rings == 0 && bl.steer)
@@ -860,18 +898,19 @@ func (w *watcher) doorbell(b box) {
 			if !ok {
 				return
 			}
-			w.undelivered(b, why+"; "+w.waits(b), false, task.NoticeUndelivered)
+			if !w.undelivered(b, why+"; "+w.waits(b), false, task.NoticeUndelivered) {
+				bl.next = w.undel[b.addr()].Add(time.Hour)
+				return
+			}
 		}
 		bl.rings = rings + 1
-	case busy, typed:
+	default:
 		// A ring ends the busy spell, and so does an ack of every mail that came before the rest if
 		// the rest came after the last ring; the spell is next read when the re-ring is due, reRing
 		// after a ring.
-		if since, rung, start := bl.wait(); start.After(bl.told) && w.sys.now().Sub(start) >= t.Layout.Watch.SilentAfter {
-			why := "it stayed busy"
-			if rs == typed {
-				why = "someone is typing in its pane"
-			}
+		h, held := holds[rs]
+		if since, rung, start := bl.wait(); held && start.After(bl.told) && w.sys.now().Sub(start) >= t.Layout.Watch.SilentAfter {
+			why, until := h[0], h[1]
 			waited := w.sys.now().Sub(since).Round(time.Second).String()
 			if rung == 0 {
 				why += ", and munsu has waited to ring it for " + waited
@@ -882,11 +921,9 @@ func (w *watcher) doorbell(b box) {
 				}
 				why += "; it was rung " + times + " without an ack, and its oldest mail has waited " + waited
 			}
-			w.undelivered(b, why+"; munsu keeps them queued and rings the seat once it is free, so do not send them again", true, task.NoticeUndeliveredHeld)
+			w.undelivered(b, why+"; munsu keeps them queued and rings the seat once "+until+", so do not send them again", true, task.NoticeUndeliveredHeld)
 			bl.told = start
 		}
-		fallthrough
-	default:
 		bl.next = w.sys.now().Add(panePoll)
 	}
 }
@@ -1016,7 +1053,7 @@ func (w *watcher) ring(b box, steer bool) ringState {
 	case s == proc.Dead:
 		return dead
 	case s == proc.Unknown:
-		return wait
+		return unsure
 	}
 	sn := w.seen[seenKey(b.addr(), st.Gen)]
 	hs, stamp := w.hookState(t, b.seat, st.Gen, sn)
@@ -1044,12 +1081,23 @@ func (w *watcher) ring(b box, steer bool) ringState {
 		return again
 	}
 	if !r.rings() {
+		switch {
+		case hold != wait || st.Attention != "":
+		case err != nil:
+			return unloaded
+		case rerr != nil:
+			return unread
+		case r.shows:
+			return dialog
+		}
 		return hold
 	}
 	w.off(func() { err = host.Ring(pane.SeatAddr(b.addr()), id) })
 	switch {
 	case errors.Is(err, pane.ErrHeld):
 		return typed
+	case err != nil && hold == wait:
+		return unrung
 	case err != nil:
 		return hold
 	}
@@ -1178,17 +1226,21 @@ func (w *watcher) alive(b box) (pane.Host, *taskdir.Seat, proc.Ident, proc.State
 
 // undelivered escalates b's unacked mail to its task's lead, up the tree, never back to the
 // same seat, naming that mail and its senders. The ladder's last word, kind NoticeUndelivered,
-// goes at most once per seat per hour. NoticeUndeliveredEnded, for a seat that ended, names the
-// mail as never read and where it is; it and NoticeUndeliveredHeld, for mail a busy or
-// typed-in seat keeps waiting, go past the hour under their own key, and held starts no hour,
+// goes at most once per seat per hour: one the hour holds back reports false, and is due
+// again at the hour's end. NoticeUndeliveredEnded, for a seat that ended, names the
+// mail as never read and where it is; it and NoticeUndeliveredHeld, for mail a seat
+// no ring reaches keeps waiting, go past the hour under their own key, and held starts no hour,
 // so it never hides the ladder's later word on the same mail and generation.
-func (w *watcher) undelivered(b box, why string, live bool, kind task.NoticeKind) {
-	if last, ok := w.undel[b.addr()]; b.seat == taskdir.Lead || kind == task.NoticeUndelivered && ok && w.sys.now().Sub(last) < time.Hour {
-		return
+func (w *watcher) undelivered(b box, why string, live bool, kind task.NoticeKind) bool {
+	if b.seat == taskdir.Lead {
+		return true
+	}
+	if last, ok := w.undel[b.addr()]; kind == task.NoticeUndelivered && ok && w.sys.now().Sub(last) < time.Hour {
+		return false
 	}
 	lb, err := w.leadBox(b.t)
 	if err != nil || lb.addr() == b.addr() {
-		return
+		return true
 	}
 	if kind != task.NoticeUndeliveredHeld {
 		w.undel[b.addr()] = w.sys.now()
@@ -1214,4 +1266,5 @@ func (w *watcher) undelivered(b box, why string, live bool, kind task.NoticeKind
 		rest = append(rest, start.UnixNano())
 	}
 	w.notice(lb, b.t.NoticeKey(kind, b.seat, rest...), msg)
+	return true
 }
