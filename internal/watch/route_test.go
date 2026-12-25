@@ -20,7 +20,6 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
-	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -828,7 +827,7 @@ func TestRequestRefusals(t *testing.T) {
 		{"over 64 KiB", captain, name, validReq + "#" + strings.Repeat("x", taskdir.MaxRequest-len(validReq)) + "\n", "over 65536 bytes", false, nil, ""},
 		{"at 64 KiB", captain, name, validReq + "#" + strings.Repeat("x", taskdir.MaxRequest-len(validReq)-2) + "\n", "", false, nil, ""},
 		{"unknown field", captain, name, validReq + "bogus: 1\n", "field bogus not found", false, nil, ""},
-		{"unknown kind", captain, name, "kind: grow\n", `kind "grow" is not spawn, start, manage or plan`, false, nil, ""},
+		{"unknown kind", captain, name, "kind: grow\n", `kind "grow" is not spawn, start or manage`, false, nil, ""},
 		{"missing grant", soldier, name, "kind: manage\nverb: stop\ntarget: gk\n", "role soldier may not manage stop on task gk", false, nil, ""},
 		{"retire of a seat of its own task", soldier, name, "kind: manage\nverb: stop\ntarget: kid\nseat: soldier-2\n", "role soldier may not manage stop on task kid, and only the lead retires a seat of task kid", false, nil, ""},
 		{"retire of a seat of its own task under the grant", captain, name, "kind: manage\nverb: stop\ntarget: boss\nseat: captain-2\n", "task boss does not descend from boss/captain-1, and only the lead retires a seat of task boss", false, nil, ""},
@@ -3558,77 +3557,4 @@ func TestRecoverDoneIndex(t *testing.T) {
 			t.Fatalf("unexpected logs: %q", f.logs)
 		}
 	})
-}
-
-func TestPlanRequest(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	noErr(t, os.WriteFile(f.e.Home.Layouts("sup.yaml"), []byte("name: sup\nstanding: true\nroles:\n  planner: {harness: fake, count: 1, access: none, prompt: soldier.md, can_plan: true}\n"), 0o600))
-	sup := f.start("sup-p", "sup")
-	f.start("boss", "stand")
-	n := 0
-	ask := func(id, seat, body string) string {
-		t.Helper()
-		n++
-		name := fmt.Sprintf("%08x-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml", n)
-		noErr(t, os.WriteFile(filepath.Join(f.sd(id, seat).ReqIn(), name), []byte("kind: plan\n"+body), 0o600))
-		f.files()
-		f.w.jobs.Wait()
-		var c consumed
-		noErr(t, store.ReadYAML(taskdir.Answered(filepath.Join(f.sd(id, seat).Req(), name)), 1<<20, &c))
-		return c.Result
-	}
-	const write = "do: write\ngoal: ship it\ntext: \"steps: [{id: a, brief: x}]\"\n"
-	r := ask("sup-p", "planner-1", write)
-	name, digest, ok := strings.Cut(strings.TrimPrefix(r, "planned "), " digest ")
-	d, err := formula.Load(f.e.Home, name)
-	if !ok || err != nil || d.Digest != digest || d.Plan.Project != "p" || *d.Plan.By != (formula.Supervisor{Task: "sup-p", UUID: sup.UUID, Seat: "planner-1"}) {
-		t.Fatalf("write answered %q; plan %+v, %v", r, d.Plan, err)
-	}
-	run := "do: run\nname: " + name + "\ndigest: "
-	for _, tc := range []struct{ name, id, seat, body, want string }{
-		{"a seat with no can_plan", "boss", "captain-1", write, "refused: role captain may not plan"},
-		{"neither write nor run", "sup-p", "planner-1", "do: retry\nname: " + name + "\n", "refused: a plan request is do: write"},
-		{"a run with no digest", "sup-p", "planner-1", "do: run\nname: " + name + "\n", "refused: a plan request is do: write"},
-		{"a run at a digest the plan does not have", "sup-p", "planner-1", run + strings.Repeat("0", 64) + "\n", "refused: "},
-		{"a field no plan request has", "sup-p", "planner-1", write + "project: q\n", "refused: "},
-		{"steps Parse refuses", "sup-p", "planner-1", "do: write\ngoal: g\ntext: \"steps: [{id: a, brief: x, kind: approval}]\"\n", "refused: the steps do not read as a plan"},
-	} {
-		if r := ask(tc.id, tc.seat, tc.body); !strings.HasPrefix(r, tc.want) {
-			t.Fatalf("%s: answered %q, want %q", tc.name, r, tc.want)
-		}
-	}
-	if _, n, err := formula.Runs(f.e, 1); err != nil || n != 0 {
-		t.Fatalf("%d runs after the refusals, %v", n, err)
-	}
-	want := "planned run " + d.Plan.ID + " of " + name
-	if r := ask("sup-p", "planner-1", run+digest+"\n"); r != want {
-		t.Fatalf("run answered %q, want %q", r, want)
-	}
-	// A second yes, or a replay, finds the plan's one run.
-	if r := ask("sup-p", "planner-1", run+digest+"\n"); r != want+", which already ran" {
-		t.Fatalf("second run answered %q", r)
-	}
-	if _, n, err := formula.Runs(f.e, 1); err != nil || n != 1 {
-		t.Fatalf("%d runs, %v", n, err)
-	}
-	// The Human switches supervisors: the id is free after a stop, and the new seat, another
-	// run of the task under another layout, neither revises nor runs the old one's plan.
-	r = ask("sup-p", "planner-1", write)
-	old, digest, _ := strings.Cut(strings.TrimPrefix(r, "planned "), " digest ")
-	if _, err := task.Stop(context.Background(), f.e, "sup-p", task.StopOpts{}); err != nil {
-		t.Fatal(err)
-	}
-	noErr(t, os.WriteFile(f.e.Home.Layouts("chief.yaml"), []byte("name: chief\nstanding: true\nroles:\n  chief: {harness: fake, count: 1, access: none, prompt: soldier.md, can_plan: true}\n"), 0o600))
-	if next := f.start("sup-p", "chief"); next.UUID == sup.UUID {
-		t.Fatal("the new supervisor has the old one's uuid")
-	}
-	for _, body := range []string{"do: run\nname: " + old + "\ndigest: " + digest + "\n", write + "name: " + old + "\ndigest: " + digest + "\n"} {
-		if r := ask("sup-p", "chief-1", body); !strings.HasPrefix(r, "refused: ") || !strings.Contains(r, "earlier run of this task") {
-			t.Fatalf("the new seat on the old plan answered %q", r)
-		}
-	}
-	if _, err := formula.Instantiate(f.e, old, nil, formula.RunOptions{Digest: digest, StartOpts: task.StartOpts{Project: "p"}}); err != nil {
-		t.Fatalf("the lead's run of the old seat's plan: %v", err)
-	}
 }

@@ -119,8 +119,7 @@ func TestParseDirectProject(t *testing.T) {
 func TestWrite(t *testing.T) {
 	e := env(t)
 	h := e.Home
-	seat := &formula.Supervisor{Task: "sup-app", UUID: "u1", Seat: "supervisor-1"}
-	req := Request{ID: task.NewUUID(), Project: "app", Goal: "ship it", Text: []byte("steps: [{id: a, brief: x}]\n"), By: seat}
+	req := Request{ID: task.NewUUID(), Project: "app", Goal: "ship it", Text: []byte("steps: [{id: a, brief: x}]\n")}
 	ran := func(id string) {
 		t.Helper()
 		if err := errors.Join(os.MkdirAll(h.FormulaRuns(id), 0o700), os.WriteFile(h.FormulaRuns(id, "run.yaml"), nil, 0o600)); err != nil {
@@ -130,7 +129,7 @@ func TestWrite(t *testing.T) {
 
 	d, err := Write(e, req)
 	want(t, err, "")
-	if d.Name != "plan-"+strings.ReplaceAll(req.ID, "-", "")[:8] || d.Plan.ID != req.ID || *d.Plan.By != *seat || d.Steps[0].Layout != "team" {
+	if d.Name != "plan-"+strings.ReplaceAll(req.ID, "-", "")[:8] || d.Plan.ID != req.ID || d.Steps[0].Layout != "team" {
 		t.Fatalf("plan %+v block %+v", d, d.Plan)
 	}
 	// The same request again is the same plan: a watcher killed after the save answers on replay.
@@ -165,7 +164,6 @@ func TestWrite(t *testing.T) {
 	}{
 		{"digest it was not read at", func(r *Request) { r.Digest, r.Text = d.Digest, []byte("steps: [{id: a, brief: z}]\n") }, "changed since it was opened"},
 		{"no digest", func(r *Request) { r.Digest = "" }, "names the digest it was read at"},
-		{"a restarted supervisor", func(r *Request) { r.By = &formula.Supervisor{Task: "sup-app", UUID: "u2", Seat: "supervisor-1"} }, "earlier run of this task…the Human can still"},
 		{"another project", func(r *Request) { r.Project = "web" }, "plan " + d.Name + " is for project app, not web"},
 		{"a formula that is no plan", func(r *Request) { r.Name = "plain" }, "formula plain is no plan"},
 		{"goal with a text direction mark", func(r *Request) { r.Goal = "a\u202eb" }, "the goal holds U+202E"},
@@ -184,13 +182,13 @@ func TestWrite(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) { want(t, err, tc.err) })
 		}
 	}
-	// The lead may revise a seat's plan; it stays the seat's, under a digest no earlier yes names.
+	// A goal at the bound is taken, under a digest no earlier yes names.
 	lead := rev
-	lead.By, lead.Digest, lead.Goal = nil, d2.Digest, strings.Repeat("g", 2<<10)
+	lead.Digest, lead.Goal = d2.Digest, strings.Repeat("g", 2<<10)
 	d3, err := Write(e, lead)
 	want(t, err, "")
-	if d3.Plan.By == nil || *d3.Plan.By != *seat || d3.Digest == d2.Digest {
-		t.Fatalf("lead's revision: by %+v digest %s", d3.Plan.By, d3.Digest)
+	if d3.Digest == d2.Digest {
+		t.Fatalf("revision kept digest %s", d3.Digest)
 	}
 	// The Human adds a retry in the editor: a write of steps would drop it, so it is refused.
 	d3.Steps[0].Retry = 1

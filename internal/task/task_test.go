@@ -3141,38 +3141,3 @@ func TestStartProfile(t *testing.T) {
 		})
 	}
 }
-
-func TestStartSupervisor(t *testing.T) {
-	t.Parallel()
-	const sup = "name: sup\nstanding: true\nroles:\n  planner: {harness: fake, count: 1, access: none, prompt: soldier.md, can_plan: true}\n"
-	for _, tc := range []struct {
-		name, id, layout, project string
-		child                     bool
-		err                       string
-	}{
-		{"as its project's supervisor", "sup-p", "sup", "p", false, ""},
-		{"at another id", "plans", "sup", "p", false, "layout sup plans for project p, which has one such task, sup-p…munsu start sup-p --layout sup"},
-		{"at another project's id", "sup-q", "sup", "p", false, "which has one such task, sup-p"},
-		{"other work at a supervisor's id", "sup-q", "duo", "p", false, "task id sup-q is kept for project q's supervisor"},
-		{"other work at an id no project has", "sup-r", "duo", "p", false, ""},
-		{"as a seat's child", "sup-p", "sup", "p", true, "layout sup has a can_plan role, which only the lead starts"},
-		{"other work as a seat's child", "kid", "duo", "p", true, ""},
-		{"project name no task id holds", "plans", "sup", "My_App", false, `project name "My_App" does not fit a task id…munsu init --project NAME`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			f := newFixture(t)
-			f.e.Config.Projects["q"], f.e.Config.Projects["My_App"] = f.e.Config.Projects["p"], f.e.Config.Projects["p"]
-			noErr(t, os.WriteFile(f.e.Home.Layouts("sup.yaml"), []byte(sup), 0o600))
-			o := StartOpts{ID: tc.id, Brief: "x", Project: tc.project, Layout: tc.layout}
-			var err error
-			if tc.child {
-				f.boss("children: {layouts: [duo, sup]}\n")
-				_, err = Child(context.Background(), f.e, "boss/captain-1", o)
-			} else {
-				_, err = Start(context.Background(), f.e, o)
-			}
-			want(t, err, tc.err)
-		})
-	}
-}

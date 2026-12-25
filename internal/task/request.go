@@ -26,24 +26,6 @@ const (
 	RequestSpawn  RequestKind = "spawn"
 	RequestStart  RequestKind = "start"
 	RequestManage RequestKind = "manage"
-	RequestPlan   RequestKind = "plan"
-)
-
-// PlanReq is a kind: plan request of a can_plan seat, for its task's project. Do is write, which
-// proposes Text's steps for Goal as a new plan, or with Name and Digest as a revision of that
-// plan; or run, which runs plan Name as the Human approved it at Digest.
-type PlanReq struct {
-	Kind   RequestKind `yaml:"kind"`
-	Do     string      `yaml:"do"`
-	Goal   string      `yaml:"goal,omitempty"`
-	Text   string      `yaml:"text,omitempty"`
-	Name   string      `yaml:"name,omitempty"`
-	Digest string      `yaml:"digest,omitempty"`
-}
-
-const (
-	PlanWrite = "write"
-	PlanRun   = "run"
 )
 
 // ManageReq is a kind: manage request: one can_manage verb over a descendant.
@@ -96,7 +78,6 @@ type Request struct {
 	Spawn  SpawnReq
 	Start  StartReq
 	Manage ManageReq
-	Plan   PlanReq
 	keys   map[string]any
 	size   int
 	bad    error
@@ -121,8 +102,6 @@ func DecodeRequest(data []byte) Request {
 		q.bad = store.DecodeYAML(data, &q.Start)
 	case RequestManage:
 		q.bad = store.DecodeYAML(data, &q.Manage)
-	case RequestPlan:
-		q.bad = store.DecodeYAML(data, &q.Plan)
 	}
 	return q
 }
@@ -160,21 +139,9 @@ func (q Request) Validate(e Env, t *Task, seat string) *refusal.Refusal {
 			return &refusal.Refusal{Why: fmt.Sprintf("role %s may not start tasks", role)}
 		}
 		return nil
-	case RequestPlan:
-		switch p := q.Plan; {
-		case q.bad != nil:
-			return bad()
-		case !r.CanPlan:
-			return &refusal.Refusal{Why: fmt.Sprintf("role %s may not plan", role)}
-		case p.Do == PlanWrite && p.Goal != "" && p.Text != "" && (p.Name == "") == (p.Digest == ""):
-		case p.Do == PlanRun && p.Name != "" && p.Digest != "" && p.Goal == "" && p.Text == "":
-		default:
-			return &refusal.Refusal{Why: "a plan request is do: write with goal and text, and name and digest to revise, or do: run with name and digest", Step: "send it again in that form"}
-		}
-		return nil
 	case RequestManage:
 	default:
-		return &refusal.Refusal{Why: fmt.Sprintf("kind %q is not spawn, start, manage or plan", q.Kind)}
+		return &refusal.Refusal{Why: fmt.Sprintf("kind %q is not spawn, start or manage", q.Kind)}
 	}
 	m := q.Manage
 	if q.bad != nil {
@@ -246,8 +213,6 @@ func (q Request) LeadCommand(project string) string {
 		arg("--project", cmp.Or(s.Project, project))
 		arg("--harness", s.Harness)
 		text = s.Text != "" || s.BriefGiven
-	case RequestPlan:
-		return ""
 	case RequestManage:
 		m := q.Manage
 		arg("", string(m.Verb))

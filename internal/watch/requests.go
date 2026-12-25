@@ -12,9 +12,7 @@ import (
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/esc"
-	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/layout"
-	"github.com/minhtri2710/munsu/internal/plan"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -340,52 +338,11 @@ func (w *watcher) action(t *task.Task, s, name string, q task.Request, replay bo
 			return task.NoticeStarted, q.ID, err
 		}, nil
 	}
-	if q.Kind == task.RequestPlan {
-		return func(context.Context) (task.NoticeKind, string, error) {
-			detail, err := w.plan(t, s, req, q.Plan)
-			return task.NoticePlanned, detail, err
-		}, nil
-	}
 	m := q.Manage
 	return func(ctx context.Context) (task.NoticeKind, string, error) {
 		detail, err := w.manage(ctx, t, s, req, m)
 		return task.NoticeManaged, detail, err
 	}, nil
-}
-
-// plan serves plan request req of seat s of t, for t's project and as that seat of this run of
-// t, both read from the task and never from the request. A write gives the plan's name and
-// digest. A run makes the plan's one run, whose id is the plan's, so a replay or a second
-// request finds that run and answers with it.
-func (w *watcher) plan(t *task.Task, s, req string, p task.PlanReq) (string, error) {
-	e, by := w.e, &formula.Supervisor{Task: t.ID, UUID: t.UUID, Seat: s}
-	st, err := w.seatDir(t, s).Seat()
-	if err != nil {
-		return "", err
-	}
-	if p.Do == task.PlanWrite {
-		var d formula.Definition
-		w.off(func() {
-			d, err = plan.Write(e, plan.Request{ID: req, Project: t.Project, Goal: p.Goal, Text: []byte(p.Text), Name: p.Name, Digest: p.Digest, By: by})
-		})
-		return fmt.Sprintf("%s digest %s", d.Name, d.Digest), err
-	}
-	var r *formula.Run
-	var d formula.Definition
-	w.off(func() {
-		if d, err = formula.Load(e.Home, p.Name); err != nil {
-			return
-		}
-		r, err = formula.Instantiate(e, p.Name, nil, formula.RunOptions{Digest: p.Digest, CheckHarness: true, Supervisor: by,
-			StartOpts: task.StartOpts{Project: t.Project, Harness: st.Harness}})
-	})
-	if errors.Is(err, formula.ErrRunExists) && d.Plan != nil {
-		return "run " + d.Plan.ID + " of " + p.Name + ", which already ran", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	return "run " + r.ID + " of " + p.Name, nil
 }
 
 // rounds is how many rounds task id has, which keys its fail notices; a round file that cannot be

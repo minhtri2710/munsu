@@ -38,11 +38,8 @@ whose needs were skipped is skipped too, and join: any runs it once one need ran
 were skipped. A failed or blocked need blocks every step after it.`, Args: args(1, 1),
 		Example: `munsu formula run release --project app --var version=1.2.0`,
 		RunE: func(_ *cobra.Command, as []string) error {
-			if a.e.Seat != "" && opts.Digest != "" {
-				return a.request(task.PlanReq{Kind: task.RequestPlan, Do: task.PlanRun, Name: as[0], Digest: opts.Digest})
-			}
 			if a.e.Seat != "" {
-				return errors.New("munsu formula run runs outside a seat, but for a supervisor's plan at its --digest; " + task.Step(a.e.Up(), "ask %s"))
+				return errors.New("munsu formula run runs outside a seat; " + task.Step(a.e.Up(), "ask %s"))
 			}
 			if a.prompt {
 				opts.Pick = a.pick
@@ -217,11 +214,13 @@ only steps: [{id, needs, brief, layout, profile}]; each step is a task, needs na
 for, and steps with no path between them run side by side, each in a tree of its own. A layout is
 written by name, the project's default when left out; profile names one of config.yaml's profiles.
 Anything else in the file is refused, never dropped. --name with --digest revises that plan as it
-was read, until it has its run. In a can_plan seat the command asks the watcher, for the seat's own
-project, and the answer lands in its inbox.`, Args: args(0, 0),
+was read, until it has its run. Only the lead plans; a seat is refused.`, Args: args(0, 0),
 		Example: `munsu plan --project app -m "add rate limits" --file steps.yaml
 munsu plan --project app -m "add rate limits" --file - --name plan-1a2b3c4d --digest D`,
 		RunE: func(*cobra.Command, []string) error {
+			if a.e.Seat != "" {
+				return errors.New("munsu plan runs outside a seat; " + task.Step(a.e.Up(), "ask %s"))
+			}
 			in := io.Reader(a.in)
 			if file != "-" {
 				f, err := os.Open(file)
@@ -234,12 +233,6 @@ munsu plan --project app -m "add rate limits" --file - --name plan-1a2b3c4d --di
 			text, err := io.ReadAll(io.LimitReader(in, plan.MaxText+1))
 			if err != nil {
 				return err
-			}
-			if a.e.Seat != "" {
-				if r.Project != "" {
-					return errors.New("a seat plans for its task's project; leave --project out")
-				}
-				return a.request(task.PlanReq{Kind: task.RequestPlan, Do: task.PlanWrite, Goal: r.Goal, Text: string(text), Name: r.Name, Digest: r.Digest})
 			}
 			if _, ok := a.e.Config.Projects[r.Project]; !ok {
 				return &refusal.Refusal{Why: fmt.Sprintf("no project %q in config.yaml", r.Project), Step: "pass --project with a project munsu init recorded"}
@@ -255,7 +248,7 @@ munsu plan --project app -m "add rate limits" --file - --name plan-1a2b3c4d --di
 			})
 			return nil
 		}}
-	c.Flags().StringVar(&r.Project, "project", "", "project the plan is for (required for the lead)")
+	c.Flags().StringVar(&r.Project, "project", "", "project the plan is for (required)")
 	c.Flags().StringVarP(&r.Goal, "message", "m", "", "the goal the steps reach (required)")
 	c.Flags().StringVar(&file, "file", "", "read the steps from PATH, - for stdin (required)")
 	c.Flags().StringVar(&r.Name, "name", "", "revise this plan")

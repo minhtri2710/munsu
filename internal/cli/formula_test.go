@@ -2,7 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -142,33 +141,16 @@ func TestPlan(t *testing.T) {
 	if code := r.run("formula", "run", made["name"], "--project", "app", "--digest", made["digest"]); code != 1 || !strings.Contains(r.err.String(), "changed") {
 		t.Fatalf("run at the old digest: exit %d: %s", code, r.err.String())
 	}
-	// In a seat both commands ask the watcher, which alone knows the seat's grant and project.
+	// Only the lead plans and runs: a seat is refused both, and writes no request.
 	t.Setenv("MUNSU_TASK", "fix.login")
 	t.Setenv("MUNSU_SEAT", "soldier-1")
-	in := taskdir.Dir(r.h.Tasks("fix.login")).Seat("soldier-1").ReqIn()
-	sent := func() string {
-		t.Helper()
-		files, _ := filepath.Glob(filepath.Join(in, "*.yaml"))
-		if len(files) != 1 {
-			t.Fatalf("requests %v: %s", files, r.err.String())
-		}
-		b, err := os.ReadFile(files[0])
-		noErr(t, errors.Join(err, os.Remove(files[0])))
-		return string(b)
-	}
-	if code, _ := plan(steps, "--project", "app"); code != 1 || !strings.Contains(r.err.String(), "leave --project out") {
-		t.Fatalf("seat with --project: exit %d: %s", code, r.err.String())
-	}
-	if code, _ := plan(steps); code != 0 {
+	if code, _ := plan(steps, "--project", "app"); code != 1 || !strings.Contains(r.err.String(), "munsu plan runs outside a seat") {
 		t.Fatalf("seat plan: exit %d: %s", code, r.err.String())
 	}
-	if req := sent(); !strings.Contains(req, "kind: plan\ndo: write\ngoal: ship it\n") || !strings.Contains(req, "id: a") {
-		t.Fatalf("write request %q", req)
-	}
-	if code := r.run("formula", "run", made["name"], "--digest", revised["digest"]); code != 0 {
+	if code := r.run("formula", "run", made["name"], "--project", "app", "--digest", revised["digest"]); code != 1 || !strings.Contains(r.err.String(), "munsu formula run runs outside a seat") {
 		t.Fatalf("seat run: exit %d: %s", code, r.err.String())
 	}
-	if req := sent(); req != "kind: plan\ndo: run\nname: "+made["name"]+"\ndigest: "+revised["digest"]+"\n" {
-		t.Fatalf("run request %q", req)
+	if files, err := filepath.Glob(filepath.Join(string(taskdir.Dir(r.h.Tasks("fix.login")).Seat("soldier-1").ReqIn()), "*")); err != nil || len(files) != 0 {
+		t.Fatalf("a refused seat wrote %v, %v", files, err)
 	}
 }

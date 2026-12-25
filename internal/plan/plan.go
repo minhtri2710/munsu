@@ -44,8 +44,6 @@ type Request struct {
 	// Text is YAML holding only steps: [{id, needs, brief, layout, profile}].
 	Text         []byte
 	Name, Digest string
-	// By is the seat that asks, as the watcher read it from its task; nil for the lead.
-	By *formula.Supervisor
 }
 
 func refuse(step, why string, args ...any) error {
@@ -182,7 +180,7 @@ func Write(e task.Env, r Request) (formula.Definition, error) {
 	if err != nil {
 		return none, err
 	}
-	d := formula.Definition{Steps: steps, Plan: &formula.Plan{ID: r.ID, Project: r.Project, Goal: r.Goal, By: r.By}}
+	d := formula.Definition{Steps: steps, Plan: &formula.Plan{ID: r.ID, Project: r.Project, Goal: r.Goal}}
 	if r.Name == "" {
 		if !formula.ValidRunID(r.ID) || len(r.ID) < 8 {
 			return none, fmt.Errorf("plan write has id %q, which is no run ID", r.ID)
@@ -199,7 +197,7 @@ func Write(e task.Env, r Request) (formula.Definition, error) {
 		if err := revises(old, r); err != nil {
 			return none, err
 		}
-		d.Name, d.Plan.ID, d.Plan.By = old.Name, old.Plan.ID, old.Plan.By
+		d.Name, d.Plan.ID = old.Name, old.Plan.ID
 	}
 	digest, err := formula.SavePlan(e.Home, d, r.Digest)
 	if errors.Is(err, formula.ErrExists) || errors.Is(err, formula.ErrStale) {
@@ -220,7 +218,7 @@ func same(a, b formula.Definition) bool {
 	return xerr == nil && yerr == nil && bytes.Equal(x, y)
 }
 
-// revises refuses r as a revision of old: another project's or seat's plan, or one whose steps
+// revises refuses r as a revision of old: another project's plan, or one whose steps
 // hold what a write of steps would drop.
 func revises(old formula.Definition, r Request) error {
 	switch p := old.Plan; {
@@ -228,8 +226,6 @@ func revises(old formula.Definition, r Request) error {
 		return refuse("propose the steps as a new plan", "formula %s is no plan", old.Name)
 	case p.Project != r.Project:
 		return refuse("propose a plan for this project", "plan %s is for project %s, not %s", old.Name, p.Project, r.Project)
-	case r.By != nil && (p.By == nil || *p.By != *r.By):
-		return refuse("propose it as a new plan; the Human can still revise or run this one", "plan %s was proposed by the lead or another seat, or by an earlier run of this task", old.Name)
 	case r.Digest == "":
 		return refuse("read it again and send its digest", "a revision of plan %s names the digest it was read at", old.Name)
 	}
