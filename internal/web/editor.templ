@@ -162,6 +162,14 @@ templ stepFields(v editorView) {
 					<input id="step-layout" name="layout" value={ st.Layout } autocomplete="off" autocapitalize="off" spellcheck="false"/>
 				</label>
 			}
+			if task && len(v.Profiles) > 0 || st.Profile != "" {
+				<label class="wide">
+					<span>Agent profile for its writers</span>
+					<select id="step-profile" name="profile">
+						@options(profileChoices(v.Profiles, st))
+					</select>
+				</label>
+			}
 			<fieldset class="wide needs">
 				<legend>Needs</legend>
 				<input type="hidden" name="has-needs" value="1"/>

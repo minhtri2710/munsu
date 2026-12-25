@@ -123,7 +123,20 @@ func TestWorkflowEditor(t *testing.T) {
 	post("var-add", url.Values{"newvar": {"bad name"}}, 400, "No variable added")
 	post("var-add", url.Values{"newvar": {"topic"}}, 200)
 	post("pick:1", url.Values{"default-0": {"a b"}}, 200)
-	post("apply", url.Values{"stepid": {"review"}, "kind": {"review"}, "brief": {"stray"}}, 200, "no brief; dropped from review")
+	if strings.Contains(body, "name=\"profile\"") {
+		t.Error("a profile is asked for and config.yaml has none")
+	}
+	cfg, err := os.ReadFile(r.h.Config())
+	noErr(t, err)
+	noErr(t, os.WriteFile(r.h.Config(), append(cfg, "profiles:\n  cheap: {harness: fake, use: \"small <edits>\"}\n"...), 0o600))
+	post("apply", nil, 200, "<option value=\"cheap\">cheap: fake · small &lt;edits&gt;</option>")
+	post("apply", url.Values{"profile": {"cheap"}}, 200, "<option value=\"cheap\" selected>")
+	if got := draftIn(t, body).Steps[1].Profile; got != "cheap" {
+		t.Errorf("the draft has profile %q, want cheap", got)
+	}
+	noErr(t, os.WriteFile(r.h.Config(), cfg, 0o600))
+	post("apply", nil, 200, "<option value=\"cheap\" selected>")
+	post("apply", url.Values{"stepid": {"review"}, "kind": {"review"}, "brief": {"stray"}}, 200, "no brief, profile; dropped from review")
 	post("apply", url.Values{"of": {"build"}}, 200)
 	post("pick:2", nil, 200)
 	post("apply", url.Values{"stepid": {"ship"}, "when": {"review|pass"}, "brief": {"ship it"}}, 200, "ship now needs review")

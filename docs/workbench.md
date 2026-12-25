@@ -135,7 +135,7 @@ error instead.
 **New workflow** and **Edit** open the editor on a formula in `~/.munsu/formulas`. The diagram
 has a box for each step, an arrow from each step another waits on, a dashed arrow from a gate's
 target and a label on each branch. Choose a box to edit that step: its id, kind, gate target,
-brief, layout, needs, join, condition, trigger, retry and repair. Steps and variables can be
+brief, layout, agent profile when `config.yaml` has any, needs, join, condition, trigger, retry and repair. Steps and variables can be
 added and removed. Renaming a step renames it where others name it; removing one asks first and
 says what changes in the steps that name it.
 

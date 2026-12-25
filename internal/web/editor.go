@@ -62,9 +62,11 @@ type editorView struct {
 	// YAML is the preview, Previewed its digest, which a save must match.
 	YAML, Previewed string
 	Loss            string
-	Result          *outcome
-	Saved           bool
-	Diagram         diagramView
+	// Profiles are those config.yaml has.
+	Profiles []choice
+	Result   *outcome
+	Saved    bool
+	Diagram  diagramView
 }
 
 func (s *server) createWorkflow(w http.ResponseWriter, r *http.Request) {
@@ -101,6 +103,12 @@ func (s *server) editWorkflow(w http.ResponseWriter, r *http.Request) {
 // editor renders v, whole or, for the workspace's own request, the editor alone.
 func (s *server) editor(w http.ResponseWriter, r *http.Request, status int, v editorView) {
 	v.Draft = draftOf(v.Def)
+	if e, _ := s.readEnv(r); e.Config != nil {
+		for _, n := range slices.Sorted(maps.Keys(e.Config.Profiles)) {
+			p := e.Config.Profiles[n]
+			v.Profiles = append(v.Profiles, choice{Value: n, Label: strings.Join(strings.Fields(n+": "+p.Harness+" "+p.Model+" "+p.Effort), " ") + " · " + p.Use})
+		}
+	}
 	v.Sel = max(0, min(v.Sel, len(v.Def.Steps)-1))
 	check := v.Def
 	// A new workflow with no name yet is checked for everything else.
@@ -356,6 +364,7 @@ func (v *editorView) applyStep(r *http.Request) bool {
 	}
 	st.Brief = typed(r, "brief", st.Brief, false)
 	st.Layout = typed(r, "layout", st.Layout, true)
+	st.Profile = typed(r, "profile", st.Profile, true)
 	st.Of = typed(r, "of", st.Of, true)
 	st.Join = formula.Join(typed(r, "join", string(st.Join), true))
 	if r.PostForm.Has("has-trigger") {
@@ -508,9 +517,10 @@ func (v *editorView) dropForKind(st *formula.Step) {
 	case slices.Contains(gateKinds, st.Kind):
 		drop(st.Brief != "", "brief")
 		drop(st.Layout != "", "layout")
+		drop(st.Profile != "", "profile")
 		drop(st.Retry != 0, "retry")
 		drop(st.Repair != 0, "repair")
-		st.Brief, st.Layout, st.Retry, st.Repair = "", "", 0, 0
+		st.Brief, st.Layout, st.Profile, st.Retry, st.Repair = "", "", "", 0, 0
 		if st.Kind == formula.KindApproval {
 			drop(st.Trigger, "trigger")
 			st.Trigger = false
@@ -707,6 +717,10 @@ func whenChoices(d formula.Definition, st formula.Step) []choice {
 		value = st.When.Step + "|" + string(st.When.Outcome)
 	}
 	return chosen(cs, value)
+}
+
+func profileChoices(profiles []choice, st formula.Step) []choice {
+	return chosen(append([]choice{{Value: "", Label: "none: as the layout and config.yaml say"}}, profiles...), st.Profile)
 }
 
 func joinChoices(st formula.Step) []choice {
