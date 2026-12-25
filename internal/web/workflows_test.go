@@ -253,7 +253,7 @@ func TestWorkflows(t *testing.T) {
 	_, failed := do(t, browser, r.srv, call{"GET", "/workflows/" + id, nil, nil})
 	attempt := hiddenField(t, failed, "attempt")
 	// serve reaches the project's pane host here; the watcher, which starts the step, does not.
-	cfg, err := os.ReadFile(r.h.Config())
+	cfg, err = os.ReadFile(r.h.Config())
 	noErr(t, err)
 	noErr(t, os.WriteFile(r.h.Config(), append(cfg, "    host: rex\n"...), 0o600))
 	r.up(t)
