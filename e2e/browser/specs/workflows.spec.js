@@ -2,6 +2,7 @@
 // the decision it awaits, the run page shows the graph and its seat's hand-in; a decision whose
 // binding moved is refused, the bound one asks for its confirmation, which approves, and the
 // approved branch launches.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect, openHome, mark, checkView } from "../fixtures.js";
@@ -132,6 +133,13 @@ test("a settled run awaits the one approval of its result", async ({ page, rig }
   await expect(page.locator("[data-run-state]")).toHaveText("awaiting you");
   const { head } = status();
   await checkView(page, info, "workflow-result");
+  // The overview lists it among what waits on the Human, and leads there.
+  await openPage(page, info, "Overview");
+  const waits = tab(page).locator(`[data-need="${run.id}"]`);
+  await expect(waits).toContainText("the run's result awaits your approval");
+  await checkView(page, info, "overview-result");
+  await waits.getByRole("link").click();
+  await expect(page).toHaveURL((u) => u.pathname === "/workflows/" + run.id);
   await page.emulateMedia({ colorScheme: "dark" });
   await checkView(page, info, "workflow-result-dark");
   await page.emulateMedia({ colorScheme: "light" });
@@ -165,6 +173,8 @@ steps:
   const queued = (id) => rig.json("queue").find((job) => job.id === id);
   await rig.waitFor("the first task to be live", 30_000, () => rig.task(build));
   await openHome(page, rig);
+  // A step the queue holds is named as a started one is, and says what it waits for.
+  await expect(page.getByRole(info.project.name === "phone" ? "button" : "treeitem", { name: /^retryweb · test \(\w{6}\), waits: / })).toBeVisible();
   await page.goto(rig.base + "/workflows/" + run.id);
   const kept = await mark(page);
   const row = page.locator('[data-step="test"]');
@@ -222,6 +232,80 @@ steps:
   rig.munsu("restart", build + "/soldier-1");
   await expect(row).toHaveAttribute("data-state", "done", { timeout: 60_000 });
   await expect(need).toHaveCount(0);
+});
+
+test("a hand-in munsu repairs needs nobody until its repairs are used up", async ({ page, rig }, info) => {
+  const formulas = path.join(rig.munsuHome, "formulas");
+  fs.mkdirSync(formulas, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(rig.munsuHome, "layouts", "webfix.yaml"), `name: webfix
+review_on_demand: true
+roles:
+  soldier: {harness: fake, count: 1, access: write, hand_in: true, headless: true, worktree: git-worktree, prompt: soldier.md}
+  reviewer: {harness: fake, count: 1, access: read, headless: true, prompt: reviewer.md}
+`, { mode: 0o600 });
+  // The second run, which is the repair, waits for the test's word and hands in no better.
+  const word = path.join(rig.root, "fixweb." + info.project.name);
+  fs.writeFileSync(path.join(formulas, "fixweb.yaml"), `name: fixweb
+steps:
+  - id: build
+    layout: webfix
+    repair: 1
+    brief: 'soldier: if [ -e README ]; then git rm -q README; else until [ -e ${word} ]; do sleep 0.2; done; echo x > x.txt; git add x.txt; fi; git commit -qm x; munsu done -m x'
+  - {id: ci, kind: check, of: build, trigger: true}
+  - {id: go, kind: approval, of: build, needs: [ci]}
+`, { mode: 0o600 });
+  rig.munsu("harness", "verify", "fake", "--project", "app", "--layout", "webfix", "--headless");
+  const run = rig.json("formula", "run", "fixweb", "--project", "app");
+  const build = run.steps[0].task;
+  const repair = () => rig.json("formula", "status", run.id).steps[0].repair_status;
+  await openHome(page, rig);
+  await rig.waitFor("the repair to run", 90_000, () => repair()?.state === "running");
+  await page.goto(rig.base + "/tasks/" + build);
+  const next = tab(page).locator(".next"), blocked = "is blocked by required checks: readme (exit 1)";
+  await expect(next).toContainText(blocked + ". munsu repairs it, 1 of 1 used, running");
+  await checkView(page, info, "task-repairing");
+  // What munsu told the lead of the refusal and of the run's end is mail, a need until the lead reads it.
+  rig.munsu("inbox", build);
+  await page.goto(rig.base + "/workflows/" + run.id);
+  await expect(page.locator('[data-step="build"] [data-repair]')).toContainText("1 of 1 used, running");
+  await expect(page.locator('[data-need="build"]')).toHaveCount(0);
+  await checkView(page, info, "workflow-repairing");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await checkView(page, info, "workflow-repairing-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  fs.writeFileSync(word, "");
+  await expect(page.locator('[data-need="build"]')).toContainText(blocked, { timeout: 90_000 });
+  await page.goto(rig.base + "/tasks/" + build);
+  await expect(next).toContainText("Send the writer what to fix");
+  rig.munsu("stop", build, "--discard");
+});
+
+test("a plan shows all it asks for before it runs", async ({ page, rig }, info) => {
+  const formulas = path.join(rig.munsuHome, "formulas"), name = "planweb-" + info.project.name;
+  fs.mkdirSync(formulas, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(formulas, name + ".yaml"), `name: ${name}
+plan: {id: ${crypto.randomUUID()}, project: app, goal: "Ship <b>it</b>"}
+steps:
+  - {id: short, layout: webloop, brief: "Do <i>this</i>."}
+  - {id: long, layout: webloop, needs: [short], brief: "${"Do that. ".repeat(120)}The end."}
+  - {id: ok, kind: approval, of: long}
+`, { mode: 0o600 });
+  await openHome(page, rig);
+  await page.goto(rig.base + "/workflows/new/" + name);
+  await expect(page.locator("[data-goal]")).toContainText("Ship <b>it</b>");
+  await expect(page.getByText("Do <i>this</i>.")).toBeVisible();
+  await expect(page.getByText("waits for your decision")).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Project", exact: true }).locator("option")).toHaveText(["app"]);
+  // A long brief is folded, and the keyboard opens it.
+  const end = page.getByText("The end.");
+  await expect(end).toBeHidden();
+  await checkView(page, info, "plan-form");
+  await page.getByText("Brief of long").focus();
+  await page.keyboard.press("Enter");
+  await expect(end).toBeVisible();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await checkView(page, info, "plan-form-dark");
+  fs.rmSync(path.join(formulas, name + ".yaml"));
 });
 
 test("a schedule can be paused, resumed, run and removed", async ({ page, rig }, info) => {
