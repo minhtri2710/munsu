@@ -1316,8 +1316,15 @@ func PassStale(e Env, a *harness.Adapter) (func(args string) string, error) {
 	for _, n := range names {
 		for _, p := range ps {
 			if l, err := layout.Load(n, ldir); err == nil {
-				for _, r := range l.Apply(e.Config, p).Roles {
+				l = l.Apply(e.Config, p)
+				for _, r := range l.Roles {
 					fps[a.ArgsKey(r.Model, r.Effort, r.Args)] = true
+				}
+				// A step may run the layout's write roles as any profile.
+				for name, prof := range e.Config.Profiles {
+					for _, r := range l.Profile(name, prof).Roles {
+						fps[a.ArgsKey(r.Model, r.Effort, r.Args)] = true
+					}
 				}
 			}
 		}
