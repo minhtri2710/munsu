@@ -58,7 +58,8 @@ func (r *Run) stale(sha string) error {
 }
 
 // MergeCommand is how the Human takes a run's result into its base branch: Command, "" until the
-// result is approved, while the branch is gone and once it holds the result, and Notes, what to know before.
+// result is approved, while the branch is gone or the checkout is on none, and once the branch holds
+// the result, and Notes, what to know before.
 type MergeCommand struct {
 	Command string   `json:"command,omitempty"`
 	Notes   []string `json:"notes,omitempty"`
@@ -73,36 +74,40 @@ func (r *Run) MergeCommand(ctx context.Context, e task.Env) (m MergeCommand, err
 	note := func(format string, args ...any) { m.Notes = append(m.Notes, fmt.Sprintf(format, args...)) }
 	for _, s := range r.Steps {
 		if d := s.Dropped; d != nil {
-			note("the work of step %s is NOT in the result: %s ended %s on %s", s.ID, d.Gate, d.Outcome, d.Sha)
+			runs := ""
+			if d.Error != "" {
+				runs = fmt.Sprintf("; its task still runs, and munsu formula retry %s %s stops it", r.ID, s.ID)
+			}
+			note("the work of step %s is NOT in the result: %s ended %s on %s%s", s.ID, d.Gate, d.Outcome, d.Sha, runs)
 		}
 	}
 	p, err := r.branch().Primary(ctx, e, r.BaseBranch, r.Head)
 	if err != nil {
 		return m, err
 	}
-	git, base := "git -C "+task.ShellArg(p.Path), task.ShellArg(r.BaseBranch)
+	git, base, name := "git -C "+task.ShellArg(p.Path), task.ShellArg(r.BaseBranch), task.Quote(r.BaseBranch)
 	if p.Held {
-		note("%s holds %s, so there is nothing to merge", r.BaseBranch, r.Head)
+		note("%s holds %s, so there is nothing to merge", name, r.Head)
 		if st == StateDone {
 			note("the run's branch can go: %s branch -D %s", git, r.Branch)
 		}
 		return m, nil
 	}
 	if p.Base == "" {
-		note("branch %s is gone from %s; make it again first, then munsu gives the merge command", r.BaseBranch, p.Path)
+		note("branch %s is gone from %s; make it again first, then munsu gives the merge command", name, p.Path)
 	} else if p.Base != r.Base {
-		note("%s moved from %s to %s since the run began, so the merge can conflict and its result was not checked", r.BaseBranch, r.Base, p.Base)
+		note("%s moved from %s to %s since the run began, so the merge can conflict and its result was not checked", name, r.Base, p.Base)
 	}
 	if p.On == "" {
-		note("%s is on no branch; commits made there are left behind by the switch", p.Path)
+		note("%s is on no branch, so a switch would leave commits made there behind; put them on one with %s switch -c NAME, or leave them with %s switch %s, then munsu gives the merge command", p.Path, git, git, base)
 	} else if p.On != r.BaseBranch {
-		note("%s is on %s, and the command switches it to %s", p.Path, p.On, r.BaseBranch)
+		note("%s is on %s, and the command switches it to %s", p.Path, task.Quote(p.On), name)
 	}
 	if p.Dirty > 0 {
 		note("%s has %d uncommitted or untracked files; commit them first", p.Path, p.Dirty)
 	}
 	// A switch to a branch that is gone can make one from a remote's of that name.
-	if st == StateDone && p.Base != "" {
+	if st == StateDone && p.Base != "" && p.On != "" {
 		m.Command = fmt.Sprintf("%s switch %s && %[1]s merge --no-ff %[3]s", git, base, r.Head)
 		note("once it is merged the run's branch can go: %s branch -D %s", git, r.Branch)
 	}

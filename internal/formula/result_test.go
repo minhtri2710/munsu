@@ -81,6 +81,10 @@ func TestApproveRun(t *testing.T) {
 		t.Fatalf("run %s, approved %+v", r.State(), r.Approved)
 	}
 	m.refused(m.approve(m.e, other), head)
+	r := m.run()
+	if r.Head = other; r.State() != StateAwaiting {
+		t.Fatalf("a run whose head is past the approved one is %s", r.State())
+	}
 }
 
 // TestApproveRunFailed: a run that failed has no result to approve, nor has one with no branch.
@@ -139,15 +143,16 @@ func TestMergeCommand(t *testing.T) {
 	merge(true, dropped, gone, "1 uncommitted")
 	noErr(t, os.Remove(filepath.Join(m.repo, "new.txt")))
 	git(t, m.repo, "checkout", "-q", "--detach")
-	merge(true, dropped, gone, "on no branch")
-	git(t, m.repo, "checkout", "-q", "-b", "side")
-	merge(true, dropped, gone, "is on side")
+	merge(false, dropped, "on no branch")
+	git(t, m.repo, "checkout", "-q", "-b", "token=side123secret")
+	on := "is on token=[redacted], "
+	merge(true, dropped, gone, on)
 	main := git(t, m.repo, "rev-parse", "main")
 	git(t, m.repo, "branch", "-q", "-D", "main")
-	merge(false, dropped, "is on side", "main is gone")
+	merge(false, dropped, on, "main is gone")
 	git(t, m.repo, "commit", "-q", "--allow-empty", "-m", "moved")
 	git(t, m.repo, "branch", "-q", "main")
-	run := merge(true, dropped, gone, "is on side", "main moved from "+main)
+	run := merge(true, dropped, gone, on, "main moved from "+main)
 
 	cmd := exec.Command("/bin/sh", "-c", run)
 	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=h", "GIT_AUTHOR_EMAIL=h@x", "GIT_COMMITTER_NAME=h", "GIT_COMMITTER_EMAIL=h@x", "GIT_EDITOR=true")

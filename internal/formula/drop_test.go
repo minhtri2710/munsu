@@ -158,12 +158,27 @@ func TestDropStopRefused(t *testing.T) {
 	if m.want("any", StateRunning); !task.IsTask(m.e.Home, a) {
 		t.Fatalf("task %s ended", a)
 	}
+	m.deliver("any", "any.txt", "any\n")
+	runs := func() bool {
+		t.Helper()
+		got, err := m.run().MergeCommand(t.Context(), m.e)
+		noErr(t, err)
+		return strings.Contains(strings.Join(got.Notes, "\n"), "its task still runs, and munsu formula retry "+m.id+" a stops it")
+	}
+	if st := m.run().State(); st != StateAwaiting || !runs() {
+		t.Fatalf("the run is %s, or does not say that task %s still runs", st, a)
+	}
+	noErr(t, m.approve(m.e, m.tip()))
 	git(t, tree, "commit", "-q", "-am", "later")
 	_, err := Retry(m.e, m.id, "a", "", "")
 	noErr(t, err)
 	m.pump()
 	if m.want("a", StateDropped); task.IsTask(m.e.Home, a) || m.tip() != m.run().Head {
 		t.Fatalf("task %s still runs, or its work was merged at %s", a, m.tip())
+	}
+	// The result is the one he approved.
+	if st := m.run().State(); st != StateDone || runs() {
+		t.Fatalf("after the stop the run is %s", st)
 	}
 }
 
