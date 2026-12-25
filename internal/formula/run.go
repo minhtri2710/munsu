@@ -13,6 +13,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 )
@@ -156,6 +157,8 @@ type RunOptions struct {
 	ID, Digest          string
 	CheckHarness        bool
 	RequireNonEmptyVars bool // variables without defaults must be nonempty
+	// Supervisor is the seat that asks, as the watcher read it from its task; nil for the lead.
+	Supervisor *Supervisor
 }
 
 // Instantiate makes a run of formula name and queues the task steps that need no branch, as one
@@ -189,6 +192,12 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 	}
 	if err != nil {
 		return nil, err
+	}
+	if err := d.allows(opts); err != nil {
+		return nil, err
+	}
+	if d.Plan != nil {
+		id = d.Plan.ID
 	}
 	steps, err := d.render(assignments, opts.RequireNonEmptyVars)
 	if err != nil {
@@ -244,6 +253,19 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 	if err := replayed(e, id, d.Digest); err != nil {
 		return nil, err
 	}
+	if d.Plan != nil {
+		// A save of the plan and its run exclude each other, so a plan with a run is never changed.
+		fl, err := store.LockDir(e.Home.Formulas())
+		if err != nil {
+			return nil, err
+		}
+		defer fl.Unlock()
+		if now, err := Load(e.Home, name); err != nil {
+			return nil, err
+		} else if now.Digest != d.Digest {
+			return nil, ErrChanged
+		}
+	}
 	// The run exists once run.yaml does. It is active before that and until after an undo removed
 	// it, so a crash anywhere leaves a run the watcher continues, or a marker it drops. The dir and
 	// its lock stay: another creation of the ID may wait on them.
@@ -273,6 +295,25 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 	return r, nil
 }
 
+// allows is why opts may not run d: a plan runs only in its project and under its own ID, and a
+// seat runs only the plans it proposed.
+func (d Definition) allows(opts RunOptions) error {
+	p := d.Plan
+	switch {
+	case p == nil && opts.Supervisor != nil:
+		return &refusal.Refusal{Why: "formula " + d.Name + " is no plan, and a seat runs only plans it proposed", Step: "propose the steps as a plan"}
+	case p == nil:
+		return nil
+	case p.Project != opts.Project:
+		return &refusal.Refusal{Why: fmt.Sprintf("plan %s is for project %s, not %q", d.Name, p.Project, opts.Project), Step: "run it with --project " + task.ShellArg(p.Project)}
+	case opts.ID != "" && opts.ID != p.ID:
+		return &refusal.Refusal{Why: fmt.Sprintf("plan %s runs once, as run %s, not %s", d.Name, p.ID, opts.ID), Step: "open the plan again"}
+	case opts.Supervisor != nil && !opts.Supervisor.same(p.By):
+		return &refusal.Refusal{Why: "plan " + d.Name + " was proposed by the lead or another seat, or by an earlier run of this task", Step: "propose it as a new plan; the Human can still run this one"}
+	}
+	return nil
+}
+
 // killPoint lets tests end a process between two writes.
 var killPoint = func(string) {}
 
@@ -288,7 +329,7 @@ func replayed(e task.Env, id, digest string) error {
 	case r.Digest != digest:
 		return fmt.Errorf("formula run %s exists and was made from another definition: %w", id, ErrChanged)
 	}
-	return ErrRunExists
+	return fmt.Errorf("%w: %s", ErrRunExists, id)
 }
 
 // unmade drops the active marker of run id, whose creation or undo a crash cut before its

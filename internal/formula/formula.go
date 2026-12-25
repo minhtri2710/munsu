@@ -29,8 +29,51 @@ var (
 type Definition struct {
 	Digest string              `yaml:"-" json:"-"`
 	Name   string              `yaml:"name" json:"name"`
+	Plan   *Plan               `yaml:"plan,omitempty" json:"plan,omitempty"`
 	Vars   map[string]Variable `yaml:"vars,omitempty" json:"vars,omitempty"`
 	Steps  []Step              `yaml:"steps" json:"steps"`
+}
+
+// Plan marks a definition an agent or the lead proposed for one run in Project. munsu writes it,
+// and no save but SavePlan adds, changes or removes it. ID is the only run ID the plan may have.
+type Plan struct {
+	ID      string `yaml:"id" json:"id"`
+	Project string `yaml:"project" json:"project"`
+	Goal    string `yaml:"goal" json:"goal"`
+	// By is the seat that proposed it, nil for the lead.
+	By *Supervisor `yaml:"by,omitempty" json:"by,omitempty"`
+}
+
+// Supervisor is the seat of one run of a task that proposes plans.
+type Supervisor struct {
+	Task string `yaml:"task" json:"task"`
+	UUID string `yaml:"uuid" json:"uuid"`
+	Seat string `yaml:"seat" json:"seat"`
+}
+
+const maxGoal = 2 << 10
+
+func (p *Plan) validate() error {
+	switch {
+	case !ValidRunID(p.ID):
+		return fmt.Errorf("plan has id %q, which is no run ID", p.ID)
+	case p.Project == "":
+		return errors.New("plan names no project")
+	case strings.TrimSpace(p.Goal) == "" || len(p.Goal) > maxGoal:
+		return fmt.Errorf("plan needs a goal of at most %d bytes", maxGoal)
+	case p.By != nil && (p.By.Task == "" || p.By.UUID == "" || p.By.Seat == ""):
+		return errors.New("plan names an incomplete seat")
+	}
+	return nil
+}
+
+// same is whether p and q are one plan, whatever their goals.
+func (p *Plan) same(q *Plan) bool {
+	return p.ID == q.ID && p.Project == q.Project && p.By.same(q.By)
+}
+
+func (s *Supervisor) same(o *Supervisor) bool {
+	return s == o || s != nil && o != nil && *s == *o
 }
 
 type Variable struct {
@@ -165,6 +208,11 @@ func validName(name string) error {
 func (d Definition) validate(name string) error {
 	if d.Name != name {
 		return fmt.Errorf("name %q does not match filename %q", d.Name, name+".yaml")
+	}
+	if d.Plan != nil {
+		if err := d.Plan.validate(); err != nil {
+			return err
+		}
 	}
 	sample := make(map[string]string, len(d.Vars))
 	for _, key := range slices.Sorted(maps.Keys(d.Vars)) {
