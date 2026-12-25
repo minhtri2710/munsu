@@ -85,6 +85,10 @@ On a step held on a failed seat or at its `max_rounds`, `munsu formula retry <ru
 
 `munsu formula retry <run-id> <step> --profile P` runs the write roles of the new attempt, and of every later one, as profile P of `config.yaml`: the way out when a model does not manage a step. P needs a live pass for the step's layout, which is checked before anything changes; read roles keep their harness and model, and the formula or plan file stays as it is. It is refused for a step that is held for its merge or dropped, where a retry starts no new attempt. `munsu formula status` shows a step's profile.
 
+### What the lead is told
+
+munsu writes the lead one message when a step of a run fails, is held, blocked or dropped, when an approval step awaits a decision, and when the run awaits its final approval or ends failed: several at once are one message, and each is told once, also after a watcher restart. It names the run, the step, the attempt and the commit, never what a seat, a check or a provider wrote; `munsu formula status <run-id>` has that. A failure that the step's own `retry` or `repair` still takes up is not told. `munsu inbox` reads these messages with the tasks' mail, and `munsu inbox --wait` also waits while a run moves with no task live. A seat never sees them.
+
 ### The result
 
 A run whose steps all settled well is `awaiting`: its result is the head of its branch, and nothing is merged into your branch. `munsu formula status` prints that commit, what to know before the merge (work that was dropped and is not in it, a base branch that moved, a checkout that is dirty or on another branch) and `munsu formula accept <run-id> --sha SHA`, which records your final approval of exactly that commit. Only the lead approves, never a seat. The run is then `done` and status prints the merge command. munsu never runs it, never writes your branch and never pushes. After the merge, `git branch -D munsu/run-<run-id>` removes the run's branch.

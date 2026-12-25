@@ -43,6 +43,7 @@ type Run struct {
 	Base       string    `yaml:"base" json:"base"`
 	Head       string    `yaml:"head" json:"head"`
 	Approved   *Approval `yaml:"approved,omitempty" json:"approved,omitempty"`
+	Told       Told      `yaml:"told,omitempty" json:"-"`
 	Steps      []RunStep `yaml:"steps" json:"steps"`
 }
 
@@ -768,6 +769,9 @@ func (r *Run) advance(e task.Env) error {
 		if err := r.read(e); err != nil {
 			return err
 		}
+	}
+	if err := r.tell(e); err != nil {
+		return err
 	}
 	if st := r.State(); !starting && (st == StateAwaiting || st == StateDone || st == StateFailed && !r.retryable()) {
 		if err := os.Remove(e.Home.FormulaRuns(activeDir, r.ID)); err != nil && !errors.Is(err, fs.ErrNotExist) {

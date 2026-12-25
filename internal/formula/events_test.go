@@ -1,0 +1,136 @@
+package formula
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
+)
+
+// told is what the lead's inbox holds of the run, a message each, without its first and last line.
+func (m *mergeRig) told() (out []string) {
+	m.Helper()
+	msgs, err := task.Inbox(m.e, "", "", true, true)
+	noErr(m, err)
+	for _, msg := range msgs {
+		if msg.Task != m.id {
+			continue
+		}
+		body, ok := strings.CutPrefix(msg.Text, "[notice from munsu]\nformula run "+m.id+"\n")
+		body, last := strings.CutSuffix(body, "\nread it with: munsu formula status "+m.id)
+		if !ok || !last {
+			m.Fatalf("message %q", msg.Text)
+		}
+		out = append(out, body)
+	}
+	return out
+}
+
+func (m *mergeRig) wantTold(want ...string) {
+	m.Helper()
+	m.pump()
+	if got := m.told(); !slices.Equal(got, want) {
+		m.Fatalf("told %q\nwant %q", got, want)
+	}
+}
+
+// TestTell: each thing the lead must act on is told once, however many passes see it, several in
+// one pass as one message, in munsu's words alone; one that comes back after a retry is told again.
+func TestTell(t *testing.T) {
+	t.Parallel()
+	t.Run("held, twice, then awaiting", func(t *testing.T) {
+		t.Parallel()
+		m := newMerge(t, nil, "  - {id: a, brief: a}\n  - {id: b, brief: b}\n")
+		m.wantTold()
+		m.deliver("a", "a.txt", "a\n")
+		sha := m.handIn("b", "b.txt", "b\n")
+		noErr(t, os.WriteFile(filepath.Join(m.tree("b"), "dirty.txt"), []byte("x"), 0o600))
+		m.round("b", sha, taskdir.RoundPass)
+		m.pump()
+		m.want("b", StateHeld, "uncommitted changes")
+		held := "step b held, attempt 1 at " + sha
+		m.wantTold(held)
+		_, err := Retry(m.e, m.id, "b", "", "")
+		noErr(t, err)
+		m.wantTold(held, held)
+		_, err = task.Stop(t.Context(), m.e, m.step("b").Task, task.StopOpts{Discard: true})
+		noErr(t, err)
+		m.wantTold(held, held, "step b failed, attempt 1\nthe run ended failed")
+		_, err = Retry(m.e, m.id, "b", "", "")
+		noErr(t, err)
+		m.pump()
+		m.deliver("b", "b.txt", "b\n")
+		m.wantTold(held, held, "step b failed, attempt 1\nthe run ended failed", "the run is awaiting your approval of "+m.tip())
+		noErr(t, m.approve(m.e, m.tip()))
+		if got := m.told(); len(got) != 4 {
+			t.Fatalf("told of the lead's own approval: %q", got)
+		}
+	})
+	t.Run("a failure and what it blocks, after the step's own retry", func(t *testing.T) {
+		t.Parallel()
+		m := newMerge(t, nil, "  - {id: a, retry: 1, brief: a}\n  - {id: b, needs: [a], brief: b}\n")
+		for range 2 {
+			m.wantTold()
+			_, err := task.Stop(t.Context(), m.e, m.step("a").Task, task.StopOpts{Keep: true, By: task.StopCouncil})
+			noErr(t, err)
+		}
+		m.pump()
+		if got := m.told(); len(got) != 1 || !strings.HasPrefix(got[0], "step a failed, attempt 2\nstep b blocked") || !strings.HasSuffix(got[0], "\nthe run ended failed") {
+			t.Fatalf("told %q", got)
+		}
+	})
+	t.Run("dropped", func(t *testing.T) {
+		t.Parallel()
+		m := newMerge(t, nil, reviewed)
+		sha := m.handIn("a", "a.txt", "a\n")
+		m.round("a", sha, taskdir.RoundFail)
+		m.wantTold("step a dropped at " + sha)
+		m.deliver("fix", "fix.txt", "fix\n")
+		for _, s := range m.run().Steps {
+			if s.State == StateRunning && s.kind() == KindTask {
+				m.deliver(s.ID, s.ID+".txt", "x\n")
+			}
+		}
+		// What still stands is not told again with what is new.
+		m.wantTold("step a dropped at "+sha, "the run is awaiting your approval of "+m.tip())
+	})
+	t.Run("a decision", func(t *testing.T) {
+		t.Parallel()
+		m := newMerge(t, nil, "  - {id: a, brief: a}\n  - {id: go, kind: approval, of: a}\n")
+		sha := m.handIn("a", "a.txt", "a\n")
+		m.wantTold("step go awaits your decision on " + sha + ", revision 0")
+	})
+}
+
+// TestTellKilled: a watcher that died after the message, before it recorded it or took the run off
+// the active list, tells nothing twice, and the next one ends the run.
+func TestTellKilled(t *testing.T) {
+	m := newMerge(t, nil, "  - {id: a, brief: a}\n")
+	_, err := task.Stop(t.Context(), m.e, m.step("a").Task, task.StopOpts{Discard: true})
+	noErr(t, err)
+	killPoint = func(p string) {
+		if p == "told" {
+			panic(p)
+		}
+	}
+	func() {
+		defer func() {
+			killPoint = func(string) {}
+			if recover() == nil {
+				t.Fatal("nothing was told")
+			}
+		}()
+		noErr(t, Advance(m.e, nil))
+	}()
+	if _, err := os.Lstat(m.e.Home.FormulaRuns(activeDir, m.id)); err != nil || m.run().Told.N != 0 {
+		t.Fatalf("at the kill: %v, told %+v", err, m.run().Told)
+	}
+	m.wantTold("step a failed, attempt 1\nthe run ended failed")
+	if _, err := os.Lstat(m.e.Home.FormulaRuns(activeDir, m.id)); !os.IsNotExist(err) {
+		t.Fatalf("the ended run is still active: %v", err)
+	}
+}

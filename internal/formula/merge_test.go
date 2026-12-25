@@ -533,6 +533,7 @@ func TestStepSeatFailed(t *testing.T) {
 	}
 	fail("soldier-1", harness.FailedLimit, true)
 	s := m.want("a", StateHeld, "/soldier-1: ", "wait until it ends", "munsu restart "+m.step("a").Task+"/soldier-1")
+	m.wantTold("step a held, attempt 1, on seat soldier-1, generation 1")
 	// The report names the restart of that seat at that generation, and none where it would not help.
 	next := func() []Next {
 		t.Helper()
@@ -550,6 +551,7 @@ func TestStepSeatFailed(t *testing.T) {
 	if _, said, _ := strings.Cut(m.want("a", StateHeld).Error, "It said: "); said != "said the provider "+strings.Repeat("x", 300-len("said the provider ")) {
 		t.Fatalf("the provider's words are %q", said)
 	}
+	m.wantTold("step a held, attempt 1, on seat soldier-1, generation 1")
 	fail("soldier-1", harness.FailedModel, true)
 	m.want("a", StateHeld, "munsu formula retry "+m.id+" a --attempt "+s.uuid()+" --profile P")
 	if n := next(); len(n) != 0 {
@@ -579,8 +581,17 @@ func TestStepSeatFailed(t *testing.T) {
 	if tk, err := task.Load(m.e, s.Task); err != nil || tk.Layout.Roles["soldier"].Model != "m2" || len(s.Attempts) != 2 {
 		t.Fatalf("attempts %+v, %v", s.Attempts, err)
 	}
+	// Each failed generation is told once.
+	last := func(want string) {
+		t.Helper()
+		noErr(t, Advance(m.e, nil))
+		if told := m.told(); told[len(told)-1] != want {
+			t.Fatalf("told %q, want %q last", told, want)
+		}
+	}
 	fail("soldier-1", harness.FailedBilling, true)
 	m.want("a", StateHeld)
+	last("step a held, attempt 2, on seat soldier-1, generation 1")
 	noErr(t, task.Restart(context.Background(), m.e, s.Task, "soldier-1", false, "", ""))
 	m.want("a", StateRunning)
 	// The restarted run's end is its own, not the failure of the run before it.
@@ -611,6 +622,7 @@ func TestStepSeatFailed(t *testing.T) {
 	m.want("a", StateRunning)
 	fail("soldier-1", harness.FailedLimit, true)
 	m.want("a", StateHeld, "/soldier-1: ")
+	last("step a held, attempt 2, on seat soldier-1, generation 2")
 	st, _, err := m.dir("a").Seat("soldier-1").ReadSeat()
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		noErr(t, err)

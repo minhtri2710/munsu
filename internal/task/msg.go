@@ -525,7 +525,7 @@ type Acked struct {
 // before it acks one, so a bad id acks none: each must name a message in that box, of the task
 // incarnation its uuid names. A message acked already is acked again with no change.
 func Ack(e Env, id, uuid string, ids []string) ([]Acked, error) {
-	boxes, err := inboxDirs(e, id, uuid, false)
+	boxes, err := inboxDirs(e, id, uuid, false, false)
 	if err != nil {
 		return nil, err
 	}
@@ -602,9 +602,10 @@ func ackBox(e Env, boxes []inboxDir, mid string) (inboxDir, string, error) {
 	return inboxDir{}, "", &refusal.Refusal{Why: fmt.Sprintf("message %s is not one of %s inbox of %s; it was read in another seat's inbox or from %s task of the same id", esc.Strip(mid), mine, of, other), Step: "ack only IDs your own munsu inbox --peek gave"}
 }
 
-// inboxDirs are the caller's boxes: a seat's own, or for the lead those of every live task, of the
+// inboxDirs are the caller's boxes: a seat's own, or for the lead those of every live task and of
+// the formula runs (runBoxes), of the
 // live task id, or of the run uuid of id, live or stopped.
-func inboxDirs(e Env, id, uuid string, say bool) ([]inboxDir, error) {
+func inboxDirs(e Env, id, uuid string, say, wait bool) ([]inboxDir, error) {
 	if uuid != "" && e.Seat != "" {
 		return nil, &refusal.Refusal{Why: "only the lead reads a run's lead mail by its uuid, and " + e.Task + "/" + e.Seat + " is a seat", Step: "read your own with munsu inbox"}
 	}
@@ -654,6 +655,10 @@ func inboxDirs(e Env, id, uuid string, say bool) ([]inboxDir, error) {
 	for _, t := range ts {
 		boxes = append(boxes, inboxDir{t.SeatDir(taskdir.Lead).Inbox(), t.SeatDir(taskdir.Lead).Ack(), t.ID, t.UUID, taskdir.Lead, "", t.dir})
 	}
+	if id == "" {
+		runs, err := runBoxes(e, wait)
+		return append(boxes, runs...), err
+	}
 	return boxes, nil
 }
 
@@ -661,7 +666,7 @@ func inboxDirs(e Env, id, uuid string, say bool) ([]inboxDir, error) {
 // and acks each unacked message. all includes acked messages. peek acks none and gives each
 // message its ID, which Ack takes. uuid, when not "", names one run of id, live or stopped.
 func Inbox(e Env, id, uuid string, all, peek bool) ([]Message, error) {
-	boxes, err := inboxDirs(e, id, uuid, true)
+	boxes, err := inboxDirs(e, id, uuid, true, false)
 	if err != nil {
 		return nil, err
 	}
@@ -699,7 +704,7 @@ func CheckInbox(e Env, id, uuid string) error {
 // box of id whose task is not uuid's is the stopped task's error, which names the later task that
 // holds the id.
 func waitDirs(e Env, id, uuid string, say bool) ([]inboxDir, error) {
-	boxes, err := inboxDirs(e, id, "", say)
+	boxes, err := inboxDirs(e, id, "", say, true)
 	if err == nil && len(boxes) == 0 {
 		err = ErrNoLive
 	}
@@ -712,8 +717,8 @@ func waitDirs(e Env, id, uuid string, say bool) ([]inboxDir, error) {
 	return boxes, err
 }
 
-// ErrNoLive is a wait with no live task to wait on.
-var ErrNoLive = errors.New("no live task to wait on")
+// ErrNoLive is a wait with no live task, and no formula run that moves or has unread mail.
+var ErrNoLive = errors.New("no live task or formula run to wait on")
 
 // ErrNoMessage is WaitInbox running out of time.
 var ErrNoMessage = errors.New("no message arrived")
