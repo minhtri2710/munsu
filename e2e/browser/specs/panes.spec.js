@@ -54,6 +54,8 @@ test("a task that waits shows in the filters and the banner", async ({ page, rig
   const id = "calm." + info.project.name, held = "held." + info.project.name;
   for (const t of [id, held]) start(rig, t);
   rig.munsu("hold", held + "/soldier-1");
+  // A stream's first tree can be a second old, and a hold it lacks would raise the count later.
+  await expect.poll(async () => (await (await page.request.get(rig.base + "/ui/tree")).json()).runs.find((r) => r.id === held)?.needs).toEqual(["soldier-1 is on hold"]);
   await openHome(page, rig);
   await expect(task(page, info, held)).toHaveAccessibleName(/needs you: soldier-1 is on hold/);
   const show = page.getByRole("group", { name: "Show" });
