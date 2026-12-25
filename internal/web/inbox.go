@@ -340,6 +340,9 @@ func (s *server) inboxEnv(w http.ResponseWriter, r *http.Request, v inboxView, b
 
 // inboxFail renders why an inbox read failed.
 func (s *server) inboxFail(w http.ResponseWriter, r *http.Request, e task.Env, v inboxView, back string, err error, ws *warnings) {
+	if v.Task != "" && r.Header.Get("HX-Request") != "" && s.starting(w, v.Task, "", err) {
+		return
+	}
 	status, o := s.msgClassify(r, v.Title, err)
 	o.Warnings = ws.all()
 	if v.Task != "" {

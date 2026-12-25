@@ -451,10 +451,14 @@ func undone(t snapshot.Task, sv snapshot.Seat) bool {
 // runJSON is one run as the tree shows a live one: a stopped run, or one the tree lost since.
 func (s *server) runJSON(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	pin := r.URL.Query().Get("uuid")
 	e, _ := s.readEnv(r)
-	snap, err := snapshot.Build(e, snapshot.In{UUID: r.URL.Query().Get("uuid"), Compact: true, ServiceStep: func(string, beat.Beat) string { return watcherStep }}, id, "")
+	snap, err := snapshot.Build(e, snapshot.In{UUID: pin, Compact: true, ServiceStep: func(string, beat.Beat) string { return watcherStep }}, id, "")
 	if err == nil && len(snap.Tasks) == 0 {
 		err = store.Missing(id)
+	}
+	if s.starting(w, id, pin, err) {
+		return
 	}
 	if err != nil {
 		status, o := s.classify(r, "Task "+id, err)

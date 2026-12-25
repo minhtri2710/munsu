@@ -91,13 +91,8 @@ func (s *server) detail(w http.ResponseWriter, r *http.Request) {
 		e = task.Env{Home: s.cfg.Home, Sys: task.OS(), Host: func(string) (pane.Host, error) { return nil, cfgErr }}
 	}
 	v, err := s.view(e, cfgErr, id, pin)
-	if errors.As(err, new(*store.NoTask)) && r.Header.Get("HX-Request") != "" {
-		// A start makes the id's directory before its record. An answer in between would take the
-		// place of the section that refreshes, for good; without one the page stays and asks again.
-		if _, serr := os.Lstat(s.cfg.Home.Tasks(id)); serr == nil {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
+	if r.Header.Get("HX-Request") != "" && s.starting(w, id, pin, err) {
+		return
 	}
 	if err != nil {
 		status, o := s.classify(r, "Task "+id, err)
@@ -113,6 +108,21 @@ func (s *server) detail(w http.ResponseWriter, r *http.Request) {
 		v.Events = "/tasks/" + id + "/events?" + url.Values{"follow": {"1"}, "uuid": {v.UUID}}.Encode()
 	}
 	s.render(w, r, http.StatusOK, taskPage(v))
+}
+
+// starting answers a read of id that found no task with 204 while a start has the id, which makes
+// its directory before its record: neither the new run nor the stopped one is there to read. A 404
+// would take the place of a section that refreshes, for good; without an answer it asks again. A
+// read of one run, pin, waits for no start.
+func (s *server) starting(w http.ResponseWriter, id, pin string, err error) bool {
+	if pin != "" || !errors.As(err, new(*store.NoTask)) {
+		return false
+	}
+	if _, serr := os.Lstat(s.cfg.Home.Tasks(id)); serr != nil {
+		return false
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return true
 }
 
 // view builds task id's detailView, of run pin when it is set; a task that is neither live nor
