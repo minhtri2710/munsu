@@ -88,7 +88,7 @@ type watcher struct {
 	hosts       map[string]beat.Host    // each pane host in use, as reach last found it
 	hostsNew    bool                    // hosts says something the last beat did not
 	noted       string                  // watch.needs as last read or written
-	posted      time.Time               // the mtime of the last notice posted
+	posted      time.Time               // the mtime of the last notice posted or hand-in answered
 	unsent      []unsent                // each notice whose write failed, in order
 	naps        []nap                   // napped; wall and awake are both clocks as it last compared them
 	wall        time.Time

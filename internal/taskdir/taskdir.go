@@ -534,8 +534,34 @@ func (d Dir) Rename(oldpath, newpath string) error {
 // linked under its name, so a reader never sees it partial and a second Put of name is
 // fs.ErrExist.
 func (d Dir) Put(dir, name string, data []byte, at time.Time) error {
+	return d.place(filepath.Join(dir, name), data, at, store.LinkAt)
+}
+
+// WriteAnswer writes v whole to p, a file inside d, with mtime at, as WriteYAML does.
+func (d Dir) WriteAnswer(p string, v any, at time.Time) error {
+	data, err := yaml.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return d.place(p, data, at, store.RenameAt)
+}
+
+// Stamp is the mtime of the next file of an ordered set: now, kept past *last, which it advances,
+// so the set keeps its order where the kernel stamps files coarser than the writes, as Linux does
+// by the tick.
+func Stamp(now time.Time, last *time.Time) time.Time {
+	at := now.Round(0)
+	if !at.After(*last) {
+		at = last.Add(time.Microsecond)
+	}
+	*last = at
+	return at
+}
+
+// place writes data to a fsynced temp file beside p, sets its mtime to at and has put name it p.
+func (d Dir) place(p string, data []byte, at time.Time, put func(rt *os.Root, tmp, name string) error) error {
 	return d.do(func(rt *os.Root, r []string) error {
-		f, tmp, err := store.CreateTempAt(rt, r[0])
+		f, tmp, err := store.CreateTempAt(rt, filepath.Dir(r[0]))
 		if err != nil {
 			return err
 		}
@@ -544,8 +570,8 @@ func (d Dir) Put(dir, name string, data []byte, at time.Time) error {
 		if err = cmp.Or(err, f.Sync(), f.Close(), rt.Chtimes(tmp, at, at)); err != nil {
 			return err
 		}
-		return store.LinkAt(rt, tmp, filepath.Join(r[0], name))
-	}, dir)
+		return put(rt, tmp, r[0])
+	}, p)
 }
 
 func IsTemp(name string) bool { return strings.HasPrefix(name, store.TempPrefix) }

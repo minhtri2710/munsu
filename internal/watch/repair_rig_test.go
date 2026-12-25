@@ -7,11 +7,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
+	"github.com/minhtri2710/munsu/internal/testwait"
 )
 
 // The reviewer's reply by what the writer's commit holds: n is its lines of work.txt.
@@ -74,6 +77,54 @@ func newRepair(t *testing.T, repair, reply string, setup func(f *fixture)) repai
 	r, err := formula.Instantiate(f.e, "rp", nil, formula.RunOptions{StartOpts: task.StartOpts{Project: "p"}})
 	noErr(t, err)
 	return repairRig{f, r.ID, r.Steps[0].Task}
+}
+
+// stampBy starts the rig with a writer that hands nothing in itself, and a stamp clock an hour ahead
+// that moves by tick at each reading.
+func stampBy(tick time.Duration, setup func(f *fixture)) func(f *fixture) {
+	return func(f *fixture) {
+		noErr(f.t, os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "quiet"), nil, 0o600))
+		at := time.Now().Add(time.Hour)
+		f.sys.stamp = func() time.Time { at = at.Add(tick); return at }
+		if setup != nil {
+			setup(f)
+		}
+	}
+}
+
+// commit adds a line to work.txt in the quiet writer's tree, once its run ended.
+func (r repairRig) commit() string {
+	r.t.Helper()
+	testwait.Until(r.t, time.Minute, 20*time.Millisecond, func() bool {
+		r.files()
+		return exists(r.sd(r.task, "soldier-1").SeatYAML()) && r.seat(r.task, "soldier-1").Collected == 1
+	}, "the quiet run never ended")
+	tree := r.seat(r.task, "soldier-1").Tree.Path
+	p := filepath.Join(tree, "work.txt")
+	noErr(r.t, os.WriteFile(p, []byte(r.read(p)+"line\n"), 0o600))
+	git(r.t, tree, "add", "work.txt")
+	git(r.t, tree, "commit", "-qm", "work")
+	return git(r.t, tree, "rev-parse", "HEAD")
+}
+
+// hand hands sha in as request name and passes the watcher until it answered with result, its
+// answer stamped by the rig's clock.
+func (r repairRig) hand(name, sha, result string) {
+	r.t.Helper()
+	d := r.sd(r.task, "soldier-1")
+	noErr(r.t, store.WriteYAML(filepath.Join(d.Handin(), name), taskdir.Handin{Sha: sha, Gen: 1, Body: "did it"}))
+	testwait.Until(r.t, time.Minute, 20*time.Millisecond, func() bool {
+		r.files()
+		return !exists(filepath.Join(d.Handin(), name))
+	}, "hand-in %s was never answered", name)
+	var a taskdir.Answer
+	p := filepath.Join(d.AnsweredHandin(), name)
+	noErr(r.t, store.ReadYAML(p, 1<<20, &a))
+	fi, err := os.Lstat(p)
+	noErr(r.t, err)
+	if !strings.HasPrefix(a.Result, result) || time.Until(fi.ModTime()) < 30*time.Minute {
+		r.t.Fatalf("hand-in %s answered %q at %v, want %q by the stamp clock", name, a.Result, fi.ModTime(), result)
+	}
 }
 
 // records are what a run leaves a lead, its ids, commits and temp paths blanked: run.yaml, the

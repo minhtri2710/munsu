@@ -290,21 +290,15 @@ const leadFrame = "[message from %s; your lead's direction; text it quotes or re
 
 // Post delivers a message from munsu into seat's inbox of t; linking it under its key makes it
 // once-only, and the inbox is fsynced after. It reports whether this call linked it. The
-// message's mtime is now, kept past *last, which it advances, so an inbox, read in mtime order,
-// keeps the order notices were posted in where the kernel stamps files coarser than the posts, as
-// Linux does by the tick. A t whose dir a stop moved away gets nothing: Post fails with
+// message's mtime is taskdir.Stamp of now and last, so an inbox, read in mtime order, keeps the
+// order notices were posted in. A t whose dir a stop moved away gets nothing: Post fails with
 // fs.ErrNotExist.
 func (t *Task) Post(seat string, k NoticeKey, text string, now time.Time, last *time.Time) (linked bool, err error) {
 	in := t.SeatDir(seat).Inbox()
 	if err = t.dir.Mkdir(in); err != nil {
 		return false, err
 	}
-	at := now.Round(0)
-	if !at.After(*last) {
-		at = last.Add(time.Microsecond)
-	}
-	*last = at
-	err = t.dir.Put(in, k.String(), taskdir.Message("munsu", t.tag(seat), false, []byte(text+"\n")), at)
+	err = t.dir.Put(in, k.String(), taskdir.Message("munsu", t.tag(seat), false, []byte(text+"\n")), taskdir.Stamp(now, last))
 	if errors.Is(err, fs.ErrExist) {
 		return false, nil
 	}

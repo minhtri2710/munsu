@@ -613,6 +613,50 @@ func TestRepair(t *testing.T) {
 		r.e.Config.Budgets.Task.MaxTokens = 1000
 		r.until("a repaired pass", func(s formula.RunStep) bool { return s.Repairing.State == formula.RepairPassed })
 	})
+	// The later answer has the higher name, which a tie in time would lose.
+	for name, tick := range map[string]time.Duration{"in one tick": 0, "a tick apart": 4 * time.Millisecond} {
+		row("a hand-in taken after a refused one is repaired, "+name, func(t *testing.T) {
+			r := newRepair(t, "1", newEach, stampBy(tick, nil))
+			old, tip := r.commit(), r.commit()
+			r.hand("a", old, "refused: ")
+			r.hand("b", tip, "ok")
+			if s := r.until("a claim", func(s formula.RunStep) bool { return len(s.Repairs) > 0 }); s.Repairs[0].Sha != tip {
+				t.Fatalf("claims %+v, want %s", s.Repairs, tip)
+			}
+		})
+	}
+	row("a hand-in refused after a taken one is blocked, and stays so past a crash", func(t *testing.T) {
+		r := newRepair(t, "", newEach, stampBy(0, func(f *fixture) {
+			p := f.e.Config.Projects["p"]
+			p.RequiredChecks = []config.RequiredCheck{{Name: "second", Command: []string{"sh", "-c", refusesSecond}}}
+			f.e.Config.Projects["p"] = p
+		}))
+		latest := func(when, sha string) {
+			t.Helper()
+			tk, err := task.Load(r.e, r.task)
+			noErr(t, err)
+			wr, err := tk.RepairWriter()
+			noErr(t, err)
+			b, err := task.BlockedHandin(r.e, r.task, tk.UUID)
+			if noErr(t, err); wr.LastSha != sha || !wr.Refused || b == nil || b.Sha != sha {
+				t.Fatalf("%s: writer %+v, blocked %+v, want %s", when, wr, b, sha)
+			}
+		}
+		taken := r.commit()
+		r.hand("a", taken, "ok")
+		refused := r.commit()
+		r.hand("b", refused, "refused: ")
+		latest("answered", refused)
+		// The watcher died between a's answer and the removal of its request; the next starts later.
+		noErr(t, store.WriteYAML(filepath.Join(r.sd(r.task, "soldier-1").Handin(), "a"), taskdir.Handin{Sha: taken, Gen: 1, Body: "did it"}))
+		r.sys.stamp = func() time.Time { return time.Now().Add(2 * time.Hour) }
+		r.w = newWatcher(context.Background(), r.e, r.sys)
+		r.files()
+		if exists(filepath.Join(r.sd(r.task, "soldier-1").Handin(), "a")) {
+			t.Fatal("the answered request stayed")
+		}
+		latest("after the crash", refused)
+	})
 	row("a writer the lead restarted is the lead's", func(t *testing.T) {
 		r := newRepair(t, "2", passAtTwo, nil)
 		r.heldFail()

@@ -121,11 +121,12 @@ func (w *watcher) lateNotice(t *task.Task, s, req, verdict string) {
 
 // record answers consumed file p of task t, in a seat dir's handin/ or req/: it writes v whole
 // as its answered copy, then removes p, a seat-planted dir included, so a pass reads only what
-// is still pending.
+// is still pending. Its mtime is stamped past the last answer's, as readers take the newest for
+// the latest. The caller holds mu, in a job too.
 func (w *watcher) record(t *task.Task, p string, v any) {
 	a := taskdir.Answered(p)
 	d := w.taskDir(t.ID)
-	if err := cmp.Or(d.Mkdir(filepath.Dir(a)), d.WriteYAML(a, v)); err != nil {
+	if err := cmp.Or(d.Mkdir(filepath.Dir(a)), d.WriteAnswer(a, v, taskdir.Stamp(w.sys.stamp(), &w.posted))); err != nil {
 		w.once(t.ID, key{"record", p}, fmt.Sprintf("record %s: %v", a, err))
 		return
 	}
