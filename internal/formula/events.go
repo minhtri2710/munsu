@@ -69,7 +69,8 @@ func (r *Run) turning(s RunStep) bool {
 
 // tell writes the lead one message with what is new since the last one. What it tells follows from
 // r's records, so a watcher that died before it tells the same later; one that died after the
-// message, before the write, writes that message's name again, which is there.
+// message, before the write, writes that message's name again, which is there, or, when more is new by
+// then, a second one with all of it: at a kill the lead may be told twice, never not at all.
 func (r *Run) tell(e task.Env) error {
 	now := r.marks()
 	if slices.Equal(now, r.Told.Marks) {

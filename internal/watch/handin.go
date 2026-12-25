@@ -626,7 +626,7 @@ func (w *watcher) unreviewed(t *task.Task, s, req, p string, h taskdir.Handin) {
 	w.record(t, p, taskdir.Answer{Handin: h, Result: "ok"})
 	next := fmt.Sprintf("munsu review %s or munsu stop %s (keeps branch).", t.ID, t.ID)
 	if run, step, ok := strings.Cut(t.Workflow, "/"); ok {
-		next = fmt.Sprintf("A triggered review of step %s starts by itself; what it waits for: munsu formula status %s.", step, run)
+		next = fmt.Sprintf("A triggered review of step %s starts by itself; with none, open one with munsu review %s. See munsu formula status %s.", step, t.ID, run)
 	}
 	text := fmt.Sprintf("%s/%s handed in %s, unreviewed. %s\n%s", t.ID, s, h.Sha, next, w.preview(t, s, req))
 	if lb, err := w.leadBox(t); err == nil && lb.seat == taskdir.Lead {

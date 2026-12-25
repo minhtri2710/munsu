@@ -460,7 +460,7 @@ func TestRepair(t *testing.T) {
 		// munsu opens the triggered review and merges the pass; the lead alone answers a FAIL.
 		mail, err := task.Inbox(r.e, r.task, "", true, true)
 		noErr(t, err)
-		if len(mail) != 2 || !strings.Contains(mail[0].Text, "unreviewed. A triggered review of step build starts by itself") || strings.Contains(mail[0].Text, "munsu review ") ||
+		if len(mail) != 2 || !strings.Contains(mail[0].Text, "unreviewed. A triggered review of step build starts by itself; with none, open one with munsu review "+r.task+".") ||
 			!strings.Contains(mail[1].Text, "Restart: munsu restart "+r.task+"/soldier-1. Dismiss: munsu dismiss") {
 			t.Fatalf("the lead's mail of the step: %+v", mail)
 		}
