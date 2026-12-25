@@ -175,8 +175,6 @@ type RunOptions struct {
 	ID, Digest          string
 	CheckHarness        bool
 	RequireNonEmptyVars bool // variables without defaults must be nonempty
-	// Supervisor is the seat that asks, as the watcher read it from its task; nil for the lead.
-	Supervisor *Supervisor
 }
 
 // Instantiate makes a run of formula name and queues the task steps that need no branch, as one
@@ -348,23 +346,16 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 	return r, nil
 }
 
-// allows is why opts may not run d: a plan runs only in its project and under its own ID, and a
-// seat runs only the plans it proposed, by the digest it showed.
+// allows is why opts may not run d: a plan runs only in its project and under its own ID.
 func (d Definition) allows(opts RunOptions) error {
 	p := d.Plan
 	switch {
-	case opts.Supervisor != nil && opts.Digest == "":
-		return &refusal.Refusal{Why: "a seat's run of " + d.Name + " names no digest, so it is not bound to the plan the Human saw", Step: "show the plan again and run the digest shown"}
-	case p == nil && opts.Supervisor != nil:
-		return &refusal.Refusal{Why: "formula " + d.Name + " is no plan, and a seat runs only plans it proposed", Step: "propose the steps as a plan"}
 	case p == nil:
 		return nil
 	case p.Project != opts.Project:
 		return &refusal.Refusal{Why: fmt.Sprintf("plan %s is for project %s, not %q", d.Name, p.Project, opts.Project), Step: "run it with --project " + task.ShellArg(p.Project)}
 	case opts.ID != "" && opts.ID != p.ID:
 		return &refusal.Refusal{Why: fmt.Sprintf("plan %s runs once, as run %s, not %s", d.Name, p.ID, opts.ID), Step: "open the plan again"}
-	case opts.Supervisor != nil && !opts.Supervisor.same(p.By):
-		return &refusal.Refusal{Why: "plan " + d.Name + " was proposed by the lead or another seat, or by an earlier run of this task", Step: "propose it as a new plan; the Human can still run this one"}
 	}
 	return nil
 }

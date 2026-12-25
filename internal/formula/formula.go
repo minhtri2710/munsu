@@ -42,15 +42,6 @@ type Plan struct {
 	// Goal is checked here for size only: whoever takes it from a seat refuses its control and
 	// invisible characters, and whoever draws it strips them.
 	Goal string `yaml:"goal" json:"goal"`
-	// By is the seat that proposed it, nil for the lead.
-	By *Supervisor `yaml:"by,omitempty" json:"by,omitempty"`
-}
-
-// Supervisor is the seat of one run of a task that proposes plans.
-type Supervisor struct {
-	Task string `yaml:"task" json:"task"`
-	UUID string `yaml:"uuid" json:"uuid"`
-	Seat string `yaml:"seat" json:"seat"`
 }
 
 const maxGoal = 2 << 10
@@ -63,19 +54,13 @@ func (p *Plan) validate() error {
 		return errors.New("plan names no project")
 	case strings.TrimSpace(p.Goal) == "" || len(p.Goal) > maxGoal:
 		return fmt.Errorf("plan needs a goal of at most %d bytes", maxGoal)
-	case p.By != nil && (p.By.Task == "" || p.By.UUID == "" || p.By.Seat == ""):
-		return errors.New("plan names an incomplete seat")
 	}
 	return nil
 }
 
 // same is whether p and q are one plan, whatever their goals.
 func (p *Plan) same(q *Plan) bool {
-	return p.ID == q.ID && p.Project == q.Project && p.By.same(q.By)
-}
-
-func (s *Supervisor) same(o *Supervisor) bool {
-	return s == o || s != nil && o != nil && *s == *o
+	return p.ID == q.ID && p.Project == q.Project
 }
 
 type Variable struct {
