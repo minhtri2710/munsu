@@ -271,8 +271,17 @@ func TestReplaceRaces(t *testing.T) {
 	noErr(t, err)
 	_, err = task.Stop(t.Context(), m.e, m.step("a").Task, task.StopOpts{})
 	noErr(t, err)
-	if err := task.DispatchQueue(t.Context(), m.e); !errors.Is(err, task.ErrNeedAgain) || task.IsTask(m.e.Home, m.step("b").Task) {
-		t.Fatalf("b started without a's work: %v", err)
+	// Until a pass of the run queues b anew it is refused each time, and holds back no task behind it.
+	noErr(t, task.EnqueueBatch(m.e, "p", "", []task.QueueTask{{TaskRef: task.TaskRef{ID: "other", UUID: task.NewUUID()}, Brief: "x"}}))
+	b := m.step("b").Attempts[0].Task
+	for range 2 {
+		if err := task.DispatchQueue(t.Context(), m.e); !errors.Is(err, task.ErrNeedAgain) || task.IsTask(m.e.Home, b) {
+			t.Fatalf("b started without a's work: %v", err)
+		}
+		q, err := task.Queue(m.e)
+		if noErr(t, err); !task.IsTask(m.e.Home, "other") || len(q) != 1 || q[0].ID != b || q[0].State != task.QueueReady {
+			t.Fatalf("queued %+v, want b alone, ready", q)
+		}
 	}
 	m.pump()
 	if s := m.want("a", StateRunning); len(s.Attempts) != 2 || m.step("b").State != StatePending {

@@ -1108,14 +1108,30 @@ func (k queuedStart) harnessStep() string {
 // run queues it behind that one.
 var ErrNeedAgain = errors.New("a step it needs starts again")
 
-// DispatchQueue starts one eligible task. The watcher holds watch.lock; Starting coordinates
+// DispatchQueue starts one eligible task, past those refused with ErrNeedAgain, which their own run
+// must queue anew and which hold back no other. The watcher holds watch.lock; Starting coordinates
 // cancellation and lets the next watcher reconcile an interrupted launch by UUID.
 func DispatchQueue(ctx context.Context, e Env) error {
+	refused := map[string]bool{}
+	var errs error
+	for {
+		again, err := dispatchOne(ctx, e, refused)
+		errs = errors.Join(errs, err)
+		if again == "" {
+			return errs
+		}
+		refused[again] = true
+	}
+}
+
+// dispatchOne starts the first eligible task whose uuid is not in refused. again is its uuid when
+// it was refused with ErrNeedAgain and is back in the queue.
+func dispatchOne(ctx context.Context, e Env, refused map[string]bool) (again string, err error) {
 	if fi, err := os.Stat(e.Home.Queue()); errors.Is(err, fs.ErrNotExist) || err == nil && fi.Size() == 0 {
-		return nil
+		return "", nil
 	}
 	var k queuedStart
-	err := changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
+	err = changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
 		for i := range q {
 			if q[i].Starting {
 				k = q[i]
@@ -1124,7 +1140,7 @@ func DispatchQueue(ctx context.Context, e Env) error {
 		}
 		view := viewQueue(e, q)
 		for i := range q {
-			if q[i].BudgetWait.Waiting(e) || view.status(q[i]).State != QueueReady {
+			if refused[q[i].UUID] || q[i].BudgetWait.Waiting(e) || view.status(q[i]).State != QueueReady {
 				continue
 			}
 			if rootCapacity(e) != nil || e.headroom("") != nil {
@@ -1137,7 +1153,7 @@ func DispatchQueue(ctx context.Context, e Env) error {
 		return nil, nil
 	})
 	if err != nil || k.ID == "" {
-		return err
+		return "", err
 	}
 	wait := BudgetTimer(e)
 	var launchErr error
@@ -1180,5 +1196,8 @@ func DispatchQueue(ctx context.Context, e Env) error {
 			_ = host.Notify(k.Lead, "munsu: queued task "+k.ID+" did not start; see why with munsu queue")
 		}
 	}
-	return errors.Join(err, launchErr)
+	if err == nil && errors.Is(launchErr, ErrNeedAgain) {
+		again = k.UUID
+	}
+	return again, errors.Join(err, launchErr)
 }

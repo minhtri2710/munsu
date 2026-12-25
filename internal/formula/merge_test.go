@@ -833,7 +833,7 @@ func TestMergeStopMoved(t *testing.T) {
 			continue
 		}
 		head, branch := m.run().Head, "munsu/"+m.step("a").Task+"-soldier-1"
-		s := m.want("a", StateHeld, cmp.Or(tip, "is gone"), "update-ref --no-deref "+ref+" "+head, "main does not hold "+branch, "squash", "munsu stop "+m.step("a").Task+" --discard")
+		s := m.want("a", StateHeld, cmp.Or(tip, "is gone"), "update-ref --no-deref "+ref+" "+head, "main is gone or does not hold "+branch, "squash", "munsu stop "+m.step("a").Task+" --discard")
 		if drops := strings.Contains(s.Error, "drops what is there now"); drops != (tip != "") {
 			t.Errorf("%s: %s", tc.name, s.Error)
 		}

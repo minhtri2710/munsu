@@ -108,7 +108,7 @@ func (t *Task) runHolds(ctx context.Context, e Env, o StopOpts, again string) (b
 			o.Discard = true
 			return "refs/heads/" + h.Base, func(open []string) error {
 				r := h.Moved(e, t.Project, tip, "run "+again)
-				r.Why += fmt.Sprintf("; %s does not hold %s, which may be all that holds the run's work", h.Base, strings.Join(open, ", "))
+				r.Why += fmt.Sprintf("; %s is gone or does not hold %s, which may be all that holds the run's work", h.Base, strings.Join(open, ", "))
 				r.Step += fmt.Sprintf("; or, if %s holds that work as other commits, as after a squash merge, drop these with %s", h.Base, o.cmd(t.ID))
 				return r
 			}, nil
