@@ -10,13 +10,22 @@ export class Graph {
     this.draft = null;
     this.typed = false;
     this.drag = null;
+    // doing is the action pressed for a drag or a key, undoing what an Undo on its way goes back:
+    // "typed" or "past".
+    this.doing = this.undoing = null;
   }
 
   field(name) { return this.box.querySelector('form [name="' + name + '"]'); }
   press(value) {
-    const b = this.box.querySelector("[data-press]");
-    b.value = value;
-    b.click();
+    this.doing = value;
+    this.box.querySelector('form [value="apply"]').click();
+    this.doing = null;
+  }
+  // sends readies a request of the editor. An Undo's draft is the earlier one; the form keeps its own,
+  // in case serve does not take it.
+  sends({ detail: { parameters: p } }) {
+    if (this.doing) p.do = this.doing;
+    if (p.do === "undo") p.draft = this.undoing === "past" ? this.past.at(-1) : this.draft;
   }
 
   // drawn takes the draft of an answer that drew the editor again; fresh is another page, which has
@@ -27,8 +36,8 @@ export class Graph {
     this.el = el;
     this.drag = null;
     if (fresh) this.past = [];
-    else if (this.undoing && now === this.undoing) this.past.pop();
-    else if (this.draft !== null && now !== null && now !== this.draft) this.past = [...this.past.slice(1 - MOST), this.draft];
+    else if (this.undoing === "past") this.past.pop();
+    else if (!this.undoing && this.draft !== null && now !== null && now !== this.draft) this.past = [...this.past.slice(1 - MOST), this.draft];
     this.undoing = null;
     this.draft = now;
     this.typed = false;
@@ -40,14 +49,16 @@ export class Graph {
   }
   offer() {
     const b = this.box.querySelector("[data-undo]");
-    if (b) b.disabled = !this.typed && !this.past.length;
+    // Not disabled, which would take the focus from it.
+    b?.setAttribute("aria-disabled", !this.typed && !this.past.length);
   }
 
   // What is typed and not yet in the draft is the last change, so it is undone first.
   click(e) {
-    if (!e.target.closest("[data-undo]")) return;
-    this.undoing = this.typed ? null : this.past.at(-1);
-    this.field("undo").value = this.undoing ?? this.draft;
+    const b = e.target.closest("button");
+    if (!b) return;
+    this.undoing = !b.matches("[data-undo]") ? null : this.typed ? "typed" : this.past.length ? "past" : null;
+    if (b.matches("[data-undo]") && !this.undoing) e.preventDefault();
   }
 
   key(e) {

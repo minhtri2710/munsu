@@ -40,6 +40,20 @@ test("a workflow is created, edited and run from the browser", async ({ page, ri
   await page.getByRole("link", { name: "New workflow" }).click();
   const kept = await mark(page);
   await page.locator("[id$=__wf-name]").fill(name);
+  // Undo goes back every change of a new workflow, keeps its name and the focus, and then has no more.
+  const steps = page.locator("[data-box]"), undo = page.locator("[id$=__undo]");
+  for (const n of [2, 3]) {
+    await page.locator("[id$=__add-step]").click();
+    await expect(steps).toHaveCount(n);
+  }
+  await undo.focus();
+  for (const n of [2, 1]) {
+    await page.keyboard.press("Enter");
+    await expect(steps).toHaveCount(n);
+    await expect(undo).toBeFocused();
+  }
+  await expect(undo).toBeDisabled();
+  await expect(page.locator("[id$=__wf-name]")).toHaveValue(name);
   await page.locator("[id$=__step-id]").fill("build");
   await page.locator("[id$=__step-layout]").fill("webloop");
   await page.locator("[id$=__step-brief]").fill(brief);

@@ -15,9 +15,6 @@ templ editorForm(v editorView) {
 		<fieldset id="editor-fields">
 			// Enter in a field submits the first button, which only takes the fields in.
 			<button type="submit" name="do" value="apply" hidden>Update</button>
-			// ui/graph.js presses this for a drag or a key.
-			<button type="submit" name="do" value="apply" data-press hidden></button>
-			<input type="hidden" name="undo"/>
 			<input type="hidden" name="draft" value={ v.Draft }/>
 			<input type="hidden" name="opened" value={ v.Opened }/>
 			<input type="hidden" name="previewed" value={ v.Previewed }/>
@@ -77,7 +74,7 @@ templ editorForm(v editorView) {
 				<div class="actions">
 					<button id="add-step" type="submit" name="do" value="add">Add step</button>
 					<button id="apply" type="submit" name="do" value="apply" class="quiet">Update diagram</button>
-					<button id="undo" type="submit" name="do" value="undo" class="quiet" data-undo disabled>Undo</button>
+					<button id="undo" type="submit" name="do" value="undo" class="quiet" data-undo aria-disabled="true">Undo</button>
 				</div>
 			</section>
 			if v.Sel < len(v.Def.Steps) {

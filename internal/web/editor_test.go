@@ -166,9 +166,9 @@ func TestWorkflowEditor(t *testing.T) {
 	post("pick:0", nil, 200)
 	post("apply", url.Values{"need": {"fix"}, "brief": {"kept"}}, 400, "would close a cycle", "kept")
 	post("connect:0:9", nil, 400, "no such step")
-	post("undo", url.Values{"undo": {`{"x":1}`}}, 400, "no earlier draft")
+	post("undo", url.Values{"draft": {`{"x":1}`}}, 400, "the draft did not read")
 	get("/workflows/edit/flow", 200)
-	post("undo", url.Values{"undo": {joined}, "brief": {"typed"}}, 200, "Unsaved changes")
+	post("undo", url.Values{"draft": {joined}, "brief": {"typed"}}, 200, "Unsaved changes")
 	if got := editorFields(t, body).Get("draft"); got != joined {
 		t.Fatalf("undo: %s, want %s", got, joined)
 	}

@@ -246,7 +246,8 @@ class Content {
     form.setAttribute("data-dirty", "");
     const note = form.querySelector("[data-unsaved]");
     if (note) note.hidden = false;
-    this.graph.touched();
+    // An Undo keeps the name.
+    if (e.target.name !== "formula") this.graph.touched();
     this.on.settled();
   }
 }
@@ -298,7 +299,7 @@ export function Page({ path, was, visible, beat, run, open, go, moved, onTitle, 
 
   useLayoutEffect(() => {
     const made = content.current = new Content(box.current);
-    const el = box.current, bind = { "htmx:beforeRequest": (e) => made.asks(e), "htmx:beforeSwap": (e) => made.swaps(e), "htmx:afterSettle": (e) => made.swapped(e),
+    const el = box.current, bind = { "htmx:configRequest": (e) => made.graph.sends(e), "htmx:beforeRequest": (e) => made.asks(e), "htmx:beforeSwap": (e) => made.swaps(e), "htmx:afterSettle": (e) => made.swapped(e),
       "htmx:sendError": (e) => made.unanswered(e), "htmx:responseError": (e) => made.unanswered(e), submit: (e) => made.submit(e), click: (e) => { made.graph.click(e); made.click(e); }, keydown: (e) => made.graph.key(e),
       pointerdown: (e) => made.graph.down(e), pointermove: (e) => made.graph.move(e), pointerup: (e) => made.graph.up(e), pointercancel: (e) => made.graph.up(e), input: (e) => made.touched(e), change: (e) => made.touched(e),
       compositionstart: () => { made.composing = true; }, compositionend: () => { made.composing = false; } };

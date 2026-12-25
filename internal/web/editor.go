@@ -159,14 +159,8 @@ func (s *server) postWorkflow(w http.ResponseWriter, r *http.Request) {
 	action, arg, _ := strings.Cut(r.PostForm.Get("do"), ":")
 	applied := true
 	if action == "undo" {
-		// The page holds the earlier draft, which is read as strictly; what is typed goes with the change.
-		v.Dirty, v.Def = true, formula.Definition{}
-		undo := json.NewDecoder(strings.NewReader(r.PostForm.Get("undo")))
-		undo.DisallowUnknownFields()
-		if err := undo.Decode(&v.Def); err != nil {
-			s.respond(w, r, http.StatusBadRequest, editorTitle, back, bad("there is no earlier draft to go back to", "go on from the draft on screen"))
-			return
-		}
+		// The page sent an earlier draft; what is typed goes with the change.
+		v.Dirty = true
 	} else {
 		applied = v.applyStep(r)
 		v.applyVars(r)
