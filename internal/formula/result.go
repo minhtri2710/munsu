@@ -27,9 +27,6 @@ func ApproveRun(ctx context.Context, e task.Env, id, sha string) (*Run, error) {
 			return err
 		}
 		out = r
-		if err := r.branched(); err != nil {
-			return err
-		}
 		if sha != r.Head {
 			return r.stale(sha)
 		}
@@ -72,9 +69,6 @@ func (r *Run) MergeCommand(ctx context.Context, e task.Env) (m MergeCommand, err
 	st := r.State()
 	if st != StateAwaiting && st != StateDone {
 		return m, nil
-	}
-	if err := r.branched(); err != nil {
-		return m, err
 	}
 	note := func(format string, args ...any) { m.Notes = append(m.Notes, fmt.Sprintf(format, args...)) }
 	for _, s := range r.Steps {
@@ -151,9 +145,5 @@ func result(e task.Env, id string) (*Run, error) {
 	if err := leadOnly(e, "reads a run's changes"); err != nil {
 		return nil, err
 	}
-	r, err := ReadRun(e, id)
-	if err != nil {
-		return nil, err
-	}
-	return r, r.branched()
+	return ReadRun(e, id)
 }
