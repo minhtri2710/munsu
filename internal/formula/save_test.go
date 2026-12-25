@@ -48,6 +48,7 @@ func TestSave(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := store.Home{Root: t.TempDir()}
+			e := task.Env{Home: h}
 			path := h.Formulas("ship.yaml")
 			opened := ""
 			if tc.opened != "" {
@@ -59,7 +60,7 @@ func TestSave(t *testing.T) {
 				noErr(t, os.MkdirAll(h.Formulas(), 0o700))
 				noErr(t, os.WriteFile(path, []byte(tc.file), 0o640))
 			}
-			digest, err := Save(h, tc.draft, opened, tc.confirmed)
+			digest, err := Save(e, tc.draft, opened, tc.confirmed)
 			got, readErr := os.ReadFile(path)
 			if tc.want != nil || tc.text != "" {
 				if err == nil || tc.want != nil && !errors.Is(err, tc.want) || !strings.Contains(err.Error(), tc.text) {
@@ -85,7 +86,7 @@ func TestSave(t *testing.T) {
 				t.Fatalf("formulas dir %v, %v", ents, err)
 			}
 			// A second save works from the digest the first returned.
-			if _, err := Save(h, draft("again"), digest, false); err != nil {
+			if _, err := Save(e, draft("again"), digest, false); err != nil {
 				t.Fatalf("second save: %v", err)
 			}
 		})
@@ -115,18 +116,18 @@ func TestPlan(t *testing.T) {
 			t.Errorf("%s: %v, want %q", what, err, want)
 		}
 	}
-	_, err := Save(h, plan(nil), "", false)
+	_, err := Save(e, plan(nil), "", false)
 	refused("a formula save making a plan", err, "plan block")
-	_, err = SavePlan(h, plain, "")
+	_, err = SavePlan(e, plain, "")
 	refused("a plan with no block", err, "plan block")
 	for _, bad := range []func(*Plan){func(p *Plan) { p.ID = "x" }, func(p *Plan) { p.Project = "" }, func(p *Plan) { p.Goal = " " },
 		func(p *Plan) { p.Goal = strings.Repeat("g", maxGoal+1) }} {
-		_, err := SavePlan(h, plan(bad), "")
+		_, err := SavePlan(e, plan(bad), "")
 		refused("a malformed block", err, "plan ")
 	}
-	digest, err := SavePlan(h, plan(nil), "")
+	digest, err := SavePlan(e, plan(nil), "")
 	noErr(t, err)
-	if d, err := Load(h, "plan-1"); err != nil || !reflect.DeepEqual(d.Plan, plan(nil).Plan) {
+	if d, err := Load(h, "plan-1"); err != nil || !d.Plan.same(plan(nil).Plan) || d.Plan.Goal != plan(nil).Plan.Goal {
 		t.Fatalf("loaded %+v, %v", d.Plan, err)
 	}
 	for _, tc := range []struct {
@@ -139,30 +140,30 @@ func TestPlan(t *testing.T) {
 		{"project", func(p *Plan) { p.Project = "other" }, false},
 		{"goal", func(p *Plan) { p.Goal = "g" }, true},
 	} {
-		_, err := Save(h, plan(tc.change), digest, true)
+		_, err := Save(e, plan(tc.change), digest, true)
 		refused("a save changing the "+tc.what, err, "plan block")
 		if !tc.revise {
-			_, err = SavePlan(h, plan(tc.change), digest)
+			_, err = SavePlan(e, plan(tc.change), digest)
 			refused("a revision changing the "+tc.what, err, "plan block")
 			continue
 		}
-		digest, err = SavePlan(h, plan(tc.change), digest)
+		digest, err = SavePlan(e, plan(tc.change), digest)
 		noErr(t, err)
 	}
-	_, err = Save(h, plain, digest, true)
+	_, err = Save(e, plain, digest, true)
 	refused("a save removing the block", err, "plan block")
 	formula := plain
 	formula.Name = "ship"
-	old, err := Save(h, formula, "", false)
+	old, err := Save(e, formula, "", false)
 	noErr(t, err)
 	formula.Plan = plan(nil).Plan
-	_, err = Save(h, formula, old, true)
+	_, err = Save(e, formula, old, true)
 	refused("a save adding a block", err, "plan block")
-	_, err = SavePlan(h, formula, old)
+	_, err = SavePlan(e, formula, old)
 	refused("a revision adding a block", err, "plan block")
 	edited := plan(func(p *Plan) { p.Goal = "g" })
 	edited.Steps = append(edited.Steps, Step{ID: "b", Brief: "y"}, Step{ID: "ok2", Kind: KindApproval, Of: "b"})
-	digest, err = Save(h, edited, digest, false)
+	digest, err = Save(e, edited, digest, false)
 	noErr(t, err)
 
 	seen := digest
@@ -186,7 +187,7 @@ func TestPlan(t *testing.T) {
 			killPoint = func(string) {}
 			later := edited
 			later.Steps = later.Steps[:2]
-			digest, err = Save(h, later, digest, false)
+			digest, err = Save(e, later, digest, false)
 			noErr(t, err)
 		}
 	}
@@ -197,7 +198,7 @@ func TestPlan(t *testing.T) {
 	if _, n, err := Runs(e, 1); err != nil || n != 0 {
 		t.Fatalf("%d runs after it, %v", n, err)
 	}
-	digest, err = Save(h, edited, digest, false)
+	digest, err = Save(e, edited, digest, false)
 	noErr(t, err)
 	noErr(t, run("plan-1", "app", ""))
 	seen = ""
@@ -211,24 +212,25 @@ func TestPlan(t *testing.T) {
 	if _, n, err := Runs(e, 1); err != nil || n != 1 {
 		t.Fatalf("%d runs, %v", n, err)
 	}
-	if _, err := Save(h, edited, digest, true); !errors.Is(err, ErrPlanRan) {
+	if _, err := Save(e, edited, digest, true); !errors.Is(err, ErrPlanRan) {
 		t.Fatalf("save after the run: %v", err)
 	}
-	if _, err := SavePlan(h, edited, digest); !errors.Is(err, ErrPlanRan) {
+	if _, err := SavePlan(e, edited, digest); !errors.Is(err, ErrPlanRan) {
 		t.Fatalf("revision after the run: %v", err)
 	}
 	again := edited
 	again.Name = "plan-2"
-	if _, err := SavePlan(h, again, ""); !errors.Is(err, ErrPlanRan) {
+	if _, err := SavePlan(e, again, ""); !errors.Is(err, ErrPlanRan) {
 		t.Fatalf("a new plan under the run's ID: %v", err)
 	}
-	if _, err := SavePlan(h, edited, ""); !errors.Is(err, ErrExists) {
+	if _, err := SavePlan(e, edited, ""); !errors.Is(err, ErrExists) {
 		t.Fatalf("a replayed write after the run: %v", err)
 	}
 }
 
 func TestSaveFollowsNoLink(t *testing.T) {
 	h := store.Home{Root: t.TempDir()}
+	e := task.Env{Home: h}
 	out := t.TempDir()
 	body := []byte("name: ship\nsteps: [{id: a, brief: x}]\n")
 	noErr(t, os.WriteFile(out+"/ship.yaml", body, 0o600))
@@ -239,14 +241,14 @@ func TestSaveFollowsNoLink(t *testing.T) {
 		opened string
 		want   error
 	}{{"", ErrExists}, {digestOf(body), store.ErrNotRegular}} {
-		if _, err := Save(h, d, tc.opened, true); !errors.Is(err, tc.want) {
+		if _, err := Save(e, d, tc.opened, true); !errors.Is(err, tc.want) {
 			t.Errorf("save over a link, opened %q: %v, want %v", tc.opened, err, tc.want)
 		}
 	}
 	noErr(t, os.RemoveAll(h.Formulas()))
 	noErr(t, os.Symlink(out, h.Formulas()))
 	var r *refusal.Refusal
-	if _, err := Save(h, d, digestOf(body), true); !errors.As(err, &r) || !errors.Is(err, store.ErrNotRegular) {
+	if _, err := Save(e, d, digestOf(body), true); !errors.As(err, &r) || !errors.Is(err, store.ErrNotRegular) {
 		t.Errorf("save into a linked dir: %v", err)
 	}
 	if got, err := os.ReadFile(out + "/ship.yaml"); err != nil || string(got) != string(body) {
@@ -278,7 +280,8 @@ func TestSaveRoundTrip(t *testing.T) {
 		Step{ID: "sign", Kind: KindApproval, Of: "fixed", Needs: []string{"gate"}},
 	)
 	h := store.Home{Root: t.TempDir()}
-	digest, err := Save(h, d, "", false)
+	e := task.Env{Home: h}
+	digest, err := Save(e, d, "", false)
 	noErr(t, err)
 	got, err := Load(h, "all")
 	noErr(t, err)

@@ -17,6 +17,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
 )
 
 // maxEditorForm bounds the editor's form: the draft as JSON, which carries any text exactly, and the selected step's fields, each
@@ -197,9 +198,9 @@ func (s *server) postWorkflow(w http.ResponseWriter, r *http.Request) {
 	}
 	switch action {
 	case "preview":
-		status = v.preview()
+		status = v.preview(e)
 	case "save", "save-lossy":
-		status = s.saveDraft(w, r, e.Home, &v, action == "save-lossy")
+		status = s.saveDraft(w, r, e, &v, action == "save-lossy")
 	}
 	s.editor(w, r, status, v)
 }
@@ -224,10 +225,17 @@ func draftOf(d formula.Definition) string {
 }
 
 // preview shows the YAML a save would write, and offers the save if the draft can be saved.
-func (v *editorView) preview() int {
-	data, err := formula.Encode(v.Def)
+func (v *editorView) preview(e task.Env) int {
+	d, err := v.Def, error(nil)
+	if d.Check() == nil {
+		d, err = d.Shown(e)
+	}
+	var data []byte
+	if err == nil {
+		data, err = formula.Encode(d)
+	}
 	if err != nil {
-		v.Result = &outcome{Kind: kindRefused, Title: "No preview", Why: err.Error(), Step: "retype the text"}
+		v.Result = &outcome{Kind: kindRefused, Title: "No preview", Why: err.Error(), Step: "correct it, then preview again"}
 		return http.StatusBadRequest
 	}
 	v.YAML, v.Previewed = string(data), fmt.Sprintf("%x", sha256.Sum256(data))
@@ -238,9 +246,9 @@ func (v *editorView) preview() int {
 	return http.StatusOK
 }
 
-func (s *server) saveDraft(w http.ResponseWriter, r *http.Request, h store.Home, v *editorView, confirmed bool) int {
+func (s *server) saveDraft(w http.ResponseWriter, r *http.Request, e task.Env, v *editorView, confirmed bool) int {
 	shown := field(r, "previewed")
-	if status := v.preview(); status != http.StatusOK {
+	if status := v.preview(e); status != http.StatusOK {
 		if err := v.Def.Check(); err != nil {
 			if i := stepAt(v.Def, err); i >= 0 {
 				v.Sel = i
@@ -253,7 +261,7 @@ func (s *server) saveDraft(w http.ResponseWriter, r *http.Request, h store.Home,
 		v.Result = &outcome{Kind: kindRefused, Title: "Not saved yet", Why: "the draft changed since its preview", Step: "check the YAML below, then save"}
 		return http.StatusConflict
 	}
-	digest, err := formula.Save(h, v.Def, v.Opened, confirmed)
+	digest, err := formula.Save(e, v.Def, v.Opened, confirmed)
 	var loss *formula.LossError
 	switch {
 	case err == nil:
@@ -265,7 +273,7 @@ func (s *server) saveDraft(w http.ResponseWriter, r *http.Request, h store.Home,
 	case errors.Is(err, formula.ErrStale):
 		// Another save of these bytes would only be refused again; the YAML stays to copy.
 		v.Previewed = ""
-		if _, serr := os.Lstat(h.Formulas(v.Def.Name + ".yaml")); errors.Is(serr, fs.ErrNotExist) {
+		if _, serr := os.Lstat(e.Home.Formulas(v.Def.Name + ".yaml")); errors.Is(serr, fs.ErrNotExist) {
 			v.Opened, v.Dirty = "", true
 			v.Result = &outcome{Kind: kindRefused, Title: "Not saved", Why: "the file was removed since you opened it", Step: "preview and save again to create it"}
 			break

@@ -38,6 +38,8 @@ type StartOpts struct {
 	Harness string
 	// Profile names the config profile whose harness, model and effort the write roles run.
 	Profile string
+	// Agents are those the layout and profile must still give the write roles; nil compares none.
+	Agents Agents
 	// Again is the command that repeats this start as its caller gave it, for the step of a
 	// refusal of a new task; a seat's request has none, and its refusal reaches the seat
 	// without the step.
@@ -120,17 +122,22 @@ func (o StartOpts) newLayout(e Env) (*layout.Layout, error) {
 	return l, nil
 }
 
-// applied is raw as o starts it: with the project's settings, then o's profile.
+// applied is raw as o starts it: with the project's settings, then o's profile, and only as
+// o.Agents has it.
 func (o StartOpts) applied(e Env, raw *layout.Layout) (*layout.Layout, error) {
-	l := raw.Apply(e.Config, o.Project)
-	if o.Profile == "" {
-		return l, nil
+	l, err := raw.Apply(e.Config, o.Project), error(nil)
+	if p, ok := e.Config.Profiles[o.Profile]; ok {
+		l, err = l.Profile(o.Profile, p)
+	} else if o.Profile != "" {
+		err = NoProfile(o.Profile)
 	}
-	p, ok := e.Config.Profiles[o.Profile]
-	if !ok {
-		return nil, NoProfile(o.Profile)
+	if o.Agents != nil {
+		err = o.Agents.hold(l, err)
 	}
-	return l.Profile(o.Profile, p)
+	if err != nil {
+		return nil, err
+	}
+	return l, nil
 }
 
 // fixCheck is the step for a user file that does not load, whose errors munsu check names.

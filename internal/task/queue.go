@@ -34,6 +34,7 @@ type TaskRef struct {
 type QueueTask struct {
 	TaskRef
 	Brief, Layout, Profile, Harness, Workflow string
+	Agents                                    Agents
 	After                                     []TaskRef
 }
 
@@ -45,6 +46,7 @@ type queuedStart struct {
 	Project    string      `yaml:"project"`
 	Harness    string      `yaml:"harness,omitempty"`
 	Profile    string      `yaml:"profile,omitempty"`
+	Agents     Agents      `yaml:"agents,omitempty"`
 	Host       string      `yaml:"host"`
 	Lead       pane.Addr   `yaml:"lead,omitempty"`
 	After      []TaskRef   `yaml:"after,omitempty"`
@@ -730,7 +732,7 @@ func EnqueueBatch(e Env, project, lead string, tasks []QueueTask) error {
 			return err == nil && l != nil
 		}
 		for _, t := range tasks {
-			k := queuedStart{ID: t.ID, UUID: t.UUID, Brief: t.Brief, Layout: t.Layout, Profile: t.Profile,
+			k := queuedStart{ID: t.ID, UUID: t.UUID, Brief: t.Brief, Layout: t.Layout, Profile: t.Profile, Agents: t.Agents,
 				Project: project, Harness: t.Harness, Host: hostName, Lead: addr, NormalStop: true, Workflow: t.Workflow}
 			for _, d := range t.After {
 				if d.ID == t.ID {
@@ -1144,7 +1146,7 @@ func DispatchQueue(ctx context.Context, e Env) error {
 	}
 	if t == nil && launchErr == nil {
 		t, launchErr = Start(ctx, e, StartOpts{ID: k.ID, Brief: brief, Project: k.Project,
-			Layout: k.Layout, Profile: k.Profile, Harness: k.Harness, Unattended: k.harnessStep(), queued: &k})
+			Layout: k.Layout, Profile: k.Profile, Agents: k.Agents, Harness: k.Harness, Unattended: k.harnessStep(), queued: &k})
 	}
 	err = changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
 		i := queueIndex(q, k.ID)
