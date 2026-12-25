@@ -63,6 +63,8 @@ type StepReport struct {
 	Checks  []task.CheckEvidence `json:"checks,omitempty"`
 	Files   *Files               `json:"files,omitempty"`
 	Report  *Quoted              `json:"report,omitempty"`
+	// Handed is what the steps this one needs handed on to its brief when its attempt started.
+	Handed []task.HandedOn `json:"handed_on,omitempty"`
 	// Unread is what munsu could not read of the attempt, each with the error it got.
 	Unread []Quoted `json:"unread,omitempty"`
 	Next   []Next   `json:"next,omitempty"`
@@ -162,7 +164,7 @@ func (v *StepReport) quote(rec task.StepRecords, room int) {
 		}
 		return q
 	}
-	v.Sha, v.Checks = rec.Sha, rec.Checks
+	v.Sha, v.Checks, v.Handed = rec.Sha, rec.Checks, rec.Handed
 	for _, why := range rec.Partial {
 		v.Unread = append(v.Unread, *cut(task.Quote(why), unreadCap))
 	}

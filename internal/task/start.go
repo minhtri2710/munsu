@@ -298,7 +298,7 @@ func planStart(e Env, o StartOpts) (*startPlan, error) {
 	t := &Task{ID: o.ID, UUID: cmp.Or(o.UUID, NewUUID()), Project: o.Project, Host: e.Config.Host(o.Project), Parent: o.parent, BudgetRun: o.budgetRun,
 		Plugins: e.Plugins.Active(o.Project)}
 	if o.queued != nil {
-		t.UUID, t.Host, t.Lead, t.Workflow = o.queued.UUID, o.queued.Host, o.queued.Lead, o.queued.Workflow
+		t.UUID, t.Host, t.Lead, t.Workflow, t.Handed = o.queued.UUID, o.queued.Host, o.queued.Lead, o.queued.Workflow, o.queued.handed
 	}
 	var err error
 	if o.fork != nil {

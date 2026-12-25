@@ -21,10 +21,12 @@ import (
 // when the run handed nothing in; a screen is never read.
 type StepRecords struct {
 	Sha, Summary, Reply string
-	Reasons             []string
-	Checks              []CheckEvidence
-	Files               int
-	Paths               []string
+	// Handed is what the steps this one needs handed on to its brief.
+	Handed  []HandedOn
+	Reasons []string
+	Checks  []CheckEvidence
+	Files   int
+	Paths   []string
 	// Partial is what could not be read, in munsu's words.
 	Partial []string
 }
@@ -42,18 +44,13 @@ func StepRecordsOf(ctx context.Context, e Env, id, uuid string) (StepRecords, er
 		return r, err
 	}
 	seat := t.HandinSeat()
+	r.Handed = t.Handed
 	if r.Sha, err = t.HandedIn(); err != nil {
 		return r, err
 	}
 	if r.Sha == "" {
-		if seat != "" && t.Headless(seat) {
-			lines, err := LastScreen(t.SeatDir(seat))
-			if err != nil {
-				return r, err
-			}
-			r.Reply = shown(strings.Join(lines, "\n"))
-		}
-		return r, nil
+		r.Reply, err = t.reply()
+		return r, err
 	}
 	_, v, err := handInRecords(e, id, uuid, r.Sha)
 	if err != nil {
@@ -97,6 +94,35 @@ func StepRecordsOf(ctx context.Context, e Env, id, uuid string) (StepRecords, er
 		r.Paths = append(r.Paths, shown(f.Path))
 	}
 	return r, nil
+}
+
+// reply is a headless hand-in seat's last reply, "" for any other seat: a screen is never read.
+func (t *Task) reply() (string, error) {
+	seat := t.HandinSeat()
+	if seat == "" || !t.Headless(seat) {
+		return "", nil
+	}
+	lines, err := LastScreen(t.SeatDir(seat))
+	return shown(strings.Join(lines, "\n")), err
+}
+
+// StepText is what run uuid of task id, of project, left for a step that needs it: the text its
+// hand-in seat gave with hand-in sha, or with no sha its reply when it handed nothing in. It is
+// quoted as StepRecords' texts are.
+func StepText(e Env, id, uuid, sha string) (project, text string, err error) {
+	t, err := LoadAs(e, id, uuid)
+	if err != nil {
+		return "", "", err
+	}
+	if sha != "" {
+		text, err = t.handInBody(t.HandinSeat(), sha)
+		return t.Project, text, err
+	}
+	if handed, err := t.HandedIn(); handed != "" || err != nil {
+		return t.Project, "", err
+	}
+	text, err = t.reply()
+	return t.Project, text, err
 }
 
 // handInsRead bounds the answered hand-ins handInBody reads to find one sha's.
