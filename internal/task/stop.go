@@ -39,8 +39,9 @@ type StopOpts struct {
 	// DryRun runs the stop's checks before the kills and reports what it would do.
 	DryRun bool
 	// By names who stops the task when it is not the Human's CLI and no seat asked: StopCouncil
-	// (the watcher, once a council's notice is read), StopParent (a --children stop) or ByPlugin's
-	// reason (a plugin command's then: stop).
+	// (the watcher, once a council's notice is read), StopReplaced (the watcher, for the next
+	// attempt of a run's step), StopParent (a --children stop) or ByPlugin's reason (a plugin
+	// command's then: stop).
 	By StopReason
 	// Requester is the seat, "<task>/<seat>", whose manage request asks for the stop (lockFor).
 	Requester string

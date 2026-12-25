@@ -225,7 +225,7 @@ func TestMergeHeld(t *testing.T) {
 	const two = "  - {id: b, brief: b}\n  - {id: c, brief: c}\n  - {id: d, needs: [b, c], brief: d}\n"
 	retry := func(m *mergeRig, want string) {
 		m.Helper()
-		_, err := Retry(m.e, m.id, "c", "")
+		_, err := Retry(m.e, m.id, "c", "", "")
 		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
 			m.Fatalf("retry: %v, want %q", err, want)
 		}
@@ -371,7 +371,7 @@ func TestMergeKilled(t *testing.T) {
 				if m.tip() != m.run().Base {
 					t.Fatalf("moved to %s", m.tip())
 				}
-				_, err := Retry(m.e, m.id, "a", "")
+				_, err := Retry(m.e, m.id, "a", "", "")
 				noErr(t, err)
 				m.pump()
 			}
@@ -487,7 +487,7 @@ func TestStepStart(t *testing.T) {
 			git(t, m.repo, "update-ref", ref, head)
 			noErr(t, os.WriteFile(m.e.Home.Layouts("one.yaml"), one, 0o600))
 			m.e.Config.Defaults.Worktree = "git-worktree"
-			_, err = Retry(m.e, m.id, "b", "")
+			_, err = Retry(m.e, m.id, "b", "", "")
 			noErr(t, err)
 			m.pump()
 			m.want("b", StateRunning)
@@ -616,7 +616,7 @@ func TestMergeStopMoved(t *testing.T) {
 			t.Fatalf("the seat's branch is at %s, want %s", got, sha)
 		}
 		git(t, m.repo, "update-ref", ref, head)
-		_, err := Retry(m.e, m.id, "a", "")
+		_, err := Retry(m.e, m.id, "a", "", "")
 		noErr(t, err)
 		m.pump()
 		m.want("a", StateDone)
@@ -647,7 +647,7 @@ func TestRunLeadOnly(t *testing.T) {
 	seat := m.e
 	seat.Task, seat.Seat = m.step("a").Task, "soldier-1"
 	_, made := Instantiate(seat, "f", nil, opts)
-	_, retried := Retry(seat, m.id, "a", "")
+	_, retried := Retry(seat, m.id, "a", "", "")
 	for what, err := range map[string]error{"run": made, "retry": retried} {
 		if err == nil || !strings.Contains(err.Error(), "only the lead") {
 			t.Errorf("%s by a seat: %v", what, err)
@@ -656,7 +656,7 @@ func TestRunLeadOnly(t *testing.T) {
 	if _, n, err := Runs(m.e, 9); err != nil || n != 1 {
 		t.Fatalf("%d runs, %v", n, err)
 	}
-	if _, err := Retry(m.e, m.id, "a", ""); err == nil || strings.Contains(err.Error(), "only the lead") {
+	if _, err := Retry(m.e, m.id, "a", "", ""); err == nil || strings.Contains(err.Error(), "only the lead") {
 		t.Errorf("retry of a running step by the lead: %v", err)
 	}
 	_, err := Instantiate(m.e, "f", nil, opts)

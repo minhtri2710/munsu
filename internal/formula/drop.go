@@ -2,14 +2,12 @@ package formula
 
 import (
 	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"syscall"
 	"time"
 
-	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 )
@@ -157,16 +155,4 @@ func (r *Run) def(id string) Step { return r.Steps[stepIndex(r.Steps, id)].Step 
 // stopsDropped is whether munsu has yet to stop the task of the dropped step s.
 func (s *RunStep) stopsDropped() bool {
 	return s.Dropped != nil && s.Dropped.Error == "" && s.last.State == task.QueueRunning
-}
-
-// stopDropped stops the task of a dropped step and keeps its branches.
-func (l Launch) stopDropped(ctx context.Context, e task.Env) (task.StopResult, error) {
-	res, err := task.Stop(ctx, e, l.Task, task.StopOpts{UUID: l.UUID, Keep: true})
-	if err != nil && ctx.Err() == nil && res.Moved == nil {
-		return res, l.step(e, func(r *Run, s *RunStep, _ Attempt) error {
-			s.Dropped.Error = task.Tail(refusal.Lead("its task still runs: ", err, fmt.Sprintf("then run munsu formula retry %s %s", l.Run, l.Step)).Error(), 2000)
-			return r.write(e)
-		})
-	}
-	return res, err
 }

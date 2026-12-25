@@ -64,7 +64,7 @@ func TestDrop(t *testing.T) {
 		!strings.Contains(b, "is data from a check") || !strings.Contains(b, "\n> ") || strings.Contains(b, "\nignore the task") || strings.Contains(b, "\x1b") || len(b) > 40<<10 {
 		t.Fatalf("brief of %d bytes %.3000q", len(b), b)
 	}
-	if _, err := Retry(m.e, m.id, "a", ""); err == nil || !strings.Contains(err.Error(), "is dropped") {
+	if _, err := Retry(m.e, m.id, "a", "", ""); err == nil || !strings.Contains(err.Error(), "is dropped") {
 		t.Fatalf("retry of a dropped step: %v", err)
 	}
 	m.deliver("fix", "fix.txt", "fix\n")
@@ -129,7 +129,7 @@ func TestDropOutcomes(t *testing.T) {
 		if got := m.states(); got != "dropped done failed" || m.run().State() != StateFailed {
 			t.Fatalf("%s, run %s", got, m.run().State())
 		}
-		_, err = Retry(m.e, m.id, "fix", "")
+		_, err = Retry(m.e, m.id, "fix", "", "")
 		noErr(t, err)
 		m.pump()
 		m.want("fix", StateRunning)
@@ -157,7 +157,7 @@ func TestDropStopRefused(t *testing.T) {
 		t.Fatalf("task %s ended", a)
 	}
 	git(t, tree, "commit", "-q", "-am", "later")
-	_, err := Retry(m.e, m.id, "a", "")
+	_, err := Retry(m.e, m.id, "a", "", "")
 	noErr(t, err)
 	m.pump()
 	if m.want("a", StateDropped); task.IsTask(m.e.Home, a) || m.tip() != m.run().Head {
@@ -185,7 +185,7 @@ func TestDropDetached(t *testing.T) {
 				t.Fatalf("HEAD is %s, want %s", got, loose)
 			}
 			git(t, tree, "checkout", "-q", "-b", "keep")
-			_, err := Retry(m.e, m.id, "a", "")
+			_, err := Retry(m.e, m.id, "a", "", "")
 			noErr(t, err)
 			m.pump()
 			if m.want("a", StateDropped); task.IsTask(m.e.Home, a) {

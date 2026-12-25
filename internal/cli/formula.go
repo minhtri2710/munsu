@@ -56,18 +56,20 @@ were skipped. A failed or blocked need blocks every step after it.`, Args: args(
 	run.Flags().StringVar(&opts.Harness, "harness", "", "harness for roles with no harness set")
 	run.Flags().StringArrayVar(&vars, "var", nil, "set a formula variable (name=value, repeatable)")
 	run.Flags().StringVar(&opts.Digest, "digest", "", "run only if the formula still has this digest, as munsu formula show printed it")
-	var attempt string
+	var attempt, profile string
 	retry := &cobra.Command{Use: "retry <run-id> <step>", Short: "Start a new attempt of a failed task step",
 		Long: `Start a new attempt of the task step <step> of the run <run-id>, once its current attempt
 failed for good (its launch failed, or it stopped other than with munsu stop) or was cancelled.
 An attempt that may still act, or whose end cannot be read, is never replaced. A step's retry:
-N lets the watcher do this itself up to N times, but never for a cancel or a discard.`,
+N lets the watcher do this itself up to N times, but never for a cancel or a discard. --profile
+runs the write roles of the new attempt and of every later one as another profile of config.yaml,
+which needs a live pass; the formula or plan file stays as it is.`,
 		Args: args(2, 2), Example: `munsu formula retry 838a01ea-7517-4c05-a4f8-c92aba805da1 build`,
 		RunE: func(_ *cobra.Command, as []string) error {
 			if a.e.Seat != "" {
 				return errors.New("munsu formula retry runs outside a seat; " + task.Step(a.e.Up(), "ask %s"))
 			}
-			r, err := formula.Retry(a.e, as[0], as[1], attempt)
+			r, err := formula.Retry(a.e, as[0], as[1], attempt, profile)
 			if err != nil {
 				return err
 			}
@@ -76,6 +78,7 @@ N lets the watcher do this itself up to N times, but never for a cancel or a dis
 			return nil
 		}}
 	retry.Flags().StringVar(&attempt, "attempt", "", "retry only while this is the step's attempt, as munsu formula status named it")
+	retry.Flags().StringVar(&profile, "profile", "", "run the step as this profile of config.yaml from the new attempt on")
 	decide := func(approve bool) *cobra.Command {
 		var ask formula.Ask
 		verb := map[bool]string{true: "approve", false: "reject"}[approve]
@@ -331,6 +334,14 @@ func formulaText(w io.Writer, r *formula.Run) {
 			fmt.Fprintf(w, " %s of %s", s.Kind, s.Of)
 			if s.Sha != "" {
 				fmt.Fprintf(w, " at %s revision %d", s.Sha, len(s.Attempts))
+			}
+		}
+		if s.Profile != "" {
+			fmt.Fprintf(w, " profile %s", s.Profile)
+		}
+		for _, a := range s.Attempts {
+			if a.Replaced != nil && len(a.Replaced.Branches) != 0 {
+				fmt.Fprintf(w, " attempt %d kept %s", a.N, esc.OneLine(strings.Join(a.Replaced.Branches, ", ")))
 			}
 		}
 		if p := s.Repairing; p != nil {

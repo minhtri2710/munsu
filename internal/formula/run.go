@@ -93,9 +93,10 @@ type Attempt struct {
 	Queued bool `yaml:"queued,omitempty" json:"-"`
 	// Withdrawn is a task attempt taken back from the queue before it started, as its step was
 	// no longer selected; a step selected again gets a new attempt.
-	Withdrawn bool    `yaml:"withdrawn,omitempty" json:"withdrawn,omitempty"`
-	Sha       string  `yaml:"sha,omitempty" json:"sha,omitempty"`
-	Outcome   Outcome `yaml:"outcome,omitempty" json:"outcome,omitempty"`
+	Withdrawn bool      `yaml:"withdrawn,omitempty" json:"withdrawn,omitempty"`
+	Replaced  *Replaced `yaml:"replaced,omitempty" json:"replaced,omitempty"`
+	Sha       string    `yaml:"sha,omitempty" json:"sha,omitempty"`
+	Outcome   Outcome   `yaml:"outcome,omitempty" json:"outcome,omitempty"`
 }
 
 // State is where a step of a run is.
@@ -751,13 +752,15 @@ func (r *Run) record(e task.Env) error {
 // retries is whether the watcher retries s on its own: its current attempt failed for good,
 // the Human did not discard it, and fewer than its retry attempts ran before.
 func (s *RunStep) retries() bool {
+	// An attempt the lead replaced has its next one and takes none of the step's own.
 	ran := 0
 	for _, a := range s.Attempts {
-		if !a.Withdrawn {
+		if !a.Withdrawn && a.Replaced == nil {
 			ran++
 		}
 	}
-	return s.kind() == KindTask && s.State == StateFailed && s.last.Final && !s.last.Discarded && ran <= s.Retry
+	a, _ := s.current()
+	return s.kind() == KindTask && s.State == StateFailed && s.last.Final && (a.Replaced != nil || !s.last.Discarded && ran <= s.Retry)
 }
 
 // retryable is whether the watcher would retry a step of r on its next pass.
@@ -804,11 +807,64 @@ func (s RunStep) CheckRetry() error {
 
 // Retry starts a new attempt of the task step step of run id, whose current attempt failed for
 // good or is gone, as a cancel leaves it; one that is held keeps its attempt and is merged again. An attempt that may still act, or whose end cannot be
-// read, is never replaced.
-func Retry(e task.Env, id, step, attempt string) (*Run, error) {
+// read, is never replaced. A profile, unless "", is what the new attempt and later ones run as.
+func Retry(e task.Env, id, step, attempt, profile string) (*Run, error) {
 	if err := leadOnly(e, "retries a step"); err != nil {
 		return nil, err
 	}
+	as, err := reprofile(e, id, step, profile)
+	if err != nil {
+		return nil, err
+	}
+	return change(e, id, step, attempt, func(r *Run, s *RunStep, i int) error {
+		if err := s.CheckRetry(); err != nil {
+			return err
+		}
+		switch a, _ := s.current(); {
+		case s.replacing():
+			a.Replaced.Error = ""
+			as(s)
+			return nil
+		case s.State != StateFailed && profile != "":
+			return &refusal.Refusal{Why: fmt.Sprintf("step %q is %s, and a retry of it starts no new attempt that could run profile %s", step, s.State, profile), Step: "retry it without --profile"}
+		case s.State == StateHeld:
+			return s.Integration.again(r, s)
+		case s.State == StateDropped:
+			s.Dropped.Error = ""
+			return nil
+		}
+		as(s)
+		return s.again(e, strings.ReplaceAll(r.ID, "-", ""), i)
+	})
+}
+
+// reprofile checks that the write roles of step of run id can run as profile, "" for no change, and
+// gives what sets it on the step: its next attempts run it, and the formula or plan stays as it is.
+func reprofile(e task.Env, id, step, profile string) (func(*RunStep), error) {
+	if profile == "" {
+		return func(*RunStep) {}, nil
+	}
+	r, err := ReadRun(e, id)
+	if err != nil {
+		return nil, err
+	}
+	i := stepIndex(r.Steps, step)
+	if i < 0 || r.Steps[i].kind() != KindTask {
+		return nil, fmt.Errorf("formula run %s has no task step %q", id, step)
+	}
+	s := r.Steps[i]
+	// The step's harness is for the roles that name none; it is no --harness of the lead's to warn of.
+	e.Warn = nil
+	h, err := task.StartOpts{Project: r.Project, Layout: s.Layout, Profile: profile, Harness: s.Harness}.ResolveLayoutHarness(e, "munsu formula retry", true)
+	if err != nil {
+		return nil, err
+	}
+	return func(s *RunStep) { s.Profile, s.Harness = profile, h }, nil
+}
+
+// change runs f on step of run id under the run's lock, while attempt, unless "", is its current
+// one, then writes the run and moves it on.
+func change(e task.Env, id, step, attempt string, f func(r *Run, s *RunStep, i int) error) (*Run, error) {
 	var out *Run
 	err := locked(e, id, func(r *Run) error {
 		if err := r.read(e); err != nil {
@@ -822,19 +878,7 @@ func Retry(e task.Env, id, step, attempt string) (*Run, error) {
 		if attempt != "" && s.uuid() != attempt {
 			return fmt.Errorf("step %q has another attempt; refresh the run", step)
 		}
-		if err := s.CheckRetry(); err != nil {
-			return err
-		}
-		var err error
-		switch s.State {
-		case StateHeld:
-			err = s.Integration.again(r, s)
-		case StateDropped:
-			s.Dropped.Error = ""
-		default:
-			err = s.again(e, strings.ReplaceAll(r.ID, "-", ""), i)
-		}
-		if err != nil {
+		if err := f(r, s, i); err != nil {
 			return err
 		}
 		if err := r.write(e); err != nil {
@@ -978,6 +1022,12 @@ func (s *RunStep) settle(r *Run, progress func(task.TaskRef) task.QueueProgress,
 		s.State, s.withdraw, s.Error = StateDropped, false, cmp.Or(d.Error, fmt.Sprintf("%s ended %s on %s, so its work is not in the run's branch", d.Gate, d.Outcome, d.Sha))
 		return
 	}
+	if s.replacing() {
+		if s.Error = "munsu stops its task, then starts a new attempt"; a.Replaced.Error != "" {
+			s.State, s.Error = StateHeld, a.Replaced.Error
+		}
+		return
+	}
 	if in := s.Integration; s.State == StateRunning && in != nil && in.UUID == a.UUID && in.Error != "" {
 		// A new hand-in is judged and merged on its own.
 		if sha, err := handin(task.TaskRef{ID: a.Task, UUID: a.UUID}); err != nil || sha == in.Sha {
@@ -1053,7 +1103,7 @@ func (s *RunStep) gate(r *Run, a Attempt, ok bool, handin func(task.TaskRef) (st
 			s.State, s.Error, s.Task, s.Outcome, s.Sha = StateDone, "", o.Task, a.Outcome, a.Sha
 		}
 		return
-	case o.State != StateRunning && o.State != StateHeld && o.State != StateDone:
+	case o.State != StateRunning && o.State != StateHeld && o.State != StateDone || o.replacing():
 		s.State = StateWaiting
 		return
 	}

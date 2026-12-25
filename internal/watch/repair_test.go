@@ -261,6 +261,21 @@ func TestRepair(t *testing.T) {
 			t.Fatalf("after the dismissal: %+v, rv %+v", s.Repairs, r.step("rv"))
 		}
 	})
+	row("a replaced attempt is stopped, not repaired", func(t *testing.T) {
+		r := newRepair(t, "2", sameEach, nil)
+		r.heldFail()
+		var run formula.Run
+		noErr(t, store.ReadYAML(r.e.Home.FormulaRuns(r.run, "run.yaml"), 1<<20, &run))
+		run.Steps[0].Attempts[0].Replaced = &formula.Replaced{}
+		noErr(t, store.WriteYAML(r.e.Home.FormulaRuns(r.run, "run.yaml"), run))
+		if p := r.step("build").Repairing; p.State != "" {
+			t.Fatalf("a repair of it is %s: %s", p.State, p.Note)
+		}
+		noErr(t, task.Hold(r.e, r.task+"/soldier-1", false))
+		if s := r.until("a second attempt", func(s formula.RunStep) bool { return len(s.Attempts) == 2 }); len(s.Repairs) != 0 {
+			t.Fatalf("repaired %+v", s.Repairs)
+		}
+	})
 	row("an interrupted claim is told and never replayed", func(t *testing.T) {
 		r := newRepair(t, "2", sameEach, nil)
 		r.heldFail()
