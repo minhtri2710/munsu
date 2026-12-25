@@ -238,7 +238,9 @@ func equal(a, b formula.Step) bool {
 }
 
 // room refuses a new plan name for project while maxOpen of its plans wait for their run. A plan
-// file that does not load counts, and past maxFiles plan files none is added.
+// file that does not load counts, and past maxFiles plan files none is added. It keeps the
+// formulas directory from filling up and guards nothing else: no lock is held from the count to
+// the save, so writes at the same moment can pass maxOpen by as many as they are.
 func room(e task.Env, project, name string) error {
 	names, err := formula.List(e.Home)
 	if err != nil {
