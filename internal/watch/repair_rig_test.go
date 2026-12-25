@@ -87,7 +87,7 @@ func (r repairRig) records() string {
 	}
 	slices.Sort(kinds)
 	text += strings.Join(kinds, ",") + "\n"
-	for _, blank := range [][2]string{{`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}`, "UUID"}, {`[0-9a-f]{40}`, "SHA"}, {`[0-9a-f]{32}`, "RUN"}} {
+	for _, blank := range [][2]string{{`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}`, "UUID"}, {`[0-9a-f]{64}`, "DIGEST"}, {`[0-9a-f]{40}`, "SHA"}, {`[0-9a-f]{32}`, "RUN"}} {
 		text = regexp.MustCompile(blank[0]).ReplaceAllString(text, blank[1])
 	}
 	return text

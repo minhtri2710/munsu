@@ -120,6 +120,8 @@ func (r repairRig) heldFail() {
 const unrepaired = `id: UUID
 formula: rp
 project: p
+digest: DIGEST
+asked: DIGEST
 lead: lead:%1
 steps:
     - id: build

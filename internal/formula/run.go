@@ -13,6 +13,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 )
@@ -27,6 +28,11 @@ type Run struct {
 	ID      string `yaml:"id" json:"id"`
 	Formula string `yaml:"formula" json:"formula"`
 	Project string `yaml:"project" json:"project"`
+	// Digest is of the definition the run was made from, which a replay of its ID must name.
+	Digest string `yaml:"digest" json:"digest"`
+	// Asked is of the project, harness and variables a formula was run with, "" for a plan, which
+	// is one run whoever asks. A replay must name the same.
+	Asked string `yaml:"asked,omitempty" json:"-"`
 	// Lead is the pane the run's tasks report to, adopted when the run was made.
 	Lead  string    `yaml:"lead,omitempty" json:"-"`
 	Steps []RunStep `yaml:"steps" json:"steps"`
@@ -154,12 +160,14 @@ type RunOptions struct {
 	ID, Digest          string
 	CheckHarness        bool
 	RequireNonEmptyVars bool // variables without defaults must be nonempty
+	// Supervisor is the seat that asks, as the watcher read it from its task; nil for the lead.
+	Supervisor *Supervisor
 }
 
 // Instantiate makes a run of formula name and queues the task steps that need no branch, as one
 // batch whose after order is the steps' needs; the watcher queues the rest as they are selected.
 func Instantiate(e task.Env, name string, assignments []string, opts RunOptions) (*Run, error) {
-	id := opts.ID
+	id, asked := opts.ID, askedOf(assignments, opts)
 	if id == "" {
 		id = task.NewUUID()
 	} else {
@@ -167,8 +175,16 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 			return nil, fmt.Errorf("invalid formula run ID %q", id)
 		}
 		// Replays still name the original run after the formula has changed.
-		if _, err := os.Lstat(e.Home.FormulaRuns(id)); err == nil {
-			return nil, ErrRunExists
+		if _, err := os.Lstat(e.Home.FormulaRuns(id, "run.yaml")); err == nil {
+			lk, err := lockRun(e, id)
+			if err != nil {
+				return nil, err
+			}
+			err = replayed(e, id, opts.Digest, asked)
+			store.Unflock(lk)
+			if err != nil {
+				return nil, err
+			}
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
@@ -180,6 +196,12 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 	if err != nil {
 		return nil, err
 	}
+	if err := d.allows(opts); err != nil {
+		return nil, err
+	}
+	if d.Plan != nil {
+		id = d.Plan.ID
+	}
 	steps, err := d.render(assignments, opts.RequireNonEmptyVars)
 	if err != nil {
 		return nil, err
@@ -187,7 +209,10 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 	if p, ok := e.Config.Projects[opts.Project]; !ok || p.Path == "" {
 		return nil, fmt.Errorf("no project %q in config.yaml; pass --project with a project munsu init recorded", opts.Project)
 	}
-	r := &Run{ID: id, Formula: name, Project: opts.Project}
+	r := &Run{ID: id, Formula: name, Project: opts.Project, Digest: d.Digest}
+	if d.Plan == nil {
+		r.Asked = asked
+	}
 	harnesses := make(map[string]string)
 	var layouts []string
 	for _, s := range steps {
@@ -223,31 +248,49 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 	if err := os.MkdirAll(e.Home.FormulaRuns(activeDir), 0o700); err != nil {
 		return nil, err
 	}
-	dir := e.Home.FormulaRuns(id)
-	if err := os.Mkdir(dir, 0o700); errors.Is(err, fs.ErrExist) {
-		return nil, ErrRunExists
-	} else if err != nil {
+	if err := os.MkdirAll(e.Home.FormulaRuns(id), 0o700); err != nil {
 		return nil, err
 	}
 	lk, err := lockRun(e, id)
 	if err != nil {
-		os.Remove(dir)
 		return nil, err
 	}
 	defer store.Unflock(lk)
-	undo := func(err error) (*Run, error) {
-		os.Remove(e.Home.FormulaRuns(activeDir, id))
-		os.Remove(e.Home.FormulaRuns(id, "run.yaml"))
-		os.Remove(e.Home.FormulaRuns(id, "run.lock"))
-		os.Remove(dir)
+	if err := replayed(e, id, d.Digest, r.Asked); err != nil {
 		return nil, err
 	}
-	if err := store.WriteYAML(e.Home.FormulaRuns(id, "run.yaml"), r); err != nil {
-		return undo(err)
+	if d.Plan != nil {
+		// A save of the plan and its run exclude each other, so a plan with a run is never changed.
+		fl, err := store.LockDir(e.Home.Formulas())
+		if err != nil {
+			return nil, err
+		}
+		defer fl.Unlock()
+		if now, err := Load(e.Home, name); err != nil {
+			return nil, err
+		} else if now.Digest != d.Digest {
+			return nil, ErrChanged
+		}
+	}
+	// The run exists once run.yaml does. It is active before that and until after an undo removed
+	// it, so a crash anywhere leaves a run the watcher continues, or a marker it drops. The dir and
+	// its lock stay: another creation of the ID may wait on them.
+	undo := func(err error) (*Run, error) {
+		if rerr := os.Remove(e.Home.FormulaRuns(id, "run.yaml")); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+			return r, errors.Join(err, rerr)
+		}
+		killPoint("undone")
+		os.Remove(e.Home.FormulaRuns(activeDir, id))
+		return nil, err
 	}
 	if err := store.WriteFile(e.Home.FormulaRuns(activeDir, id), nil, 0o600); err != nil {
 		return undo(err)
 	}
+	killPoint("active")
+	if err := r.write(e); err != nil {
+		return undo(err)
+	}
+	killPoint("recorded")
 	// Nothing of the run is queued until this batch is: the queue's write is all or nothing.
 	if err := r.advance(e); err != nil {
 		if r.queued() {
@@ -256,6 +299,68 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 		return undo(err)
 	}
 	return r, nil
+}
+
+// allows is why opts may not run d: a plan runs only in its project and under its own ID, and a
+// seat runs only the plans it proposed.
+func (d Definition) allows(opts RunOptions) error {
+	p := d.Plan
+	switch {
+	case p == nil && opts.Supervisor != nil:
+		return &refusal.Refusal{Why: "formula " + d.Name + " is no plan, and a seat runs only plans it proposed", Step: "propose the steps as a plan"}
+	case p == nil:
+		return nil
+	case p.Project != opts.Project:
+		return &refusal.Refusal{Why: fmt.Sprintf("plan %s is for project %s, not %q", d.Name, p.Project, opts.Project), Step: "run it with --project " + task.ShellArg(p.Project)}
+	case opts.ID != "" && opts.ID != p.ID:
+		return &refusal.Refusal{Why: fmt.Sprintf("plan %s runs once, as run %s, not %s", d.Name, p.ID, opts.ID), Step: "open the plan again"}
+	case opts.Supervisor != nil && !opts.Supervisor.same(p.By):
+		return &refusal.Refusal{Why: "plan " + d.Name + " was proposed by the lead or another seat, or by an earlier run of this task", Step: "propose it as a new plan; the Human can still run this one"}
+	}
+	return nil
+}
+
+// killPoint lets tests end a process between two writes.
+var killPoint = func(string) {}
+
+// askedOf is a digest of what opts and assignments ask of a formula, whatever the order of the
+// variables.
+func askedOf(assignments []string, opts RunOptions) string {
+	return digestOf(fmt.Appendf(nil, "%q", append([]string{opts.Project, opts.Harness}, slices.Sorted(slices.Values(assignments))...)))
+}
+
+// replayed is nil when no run id exists, ErrRunExists when it was made from the definition digest
+// names and asked for the same, and else a refusal. The caller holds the run lock.
+func replayed(e task.Env, id, digest, asked string) error {
+	var r Run
+	switch err := store.ReadYAML(e.Home.FormulaRuns(id, "run.yaml"), 32<<20, &r); {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case r.Digest != digest:
+		return fmt.Errorf("formula run %s exists and was made from another definition: %w", id, ErrChanged)
+	case r.Asked != "" && r.Asked != asked:
+		return &refusal.Refusal{Why: "formula run " + id + " exists and was made with another project, harness or variables", Step: "see it with munsu formula status " + id + ", or run the formula again for a new run"}
+	}
+	return fmt.Errorf("%w: %s", ErrRunExists, id)
+}
+
+// unmade drops the active marker of run id, whose creation or undo a crash cut before its
+// run.yaml, unless a creation has written it since.
+func unmade(e task.Env, id string) error {
+	if err := os.MkdirAll(e.Home.FormulaRuns(id), 0o700); err != nil {
+		return err
+	}
+	lk, err := lockRun(e, id)
+	if err != nil {
+		return err
+	}
+	defer store.Unflock(lk)
+	if _, err := os.Lstat(e.Home.FormulaRuns(id, "run.yaml")); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return os.Remove(e.Home.FormulaRuns(activeDir, id))
 }
 
 // activeDir lists the runs that may still move, so the watcher reads no finished run.
@@ -396,6 +501,12 @@ func Advance(e task.Env, emit func(Launch)) error {
 	for _, d := range ents {
 		id := d.Name()
 		if !runRE().MatchString(id) {
+			continue
+		}
+		if _, err := os.Lstat(e.Home.FormulaRuns(id, "run.yaml")); errors.Is(err, fs.ErrNotExist) {
+			if err := unmade(e, id); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, fmt.Errorf("formula run %s: %w", id, err))
+			}
 			continue
 		}
 		var run *Run
