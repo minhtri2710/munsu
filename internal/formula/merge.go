@@ -99,7 +99,7 @@ func (r *Run) makeBranch(e task.Env) error {
 // approval did, as required checks alone are no review.
 func (r *Run) passed(e task.Env, s *RunStep) (sha string, by Kind) {
 	a, ok := s.current()
-	if !ok || s.Dropped != nil {
+	if !ok {
 		return "", ""
 	}
 	t, err := task.LoadAs(e, a.Task, a.UUID)

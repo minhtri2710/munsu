@@ -198,6 +198,26 @@ func TestDropRaces(t *testing.T) {
 			t.Fatalf("states %s, attempt %+v after %+v, tip %s", got, now, first, m.tip())
 		}
 	})
+	t.Run("a merge claimed before it", func(t *testing.T) {
+		m := newMerge(t, nil, reviewed)
+		sha := m.handIn("a", "a.txt", "a\n")
+		m.round("a", sha, taskdir.RoundPass)
+		at(t, "claimed", func() { panic("claimed") })
+		func() {
+			defer func() {
+				if p := recover(); p != "claimed" {
+					t.Fatalf("ended with %v", p)
+				}
+			}()
+			m.pump()
+		}()
+		m.round("a", sha, taskdir.RoundOpen)
+		m.round("a", sha, taskdir.RoundFail)
+		m.pump()
+		if got, in := m.states(), m.step("a").Integration; got != "dropped done running" || in == nil || in.State != Merging || m.tip() != m.run().Base {
+			t.Fatalf("states %s, integration %+v, tip %s", got, in, m.tip())
+		}
+	})
 	t.Run("a hand-in that was merged", func(t *testing.T) {
 		m := newMerge(t, nil, reviewed)
 		at(t, "merged", func() {
