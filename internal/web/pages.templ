@@ -137,14 +137,7 @@ templ homePage(v boardView) {
 			for _, line := range v.Other {
 				<p class="notice">{ line }</p>
 			}
-			if len(v.StoppedMail) > 0 {
-				<p class="notice" data-stopped-mail>
-					Stopped tasks hold unacked mail:
-					for _, m := range v.StoppedMail {
-						<a class="link" href={ templ.SafeURL(m.Href) } title={ m.Title }>{ m.Text }</a>
-					}
-				</p>
-			}
+			@stoppedMail(v.StoppedMail)
 			if v.Stats.Tasks == 0 && v.Stats.Queued == 0 {
 				<div class="empty">
 					<p class="empty-title">No live tasks</p>
@@ -907,5 +900,20 @@ templ costPage(v costView) {
 				</ol>
 			</section>
 		</section>
+	}
+}
+
+// stoppedMail links each stopped run that holds unacked lead mail.
+templ stoppedMail(held []heldMail) {
+	if len(held) > 0 {
+		<p class="notice" data-stopped-mail>
+			Stopped tasks hold unacked mail:
+			for i, m := range held {
+				if i > 0 {
+					{ "," }
+				}
+				<a class="link" href={ templ.SafeURL(m.Href) } title={ m.Title }>{ m.Text }</a>
+			}
+		</p>
 	}
 }

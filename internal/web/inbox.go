@@ -385,8 +385,9 @@ func (s *server) inboxFail(w http.ResponseWriter, r *http.Request, e task.Env, v
 		o.Kind, o.Title = kindDone, v.Task+" stopped"
 		o.Hint = "this inbox takes no more mail; the task page keeps the task's record, read-only"
 		if rec, _ := task.Stopped(e, v.Task); rec != nil {
-			if mail, _ := rec.UnackedMail(taskdir.Lead); len(mail) > 0 {
-				o.Link, o.LinkText = pinned("/tasks/"+v.Task, rec.UUID), "Read "+task.Count(len(mail), "unacked message")
+			// Mail that cannot be read may be there: the run's page says why.
+			if mail, err := rec.UnackedMail(taskdir.Lead); len(mail) > 0 || err != nil {
+				o.Link, o.LinkText = pinned("/tasks/"+v.Task, rec.UUID), "Open its lead mail"
 			}
 		}
 		if r.Header.Get("HX-Request") != "" {

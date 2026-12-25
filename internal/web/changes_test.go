@@ -324,6 +324,11 @@ func TestOverviewWaiting(t *testing.T) {
 	if res, body := do(t, browser, r.srv, call{"POST", "/tasks", same, url.Values{"id": {"fix.login"}, "project": {"app"}, "brief": {"fix it"}, "harness": {"fake"}}}); res.StatusCode != 201 {
 		t.Fatalf("start: %d %s", res.StatusCode, body)
 	}
+	var two strings.Builder
+	noErr(t, stoppedMail(heldMails([]task.Gone{{Task: "a.one", Unacked: 1}, {Task: "b.two", Unacked: 2}})).Render(t.Context(), &two))
+	if got := oneLine(regexp.MustCompile("<[^>]*>").ReplaceAllString(two.String(), "")); !strings.Contains(got, "mail: a.one (1), b.two (2)") {
+		t.Errorf("two stopped runs read %q", got)
+	}
 	const none = "Nothing waits on you"
 	var inbox, run string
 	hx := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin", "HX-Request": "true"}
@@ -380,6 +385,14 @@ func TestOverviewWaiting(t *testing.T) {
 			say(get("/tasks/fix.login/inbox?uuid="+run), 200, []string{"read me", "name=\"uuid\" value=\"" + run + "\"", "inbox?all=1&amp;uuid=" + run}, []string{"every 5s", "Act on the task page"})
 			say(call{"GET", "/tasks/fix.login/inbox?uuid=" + run, nil, nil}, 200, []string{"read me"}, []string{"action=\"/send\""})
 			say(get("/tasks/fix.login/inbox?uuid="+task.NewUUID()), 409, []string{"has no run"}, []string{"read me", "every 5s"})
+			// An inbox that cannot be read may hold mail, so the ways to it stay.
+			dirs, err := filepath.Glob(r.h.Done("fix.login.*", "seats", "lead", "inbox"))
+			noErr(t, err)
+			noErr(t, os.Chmod(dirs[0], 0))
+			say(get("/tasks/fix.login/inbox"), 200, []string{"data-ended", "href=\"/tasks/fix.login?uuid=" + run + "\""}, nil)
+			say(call{"GET", "/tasks/fix.login?uuid=" + run, nil, nil}, 200, []string{"id=\"inbox\""}, nil)
+			say(get("/tasks/fix.login/inbox?uuid="+run), 500, []string{"outcome-error"}, []string{"No unacked messages", "every 5s"})
+			noErr(t, os.Chmod(dirs[0], 0o700))
 			local := regexp.MustCompile(`(?:"at":"|"state":"stopped |stopped )\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [+-]\d\d:\d\d`)
 			for _, path := range []string{"/ui/tree", "/ui/runs/fix.login?uuid=" + tk.UUID, "/tasks/fix.login?uuid=" + tk.UUID} {
 				if _, body := do(t, browser, r.srv, call{"GET", path, nil, nil}); !local.MatchString(body) {
