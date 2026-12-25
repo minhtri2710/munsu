@@ -117,6 +117,7 @@ type configDefaults struct {
 	Host     setting[string]       `json:"host"`
 	Worktree setting[string]       `json:"worktree"`
 	Layout   setting[string]       `json:"layout"`
+	RunRings setting[int]          `json:"run_rings"`
 	Roles    map[string]configRole `json:"roles"`
 }
 
@@ -184,6 +185,7 @@ func (a *app) effectiveConfig(path string) configDoc {
 			Host:     pick(c.Defaults.Host, ""),
 			Worktree: pick(c.Defaults.Worktree, c.Worktree("")),
 			Layout:   pick(c.Defaults.Layout, config.DefaultLayout),
+			RunRings: setting[int]{c.RunRings(), sourceOf(c.Defaults.RunRings != nil)},
 			Roles:    configRoles(c.Defaults.Roles),
 		},
 		Labels:          copyMap(c.Labels),
@@ -241,7 +243,8 @@ func (a *app) configView(d configDoc) string {
 		return rows
 	}
 	df := d.Defaults
-	defs := [][3]string{row("host", df.Host), row("worktree", df.Worktree), row("layout", df.Layout)}
+	defs := [][3]string{row("host", df.Host), row("worktree", df.Worktree), row("layout", df.Layout),
+		{"run rings", fmt.Sprint(df.RunRings.Value) + " (left unread)", src(df.RunRings.Source == sourceSet)}}
 	defs = append(defs, roles(df.Roles)...)
 	var top [][3]string
 	for _, k := range slices.Sorted(maps.Keys(d.Labels)) {

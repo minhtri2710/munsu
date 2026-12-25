@@ -4,8 +4,8 @@
 │ host           tmux                      [set]          │ │ lead label       general              [set]              │
 │ worktree       direct                    [default]      │ │ machine builder  app-builder          [set]              │
 │ layout         solo                      [set]          │ │ machine runner   app-runner           [set]              │
-│ role reviewer  pi, claude · effort high  [set]          │ │ max tasks        16 (live tasks)      [default]          │
-│                                                         │ │ max run tasks    8 (per formula run)  [default]          │
+│ run rings      5 (left unread)           [default]      │ │ max tasks        16 (live tasks)      [default]          │
+│ role reviewer  pi, claude · effort high  [set]          │ │ max run tasks    8 (per formula run)  [default]          │
 │                                                         │ │ max load         2 per CPU            [set]              │
 │                                                         │ │ prompt rules.md  soldier              [set]              │
 ╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯

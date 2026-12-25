@@ -543,6 +543,16 @@ func TestConfigShowGolden(t *testing.T) {
 	}
 }
 
+// TestConfigShowNoRings: a 0 the file holds is set, not absent.
+func TestConfigShowNoRings(t *testing.T) {
+	r := newRig(t, false)
+	r.fixture(t)
+	write(t, r.h.Config(), []byte("defaults: {run_rings: 0}\n"))
+	if code := r.run("config", "show"); code != 0 || !strings.Contains(strings.Join(strings.Fields(r.out.String()), ""), `"run_rings":{"value":0,"source":"set"}`) {
+		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
+}
+
 func TestDoctorGolden(t *testing.T) {
 	for _, c := range []struct {
 		name         string
