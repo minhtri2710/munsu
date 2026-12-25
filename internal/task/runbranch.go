@@ -58,10 +58,11 @@ func (b RunBranch) CheckedOut(ctx context.Context, e Env) (bool, error) {
 
 // Merge merges sha into from, a commit of b, in a clone it removes, runs the project's required
 // checks on the result and puts it in the primary's objects, no ref moved. made is told of the
-// merge before its checks run. conflicts are the paths that kept it from being made. id names the
+// merge before its checks run. conflicts are the paths that kept it from being made. ref names the
 // task and again the command that merges once more.
-func (b RunBranch) Merge(ctx context.Context, e Env, from, sha, id, message, again string, made func(merge string) error) (conflicts []string, err error) {
-	t, err := Load(e, id)
+func (b RunBranch) Merge(ctx context.Context, e Env, from, sha string, ref TaskRef, message, again string, made func(merge string) error) (conflicts []string, err error) {
+	id := ref.ID
+	t, err := LoadAs(e, id, ref.UUID)
 	if err != nil {
 		return nil, err
 	}

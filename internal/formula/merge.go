@@ -52,7 +52,7 @@ func Head(e task.Env, id string) (task.RunHead, error) {
 	if err := store.ReadYAML(e.Home.FormulaRuns(id, "run.yaml"), 32<<20, &r); err != nil {
 		return task.RunHead{}, err
 	}
-	h := task.RunHead{Branch: r.Branch, Sha: r.Head}
+	h := task.RunHead{Branch: r.Branch, Sha: r.Head, Base: r.BaseBranch}
 	for _, s := range r.Steps {
 		if in := s.Integration; in != nil && in.State == Moving {
 			h.Next = in.Merge
@@ -242,7 +242,7 @@ func (l Launch) Merge(ctx context.Context, e task.Env) (task.StopResult, error) 
 		}
 		killPoint("claimed")
 		if err == nil {
-			in.Conflicts, err = r.branch().Merge(ctx, e, in.From, in.Sha, l.Task, fmt.Sprintf("Merge step %s of run %s", l.Step, l.Run), retry, func(merge string) error {
+			in.Conflicts, err = r.branch().Merge(ctx, e, in.From, in.Sha, task.TaskRef{ID: l.Task, UUID: l.UUID}, fmt.Sprintf("Merge step %s of run %s", l.Step, l.Run), retry, func(merge string) error {
 				in.Merge, in.State = merge, Checking
 				err := l.save(e, in)
 				killPoint("checking")
