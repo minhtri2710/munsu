@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"time"
 	"unicode/utf8"
 
 	"github.com/minhtri2710/munsu/internal/refusal"
@@ -49,9 +50,11 @@ type Next struct {
 // what a launch, a plugin or a file read said, so it is quoted too.
 type StepReport struct {
 	RunStep
-	Sha     string               `json:"sha,omitempty"`
-	Error   *Quoted              `json:"error,omitempty"`
-	Repair  *RepairReport        `json:"repair_status,omitempty"`
+	Sha    string        `json:"sha,omitempty"`
+	Error  *Quoted       `json:"error,omitempty"`
+	Repair *RepairReport `json:"repair_status,omitempty"`
+	// Merge is the step's integration into the run's branch; its sha is the commit made.
+	Merge   *MergeReport         `json:"integration,omitempty"`
 	Summary *Quoted              `json:"summary,omitempty"`
 	Reasons []Quoted             `json:"reasons,omitempty"`
 	Checks  []task.CheckEvidence `json:"checks,omitempty"`
@@ -69,6 +72,19 @@ type RepairReport struct {
 	Sha   string  `json:"sha,omitempty"`
 	State string  `json:"state,omitempty"`
 	Note  *Quoted `json:"note,omitempty"`
+}
+
+// MergeReport is an Integration whose conflicts, paths of the repository, and error, which can
+// hold paths and a check's output, are quoted.
+type MergeReport struct {
+	Sha       string     `json:"sha"`
+	By        Kind       `json:"by"`
+	From      string     `json:"from"`
+	Merge     string     `json:"merge,omitempty"`
+	State     MergeState `json:"state"`
+	Conflicts *Files     `json:"conflicts,omitempty"`
+	Error     *Quoted    `json:"error,omitempty"`
+	At        time.Time  `json:"at,omitzero"`
 }
 
 // RunReport is a run as munsu formula status gives it to its lead.
@@ -100,6 +116,15 @@ func Report(ctx context.Context, e task.Env, id string) (*RunReport, error) {
 			v.quote(rec, reportCap/len(r.Steps))
 		}
 		v.Error = cut(task.Quote(s.Error), errorCap)
+		if in := s.Integration; in != nil {
+			v.Merge = &MergeReport{Sha: in.Sha, By: in.By, From: in.From, Merge: in.Merge, State: in.State, Error: cut(task.Quote(in.Error), errorCap), At: in.At}
+			if n := len(in.Conflicts); n > 0 {
+				v.Merge.Conflicts = &Files{Count: n, Quoted: []string{}, Cut: n > pathsShown}
+				for _, p := range in.Conflicts[:min(n, pathsShown)] {
+					v.Merge.Conflicts.Quoted = append(v.Merge.Conflicts.Quoted, task.Quote(p))
+				}
+			}
+		}
 		if p := s.Repairing; p != nil {
 			v.Repair = &RepairReport{p.Used, p.Max, p.Sha, p.State, cut(task.Quote(p.Note), errorCap)}
 		}

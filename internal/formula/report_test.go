@@ -94,6 +94,20 @@ func TestReport(t *testing.T) {
 		t.Fatalf("a failed step: %+v", n)
 	}
 
+	// A held step names the retry too, and its integration's conflicts and error are quoted.
+	held := onBranch(Run{ID: task.NewUUID(), Project: "app"}, sha1)
+	held.Steps = []RunStep{{Step: Step{ID: "build", Brief: "b"}, Attempts: []Attempt{{N: 1, Task: "build.1", UUID: "u1", Queued: true}},
+		Integration: &Integration{UUID: "u1", Sha: sha2, By: KindReview, From: sha1, State: Merging, Conflicts: []string{"a\x1b[31m.go"}, Error: "conflict in a.go token=abc123def456"}}}
+	noErr(t, os.MkdirAll(h.FormulaRuns(held.ID), 0o700))
+	noErr(t, store.WriteYAML(h.FormulaRuns(held.ID, "run.yaml"), held))
+	rep, err = Report(ctx, e, held.ID)
+	noErr(t, err)
+	b = mustJSON(t, rep)
+	if s := rep.Steps[0]; s.State != StateHeld || len(s.Next) != 1 || s.Next[0] != (Next{"munsu formula retry " + held.ID + " build --attempt u1", false}) ||
+		s.Merge == nil || s.Merge.Sha != sha2 || s.Merge.Conflicts.Quoted[0] != "a.go" || strings.Contains(string(b), "abc123") || strings.Contains(string(b), `"conflicts":["`) {
+		t.Fatalf("held step: %+v in %s", s, b)
+	}
+
 	// 300 KiB of reasons, a long summary and many paths stay within the step's bounds, and
 	// within the room the run leaves the step.
 	rec := task.StepRecords{Sha: sha1, Summary: strings.Repeat("é", 2<<10), Files: 60}
