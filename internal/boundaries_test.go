@@ -66,7 +66,9 @@ var layers = map[string][]string{
 	"internal/schedule": {"internal/refusal", "internal/store", "internal/task"},
 	// formula runs workflows on the queue; its gates refuse with a why and a step (refusal).
 	"internal/formula": {"internal/refusal", "internal/store", "internal/task"},
-	"internal/api":     {"internal/beat", "internal/proc", "internal/refusal", "internal/store", "internal/task", "internal/taskdir"},
+	// plan writes proposed steps as a formula file; its refusals carry a why and a step.
+	"internal/plan": {"internal/esc", "internal/formula", "internal/layout", "internal/refusal", "internal/store", "internal/task"},
+	"internal/api":  {"internal/beat", "internal/proc", "internal/refusal", "internal/store", "internal/task", "internal/taskdir"},
 	"internal/snapshot": {"internal/beat", "internal/esc", "internal/harness", "internal/layout", "internal/pane", "internal/plugin",
 		"internal/proc", "internal/store", "internal/task", "internal/taskdir", "internal/ui"},
 	"internal/dashboard": {"internal/esc", "internal/plugin", "internal/snapshot", "internal/store", "internal/task", "internal/ui"},
