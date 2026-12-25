@@ -135,7 +135,8 @@ test("the keyboard alone moves between panes and tree rows", async ({ page, rig 
   await expect(panes.last().getByRole("tab", { name: "Schedules" })).toHaveAttribute("aria-selected", "true");
   // What is chosen next opens in the pane the focus went to.
   const back = first.getByRole("tab", { name: "Workflows" });
-  for (let i = 0; i < 40 && !(await back.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Shift+Tab");
+  const stops = await page.locator("a[href], button, input, select, textarea, summary, [tabindex]").count();
+  for (let i = 0; i < stops && !(await back.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Shift+Tab");
   await expect(back).toBeFocused();
   await expect(first).toHaveClass(/focused/);
   await choose("Devices");

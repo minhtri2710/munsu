@@ -255,7 +255,13 @@ steps:
   - {id: go, kind: approval, of: build, needs: [ci]}
 `, { mode: 0o600 });
   rig.munsu("harness", "verify", "fake", "--project", "app", "--layout", "webfix", "--headless");
-  const run = rig.json("formula", "run", "fixweb", "--project", "app");
+  // The run has its own copy of the formula, whose file would lengthen the other specs' Workflows page.
+  let run;
+  try {
+    run = rig.json("formula", "run", "fixweb", "--project", "app");
+  } finally {
+    fs.rmSync(path.join(formulas, "fixweb.yaml"));
+  }
   const build = run.steps[0].task;
   const repair = () => rig.json("formula", "status", run.id).steps[0].repair_status;
   await openHome(page, rig);
