@@ -718,14 +718,13 @@ func TestLsStopped(t *testing.T) {
 			for _, rc := range tc.records {
 				id, sec, _ := taskdir.ParseRecord(rc.name)
 				if rc.seats != nil && !rc.leadRead {
-					held = append(held, task.Gone{Task: id, At: time.Unix(sec, 0).UTC().Format(time.RFC3339), Path: r.h.Done(rc.name), Unacked: 1})
+					held = append(held, task.Gone{Task: id, At: time.Unix(sec, 0).UTC().Format(time.RFC3339), UUID: "u-" + id, Path: r.h.Done(rc.name), Unacked: 1})
 				}
 			}
 			line := "stopped tasks hold unacked lead mail: "
 			for i, g := range held {
-				line += fmt.Sprintf("%s%s stopped %s (1 message) in %s/", map[bool]string{true: ", "}[i > 0], g.Task, g.At, strings.Replace(taskdir.Dir(g.Path).Seat("lead").Inbox(), r.h.Root, "~/.munsu", 1))
+				line += fmt.Sprintf("%s%s stopped %s (1 message): munsu inbox %[2]s --uuid %[4]s", map[bool]string{true: ", "}[i > 0], g.Task, g.At, g.UUID)
 			}
-			line += "; read each unacked message in the inbox it names, one with no file of its name in the ack/ dir beside it"
 			if code != 0 || !slices.Equal(bare.StoppedMail, held) || strings.Contains(r.out.String(), `"older"`) || len(held) > 0 && !slices.ContainsFunc(snapshot.Steps(bare), func(st string) bool { return st == line }) {
 				t.Errorf("bare ls: exit %d, stopped mail %+v, steps %q, want %+v", code, bare.StoppedMail, snapshot.Steps(bare), held)
 			}
@@ -746,12 +745,11 @@ func TestLsStopped(t *testing.T) {
 				!slices.Equal(s.Transcript, tc.transcript) || s.TranscriptNote != "" {
 				t.Errorf("got %+v %+v screen %q transcript %q %q, want %+v older %+v", got, got.Stopped, s.Capture, s.Transcript, s.TranscriptNote, want, older)
 			}
-			// munsu inbox refuses a stopped id, so the lead's mail is named by its record's
-			// inbox, in the JSON too, as a lead with no pane is never rung with it.
-			step := fmt.Sprintf("%s has 1 message unacked: its lead mail is in ~/.munsu/tasks/.done/%s.%d/seats/lead/inbox/", id, id, tc.at.Unix())
-			next := fmt.Sprintf(`"unacked_next": "its lead mail is in %s/"`, taskdir.Dir(want.Path).Seat("lead").Inbox())
-			if steps := snapshot.Steps(s); got.Unacked != tc.unacked || slices.Contains(steps, step) != (tc.unacked > 0) || strings.Contains(r.out.String(), next) != (tc.unacked > 0) ||
-				slices.ContainsFunc(steps, func(st string) bool { return strings.Contains(st, "munsu inbox") }) {
+			// munsu inbox refuses a stopped id alone, so the lead's mail is named by the command
+			// with the run's uuid, in the JSON too, as a lead with no pane is never rung with it.
+			step := fmt.Sprintf("%s has 1 message unacked: munsu inbox %[1]s --uuid u-%[1]s", id)
+			next := fmt.Sprintf(`"unacked_next": "munsu inbox %s --uuid u-%[1]s"`, id)
+			if steps := snapshot.Steps(s); got.Unacked != tc.unacked || slices.Contains(steps, step) != (tc.unacked > 0) || strings.Contains(r.out.String(), next) != (tc.unacked > 0) {
 				t.Errorf("lead unacked %d, want %d; steps %q", got.Unacked, tc.unacked, steps)
 			}
 			if strings.Contains(r.out.String(), `"capture_note"`) != (tc.note != "") || !strings.HasPrefix(s.CaptureNote, tc.note) || tc.note != "" && !strings.Contains(r.out.String(), `"capture": []`) {

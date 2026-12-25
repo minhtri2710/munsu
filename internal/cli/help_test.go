@@ -215,14 +215,22 @@ func TestHelpGolden(t *testing.T) {
 	}
 }
 
-// TestJSONError: JSON errors keep < > & literal, so a usage line reads as typed.
+// TestJSONError: JSON errors keep < > & literal, so a usage line reads as typed, after the count
+// of arguments that broke it.
 func TestJSONError(t *testing.T) {
-	r := newRig(t, false)
-	if code := r.run("spawn", "x"); code != 1 {
-		t.Fatalf("exit %d", code)
-	}
-	if want := "{\n  \"error\": \"usage: munsu spawn <id> <role> [--flags]\"\n}\n"; r.err.String() != want {
-		t.Errorf("got %q, want %q", r.err.String(), want)
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"spawn", "x"}, "munsu spawn takes 2 arguments, got 1; usage: munsu spawn <id> <role> [--flags]"},
+		{[]string{"start", "x", "-m", "fix", "the", "login"}, "munsu start takes 1 argument, got 3; quote a text with spaces; usage: munsu start <id> [--flags]"},
+		{[]string{"ls", "a", "b"}, "munsu ls takes 0 to 1 argument, got 2; quote a text with spaces; usage: munsu ls [<id>[/<seat>]] [--flags]"},
+		{[]string{"doctor", "x"}, "munsu doctor takes no arguments, got 1; usage: munsu doctor [--flags]"},
+	} {
+		r := newRig(t, false)
+		if code, want := r.run(c.args...), "{\n  \"error\": \""+c.want+"\"\n}\n"; code != 1 || r.err.String() != want {
+			t.Errorf("%v: exit %d, got %q, want %q", c.args, code, r.err.String(), want)
+		}
 	}
 }
 

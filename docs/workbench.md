@@ -168,8 +168,9 @@ Runs and retries wait in the queue if the watcher is not ready; the page warns y
 
 **A schedule starts agents and spends at each fire until paused or removed. A paired device
 can add one.** Choose a project, [cron time](configuration.md#schedules) and brief. Layout
-and harness are optional. **Start paused** lets you check the next fire in the host's local
-zone before enabling it. Resuming can fire an overdue interval.
+is optional, and so is harness when every role of the layout names its own. **Start paused** lets
+you check the next fire in the host's local zone before enabling it. Resuming can fire an overdue
+interval.
 
 **Run now** requires a ready watcher, ignores pause and skips a live previous task. A stale
 page cannot run or remove a changed schedule. Review the refreshed list before trying again.

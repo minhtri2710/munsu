@@ -181,12 +181,14 @@ func git(t *testing.T, dir string, args ...string) string {
 }
 
 type actionRig struct {
-	srv   string
-	h     store.Home
-	host  *fakeHost
-	sha   string
-	watch *os.File
-	logs  *strings.Builder
+	// ancestry, when set, is the processes above munsu serve.
+	ancestry func() ([]string, error)
+	srv      string
+	h        store.Home
+	host     *fakeHost
+	sha      string
+	watch    *os.File
+	logs     *strings.Builder
 	// beforeLoad, once set, runs at the start of the next config load, then is cleared.
 	beforeLoad *atomic.Pointer[func()]
 }
@@ -269,6 +271,7 @@ func newRig(t *testing.T, c Config) *actionRig {
 	host := &fakeHost{panes: map[string]*exec.Cmd{}, typed: map[string][]byte{}, screens: map[string][]string{}}
 	t.Cleanup(host.killAll)
 	beforeLoad := &atomic.Pointer[func()]{}
+	var r *actionRig
 	load := func() (task.Env, error) {
 		// A window's tree feed loads too, at times of its own; the hook is a request's.
 		if f := beforeLoad.Load(); f != nil && !fromTree() && beforeLoad.CompareAndSwap(f, nil) {
@@ -278,7 +281,11 @@ func newRig(t *testing.T, c Config) *actionRig {
 		if err != nil {
 			return task.Env{}, err
 		}
-		return task.Env{Home: h, Config: c, Plugins: plugin.Open(h, c, os.Environ(), plugin.NewRunner()), Environ: os.Environ(), Sys: task.OS(),
+		sys := task.OS()
+		if r.ancestry != nil {
+			sys.Ancestry = r.ancestry
+		}
+		return task.Env{Home: h, Config: c, Plugins: plugin.Open(h, c, os.Environ(), plugin.NewRunner()), Environ: os.Environ(), Sys: sys,
 			Host: func(string) (pane.Host, error) { return host, nil }}, nil
 	}
 	if c.LAN != nil {
@@ -287,11 +294,12 @@ func newRig(t *testing.T, c Config) *actionRig {
 	logs := &strings.Builder{}
 	lg := log.New(logs, "", 0)
 	c.Home, c.Load, c.Log, c.Events = h, load, lg, api.EventsHandler(h, lg)
+	r = &actionRig{h: h, host: host, sha: sha, logs: logs, beforeLoad: beforeLoad}
 	handler, err := New(c)
 	noErr(t, err)
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	r := &actionRig{srv: srv.URL, h: h, host: host, sha: sha, logs: logs, beforeLoad: beforeLoad}
+	r.srv = srv.URL
 	r.up(t)
 	t.Cleanup(r.down)
 	return r
@@ -604,7 +612,7 @@ func TestTaskActions(t *testing.T) {
 		{"a refresh of an id with nothing on disk is 404", nil, func() call { return call{"GET", "/tasks/no.such", hx, nil} }, 404, []string{"No such task"}, nil},
 		{"a refresh of the inbox of an id with nothing on disk is 404", nil, func() call { return call{"GET", "/tasks/no.such/inbox", hx, nil} }, 404, []string{"No such task"}, nil},
 		{"stopped task's inbox says so and takes no mail", func() { starting.Unlock(); noErr(t, os.Remove(r.h.Tasks("fix.login"))) }, func() call { return call{"GET", "/tasks/fix.login/inbox", nil, nil} }, 409,
-			[]string{"fix.login stopped", "takes no more mail", "Or in a terminal", "lead mail is in"}, []string{"action=\"/send\"", "hx-trigger=\"every"}},
+			[]string{"fix.login stopped", "takes no more mail", "Or in a terminal", "--uuid"}, []string{"action=\"/send\"", "hx-trigger=\"every"}},
 		{"the refresh that learns of the stop is no refusal", nil, func() call { return call{"GET", "/tasks/fix.login/inbox", hx, nil} }, 200,
 			[]string{"data-ended", "fix.login stopped", "takes no more mail"}, []string{"hx-trigger"}},
 		{"a stopped run reads as one, asking for nothing", nil, func() call { return call{"GET", "/ui/runs/fix.login?uuid=" + run, nil, nil} }, 200,

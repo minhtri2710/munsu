@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -960,15 +961,17 @@ func TestResolveLayoutHarness(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.leadless()
-	f.e.Sys.Ancestry = func() ([]string, error) { return []string{"/bin/sh"}, nil }
 	for _, tc := range []struct {
-		name, harness, refusal string
+		name, above, harness, unattended, refusal string
 	}{
-		{"no caller harness", "", "munsu formula run runs outside any agent harness"},
-		{"explicit override", "fake", ""},
+		{"no caller harness", "/bin/sh", "", "", "munsu formula run runs outside any agent harness"},
+		{"explicit override", "/bin/sh", "fake", "", ""},
+		{"unattended below an agent", "fakeagent", "", "pin it", "a role names no harness…pin it"},
+		{"unattended with a stored harness", "claude", "fake", "pin it", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			o := StartOpts{Project: f.project, Layout: "duo", Harness: tc.harness}
+			f.e.Sys.Ancestry = func() ([]string, error) { return []string{tc.above}, nil }
+			o := StartOpts{Project: f.project, Layout: "duo", Harness: tc.harness, Unattended: tc.unattended}
 			got, err := o.ResolveLayoutHarness(f.e, "munsu formula run", false)
 			want(t, err, tc.refusal)
 			if got != tc.harness {
@@ -1739,7 +1742,7 @@ func TestSeatInboxTaskID(t *testing.T) {
 			os.WriteFile(filepath.Join(in, "m1"), []byte("from: munsu\n\nnotice"), 0o600)
 			e := f.e
 			e.Task, e.Seat = tc.id, "soldier-1"
-			msgs, err := Inbox(e, "", false, false)
+			msgs, err := Inbox(e, "", "", false, false)
 			want(t, err, strings.ReplaceAll(tc.err, "HOME", f.e.Home.Root))
 			_, aerr := os.Lstat(filepath.Join(dir, "seats", "soldier-1", "rw", "ack", "m1"))
 			if read := len(msgs) == 1 && aerr == nil; read != (tc.err == "") {
@@ -2524,18 +2527,27 @@ func TestQueueStuck(t *testing.T) {
 		tk := f.mustStart(id)
 		return TaskRef{id, tk.UUID}
 	}
-	stopped, discarded, unread, live := ref("stopped"), ref("discarded"), ref("unread"), ref("live")
+	stopped, discarded, unread, bare, live := ref("stopped"), ref("discarded"), ref("unread"), ref("bare"), ref("live")
+	noErr(t, store.WriteYAML(f.e.Home.Queue(), []queuedStart{{ID: "far", UUID: "u2", After: []TaskRef{{"near", "u1"}}},
+		{ID: "near", UUID: "u1", After: []TaskRef{discarded}}, {ID: "other", UUID: "u3", After: []TaskRef{stopped, unread}}}))
 	for _, s := range []struct {
-		id   string
-		opts StopOpts
-	}{{"stopped", StopOpts{}}, {"unread", StopOpts{}}, {"discarded", StopOpts{Discard: true}}} {
-		_, err := Stop(ctx, f.e, s.id, s.opts)
-		noErr(t, err)
+		id    string
+		opts  StopOpts
+		stuck []string
+	}{{"stopped", StopOpts{}, nil}, {"unread", StopOpts{}, nil}, {"bare", StopOpts{}, nil}, {"discarded", StopOpts{Discard: true, DryRun: true}, []string{"near", "far"}},
+		{"discarded", StopOpts{Discard: true}, []string{"near", "far"}}} {
+		r, err := Stop(ctx, f.e, s.id, s.opts)
+		if noErr(t, err); !slices.Equal(r.Stuck, s.stuck) {
+			t.Fatalf("stop %s leaves %q stuck, want %q", s.id, r.Stuck, s.stuck)
+		}
 	}
 	r, err := Stopped(f.e, "unread")
 	noErr(t, err)
 	noErr(t, os.Remove(r.dir.StopReason()))
 	noErr(t, os.Mkdir(r.dir.StopReason(), 0o700))
+	r, err = Stopped(f.e, "bare")
+	noErr(t, err)
+	noErr(t, os.Remove(r.dir.StopReason()))
 	noErr(t, os.WriteFile(f.e.Home.Tasks("odd"), nil, 0o600))
 	dep := TaskRef{"dep", "udep"}
 	for _, tc := range []struct {
@@ -2548,6 +2560,7 @@ func TestQueueStuck(t *testing.T) {
 		{"stopped", stopped, queuedStart{}, false},
 		{"discarded", discarded, queuedStart{}, true},
 		{"stop reason unreadable", unread, queuedStart{}, false},
+		{"no stop reason", bare, queuedStart{}, true},
 		{"gone", TaskRef{"gone", "u"}, queuedStart{}, true},
 		{"unreadable", TaskRef{"odd", "u"}, queuedStart{}, false},
 		{"behind a queued start", dep, queuedStart{}, false},
@@ -2607,7 +2620,8 @@ func TestQueueDispatchReplay(t *testing.T) {
 			if err != nil || next.Queued == nil {
 				t.Fatalf("start did not queue: %v, %v", next, err)
 			}
-			f.e.Sys.Ancestry = noAncestor
+			// The agent above the watcher is no one's choice.
+			f.e.Sys.Ancestry = func() ([]string, error) { return []string{"claude"}, nil }
 			if _, err := Stop(ctx, f.e, "t1", StopOpts{}); err != nil {
 				t.Fatal(err)
 			}
@@ -2618,6 +2632,56 @@ func TestQueueDispatchReplay(t *testing.T) {
 			}
 		})
 	}
+	for workflow, step := range map[string]string{"": "munsu queue cancel next and start it again with --harness H", "run1/build": "munsu formula retry run1 build"} {
+		t.Run("role lost its pin "+workflow, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			noErr(t, os.WriteFile(f.e.Home.Layouts("stand.yaml"), []byte(strings.ReplaceAll(stand, "harness: fake, ", "")), 0o600))
+			f.e.Sys.Ancestry = func() ([]string, error) { return []string{"fakeagent --resume x"}, nil }
+			noErr(t, store.WriteYAML(f.e.Home.Queue(), []queuedStart{{ID: "next", UUID: "u", Brief: "x", Project: "p", Host: f.e.Config.Host("p"), Layout: "stand", Workflow: workflow}}))
+			want(t, DispatchQueue(context.Background(), f.e), step)
+			if q, err := Queue(f.e); err != nil || len(q) != 1 || q[0].State != QueueFailed || IsTask(f.e.Home, "next") {
+				t.Fatalf("queue %+v, %v; want next failed and not started", q, err)
+			}
+		})
+	}
+	t.Run("a bare start tries a failed one again", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		ctx := context.Background()
+		k := queuedStart{ID: "next", UUID: "u", Brief: "x", Project: "p", Host: f.e.Config.Host("p"), Layout: "stand"}
+		for _, tc := range []struct {
+			name string
+			set  func(k *queuedStart, o *StartOpts)
+			err  string
+		}{
+			{"failed", func(k *queuedStart, _ *StartOpts) { k.Failure = "dirty" }, ""},
+			{"dry run", func(k *queuedStart, o *StartOpts) { k.Failure, o.DryRun = "dirty", true }, ""},
+			{"the watcher is starting it", func(k *queuedStart, _ *StartOpts) { k.Starting = true }, "next is already queued"},
+			{"with a brief", func(k *queuedStart, o *StartOpts) { k.Failure, o.Brief = "dirty", "y" }, "its start failed: dirty…munsu start next"},
+			{"a workflow step", func(k *queuedStart, _ *StartOpts) { k.Failure, k.Workflow = "dirty", "run1/build" }, "munsu formula retry run1 build"},
+		} {
+			before, o := k, StartOpts{ID: "next", Project: "p"}
+			tc.set(&before, &o)
+			noErr(t, store.WriteYAML(f.e.Home.Queue(), []queuedStart{before}))
+			tk, err := Start(ctx, f.e, o)
+			want(t, err, tc.err)
+			after := before
+			if tc.err == "" && !o.DryRun {
+				after = k
+			}
+			if q, err := readQueue(f.e.Home); err != nil || !reflect.DeepEqual(q, []queuedStart{after}) || tc.err == "" && (tk.UUID != "u" || tk.Queued == nil) {
+				t.Fatalf("%s: queue %+v, %v; want %+v", tc.name, q, err, after)
+			}
+		}
+		noErr(t, store.WriteYAML(f.e.Home.Queue(), []queuedStart{{ID: "next", UUID: "u", Brief: "x", Project: "p", Host: k.Host, Layout: "stand", Failure: "dirty"}}))
+		_, err := Start(ctx, f.e, StartOpts{ID: "next"})
+		noErr(t, err)
+		noErr(t, DispatchQueue(ctx, f.e))
+		if tk, err := LoadAs(f.e, "next", "u"); err != nil || tk == nil {
+			t.Fatalf("not started again: %v, %v", tk, err)
+		}
+	})
 	t.Run("load rises after dispatch claims the entry", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)

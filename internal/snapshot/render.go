@@ -589,6 +589,9 @@ func Needs(s Snapshot) []Need {
 			add(id, "", fmt.Sprintf("%s handed in %s, unreviewed: munsu review %s", t.ID, t.Unreviewed, t.ID))
 		}
 	}
+	for _, f := range s.Stuck {
+		add("", "", f.Detail+"; "+f.Next)
+	}
 	for _, k := range s.Skipped {
 		add("", "", k.Line())
 	}
@@ -599,9 +602,9 @@ func Needs(s Snapshot) []Need {
 			if g.Unreadable != "" {
 				n += ", maybe more: " + g.Unreadable
 			}
-			held[i] = fmt.Sprintf("%s stopped %s (%s) in %s/", g.Task, g.At, n, ui.Tilde(taskdir.Dir(g.Path).Seat(taskdir.Lead).Inbox()))
+			held[i] = fmt.Sprintf("%s stopped %s (%s): %s", g.Task, g.At, n, task.StoppedInbox(g.Task, g.UUID))
 		}
-		add("", "", "stopped tasks hold unacked lead mail: "+strings.Join(held, ", ")+"; read each unacked message in the inbox it names, one with no file of its name in the ack/ dir beside it")
+		add("", "", "stopped tasks hold unacked lead mail: "+strings.Join(held, ", "))
 	}
 	return out
 }

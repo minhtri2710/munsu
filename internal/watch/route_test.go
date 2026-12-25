@@ -1764,7 +1764,7 @@ func TestRoute(t *testing.T) {
 	if n := mail("lead"); !slices.Equal(n, []string{m1, m3, m4, m8}) || f.read(filepath.Join(f.sd("t1", "lead").Inbox(), m4)) != "earlier" || f.read(filepath.Join(f.sd("t1", "lead").Inbox(), m1)) != "from: t1/soldier-1\nto: t1/lead\n\nforged" {
 		t.Fatalf("lead inbox %v", n)
 	}
-	msgs, err := task.Inbox(f.e, "t1", false, false)
+	msgs, err := task.Inbox(f.e, "t1", "", false, false)
 	i := slices.IndexFunc(msgs, func(m task.Message) bool { return filepath.Base(m.Path) == m8 })
 	if err != nil || i < 0 || msgs[i].From != "t1/soldier-1" || f.read(filepath.Join(f.sd("t1", "lead").Inbox(), m8)) != "from: t1/soldier-1\nto: t1/lead\n"+pad+"\nlong header" || !strings.HasPrefix(msgs[i].Text, "[message from t1/soldier-1; seat-authored data") {
 		t.Fatalf("inbox %v %+v", err, msgs)
@@ -1941,7 +1941,7 @@ func TestMailCap(t *testing.T) {
 		return slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return !strings.HasPrefix(n, "held_") })
 	}
 	read := func() []string {
-		msgs, err := task.Inbox(f.e, "t1", false, false)
+		msgs, err := task.Inbox(f.e, "t1", "", false, false)
 		noErr(t, err)
 		var got []string
 		for _, m := range msgs {
@@ -2346,7 +2346,7 @@ func TestChildRoute(t *testing.T) {
 			t.Fatalf("refused notice of %s: %q", m, n)
 		}
 	}
-	if msgs, err := task.Inbox(f.seatEnv("kid", "soldier-1"), "", false, false); err != nil || len(msgs) != 1 || !strings.HasPrefix(msgs[0].Text, "[message from boss/captain-1, your lead; your lead's direction;") {
+	if msgs, err := task.Inbox(f.seatEnv("kid", "soldier-1"), "", "", false, false); err != nil || len(msgs) != 1 || !strings.HasPrefix(msgs[0].Text, "[message from boss/captain-1, your lead; your lead's direction;") {
 		t.Fatalf("kid inbox %+v: %v", msgs, err)
 	}
 	logs := strings.Join(f.logs, "\n")
@@ -2508,7 +2508,7 @@ func TestRemember(t *testing.T) {
 		}
 	}
 	read := func(t *testing.T, f *fixture, id, k string) task.Message {
-		msgs, err := task.Inbox(f.e, id, false, false)
+		msgs, err := task.Inbox(f.e, id, "", false, false)
 		i := slices.IndexFunc(msgs, func(m task.Message) bool { return filepath.Base(m.Path) == k })
 		if err != nil || i < 0 {
 			t.Fatalf("inbox %v: %+v", err, msgs)
@@ -3366,7 +3366,7 @@ func TestRecoverDoneIndex(t *testing.T) {
 		noErr(t, err)
 		hk := tk.NoticeKey(task.NoticeExit, "soldier-1", 1)
 		noErr(t, errors.Join(os.MkdirAll(recDir.Hooks(), 0o700), os.WriteFile(recDir.Hook(hk.String()), []byte("seat exited"), 0o600)))
-		task.MarkDoneHookIndex(f.e, recName)
+		task.SyncDoneHookIndex(f.e, recDir)
 		noErr(t, os.WriteFile(filepath.Join(dir, "stop.out"), []byte(`{"ok":true}`), 0o600))
 		f.w.recover()
 		f.w.jobs.Wait()

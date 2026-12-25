@@ -229,9 +229,13 @@ func examples(c *cobra.Command) string {
 
 func title(s string) string { return "  " + ui.Bold(strings.ToUpper(s)) }
 
-type usageError struct{ c *cobra.Command }
+// usageError is a command given other arguments than it takes; why says how, when it is known.
+type usageError struct {
+	c   *cobra.Command
+	why string
+}
 
-func (e usageError) Error() string { return "usage: " + usageLine(e.c) }
+func (e usageError) Error() string { return e.why + "usage: " + usageLine(e.c) }
 
 func (a *app) fail(c *cobra.Command, err error) {
 	if !a.tty {

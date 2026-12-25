@@ -63,7 +63,7 @@ With `app` initialized and its harnesses verified, set that project's `worktree:
 munsu formula run diamond --project app --var topic=checkout
 ```
 
-`formula list` finds definitions, `formula show diamond` validates and displays one, and `formula status <run-id>` shows the instantiated steps, dependencies, task IDs, and states. A variable without a default is required; repeat `--var name=value` to set more than one. Substitution is literal in `brief` and `layout` and does not run a shell. Omitting `layout` uses the project's configured default. `munsu check` also validates the graph and template references offline.
+`formula list` finds definitions, `formula show diamond` validates and displays one, `formula status` lists recent runs, and `formula status <run-id>` shows the instantiated steps, dependencies, task IDs, and states. A variable without a default is required; repeat `--var name=value` to set more than one. Substitution is literal in `brief` and `layout` and does not run a shell. Omitting `layout` uses the project's configured default. `munsu check` also validates the graph and template references offline.
 
 For roles with no harness set in the layout or config, `formula run` records the caller's harness for the watcher. From outside a harness, pass `--harness <name>` or choose a verified harness at the terminal prompt.
 

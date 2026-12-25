@@ -41,6 +41,9 @@ func TestInboxWait(t *testing.T) {
 		{"timeout 0 with none in a seat, an id", true, false, []string{"nosuch", "--all", "--wait", "--timeout", "0"}, exitTimeout, "no message arrived within 0s; run munsu inbox --all --wait", "fix.login"},
 		{"a seat of a gone task, timeout without wait", false, false, []string{"--timeout", "1m"}, 1, "--timeout only applies with --wait; no task gone; list the tasks with munsu ls", "gone"},
 		{"timeout without wait, an ack with a wait", false, false, []string{"--ack", "x", "--wait"}, 1, "--ack takes no --wait", ""},
+		{"a uuid with a wait", false, false, []string{"fix.login", "--uuid", "u1", "--wait"}, 1, "--uuid takes no --wait", ""},
+		{"an empty uuid", false, false, []string{"fix.login", "--uuid", ""}, 1, "--uuid is empty", ""},
+		{"a uuid", false, false, []string{"fix.login", "--uuid", "u1"}, 0, "", ""},
 		{"a peek in a seat, then an ack", false, false, []string{"--peek", "--wait", "--timeout", "5s"}, 0, "", "fix.login"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -1,7 +1,7 @@
 
    ✕ ERROR 
 
-  usage: munsu spawn <id> <role> [--flags]
+  munsu spawn takes 2 arguments, got 0; usage: munsu spawn <id> <role> [--flags]
 
   EXAMPLES
     # squad's soldier role spawns; solo has no role that does

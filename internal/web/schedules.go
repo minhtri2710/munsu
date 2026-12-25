@@ -70,7 +70,9 @@ func (s *server) addSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	spec := schedule.Spec{Name: field(r, "name"), Cron: field(r, "cron"), Project: field(r, "project"), Layout: field(r, "layout"), Harness: field(r, "harness"), Brief: r.PostForm.Get("brief"), Paused: r.PostForm.Has("paused")}
-	if err := schedule.Add(e, spec); err != nil {
+	// The agent above munsu serve is not the one who fills in the form.
+	spec, err := schedule.Add(e, spec, task.StartOpts{Unattended: "fill in Harness"})
+	if err != nil {
 		status, o := 400, bad(err.Error(), "correct the fields and add the schedule again")
 		if errors.Is(err, fs.ErrExist) {
 			status, o = 409, bad("schedule "+spec.Name+" already exists", "choose another name")
@@ -84,7 +86,7 @@ func (s *server) addSchedule(w http.ResponseWriter, r *http.Request) {
 		s.respond(w, r, status, title, back, o)
 		return
 	}
-	s.respond(w, r, 201, title, back, outcome{Kind: kindDone, Title: "Added " + spec.Name})
+	s.respond(w, r, 201, title, back, outcome{Kind: kindDone, Title: "Added " + spec.Name + "; it runs " + spec.Runs()})
 }
 
 func (s *server) changeSchedule(w http.ResponseWriter, r *http.Request) {

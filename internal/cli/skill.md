@@ -177,7 +177,7 @@ when its file is already in `~/.munsu/prompts/`.
 
 ## Watch
 
-`munsu ls` shows each task's seats, rounds, status lines and unacked mail, `queued` mail a `send` left that a stopped watcher has not routed yet, and one line naming each stopped record that holds unacked lead mail, of any age and even when its id is live again, with its stop time and the lead inbox to read, where a message with no file of its name in the `ack/` dir beside the inbox is unacked; the line stays until `munsu gc` removes the record, as reading the files acks nothing (`stopped_mail` in `--json`: `task`, `at`, `path`, `unacked`).
+`munsu ls` shows each task's seats, rounds, status lines and unacked mail, `queued` mail a `send` left that a stopped watcher has not routed yet, and one line naming each stopped record that holds unacked lead mail, of any age and even when its id is live again, with its stop time and the `munsu inbox <id> --uuid U` that reads and acks it; the line stays until that mail is acked or `munsu gc` removes the record, and reading the files acks nothing (`stopped_mail` in `--json`: `task`, `at`, `uuid`, `path`, `unacked`).
 `munsu dashboard` is that view live on a terminal, for the Human, of live tasks only, so a stopped task is not shown; its keys run attach, send,
 review, restart and stop, `x` only a spawned seat or a done task from its row, and `munsu help dashboard` lists them. Its capture
 pane ends, as `munsu ls <id>/<seat>` does, with why a seat has no capture and a dead seat's step, then a headless seat's activity.
@@ -317,7 +317,7 @@ restart the readers that have not voted, since `munsu review` ends that round at
 its silent readers absent.
 `munsu ls <id>` of a stopped task reads its record: why it stopped, its rounds, and each seat
 that ran with its last status; `munsu ls <id>/<seat>`, with or without `--transcript`, reads
-that seat's saved capture or transcript there. `munsu inbox <id>` of a stopped task refuses and names its record: the lead's mail is in the record's `seats/lead/inbox/`, and a `send` that raced the stop is not delivered, but the record keeps it.
+that seat's saved capture or transcript there. `munsu inbox <id>` of a stopped task refuses and names `munsu inbox <id> --uuid U`, which reads and acks the lead mail of that one run, with `--peek`, `--all` and `--ack ID` as for a live task but no `--wait`, also when a later task holds the id. A `send` that raced the stop is not delivered, but the record keeps it.
 `munsu start <id>` without a brief resumes a live task (a stopped id needs a brief), so `--project` is ignored.
 `munsu gc` removes the state of tasks stopped more than {{.GCOlder}} ago, the default `--older`;
 `--older D` takes a Go duration, such as `720h` or `90m`; `d` and `w` are refused. It removes the
@@ -426,7 +426,7 @@ Reparent hands them to the root task's lead, so their mail reaches your inbox. O
 A child defaults to its parent's project. A different `--project` must be in the parent's `children.projects`; list other projects there in a copy of the layout.
 When a child with a hand-in seat passes, the PASS also reaches you, naming the branch, its sha
 and the primary to push it from. `max_tasks` (default 16) counts live tasks, including those not yet stopped. When full, your new tasks queue; a captain's start is refused.
-Use `--after <id>` (repeatable) to wait for existing prerequisites to stop without discarding their work. A queued start returns immediately; use `munsu queue` to see why it waits.
+Use `--after <id>` (repeatable) to wait for existing prerequisites to stop without discarding their work. A queued start returns immediately; use `munsu queue` to see why it waits. After a failed one, fix the reason and run a bare `munsu start <id>`: it queues the same brief and run again.
 `max_load`, unset by default, is the 1-minute load average per CPU above which immediate new starts and spawns refuse as `host_busy`; queued starts wait for room.
 Both are top-level keys of `config.yaml`, shown by `munsu config show`.
 A seat's `start`, `spawn`, `review`, `restart` and `stop` are requests; the result reaches its inbox.
@@ -480,7 +480,7 @@ reads as unknown, and the error names the plugin and why its manifest does not l
 ## Commands
 
 Run `munsu <command> --help` for flags and more examples. Off a TTY the commands that report state (`ls`, `inbox`, `start`, `doctor` and the like) print JSON; pass `--json` to be explicit.
-Use `munsu schedule add` for local-time cron automations while the watcher runs; missed intervals coalesce and a live previous task causes a skip. `munsu schedule run` fires now, even when paused, with the same overlap check.
+Use `munsu schedule add` for local-time cron automations while the watcher runs; missed intervals coalesce and a live previous task causes a skip. `add` resolves the harness as `munsu start` does and stores it; a fire takes no harness from the agent above it. `munsu schedule run` fires now, even when paused, with the same overlap check.
 `munsu mcp serve` serves these tools to an MCP client on stdio, scoped to the role it runs as: a writer seat gets `munsu_inbox`, `munsu_send`, `munsu_done`, `munsu_status`, `munsu_exchange_open` and `munsu_exchange_reply`; a reader seat the same without `munsu_done` and `munsu_exchange_open`; you, outside a seat, `munsu_ls`, `munsu_inbox`, `munsu_send`, `munsu_review`, `munsu_exchange_open` and `munsu_exchange_trace`. A tool outside the role is neither listed nor callable.
 Exit codes: 0 ok, 1 refused or failed, 3 a `--timeout` passed. On a non-zero exit, stdout still holds what happened and stderr holds the error, so check the exit code.
 

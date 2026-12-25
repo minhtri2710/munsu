@@ -1,6 +1,7 @@
 package schedule
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -73,37 +74,46 @@ func (s Spec) Validate() error {
 	return nil
 }
 
-func Add(e task.Env, s Spec) error {
+// Runs says which harness a fire of s runs.
+func (s Spec) Runs() string { return cmp.Or(s.Harness, "the harness each role names") }
+
+// Add writes s and returns it as written: its harness, when a role of its layout names none, is
+// resolved now as formula run resolves a step's, as no fire can. by says how: its Pick asks the
+// Human, and its Unattended is the step of a caller with no agent or Human to take one from.
+func Add(e task.Env, s Spec, by task.StartOpts) (Spec, error) {
 	if err := s.Validate(); err != nil {
-		return err
+		return s, err
 	}
 	if err := e.Config.HasProject(s.Project); err != nil {
-		return err
+		return s, err
 	}
+	by.Project, by.Layout, by.Harness = s.Project, s.Layout, s.Harness
+	h, err := by.ResolveLayoutHarness(e, "munsu schedule add", true)
+	if err != nil {
+		return s, err
+	}
+	s.Harness = cmp.Or(h, s.Harness)
 	if err := os.MkdirAll(e.Home.Schedules(), 0o700); err != nil {
-		return err
+		return s, err
 	}
 	lock, err := store.LockDir(e.Home.Schedules())
 	if err != nil {
-		return err
+		return s, err
 	}
 	defer lock.Unlock()
 	rt, err := os.OpenRoot(e.Home.Schedules())
 	if err != nil {
-		return err
+		return s, err
 	}
 	defer rt.Close()
 	b, err := yaml.Marshal(s)
 	if err != nil {
-		return err
+		return s, err
 	}
 	if err = store.WriteFileExclAt(rt, s.Name+".yaml", b, 0o600); err != nil {
-		return err
+		return s, err
 	}
-	if err = store.WriteYAML(e.Home.Schedules(s.Name+".state.yaml"), State{FirstSeen: time.Now()}); err != nil {
-		return err
-	}
-	return nil
+	return s, store.WriteYAML(e.Home.Schedules(s.Name+".state.yaml"), State{FirstSeen: time.Now()})
 }
 
 func Load(h store.Home, name string) (Spec, error) {
@@ -278,7 +288,8 @@ func edit(h store.Home, name string, expected *string, paused *bool) error {
 type Starter func(context.Context, Spec, string) error
 
 func (s Spec) Start(ctx context.Context, e task.Env, id string) (*task.Task, error) {
-	return task.Start(ctx, e, task.StartOpts{ID: id, Project: s.Project, Layout: s.Layout, Harness: s.Harness, Brief: s.Brief, BriefGiven: true})
+	return task.Start(ctx, e, task.StartOpts{ID: id, Project: s.Project, Layout: s.Layout, Harness: s.Harness, Brief: s.Brief, BriefGiven: true,
+		Unattended: "set harness: in " + e.Home.Schedules(s.Name+".yaml") + " (munsu harness list shows them)"})
 }
 
 func TaskStarter(e task.Env) Starter {

@@ -119,7 +119,7 @@ func (s *server) leadInbox(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	msgs, err := task.Inbox(e, id, all, true)
+	msgs, err := task.Inbox(e, id, "", all, true)
 	if err != nil {
 		s.inboxFail(w, r, e, v, back, err, ws)
 		return
@@ -168,7 +168,7 @@ func (s *server) seatInbox(w http.ResponseWriter, r *http.Request) {
 	// The seat's own Env reads its box as munsu inbox --peek in the seat does: no ack, no claim.
 	se := e
 	se.Task, se.Seat = id, seat
-	msgs, err := task.Inbox(se, "", all, true)
+	msgs, err := task.Inbox(se, "", "", all, true)
 	if err != nil {
 		s.inboxFail(w, r, e, v, back, err, ws)
 		return
@@ -252,12 +252,12 @@ func (s *server) ack(w http.ResponseWriter, r *http.Request) {
 	}
 	// The lines name each message as the inbox showed it, by sender and first line, not by its id.
 	shown := map[string]string{}
-	if msgs, err := task.Inbox(e, id, true, true); err == nil {
+	if msgs, err := task.Inbox(e, id, "", true, true); err == nil {
 		for _, m := range msgRows(msgs, true) {
 			shown[m.ID] = m.Summary()
 		}
 	}
-	done, err := task.Ack(e, id, ids)
+	done, err := task.Ack(e, id, "", ids)
 	var lines []line
 	for _, d := range done {
 		text := "acked"

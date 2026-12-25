@@ -45,7 +45,9 @@ brief: Review recent changes and report findings.
 paused: false
 ```
 
-`layout` and `harness` are optional overrides, resolved as for `munsu start`.
+`layout` and `harness` are optional. `schedule add` resolves the harness of roles that name none as
+`munsu start` does and stores it. A fire never guesses one: it runs the harness each role names, else
+the stored `harness`, else fails and names this file.
 Names use 1–26 lowercase letters, digits, dots, or hyphens, start with a letter
 or digit, and have no doubled or trailing separators, `.lock`, or `.state` suffix.
 The length leaves room for the generated task id `<name>.<YYYYMMDD-HHMM>`.

@@ -520,13 +520,21 @@ type Acked struct {
 }
 
 // Ack acks the messages ids name, each an ID a peek gave, in the caller's box: a seat's own, or
-// for the lead the lead box of the task id, or of any live task with id "". It checks every id
+// for the lead the lead box of the task id, of its run uuid when that is not "", live or stopped,
+// or of any live task with id "". It checks every id
 // before it acks one, so a bad id acks none: each must name a message in that box, of the task
 // incarnation its uuid names. A message acked already is acked again with no change.
-func Ack(e Env, id string, ids []string) ([]Acked, error) {
-	boxes, err := inboxDirs(e, id, false)
+func Ack(e Env, id, uuid string, ids []string) ([]Acked, error) {
+	boxes, err := inboxDirs(e, id, uuid, false)
 	if err != nil {
 		return nil, err
+	}
+	if uuid != "" {
+		release, err := holdRecord(e, id, boxes[0].dir)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
 	}
 	type claim struct {
 		b    inboxDir
@@ -587,10 +595,22 @@ func ackBox(e Env, boxes []inboxDir, mid string) (inboxDir, string, error) {
 		}
 		return b, name, nil
 	}
-	return inboxDir{}, "", &refusal.Refusal{Why: fmt.Sprintf("message %s is not one of %s inbox of a live task; it was read in another seat's inbox or from an earlier task of the same id", esc.Strip(mid), mine), Step: "ack only IDs your own munsu inbox --peek gave"}
+	of, other := "a live task", "an earlier"
+	if len(boxes) == 1 && filepath.Dir(string(boxes[0].dir)) == e.Home.Done() {
+		of, other = "that stopped run of "+boxes[0].id, "another"
+	}
+	return inboxDir{}, "", &refusal.Refusal{Why: fmt.Sprintf("message %s is not one of %s inbox of %s; it was read in another seat's inbox or from %s task of the same id", esc.Strip(mid), mine, of, other), Step: "ack only IDs your own munsu inbox --peek gave"}
 }
 
-func inboxDirs(e Env, id string, say bool) ([]inboxDir, error) {
+// inboxDirs are the caller's boxes: a seat's own, or for the lead those of every live task, of the
+// live task id, or of the run uuid of id, live or stopped.
+func inboxDirs(e Env, id, uuid string, say bool) ([]inboxDir, error) {
+	if uuid != "" && e.Seat != "" {
+		return nil, &refusal.Refusal{Why: "only the lead reads a run's lead mail by its uuid, and " + e.Task + "/" + e.Seat + " is a seat", Step: "read your own with munsu inbox"}
+	}
+	if uuid != "" && id == "" {
+		return nil, &refusal.Refusal{Why: "a uuid names one run of a task, and no task id was given", Step: "name both, as munsu ls does for a stopped run that holds unacked lead mail"}
+	}
 	if e.Seat != "" {
 		t, err := Load(e, e.Task)
 		if err != nil {
@@ -608,6 +628,15 @@ func inboxDirs(e Env, id string, say bool) ([]inboxDir, error) {
 				e.warn(fmt.Sprintf("munsu skips %s, so its lead mail is not read: %s; %s", b.Dir, b.Why(), b.Step()))
 			}
 		}
+	} else if uuid != "" {
+		var t *Task
+		t, err = LoadAs(e, id, uuid)
+		if errors.As(err, new(*store.NoTask)) {
+			if _, err = Records(e, id); err == nil {
+				err = &refusal.Refusal{Why: fmt.Sprintf("task %s has no run %s that can be read, live or stopped", id, esc.Strip(uuid)), Step: "take the uuid from munsu ls --json, or munsu ls " + id + " --json"}
+			}
+		}
+		ts = []*Task{t}
 	} else {
 		var t *Task
 		t, err = Load(e, id)
@@ -630,11 +659,19 @@ func inboxDirs(e Env, id string, say bool) ([]inboxDir, error) {
 
 // Inbox returns a seat's inbox, or the lead's for one task or every live task, oldest first,
 // and acks each unacked message. all includes acked messages. peek acks none and gives each
-// message its ID, which Ack takes.
-func Inbox(e Env, id string, all, peek bool) ([]Message, error) {
-	boxes, err := inboxDirs(e, id, true)
+// message its ID, which Ack takes. uuid, when not "", names one run of id, live or stopped.
+func Inbox(e Env, id, uuid string, all, peek bool) ([]Message, error) {
+	boxes, err := inboxDirs(e, id, uuid, true)
 	if err != nil {
 		return nil, err
+	}
+	if uuid != "" && !peek {
+		release, err := holdRecord(e, id, boxes[0].dir)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		defer syncDoneMailIndex(e, id, string(boxes[0].dir))
 	}
 	return readInbox(e, boxes, all, peek)
 }
@@ -662,7 +699,7 @@ func CheckInbox(e Env, id, uuid string) error {
 // box of id whose task is not uuid's is the stopped task's error, which names the later task that
 // holds the id.
 func waitDirs(e Env, id, uuid string, say bool) ([]inboxDir, error) {
-	boxes, err := inboxDirs(e, id, say)
+	boxes, err := inboxDirs(e, id, "", say)
 	if err == nil && len(boxes) == 0 {
 		err = ErrNoLive
 	}

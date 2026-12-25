@@ -116,6 +116,10 @@ const (
 	beforeEntryWrite
 	// beforeUnindex is before each index entry removeDoneIndex removes.
 	beforeUnindex
+	// beforeDropEntry is between dropDone's look that a record needs no entry and its removal.
+	beforeDropEntry
+	// beforeRecordLock is between an ack's open of a record's dir and its flock.
+	beforeRecordLock
 )
 
 func OS() *Sys {

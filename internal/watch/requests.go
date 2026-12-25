@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -603,23 +602,8 @@ func (w *watcher) recover() {
 	}
 	for _, name := range hookRecs {
 		d := taskdir.Dir(w.e.Home.Done(name))
-		f, err := os.Open(d.Hooks())
-		if errors.Is(err, fs.ErrNotExist) {
-			task.ClearDoneHookIndex(w.e, name)
-			continue
-		}
-		if err != nil {
+		if _, err := os.ReadDir(d.Hooks()); err != nil {
 			w.log(fmt.Sprintf("record %s: its notice hooks wait for the next watcher start: %v", name, err))
-			continue
-		}
-		ms, rerr := f.Readdirnames(1)
-		_ = f.Close()
-		if rerr != nil && !errors.Is(rerr, io.EOF) && len(ms) == 0 {
-			w.log(fmt.Sprintf("record %s: its notice hooks wait for the next watcher start: %v", name, rerr))
-			continue
-		}
-		if len(ms) == 0 {
-			task.ClearDoneHookIndex(w.e, name)
 			continue
 		}
 		if t, err := task.LoadRecord(w.e, name); err != nil {
@@ -655,7 +639,7 @@ func (w *watcher) recover() {
 			w.remote(t, k, string(text))
 		}
 		if removed {
-			syncDoneHookIndex(w.e, t.Dir())
+			task.SyncDoneHookIndex(w.e, t.Dir())
 		}
 	}
 	done := map[string]bool{}

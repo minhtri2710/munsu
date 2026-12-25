@@ -129,14 +129,25 @@ munsu inbox --wait`,
 				}
 			}
 			o.Again = a.startAgain(c, o.ID)
-			if o.Project == "" && strings.TrimSpace(o.Brief) != "" {
-				var err error
-				if o.Project, err = a.startProject(c.Context(), o.DryRun); err != nil {
-					return err
-				}
-			}
 			if a.prompt {
 				o.Pick = a.pick
+			}
+			if o.Project == "" && strings.TrimSpace(o.Brief) != "" {
+				var record func(bool) error
+				var err error
+				if o.Project, record, err = a.startProject(c.Context()); err != nil {
+					return err
+				}
+				if record != nil && !o.DryRun {
+					if err := a.firstStart(c.Context(), &o); err != nil {
+						return err
+					}
+				}
+				if record != nil {
+					if err := record(o.DryRun); err != nil {
+						return err
+					}
+				}
 			}
 			if err := a.readyOr(!o.DryRun); err != nil {
 				return err
@@ -399,7 +410,7 @@ func (a *app) emitQueuedStart(t *task.Task, dryRun bool) {
 		res.UUID = t.UUID
 	}
 	a.emit(res, func(w io.Writer) {
-		fmt.Fprintf(w, "%s %s: %s\n", ui.Bold(t.ID), state, strings.Join(t.Queued.Blocked, "; "))
+		fmt.Fprintf(w, "%s %s: %s\n", ui.Bold(t.ID), state, cmp.Or(strings.Join(t.Queued.Blocked, "; "), "the watcher starts it next"))
 		if !dryRun {
 			fmt.Fprintln(w, "results land in your inbox once the task starts")
 		}
@@ -567,18 +578,28 @@ func (a *app) request(req any) error {
 func (a *app) ready() error { return a.readyOr(true) }
 
 func (a *app) readyOr(launch bool) error {
+	away, err := a.watcherAway()
+	if err != nil || !away {
+		return err
+	}
+	if launch {
+		return a.background()
+	}
+	fmt.Fprintln(a.err, "munsu: no watcher runs this home; without --dry-run munsu starts one in the background")
+	return nil
+}
+
+// watcherAway reports whether the home has no watcher and this command may start one; it refuses
+// a watcher that is neither ready nor munsu's to start here.
+func (a *app) watcherAway() (bool, error) {
 	w, b := beat.Readiness(a.e.Home, proc.Probe, time.Now())
 	if w == beat.WatcherReady {
-		return nil
+		return false, nil
 	}
 	if a.e.Seat == "" && a.launchWatch != nil && w == beat.WatcherStopped && !a.registered() {
-		if launch {
-			return a.background()
-		}
-		fmt.Fprintln(a.err, "munsu: no watcher runs this home; without --dry-run munsu starts one in the background")
-		return nil
+		return true, nil
 	}
-	return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, a.serviceStep(w, b).Clause())
+	return false, fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, a.serviceStep(w, b).Clause())
 }
 
 // bgStop bounds the wait for a launched watcher that was not ready to end after SIGTERM, and then
@@ -839,9 +860,10 @@ func noMessage(timeout time.Duration, keep string) error {
 func (a *app) inboxCmd() *cobra.Command {
 	var all, wait, compact, peek bool
 	var ack []string
+	var uuid string
 	var timeout time.Duration
 	c := &cobra.Command{Use: "inbox [<id>]", Short: "Print and ack messages",
-		Long: "Print and ack messages: in a seat its own inbox, else the lead's of every live task, or with <id> of that task alone.", Args: args(0, 1), Annotations: opens(openWarn), GroupID: "seat",
+		Long: "Print and ack messages: in a seat its own inbox, else the lead's of every live task, or with <id> of that task alone. A stopped task's lead mail is read and acked with the --uuid munsu ls names for it.", Args: args(0, 1), Annotations: opens(openWarn), GroupID: "seat",
 		Example: `munsu inbox
 munsu inbox fix.login --all
 # wait for a message: ` + ui.Dur(inboxWait) + ` by default
@@ -853,13 +875,23 @@ munsu inbox --wait --peek --compact
 munsu inbox --ack ID --ack ID`,
 		RunE: func(c *cobra.Command, as []string) error {
 			id := strings.Join(as, "")
+			if c.Flags().Changed("uuid") {
+				if uuid == "" {
+					return errors.New("--uuid is empty; take the uuid of a run from munsu ls --json")
+				}
+				for _, f := range []string{"wait", "timeout"} {
+					if c.Flags().Changed(f) {
+						return fmt.Errorf("--uuid takes no --%s, as a stopped run gets no more mail to wait for; wait on a live task with munsu inbox <id> --wait", f)
+					}
+				}
+			}
 			if c.Flags().Changed("ack") {
 				for _, f := range []string{"peek", "all", "wait", "timeout", "compact"} {
 					if c.Flags().Changed(f) {
 						return fmt.Errorf("--ack takes no --%s; run munsu inbox --ack ID, one --ack per message", f)
 					}
 				}
-				done, err := task.Ack(a.e, id, ack)
+				done, err := task.Ack(a.e, id, uuid, ack)
 				if err != nil && len(done) == 0 {
 					return err
 				}
@@ -904,7 +936,7 @@ munsu inbox --ack ID --ack ID`,
 					return noMessage(timeout, again+" --wait")
 				}
 			} else {
-				msgs, err = task.Inbox(a.e, id, all, peek)
+				msgs, err = task.Inbox(a.e, id, uuid, all, peek)
 			}
 			if err != nil && len(msgs) == 0 {
 				return err
@@ -925,6 +957,7 @@ munsu inbox --ack ID --ack ID`,
 	c.Flags().DurationVar(&timeout, "timeout", inboxWait, "with --wait, give up after this long, a duration with a unit such as 30s or 5m, and exit 3")
 	c.Flags().BoolVar(&compact, "compact", false, "print each message's text whole with its frame as one word, and a path only for a cut preview")
 	c.Flags().BoolVar(&peek, "peek", false, "print without acking, each message with the id --ack takes")
+	c.Flags().StringVar(&uuid, "uuid", "", "read or ack the lead mail of the run of <id> with this uuid, live or stopped")
 	c.Flags().StringArrayVar(&ack, "ack", nil, "ack the message with this id from --peek; repeat for more, and an id acked already is no error")
 	return c
 }
@@ -1308,6 +1341,7 @@ type stopResult struct {
 	Reparented      map[string]string `json:"reparented"`
 	Stopped         string            `json:"stopped"`
 	StoppedChildren []string          `json:"stopped_children"`
+	Stuck           []string          `json:"stuck"`
 	Switched        string            `json:"switched"`
 	Unpassed        []string          `json:"unpassed"`
 	Unread          []task.Unread     `json:"unread"`
@@ -1352,7 +1386,7 @@ munsu stop fix.login --discard --children stop`,
 			maps.Copy(reparented, r.Reparented)
 			res := stopResult{Stopped: what, AlreadyStopped: r.Already, Applied: nonNil(r.Applied), PendingApply: nonNil(r.Pending),
 				StoppedChildren: nonNil(slices.Sorted(slices.Values(r.Stopped))), Deleted: nonNil(r.Deleted), Kept: nonNil(r.Kept),
-				Reparented: reparented, Unread: nonNil(r.Unread), DryRun: o.DryRun, Notices: jsonNotices(r.Notices), Unpassed: nonNil(r.Unpassed),
+				Reparented: reparented, Unread: nonNil(r.Unread), DryRun: o.DryRun, Notices: jsonNotices(r.Notices), Unpassed: nonNil(r.Unpassed), Stuck: nonNil(r.Stuck),
 				Switched: r.Switched, Dropped: nonNil(r.Dropped), Detached: nonNil(r.Detached)}
 			lines := func(w io.Writer, dry bool) {
 				for _, l := range r.Lines(dry) {

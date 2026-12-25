@@ -34,6 +34,9 @@ type Snapshot struct {
 	// Skipped is the tasks/ dirs whose task does not load, which Tasks leaves out, and a
 	// tasks/.done StoppedMail cannot read; only a snapshot of no id has it.
 	Skipped []Skipped `json:"skipped,omitempty"`
+	// Stuck is the queued tasks and schedules that need the Human before they start; only the
+	// CLI's ls of no id has it.
+	Stuck []task.Finding `json:"stuck,omitempty"`
 	// Watcher is ready, starting, stale, stopped or unknown, by doctor's rule.
 	Watcher        string   `json:"watcher"`
 	WatcherNote    string   `json:"-"`
@@ -77,7 +80,7 @@ type Task struct {
 	// Newest is the file name of the newest unacked message to the lead of a live task.
 	Newest string `json:"-"`
 	// UnackedNext is where the lead's unacked mail is, which a lead with no pane is never rung
-	// for: munsu inbox <id>, or a stopped task's record lead inbox.
+	// for: munsu inbox <id>, with the --uuid of a stopped run.
 	UnackedNext string `json:"unacked_next,omitempty"`
 	// InboxError is why the lead's inbox cannot be read, which may hold more than Unacked.
 	InboxError string `json:"inbox_error,omitempty"`
@@ -616,7 +619,7 @@ func stoppedView(r *task.Record, compact bool) Task {
 		v.Older = olderList(r.Older)
 	}
 	if v.Unacked > 0 {
-		v.UnackedNext = "its lead mail is in " + r.SeatDir("lead").Inbox() + "/"
+		v.UnackedNext = task.StoppedInbox(r.ID, r.UUID)
 	}
 	var serr error
 	rs, err := r.Task.Dir().Rounds()

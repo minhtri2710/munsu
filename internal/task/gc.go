@@ -252,10 +252,11 @@ type Removed struct {
 }
 
 // Gone is a tasks/.done record that holds unacked lead mail: its task id, stop time as ls prints
-// it, dir, and the count. Unreadable is why its lead inbox cannot be read, which may hold more.
+// it, uuid, dir, and the count. Unreadable is why its lead inbox cannot be read, which may hold more.
 type Gone struct {
 	Task       string `json:"task"`
 	At         string `json:"at"`
+	UUID       string `json:"uuid"`
 	Path       string `json:"path"`
 	Unacked    int    `json:"unacked"`
 	Unreadable string `json:"unreadable,omitempty"`
@@ -332,9 +333,9 @@ func StoppedMail(e Env) (out []Gone, err error) {
 		id, _, _ := doneName(name)
 		p := e.Home.Done(name)
 		mail, uerr := mails[name], errs[name]
-		if _, ok := readRecord(e, id, p); ok {
+		if t, ok := readRecord(e, id, p); ok {
 			_, at := recordAt(name)
-			g := Gone{Task: id, At: at, Path: p, Unacked: len(mail)}
+			g := Gone{Task: id, At: at, UUID: t.UUID, Path: p, Unacked: len(mail)}
 			if uerr != nil {
 				g.Unreadable = esc.OneLine(uerr.Error())
 			}

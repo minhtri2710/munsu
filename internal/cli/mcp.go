@@ -103,7 +103,7 @@ func (a *app) mcpTools(role mcp.Role) map[string]mcp.Handler {
 				if len(p.Ack) > 64 {
 					return nil, errors.New("ack takes at most 64 message ids")
 				}
-				done, err := task.Ack(a.e, p.ID, p.Ack)
+				done, err := task.Ack(a.e, p.ID, "", p.Ack)
 				if err != nil && len(done) == 0 {
 					return nil, err
 				}
@@ -116,7 +116,7 @@ func (a *app) mcpTools(role mcp.Role) map[string]mcp.Handler {
 				}
 				return res, nil
 			}
-			msgs, err := task.Inbox(a.e, p.ID, p.All, p.Peek)
+			msgs, err := task.Inbox(a.e, p.ID, "", p.All, p.Peek)
 			if err != nil && len(msgs) == 0 {
 				return nil, err
 			}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/schedule"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
@@ -34,13 +35,14 @@ func TestSchedules(t *testing.T) {
 		return out
 	}
 	check(call{"GET", root, nil, nil}, 200, "paired device")
+	r.ancestry = func() ([]string, error) { return []string{"fakeagent"}, nil }
 	for _, tc := range []struct {
 		key, value string
 		code       int
 		want       string
 	}{
-		{"name", "../daily", 400, "task id"}, {"cron", "bad", 400, "&lt;review&gt;"}, {"project", "", 400, "project"}, {"project", "other", 400, "no project"}, {"brief", " ", 400, "brief"},
-		{"name", "daily", 201, "Added"}, {"name", "daily", 409, "exists"},
+		{"name", "../daily", 400, "task id"}, {"cron", "bad", 400, "&lt;review&gt;"}, {"project", "", 400, "project"}, {"project", "other", 400, "no project"}, {"brief", " ", 400, "brief"}, {"harness", "missing", 400, "unknown harness"},
+		{"harness", "", 400, "fill in Harness"}, {"name", "daily", 201, "Added daily; it runs fake"}, {"name", "daily", 409, "exists"},
 	} {
 		old := input.Get(tc.key)
 		input.Set(tc.key, tc.value)
@@ -85,6 +87,11 @@ func TestSchedules(t *testing.T) {
 	noErr(t, os.WriteFile(r.h.Schedules("daily.yaml"), []byte("["), 0600))
 	post("remove", shown("invalid"), 200, "Removed")
 	check(call{"GET", root, hx, nil}, 200, "No schedules")
+	noErr(t, os.MkdirAll(r.h.Layouts(), 0o700))
+	noErr(t, os.WriteFile(r.h.Layouts("pinned.yaml"), []byte("name: pinned\nroles:\n  soldier: {count: 1, access: write, hand_in: true, harness: fake, prompt: soldier.md}\n"), 0o600))
+	pinned := url.Values{"name": {"pinned"}, "cron": {"@daily"}, "project": {"app"}, "brief": {"x"}, "layout": {"pinned"}, "harness": {""}}
+	check(call{"POST", root, hx, pinned}, 201, "Added pinned; it runs the harness each role names")
+	check(call{"POST", root + "/pinned/remove", hx, shown("pinned")}, 200, "Removed")
 	cfg, err := os.ReadFile(r.h.Config())
 	noErr(t, err)
 	noErr(t, os.WriteFile(r.h.Config(), append(cfg, []byte("max_tasks: 1\n")...), 0600))
@@ -94,8 +101,12 @@ func TestSchedules(t *testing.T) {
 		want          string
 	}{{"bad", "missing", 409, "Failed"}, {"next", "fake", 202, "Queued next."}} {
 		input.Set("name", tc.name)
-		input.Set("harness", tc.harness)
 		check(call{"POST", root, hx, input}, 201, "Added")
+		// The harness stored at the add is the one a fire runs.
+		spec, err := schedule.Load(r.h, tc.name)
+		noErr(t, err)
+		spec.Harness = tc.harness
+		noErr(t, store.WriteYAML(r.h.Schedules(tc.name+".yaml"), spec))
 		check(call{"POST", root + "/" + tc.name + "/run", hx, shown(tc.name)}, tc.code, tc.want)
 		check(call{"POST", root + "/" + tc.name + "/remove", hx, shown(tc.name)}, 200, "Removed")
 	}

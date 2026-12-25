@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"iter"
 	"os"
@@ -258,22 +259,53 @@ func IndexDone(e Env, name string) error {
 // cannot drop stays, which costs a reader one look.
 func settleDone(rt *os.Root, e Env, id, name string) {
 	d := taskdir.Dir(e.Home.Done(name))
-	rec := Task{place: recordPlace(e, id, string(d))}
-	if mail, err := rec.UnackedMail(taskdir.Lead); len(mail) == 0 && err == nil {
-		_ = rt.Remove(filepath.Join(doneMailDir, name))
+	dropDone(e, rt, filepath.Join(doneMailDir, name), func() bool { return holdsLeadMail(e, id, string(d)) })
+	dropDone(e, rt, filepath.Join(doneHooksDir, name), func() bool { return holdsHooks(d) })
+	dropDone(e, rt, filepath.Join(donePendingApplyDir, name), func() bool { return holdsApply(d) })
+}
+
+// dropDone removes index entry rel under rt unless its record needs it, as needs says, and
+// reports whether it does. What needs looks for may land, and list the record, between the look
+// and the removal, so dropDone looks again and puts the entry back: one may be extra, never
+// missing.
+func dropDone(e Env, rt *os.Root, rel string, needs func() bool) bool {
+	if needs() {
+		return true
 	}
-	if hf, err := os.Open(d.Hooks()); errors.Is(err, fs.ErrNotExist) {
-		_ = rt.Remove(filepath.Join(doneHooksDir, name))
-	} else if err == nil {
-		ms, _ := hf.Readdirnames(1)
-		_ = hf.Close()
-		if len(ms) == 0 {
-			_ = rt.Remove(filepath.Join(doneHooksDir, name))
-		}
+	if e.Sys != nil {
+		e.Sys.hook(beforeDropEntry)
 	}
-	if _, err := os.Lstat(d.PendingApply()); errors.Is(err, fs.ErrNotExist) {
-		_ = rt.Remove(filepath.Join(donePendingApplyDir, name))
+	_ = rt.Remove(rel)
+	if !needs() {
+		return false
 	}
+	_ = markDoneAt(e, rt, rel)
+	return true
+}
+
+// holdsLeadMail reports whether record dir of task id holds unacked lead mail, or may, as its
+// lead inbox cannot be read.
+func holdsLeadMail(e Env, id, dir string) bool {
+	rec := Task{place: recordPlace(e, id, dir)}
+	mail, err := rec.UnackedMail(taskdir.Lead)
+	return len(mail) > 0 || err != nil
+}
+
+// holdsHooks reports whether record dir d holds a notice hook's marker, or may, as its hooks/
+// cannot be read.
+func holdsHooks(d taskdir.Dir) bool {
+	f, err := os.Open(d.Hooks())
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	defer f.Close()
+	ms, err := f.Readdirnames(1)
+	return len(ms) > 0 || !errors.Is(err, io.EOF)
+}
+
+func holdsApply(d taskdir.Dir) bool {
+	_, err := os.Lstat(d.PendingApply())
+	return !errors.Is(err, fs.ErrNotExist)
 }
 
 // markDoneAt writes the index entry rel under rt, and its dir, fsynced. gc removes an id's empty
@@ -356,15 +388,6 @@ func clearDoneSubIndex(e Env, sub, rec string) {
 // MarkDoneMailIndex records rec in tasks/.done/.mail/.
 func MarkDoneMailIndex(e Env, rec string) { markDoneSubIndex(e, doneMailDir, rec) }
 
-// ClearDoneMailIndex removes rec from tasks/.done/.mail/.
-func ClearDoneMailIndex(e Env, rec string) { clearDoneSubIndex(e, doneMailDir, rec) }
-
-// MarkDoneHookIndex records rec in tasks/.done/.hooks/.
-func MarkDoneHookIndex(e Env, rec string) { markDoneSubIndex(e, doneHooksDir, rec) }
-
-// ClearDoneHookIndex removes rec from tasks/.done/.hooks/.
-func ClearDoneHookIndex(e Env, rec string) { clearDoneSubIndex(e, doneHooksDir, rec) }
-
 // MarkDonePendingApplyIndex records rec in tasks/.done/.pending-apply/.
 func MarkDonePendingApplyIndex(e Env, rec string) { markDoneSubIndex(e, donePendingApplyDir, rec) }
 
@@ -373,6 +396,18 @@ func ClearDonePendingApplyIndex(e Env, rec string) { clearDoneSubIndex(e, donePe
 
 // syncDoneMailIndex updates tasks/.done/.mail/<rec> when dir is a tasks/.done/<rec> record.
 func syncDoneMailIndex(e Env, id, dir string) {
+	syncDone(e, doneMailDir, dir, func() bool { return holdsLeadMail(e, id, dir) })
+}
+
+// SyncDoneHookIndex updates tasks/.done/.hooks/<rec> when d is a tasks/.done/<rec> record. A
+// caller writes a marker before it calls this, so a call that ends another marker sees it.
+func SyncDoneHookIndex(e Env, d taskdir.Dir) {
+	syncDone(e, doneHooksDir, string(d), func() bool { return holdsHooks(d) })
+}
+
+// syncDone lists record dir in index sub if it needs an entry, else drops the entry; it does
+// nothing for a dir that is no record.
+func syncDone(e Env, sub, dir string, needs func() bool) {
 	if filepath.Dir(dir) != e.Home.Done() {
 		return
 	}
@@ -380,11 +415,14 @@ func syncDoneMailIndex(e Env, id, dir string) {
 	if _, _, ok := doneName(recName); !ok {
 		return
 	}
-	rec := Task{place: recordPlace(e, id, dir)}
-	if mail, err := rec.UnackedMail(taskdir.Lead); len(mail) > 0 || err != nil {
-		MarkDoneMailIndex(e, recName)
-	} else {
-		ClearDoneMailIndex(e, recName)
+	rt, _ := openDone(e)
+	if rt == nil {
+		return
+	}
+	defer rt.Close()
+	rel := filepath.Join(sub, recName)
+	if dropDone(e, rt, rel, needs) {
+		_ = markDoneAt(e, rt, rel)
 	}
 }
 
@@ -397,9 +435,8 @@ func readRootDirNames(rt *os.Root, rel string) ([]string, error) {
 	return f.Readdirnames(-1)
 }
 
-// doneListed is the sorted record names in index sub of tasks/.done/ whose record is there and,
-// when has is not nil, holds what the index is for, as has reports; has drops the entry of a
-// record that does not. An entry whose record is not there is skipped and kept: a stop writes it
+// doneListed is the sorted record names in index sub of tasks/.done/ whose record is there and
+// holds what the index is for, as has reports; the entry of one that does not is dropped. An entry whose record is not there is skipped and kept: a stop writes it
 // before its move.
 func doneListed(e Env, sub string, has func(name string) bool) ([]string, error) {
 	rt, err := openDone(e)
@@ -419,11 +456,9 @@ func doneListed(e Env, sub string, has func(name string) bool) ([]string, error)
 		if _, _, ok := doneName(name); !ok || !doneDir(rt, name) {
 			continue
 		}
-		if has != nil && !has(name) {
-			_ = rt.Remove(filepath.Join(sub, name))
-			continue
+		if dropDone(e, rt, filepath.Join(sub, name), func() bool { return has(name) }) {
+			out = append(out, name)
 		}
-		out = append(out, name)
 	}
 	slices.Sort(out)
 	return out, nil
@@ -556,15 +591,14 @@ func DoneNames(e Env) ([]string, error) {
 
 // DoneHooks returns the sorted tasks/.done/ record names that may have notice hooks pending,
 // from tasks/.done/.hooks/.
-func DoneHooks(e Env) ([]string, error) { return doneListed(e, doneHooksDir, nil) }
+func DoneHooks(e Env) ([]string, error) {
+	return doneListed(e, doneHooksDir, func(name string) bool { return holdsHooks(taskdir.Dir(e.Home.Done(name))) })
+}
 
 // DonePendingApply returns the sorted tasks/.done/ record names that hold a pending-apply.yaml,
 // from tasks/.done/.pending-apply/.
 func DonePendingApply(e Env) ([]string, error) {
-	return doneListed(e, donePendingApplyDir, func(name string) bool {
-		_, err := os.Lstat(taskdir.Dir(e.Home.Done(name)).PendingApply())
-		return !errors.Is(err, fs.ErrNotExist)
-	})
+	return doneListed(e, donePendingApplyDir, func(name string) bool { return holdsApply(taskdir.Dir(e.Home.Done(name))) })
 }
 
 // Stopped returns the newest tasks/.done record of id, with the older ones, or nil when id is
@@ -685,7 +719,44 @@ func (r *Record) mailNotice() error {
 	if r.Why != "" {
 		why = " (" + r.Why + ")"
 	}
-	return &refusal.Refusal{Why: fmt.Sprintf("task %s stopped%s", r.ID, why), Step: "its lead mail is in " + r.SeatDir(taskdir.Lead).Inbox() + "/"}
+	return &refusal.Refusal{Why: fmt.Sprintf("task %s stopped%s", r.ID, why), Step: "read its lead mail with " + StoppedInbox(r.ID, r.UUID)}
+}
+
+// StoppedInbox is the command that reads and acks the lead mail of the stopped run uuid of id.
+func StoppedInbox(id, uuid string) string { return "munsu inbox " + id + " --uuid " + uuid }
+
+// holdRecord takes the flock of the record dir a lead's ack writes in, and does nothing for a live
+// task's dir. A delivery hook holds that flock while it runs, and gc while it moves the record
+// away, so a dir no longer at its path once the flock is held is one gc took.
+func holdRecord(e Env, id string, dir taskdir.Dir) (release func(), err error) {
+	if filepath.Dir(string(dir)) != e.Home.Done() {
+		return func() {}, nil
+	}
+	f, err := store.LockFile(syscall.LOCK_EX|syscall.LOCK_NB, func() (*os.File, error) {
+		f, err := os.OpenFile(string(dir), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
+		e.Sys.hook(beforeRecordLock)
+		return f, err
+	})
+	if err == nil {
+		var held, there fs.FileInfo
+		if held, err = f.Stat(); err == nil {
+			there, err = os.Lstat(string(dir))
+		}
+		if err == nil && !os.SameFile(held, there) {
+			err = fs.ErrNotExist
+		}
+		if err == nil {
+			return func() { store.Unflock(f) }, nil
+		}
+		store.Unflock(f)
+	}
+	switch {
+	case errors.Is(err, syscall.EWOULDBLOCK):
+		err = &refusal.Refusal{Why: fmt.Sprintf("the record of stopped task %s is in use by a delivery hook, munsu gc or another ack, so nothing was acked", id), Step: "try again shortly"}
+	case errors.Is(err, fs.ErrNotExist):
+		err = &refusal.Refusal{Why: fmt.Sprintf("munsu gc removed the record of stopped task %s, so nothing was acked", id), Step: "list the stopped mail left with munsu ls"}
+	}
+	return nil, err
 }
 
 // CouncilNotice keys t's council notice and names the dirs it sits in and the lead acks it in:

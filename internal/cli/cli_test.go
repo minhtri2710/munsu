@@ -1307,14 +1307,18 @@ func TestStartDefaultProject(t *testing.T) {
 		refusal        string
 		// added is the project start records in config.yaml, "" for none.
 		added string
+		// alone runs with no watcher, and no role names a harness, so the terminal is asked.
+		alone bool
 	}{
-		{"cwd in a recorded project starts with it", "web", "", true, false, []string{"--dry-run"}, 0, "", ""},
-		{"cwd outside every repository refuses", "web", "", false, false, []string{"--dry-run"}, 1, outside, ""},
-		{"cwd recorded by two projects refuses", "twice", "", true, false, []string{"--dry-run"}, 1, twice, ""},
-		{"cwd in an unrecorded repository records it and starts", "", "", true, false, []string{"--after", "first", "--json"}, 0, "", "$dir"},
-		{"dry run in an unrecorded repository records nothing", "", "", true, false, []string{"--dry-run"}, 0, "", ""},
-		{"unrecorded repository whose name another path holds refuses", "", "", true, true, nil, 1, clash, ""},
-		{"a seat's start in an unrecorded repository records nothing", "", "fix.login/soldier-1", true, false, []string{"--json"}, 0, "", ""},
+		{"cwd in a recorded project starts with it", "web", "", true, false, []string{"--dry-run"}, 0, "", "", false},
+		{"cwd outside every repository refuses", "web", "", false, false, []string{"--dry-run"}, 1, outside, "", false},
+		{"cwd recorded by two projects refuses", "twice", "", true, false, []string{"--dry-run"}, 1, twice, "", false},
+		{"cwd in an unrecorded repository records it and starts", "", "", true, false, []string{"--after", "first", "--json"}, 0, "", "$dir", false},
+		{"the first start of a home asks once and launches its watcher", "", "", true, false, []string{"--after", "first"}, 0, "", "$dir", true},
+		{"a refused first start records and launches nothing", "", "", true, false, []string{"--harness", "nope"}, 1, "unknown harness", "", true},
+		{"dry run in an unrecorded repository records nothing", "", "", true, false, []string{"--dry-run"}, 0, "", "", false},
+		{"unrecorded repository whose name another path holds refuses", "", "", true, true, nil, 1, clash, "", false},
+		{"a seat's start in an unrecorded repository records nothing", "", "fix.login/soldier-1", true, false, []string{"--json"}, 0, "", "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -1347,6 +1351,11 @@ func TestStartDefaultProject(t *testing.T) {
 				t.Setenv("MUNSU_TASK", id)
 				t.Setenv("MUNSU_SEAT", seat)
 			}
+			if c.alone {
+				write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux", Layout: "solo"}})
+				noWatcher(t, r)
+				r.a.tty, r.a.prompt = true, true
+			}
 			before, _ := os.ReadFile(r.h.Config())
 			code := r.run(append([]string{"start", "t1", "-m", "hi", "--wait=false"}, c.args...)...)
 			after, _ := os.ReadFile(r.h.Config())
@@ -1361,6 +1370,9 @@ func TestStartDefaultProject(t *testing.T) {
 				}
 			} else if !bytes.Equal(before, after) {
 				t.Errorf("config.yaml changed:\n%s", after)
+			}
+			if asked := strings.Count(r.err.String(), "run fake, the only one"); r.launched != asked || (asked == 1) != (c.alone && c.code == 0) {
+				t.Errorf("asked %d times and launched %d watchers: %s", asked, r.launched, r.err.String())
 			}
 			if strings.HasPrefix(c.name, "dry run") && !strings.Contains(r.err.String(), "would record project "+filepath.Base(repo)) {
 				t.Errorf("dry run says nothing of the record: %s", r.err.String())

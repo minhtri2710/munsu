@@ -33,7 +33,7 @@ munsu machine builder -- queue
 munsu machine builder -- ls fix.login --json`,
 		Args: func(c *cobra.Command, as []string) error {
 			if len(as) < 2 || c.ArgsLenAtDash() != 1 {
-				return usageError{c}
+				return usageError{c: c}
 			}
 			return nil
 		},

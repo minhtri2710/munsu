@@ -349,7 +349,7 @@ func TestOverviewWaiting(t *testing.T) {
 				t.Fatalf("stop: %d %s", res.StatusCode, body)
 			}
 			_, tree := do(t, browser, r.srv, call{"GET", "/ui/tree", nil, nil})
-			if !strings.Contains(tree, `"mail":"Stopped tasks hold unacked mail: fix.login (1)"`) || strings.Contains(tree, "read each unacked") {
+			if !strings.Contains(tree, `"mail":"Stopped tasks hold unacked mail: fix.login (1)"`) || strings.Contains(tree, "--uuid") {
 				t.Errorf("tree mail: %s", tree)
 			}
 			local := regexp.MustCompile(`(?:"at":"|"state":"stopped |stopped )\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [+-]\d\d:\d\d`)
@@ -358,7 +358,7 @@ func TestOverviewWaiting(t *testing.T) {
 					t.Errorf("%s does not say in local time when the run stopped: %s", path, body)
 				}
 			}
-		}, []string{"data-stopped-mail", "read each unacked message"}, false},
+		}, []string{"data-stopped-mail", "--uuid"}, false},
 	} {
 		c.set()
 		_, body := do(t, browser, r.srv, call{"GET", "/", nil, nil})
