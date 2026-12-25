@@ -236,6 +236,13 @@ func (a *app) stuckStarts() []task.Finding {
 			add("stuck_queue", next, "queued task "+k.ID+" never starts by itself: "+strings.Join(k.Blocked, "; "))
 		}
 	}
+	if a.cfgErr == nil {
+		quiet, err := task.QuietRuns(a.e)
+		if err != nil {
+			add("unread_run", "fix it, then read them with munsu inbox", "the mail of the formula runs cannot be read: "+err.Error())
+		}
+		out = append(out, quiet...)
+	}
 	entries, err := schedule.List(a.e.Home, time.Now())
 	if err != nil {
 		add("stuck_schedule", "fix it, then run munsu schedule ls", "the schedules cannot be read: "+err.Error())

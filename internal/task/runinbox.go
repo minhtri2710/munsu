@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"time"
 
@@ -20,14 +19,31 @@ func RunInbox(h store.Home, id string) (in, ack string) {
 	return h.FormulaRuns(id, "inbox"), h.FormulaRuns(id, "ack")
 }
 
-// TellRun writes the lead message n of run id. The same n and text again is the same message.
-func TellRun(h store.Home, id string, n int, text string) error {
-	in, _ := RunInbox(h, id)
-	d := taskdir.Dir(h.FormulaRuns(id))
+// TellRun writes lead, a text AdoptLead gave, message n of run id of project, and owes him a ring
+// for it. The same n and text again is the same message, with no ring of its own. The ring is owed
+// first, and none goes out before its message is there, so a crash between the two loses neither.
+func TellRun(e Env, id, project, lead string, n int, text string) error {
+	in, _ := RunInbox(e.Home, id)
+	d := taskdir.Dir(e.Home.FormulaRuns(id))
 	if err := d.Mkdir(in); err != nil {
 		return err
 	}
 	name := taskdir.NoticeName("run", id, strconv.Itoa(n), fmt.Sprintf("%x", sha256.Sum256([]byte(text)))[:16])
+	if _, err := os.Lstat(filepath.Join(in, name)); err == nil {
+		return nil
+	}
+	r := RunRing{ID: id, Host: e.Config.Host(project)}
+	if err := r.Lead.UnmarshalText([]byte(lead)); err != nil {
+		return err
+	}
+	if !r.Lead.IsZero() {
+		if err := os.MkdirAll(e.Home.FormulaRuns(".ring"), 0o700); err != nil {
+			return err
+		}
+		if err := store.WriteYAML(owedRing(e.Home, name), r); err != nil {
+			return err
+		}
+	}
 	if err := d.Put(in, name, taskdir.Message("munsu", taskdir.Lead, false, []byte(text)), time.Now()); !errors.Is(err, fs.ErrExist) {
 		return err
 	}
@@ -48,19 +64,15 @@ func runBoxes(e Env, wait bool) ([]inboxDir, error) {
 			continue
 		}
 		in, ack := RunInbox(e.Home, id)
-		told, err := taskdir.SendOrder(in)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
 		if wait {
-			_, moves := os.Lstat(e.Home.FormulaRuns(".active", id))
-			if moves != nil && !slices.ContainsFunc(told, func(m os.DirEntry) bool {
-				_, err := os.Lstat(filepath.Join(ack, m.Name()))
-				return err != nil
-			}) {
+			unacked, err := unackedRun(e.Home, id)
+			if err != nil {
+				return nil, err
+			}
+			if _, moves := os.Lstat(e.Home.FormulaRuns(".active", id)); moves != nil && !unacked {
 				continue
 			}
-		} else if len(told) == 0 {
+		} else if _, err := os.Lstat(in); err != nil {
 			continue
 		}
 		out = append(out, inboxDir{in, ack, id, id, taskdir.Lead, "", taskdir.Dir(e.Home.FormulaRuns(id))})

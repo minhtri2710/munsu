@@ -61,6 +61,12 @@ func TestDoctorStuckState(t *testing.T) {
 		{name: "a queued start behind a task that is gone", cmd: "doctor", kind: "stuck_queue", next: "drop it with munsu queue cancel next, then start it again", setup: queueOf("after: [{id: gone, uuid: u}]")},
 		{name: "a workflow step that failed to start", cmd: "doctor", kind: "stuck_queue", next: "fix it, then run munsu formula retry run1 build", setup: queueOf("workflow: run1/build\n  failure: no tree")},
 		{name: "a queued start that waits its turn", cmd: "doctor", setup: queueOf("after: [{id: fix.login, uuid: UUID}]")},
+		{name: "a formula run whose lead reads no ring", cmd: "doctor", kind: "unread_run", next: "read its mail with munsu inbox --peek", setup: func(t *testing.T, r *rig) {
+			id := task.NewUUID()
+			noErr(t, os.MkdirAll(r.h.FormulaRuns(id), 0o700))
+			noErr(t, task.TellRun(task.Env{Home: r.h, Config: &config.Config{}}, id, "app", "", 1, "x"))
+			write(t, r.h.FormulaRuns(id, "rung"), []byte("5\n"))
+		}},
 		{name: "a schedule whose last fire failed", cmd: "doctor", kind: "stuck_schedule", next: "fix it, then run munsu schedule run daily", setup: scheduleOf("last_error: no harness")},
 		{name: "a paused schedule whose last fire failed", cmd: "doctor", setup: func(t *testing.T, r *rig) {
 			scheduleOf("last_error: no harness")(t, r)

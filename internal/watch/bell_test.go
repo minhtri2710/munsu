@@ -210,6 +210,63 @@ func TestRingGuards(t *testing.T) {
 	}
 }
 
+// TestRunRing: two formula runs and a task led from one pane are one ring there, behind the same
+// guards, and a host that cannot ring its lead gets one Notify.
+func TestRunRing(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, held     string
+		blocked        bool // the host types nothing the first time
+		bare, task     bool
+		rings, notices int
+	}{
+		{name: "two runs", rings: 1},
+		{name: "two runs and a task", task: true, rings: 1, notices: 1},
+		{name: "held", held: "herdr reads its agent working"},
+		{name: "the host typed nothing at first", blocked: true, rings: 1},
+		{name: "a host that cannot ring its lead", bare: true, notices: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			lh := &leadHost{fakeHost: f.host, lead: pane.LeadScreen{Held: tc.held, Lines: []string{"> "}}}
+			if !tc.bare {
+				f.w.e.Host = func(string) (pane.Host, error) { return lh, nil }
+			}
+			if tc.task {
+				f.start("t1", "")
+				noErr(t, os.WriteFile(filepath.Join(f.sd("t1", "lead").Inbox(), "m1"), taskdir.Message("t1/soldier-1", "t1/lead", false, []byte("x")), 0o600))
+			}
+			ids := []string{task.NewUUID(), task.NewUUID()}
+			for _, id := range ids {
+				noErr(t, os.MkdirAll(f.w.e.Home.FormulaRuns(id), 0o700))
+				noErr(t, task.TellRun(f.w.e, id, "app", "lead:%1", 1, "x"))
+			}
+			if tc.blocked {
+				lh.ringErr = pane.ErrHeld
+			}
+			for i := range 6 {
+				f.files()
+				f.clock = f.clock.Add(10 * time.Second)
+				if i == 1 {
+					lh.ringErr = nil
+				}
+			}
+			if len(f.host.rings) != tc.rings || len(f.host.notifies) != tc.notices {
+				t.Fatalf("rings %v, notifies %v, logs %q; want %d and %d", f.host.rings, f.host.notifies, f.logs, tc.rings, tc.notices)
+			}
+			if owed, err := task.RunRings(f.w.e); err != nil || (len(owed) > 0) != (tc.held != "") {
+				t.Fatalf("owed %+v, %v", owed, err)
+			}
+			for _, id := range ids {
+				if n, _ := os.ReadFile(f.w.e.Home.FormulaRuns(id, "rung")); tc.rings > 0 && string(n) != "1\n" {
+					t.Fatalf("run %s counts %q rings, want 1", id, n)
+				}
+			}
+		})
+	}
+}
+
 func TestLadder(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

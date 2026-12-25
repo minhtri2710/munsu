@@ -80,7 +80,7 @@ func (r *Run) tell(e task.Env) error {
 	if len(fresh) > 0 {
 		r.Told.N++
 		text := "formula run " + r.ID + "\n" + strings.Join(fresh, "\n") + "\nread it with: munsu formula status " + r.ID + "\n"
-		if err := task.TellRun(e.Home, r.ID, r.Told.N, text); err != nil {
+		if err := task.TellRun(e, r.ID, r.Project, r.Lead, r.Told.N, text); err != nil {
 			return err
 		}
 		killPoint("told")

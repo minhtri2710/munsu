@@ -101,6 +101,19 @@ type Defaults struct {
 	Host, Worktree, Layout string
 	Roles                  map[string]Role
 	RequiredChecks         []RequiredCheck `yaml:"required_checks,omitempty"`
+	// RunRings is how many rings in a row for one formula run its lead may leave unread before munsu
+	// rings no more for it: nil for DefaultRunRings, 0 for no ring at all.
+	RunRings *int `yaml:"run_rings,omitempty"`
+}
+
+const DefaultRunRings = 5
+
+// RunRings is how many rings for one formula run may stay unread.
+func (c *Config) RunRings() int {
+	if n := c.Defaults.RunRings; n != nil {
+		return *n
+	}
+	return DefaultRunRings
 }
 
 type RequiredCheck struct {
@@ -273,6 +286,9 @@ func Parse(h store.Home, data []byte) (*Config, error) {
 		if err := v.cap.check(h.Config() + ": budgets." + v.name); err != nil {
 			return nil, err
 		}
+	}
+	if n := c.RunRings(); n < 0 {
+		return nil, badConfig{fmt.Errorf("%s: defaults.run_rings %d is below 0; set how many unread rings munsu stops at, 0 for no ring, or remove it for %d", h.Config(), n, DefaultRunRings), true}
 	}
 	if err := validateRequiredChecks(h.Config(), "defaults.required_checks", c.Defaults.RequiredChecks); err != nil {
 		return nil, err
