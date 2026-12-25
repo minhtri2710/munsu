@@ -283,7 +283,7 @@ func TestInstantiate(t *testing.T) {
 		// A save redefines no run, and a run form opened before it is refused.
 		changed := current
 		changed.Steps = []Step{{ID: "other", Brief: "new"}}
-		_, err = Save(e, changed, current.Digest, true)
+		_, err = Save(h, changed, current.Digest, true)
 		noErr(t, err)
 		if err := run(id, tc.digest); !errors.Is(err, ErrRunExists) {
 			t.Fatalf("replay after a save: %v", err)
@@ -340,11 +340,11 @@ func TestInstantiateProfiles(t *testing.T) {
 		}
 		return r
 	}
-	digest, err := Save(e, d, "", false)
+	digest, err := Save(h, d, "", false)
 	noErr(t, err)
 	run("slow")
 	d.Steps = d.Steps[:4]
-	_, err = Save(e, d, digest, false)
+	_, err = Save(h, d, digest, false)
 	noErr(t, err)
 	r := run("")
 	if r.Steps[0].Harness != "" || r.Steps[1].Harness != "fake" {
@@ -356,13 +356,8 @@ func TestInstantiateProfiles(t *testing.T) {
 		t.Errorf("queued %+v, want profile fast and none", q)
 	}
 	d.Name, d.Plan = "plan-1", &Plan{ID: task.NewUUID(), Project: "app", Goal: "g"}
-	_, err = SavePlan(e, d, "")
+	_, err = SavePlan(h, d, "")
 	noErr(t, err)
-	saved, err := Load(h, d.Name)
-	noErr(t, err)
-	if as := saved.Plan.Agents; len(as) != 2 || as["a"]["writer"].String() != "fake, model pm" || as["b"]["writer"].Harness != nil {
-		t.Errorf("the plan holds agents %v, want fast's for a and an open harness for b", as)
-	}
 	fakePass(t, h, "")
 	run("--profile fast")
 	if _, n, err := Runs(e, 1); err != nil || n != 1 {

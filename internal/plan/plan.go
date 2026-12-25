@@ -195,17 +195,10 @@ func Write(e task.Env, r Request) (formula.Definition, error) {
 		}
 		d.Name, d.Plan.ID = old.Name, old.Plan.ID
 	}
-	d, err = d.Shown(e)
-	if err != nil {
-		return none, err
-	}
-	digest, err := formula.SavePlan(e, d, r.Digest)
+	digest, err := formula.SavePlan(e.Home, d, r.Digest)
 	if errors.Is(err, formula.ErrExists) || errors.Is(err, formula.ErrStale) {
-		if was, lerr := formula.Load(e.Home, d.Name); lerr == nil && was.Plan != nil {
-			// The settings may have changed since the first answer, which stands.
-			if d.Plan.Agents = was.Plan.Agents; same(was, d) {
-				return was, nil
-			}
+		if was, lerr := formula.Load(e.Home, d.Name); lerr == nil && same(was, d) {
+			return was, nil
 		}
 	}
 	if err != nil {
