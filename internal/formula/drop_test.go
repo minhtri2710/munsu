@@ -184,7 +184,8 @@ func TestDropRaces(t *testing.T) {
 		}
 	})
 	t.Run("the watcher ends after it", func(t *testing.T) {
-		m := newMerge(t, nil, reviewed)
+		m := newMerge(t, nil, reviewed+"  - {id: after, needs: [a], brief: after}\n")
+		after, _ := m.step("after").current()
 		sha := m.handIn("a", "a.txt", "a\n")
 		m.round("a", sha, taskdir.RoundFail)
 		at(t, "added", func() { panic("added") })
@@ -200,12 +201,18 @@ func TestDropRaces(t *testing.T) {
 		if d := m.step("a").Dropped; d == nil || first.UUID == "" || first.Queued {
 			t.Fatalf("dropped %+v, attempt %+v", d, first)
 		}
+		// What waited in the queue for the dropped task leaves it before that task may be stopped.
+		noErr(t, Advance(m.e, func(Launch) {
+			if q, err := os.ReadFile(m.e.Home.Queue()); err != nil || strings.Contains(string(q), after.UUID) {
+				t.Errorf("after is still queued as a's stop is launched: %v", err)
+			}
+		}))
 		// A later pass of what was dropped changes nothing.
 		m.round("a", sha, taskdir.RoundOpen)
 		m.round("a", sha, taskdir.RoundPass)
 		m.pump()
 		now, _ := m.step("fix").current()
-		if got := m.states(); got != "dropped done running" || now.UUID != first.UUID || m.tip() != m.run().Base {
+		if got := m.states(); got != "dropped done running skipped" || now.UUID != first.UUID || m.tip() != m.run().Base {
 			t.Fatalf("states %s, attempt %+v after %+v, tip %s", got, now, first, m.tip())
 		}
 	})
