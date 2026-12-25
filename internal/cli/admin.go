@@ -766,11 +766,11 @@ func (a *app) userAdapterAt(err error) error {
 }
 
 func (a *app) verifyCmd() *cobra.Command {
-	var project, ly string
+	var project, ly, profile string
 	var headless bool
 	c := &cobra.Command{Use: "verify <name>", Short: "Run an adapter's live pass", Long: "Run the live pass of adapter <name>. A ring " + pane.Tmux + " holds while someone types in the seat's pane is tried again for up to 3m; held past that, the pass fails saying someone was typing. " +
 		"With --headless it passes the headless mode instead, which a role with headless: true needs: each such role runs one turn with no pane, as the watcher runs it; a read role's reply must open with PASS, and a hand-in writer must commit in its own tree and hand that commit in with munsu done. A pass of one mode, or of a reader, never counts for another.",
-		Args: args(1, 1), Example: "munsu harness verify claude --project app\nmunsu harness verify pi --project app --layout council-review\nmunsu harness verify claude --project app --headless", RunE: func(cmd *cobra.Command, as []string) error {
+		Args: args(1, 1), Example: "munsu harness verify claude --project app\nmunsu harness verify pi --project app --layout council-review\nmunsu harness verify claude --project app --headless\nmunsu harness verify claude --project app --layout solo --profile fast", RunE: func(cmd *cobra.Command, as []string) error {
 			if err := a.leadOnly("verify a harness"); err != nil {
 				return err
 			}
@@ -782,7 +782,7 @@ func (a *app) verifyCmd() *cobra.Command {
 			}
 			var ps []task.Pass
 			err := a.spin("munsu harness verify "+as[0]+": spawning seats and running the live checks", func() (err error) {
-				ps, err = task.Verify(cmd.Context(), a.e, project, ly, as[0], headless)
+				ps, err = task.Verify(cmd.Context(), a.e, project, ly, profile, as[0], headless)
 				return err
 			})
 			if ps == nil {
@@ -810,6 +810,7 @@ func (a *app) verifyCmd() *cobra.Command {
 		}}
 	c.Flags().StringVar(&project, "project", "", "project name from config.yaml")
 	c.Flags().StringVar(&ly, "layout", "", "layout name (default: the project's)")
+	c.Flags().StringVar(&profile, "profile", "", "pass the layout's write roles as this profile of config.yaml, for steps that name it")
 	c.Flags().BoolVar(&headless, "headless", false, "pass the headless mode of the layout's headless roles")
 	return c
 }

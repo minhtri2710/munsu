@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -188,7 +189,7 @@ func TestSettleTransitions(t *testing.T) {
 
 func TestInstantiate(t *testing.T) {
 	h := store.Home{Root: t.TempDir()}
-	e := task.Env{Home: h, Config: &config.Config{Projects: map[string]config.Project{"app": {Path: h.Root}}}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
+	e := task.Env{Home: h, Config: &config.Config{Defaults: config.Defaults{Worktree: "git-worktree"}, Projects: map[string]config.Project{"app": {Path: h.Root}}}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
 	noErr(t, os.MkdirAll(h.Formulas(), 0700))
 	path := h.Formulas("ship.yaml")
 	noErr(t, os.WriteFile(path, []byte("name: ship\nsteps: [{id: build, brief: first}, {id: test, brief: next, needs: [build]}]\n"), 0600))
@@ -267,6 +268,98 @@ func TestInstantiate(t *testing.T) {
 	}
 }
 
+// fakePass gives harness fake a live pass at model in a tree of its own.
+func fakePass(t *testing.T, h store.Home, model string) {
+	t.Helper()
+	noErr(t, os.MkdirAll(h.Harnesses(), 0o700))
+	noErr(t, os.WriteFile(h.Harnesses("fake.yaml"), []byte("name: fake\nversion_cmd: [echo, 1.2.3]\ncommand: [fake]\nmodel: [--model, '{model}']\nisolate: {argv: [--isolated]}\n"), 0o600))
+	a, err := harness.Load("fake", h.Harnesses())
+	noErr(t, err)
+	v, err := harness.LoadVerified(h)
+	noErr(t, err)
+	noErr(t, v.Record(h, harness.VerifiedRow{Harness: "fake", Version: "1.2.3", Provider: "git-worktree", Args: a.ArgsKey(model, "", nil), Date: "2026-12-25"}))
+}
+
+// TestInstantiateProfiles: steps of one layout run as their own profiles, and a plan is refused
+// while one of them has no live pass, which a formula leaves to each step's start.
+func TestInstantiateProfiles(t *testing.T) {
+	h := store.Home{Root: t.TempDir()}
+	e := task.Env{Home: h, Environ: os.Environ(), Host: func(string) (pane.Host, error) { return noPane{}, nil },
+		Config: &config.Config{Defaults: config.Defaults{Worktree: "git-worktree"}, Projects: map[string]config.Project{"app": {Path: h.Root}},
+			Profiles: map[string]config.Profile{"fast": {Harness: "fake", Model: "pm", Use: "x"}}}}
+	noErr(t, os.MkdirAll(h.Layouts(), 0o700))
+	noErr(t, os.WriteFile(h.Layouts("one.yaml"), []byte("name: one\nroles:\n  writer: {count: 1, access: write, hand_in: true}\n"), 0o600))
+	d := Definition{Name: "f", Steps: []Step{{ID: "a", Layout: "one", Profile: "fast", Brief: "x"}, {ID: "b", Layout: "one", Brief: "x"}, {ID: "c", Layout: "one", Profile: "slow", Brief: "x"}}}
+	run := func(want string) *Run {
+		t.Helper()
+		r, err := Instantiate(e, d.Name, nil, RunOptions{StartOpts: task.StartOpts{Project: "app", Harness: "fake"}})
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Fatalf("%s: %v, want %q", d.Name, err, want)
+		}
+		return r
+	}
+	digest, err := Save(h, d, "", false)
+	noErr(t, err)
+	run("slow")
+	d.Steps = d.Steps[:2]
+	_, err = Save(h, d, digest, false)
+	noErr(t, err)
+	r := run("")
+	if r.Steps[0].Harness != "" || r.Steps[1].Harness != "fake" {
+		t.Errorf("harnesses %q and %q, want the profile's own and fake", r.Steps[0].Harness, r.Steps[1].Harness)
+	}
+	var q []map[string]any
+	noErr(t, store.ReadYAML(h.Queue(), 1<<20, &q))
+	if len(q) != 2 || q[0]["profile"] != "fast" || q[1]["profile"] != nil {
+		t.Errorf("queued %+v, want profile fast and none", q)
+	}
+	d.Name, d.Plan = "plan-1", &Plan{ID: task.NewUUID(), Project: "app", Goal: "g"}
+	_, err = SavePlan(h, d, "")
+	noErr(t, err)
+	fakePass(t, h, "")
+	run("--profile fast")
+	if _, n, err := Runs(e, 1); err != nil || n != 1 {
+		t.Fatalf("%d runs after the refusal, %v", n, err)
+	}
+	fakePass(t, h, "pm")
+	run("")
+}
+
+// TestInstantiateLayouts: a run takes only layouts whose steps work apart from the primary checkout
+// and end, and a gate only where its task hands in a commit.
+func TestInstantiateLayouts(t *testing.T) {
+	const writer = "roles:\n  writer: {count: 1, access: write, hand_in: true%s}\n"
+	for _, tc := range []struct{ name, worktree, layout, gate, want string }{
+		{"a writer in the primary", "", fmt.Sprintf(writer, ""), "", "projects.app.worktree"},
+		{"the same writer in a project with trees", "git-worktree", fmt.Sprintf(writer, ""), "", ""},
+		{"a writer with a tree of its own", "", fmt.Sprintf(writer, ", worktree: git-worktree"), "", ""},
+		{"a standing layout", "", "standing: true\nroles:\n  captain: {count: 1, access: none, can_start: true, can_manage: [stop]}\nchildren: {max: 1, layouts: [scout]}\n", "", "is standing"},
+		{"a gate on a layout with no hand-in", "", "roles:\n  scout: {count: 1, access: read}\n", ", {id: go, kind: approval, of: a}", "no hand-in role"},
+		{"the layout with no gate", "", "roles:\n  scout: {count: 1, access: read}\n", "", ""},
+		{"a gate on a hand-in", "git-worktree", fmt.Sprintf(writer, ""), ", {id: go, kind: approval, of: a}", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := store.Home{Root: t.TempDir()}
+			e := task.Env{Home: h, Config: &config.Config{Projects: map[string]config.Project{"app": {Path: h.Root, Worktree: tc.worktree}}}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
+			noErr(t, os.MkdirAll(h.Formulas(), 0o700))
+			noErr(t, os.MkdirAll(h.Layouts(), 0o700))
+			noErr(t, os.WriteFile(h.Layouts("one.yaml"), []byte("name: one\n"+tc.layout), 0o600))
+			noErr(t, os.WriteFile(h.Formulas("f.yaml"), []byte("name: f\nsteps: [{id: a, layout: one, brief: x}"+tc.gate+"]\n"), 0o600))
+			_, err := Instantiate(e, "f", nil, RunOptions{StartOpts: task.StartOpts{Project: "app", Harness: "fake"}})
+			if tc.want == "" {
+				noErr(t, err)
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("%v, want %q", err, tc.want)
+			}
+			if _, err := os.Stat(h.FormulaRuns()); !os.IsNotExist(err) {
+				t.Fatalf("runs after the refusal: %v", err)
+			}
+		})
+	}
+}
+
 // TestInstantiateKilled ends the process between two writes of a creation or its undo: the
 // watcher's next pass leaves a run it continues or nothing, and the same ID then makes the run or
 // names it.
@@ -278,7 +371,7 @@ func TestInstantiateKilled(t *testing.T) {
 		for _, pass := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, watcher first %t", tc.point, pass), func(t *testing.T) {
 				h := store.Home{Root: t.TempDir()}
-				e := task.Env{Home: h, Config: &config.Config{Projects: map[string]config.Project{"app": {Path: h.Root}}}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
+				e := task.Env{Home: h, Config: &config.Config{Defaults: config.Defaults{Worktree: "git-worktree"}, Projects: map[string]config.Project{"app": {Path: h.Root}}}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
 				noErr(t, os.MkdirAll(h.Formulas(), 0o700))
 				noErr(t, os.WriteFile(h.Formulas("ship.yaml"), []byte("name: ship\nsteps: [{id: build, brief: first}]\n"), 0o600))
 				d, err := Load(h, "ship")

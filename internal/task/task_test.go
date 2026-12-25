@@ -3085,3 +3085,59 @@ func noErr(t testing.TB, err error) {
 		t.Fatal(err)
 	}
 }
+
+func TestStartProfile(t *testing.T) {
+	t.Parallel()
+	const modeled = fakeHarness + "model: [--model, \"{model}\"]\n"
+	for _, tc := range []struct {
+		name, adapter, profile string
+		passed, queue          bool
+		err                    string
+	}{
+		{"write role runs the profile", modeled, "fast", true, false, ""},
+		{"no live pass as the profile", modeled, "fast", false, false, "role soldier: fake has no live pass…munsu harness verify fake…--profile fast"},
+		{"profile not in config", modeled, "slow", true, false, `no profile "slow" in config.yaml`},
+		{"harness with no model key", fakeHarness, "fast", true, false, "role soldier…fake…model"},
+		{"queued start keeps the profile", modeled, "fast", true, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			ctx := context.Background()
+			f.e.Config.Profiles = map[string]config.Profile{"fast": {Harness: "fake", Model: "pm", Use: "small edits"}}
+			noErr(t, os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(tc.adapter), 0o600))
+			v, _ := os.ReadFile(f.e.Home.Verified())
+			models := []string{""}
+			if tc.passed {
+				models = append(models, "pm")
+			}
+			for _, model := range models {
+				v = append(v, "- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+argsKey(tc.adapter, model, "")+"}\n"...)
+			}
+			noErr(t, os.WriteFile(f.e.Home.Verified(), v, 0o600))
+			if tc.queue {
+				f.mustStart("t0")
+				f.e.Config.MaxTasks = 1
+			}
+			k, err := Start(ctx, f.e, StartOpts{ID: "t1", Brief: "do it", Project: f.project, Profile: tc.profile})
+			want(t, err, tc.err)
+			if tc.err != "" {
+				return
+			}
+			if tc.queue {
+				if k.Queued == nil {
+					t.Fatalf("start did not queue: %+v", k)
+				}
+				if _, err := Stop(ctx, f.e, "t0", StopOpts{}); err != nil {
+					t.Fatal(err)
+				}
+				want(t, DispatchQueue(ctx, f.e), "")
+			}
+			k, err = Load(f.e, "t1")
+			noErr(t, err)
+			if w, r := k.Layout.Roles["soldier"], k.Layout.Roles["reviewer"]; k.Profile != "fast" || w.Model != "pm" || r.Model != "" {
+				t.Errorf("profile %q, soldier model %q, reviewer model %q; want fast, pm and none", k.Profile, w.Model, r.Model)
+			}
+		})
+	}
+}

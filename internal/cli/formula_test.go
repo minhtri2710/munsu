@@ -48,7 +48,7 @@ func TestFormulaInputs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
-			write(t, r.h.Layouts("solo.yaml"), []byte("name: solo\nroles:\n  soldier: {count: 1, access: write, hand_in: true, harness: claude, prompt: soldier.md}\n"))
+			write(t, r.h.Layouts("solo.yaml"), []byte("name: solo\nroles:\n  soldier: {count: 1, access: write, hand_in: true, worktree: git-worktree, harness: claude, prompt: soldier.md}\n"))
 			write(t, r.h.Formulas("flow.yaml"), []byte(tc.raw))
 			args := []string{"formula", tc.command}
 			if tc.seat != "" {

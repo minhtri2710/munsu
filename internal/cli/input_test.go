@@ -115,7 +115,7 @@ func TestServeSetup(t *testing.T) {
 		{"secrets dir a link to a private dir", "", "", "", 0, []string{"--listen", "127.0.0.1:0"}, "not a link"},
 		{"webhook remote HTTP", "", secret, secret, 0o600, []string{"--webhook", "http://example.com"}, "use HTTPS"},
 		{"symlinked token", "", "", "", 0, nil, "api-token"},
-		{"missing token is made", "", "", "", 0, nil, ""},
+		{"missing token is made", "", "", "", 0, []string{"--listen", "127.0.0.1:0"}, ""},
 		{"weak token", "", "weak", "", 0o600, nil, "32-128 URL-safe"},
 		{"public token", "", secret, "", 0o644, nil, "chmod 600"},
 		{"missing webhook secret", "", secret, "", 0o600, []string{"--webhook", "https://example.com"}, "webhook-secret"},

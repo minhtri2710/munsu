@@ -103,6 +103,20 @@ The optional `headless` block lets a read role, or an opted-in hand-in writer, r
 
 A seat reports its turns by writing `gen=$MUNSU_GEN state=<s>` to `$MUNSU_BUSY`; `<s>` is `busy`, `input`, `idle`, `done` or `failed`. `input` means a turn is waiting on a person. The watcher flags the seat `needs_input` from that line alone, with no screen marker, when the line was written after the watcher started, and the same code from a screen marker gives the same one notice. Once no marker shows, a later `busy`, `idle` or `done` line, or an ack after the latest `input` line, clears it; a new `input` line is another dialog. claude writes nothing when a person denies a permission, so an `input` line also stops counting, and the flag clears, once the seat's screen has shown its adapter's empty composer for about 10 seconds under that same line, read at both ends; a ring waiting on it then goes in. No ring, `--steer` included, goes in while an `input` line counts. Only `claude` writes `input`: its `PermissionRequest` and `Elicitation` hooks run the moment a permission or MCP dialog opens. Its screen markers stay, because the resume dialog has no hook and because claude writes nothing when a person denies a permission. Every other seat is unchanged and gets `needs_input` from screen markers alone. `codex` runs with `--disable hooks` and writes only `done` at a turn's end, from `notify`. `omp` and `pi` write no `input`. A headless or `acp` seat has no pane for a person to answer in: munsu is the ACP client and refuses each permission request itself.
 
+## Profiles
+
+A profile names one way to run a step's writers, so a plan can pick a cheap model for small edits and a strong one for hard ones:
+
+```yaml
+profiles:
+  fast: {harness: claude, model: haiku, use: small edits with a clear check}
+  deep: {harness: codex, effort: high, use: design changes across packages}
+```
+
+`harness` and `use` are required; `model` and `effort` are optional and need a harness whose adapter has that key. `use` is one line of at most 200 bytes that tells the Human and a planning agent when to pick the profile. A task started with a profile runs every `access: write` role of its layout with the profile's harness, model and effort; read roles keep theirs, so a step does not choose who reviews it. A write role that sets `args` is refused with a profile, since its args were written for the layout's harness.
+
+A live pass is per harness, model and effort, so a layout needs its own pass as each profile: `munsu harness verify <harness> --project <project> --layout <layout> --profile <name>`. `munsu check` names a profile whose harness is unknown or lacks a key it sets.
+
 ## Layouts and prompts
 
 | Location | Source |

@@ -56,6 +56,29 @@ func VerifyCmd(h, l, project string, headless bool) string {
 	return c
 }
 
+// ProfileFlag is what a VerifyCmd of a step's profile ends with: its roles' model and effort are
+// the profile's, which no pass of the layout alone covers.
+func ProfileFlag(profile string) string {
+	if profile == "" {
+		return ""
+	}
+	return " --profile " + profile
+}
+
+// verifyCmd is VerifyCmd for a harness of t, as t's profile when the profile runs that harness.
+func (t *Task) verifyCmd(e Env, h, l string, headless bool) string {
+	cmd := VerifyCmd(h, l, t.Project, headless)
+	if e.Config.Profiles[t.Profile].Harness == h {
+		cmd += ProfileFlag(t.Profile)
+	}
+	return cmd
+}
+
+// NoProfile refuses a profile config.yaml does not hold.
+func NoProfile(name string) error {
+	return &refusal.Refusal{Why: fmt.Sprintf("no profile %q in config.yaml", name), Step: "list them with munsu config show"}
+}
+
 type Check struct {
 	Name string `json:"name"`
 	OK   bool   `json:"ok"`
@@ -94,9 +117,17 @@ func (p Pass) OK() bool {
 // paths never change, so the Human trusts each seat cwd once, and verify.lock keeps a second
 // verify out of them. No watcher takes part. With headless it passes the
 // headless roles instead, each one turn with no pane, as the watcher runs it, and needs no host.
-func Verify(ctx context.Context, e Env, project, layoutName, h string, headless bool) ([]Pass, error) {
+func Verify(ctx context.Context, e Env, project, layoutName, profile, h string, headless bool) ([]Pass, error) {
 	if _, ok := e.Config.Projects[project]; !ok {
 		return nil, noProject(e, project)
+	}
+	prof, ok := e.Config.Profiles[profile]
+	switch {
+	case profile == "":
+	case !ok:
+		return nil, NoProfile(profile)
+	case prof.Harness != h:
+		return nil, fmt.Errorf("profile %s runs %s, not %s; run %s", profile, prof.Harness, h, VerifyCmd(prof.Harness, layoutName, project, headless)+ProfileFlag(profile))
 	}
 	if b := e.Config.Budgets; b.Workspace.Set() || b.Task.Set() || b.Seat.Set() || b.Workflow.Set() || e.Config.Projects[project].Budget.Set() {
 		e.warn("harness verify runs outside task budgets; its spend is not counted against configured caps")
@@ -123,6 +154,11 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string, headless 
 		return nil, err
 	}
 	l = l.Apply(e.Config, project)
+	if profile != "" {
+		if l, err = l.Profile(profile, prof); err != nil {
+			return nil, err
+		}
+	}
 	if errs := LayoutErrors(e, l); len(errs) > 0 {
 		e.warn(fmt.Sprintf("layout %s does not validate, so munsu start refuses it: %s", l.Name, strings.Join(errs, "; ")))
 	}
@@ -146,7 +182,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string, headless 
 		return nil, &refusal.Refusal{Why: p.Note, Step: p.Step}
 	}
 	id := "verify-" + hex.EncodeToString(random(4))
-	pl, again := placeOf(e.Home, id), VerifyCmd(h, layoutName, project, headless)
+	pl, again := placeOf(e.Home, id), VerifyCmd(h, layoutName, project, headless)+ProfileFlag(profile)
 	if headless && !a.SupportsHeadless() {
 		return nil, fmt.Errorf("harness %s has no headless block, so it has no headless mode to pass; run %s", h, VerifyCmd(h, layoutName, project, false))
 	}

@@ -67,6 +67,8 @@ steps:
 		{"unknown-var-ref", "name: unknown-var-ref\nsteps: [{id: a, brief: '${nope}'}]\n", `unknown variable "nope"`},
 		{"bad-kind", "name: bad-kind\nsteps: [{id: a, brief: x}, {id: b, kind: script, of: a}]\n", `kind "script"`},
 		{"gate-brief", "name: gate-brief\nsteps: [{id: a, brief: x}, {id: b, kind: check, of: a, brief: x}]\n", "takes no brief"},
+		{"gate-profile", "name: gate-profile\nsteps: [{id: a, profile: fast, brief: x}, {id: b, kind: check, of: a, profile: fast}]\n", "takes no brief, layout or profile"},
+		{"bad-profile", "name: bad-profile\nsteps: [{id: a, profile: '${p}', brief: x}]\n", "invalid profile"},
 		{"gate-no-of", "name: gate-no-of\nsteps: [{id: a, brief: x}, {id: b, kind: review}]\n", "needs of"},
 		{"task-of", "name: task-of\nsteps: [{id: a, brief: x}, {id: b, of: a, brief: x}]\n", "takes no of"},
 		{"of-unknown", "name: of-unknown\nsteps: [{id: a, brief: x}, {id: b, kind: check, of: z}]\n", `unknown step "z"`},

@@ -206,6 +206,9 @@ func TestWorkflows(t *testing.T) {
 	}
 	noErr(t, os.WriteFile(r.h.Harnesses("other.yaml"), []byte("name: other\nversion_cmd: [echo, 1.2.3]\ncommand: [other]\nisolate: {argv: [--isolated]}\n"), 0600))
 	r.down()
+	cfg, err := os.ReadFile(r.h.Config())
+	noErr(t, err)
+	noErr(t, os.WriteFile(r.h.Config(), append(cfg, "    worktree: git-worktree\n"...), 0o600))
 	unfinished := task.NewUUID()
 	noErr(t, os.MkdirAll(r.h.FormulaRuns(unfinished), 0700))
 	input := url.Values{"id": {id}, "digest": {digest}, "project": {"app"}, "harness": {"fake"}, "var.topic": {"<private>"}, "var.tag": {""}}

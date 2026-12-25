@@ -96,7 +96,9 @@ func TestSave(t *testing.T) {
 // project, for the lead or the seat that proposed it.
 func TestPlan(t *testing.T) {
 	h := store.Home{Root: t.TempDir()}
-	e := task.Env{Home: h, Config: &config.Config{Projects: map[string]config.Project{"app": {Path: h.Root}, "other": {Path: h.Root}}}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
+	e := task.Env{Home: h, Config: &config.Config{Defaults: config.Defaults{Worktree: "git-worktree"}, Projects: map[string]config.Project{"app": {Path: h.Root}, "other": {Path: h.Root}}}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
+	e.Environ = os.Environ()
+	fakePass(t, h, "")
 	seat := Supervisor{Task: "sup-app", UUID: "u-1", Seat: "supervisor-1"}
 	plan := func(change func(*Plan)) Definition {
 		p := Plan{ID: "838a01ea-7517-4c05-a4f8-c92aba805da1", Project: "app", Goal: " fix: the #1 loader\n", By: &seat}
@@ -167,18 +169,50 @@ func TestPlan(t *testing.T) {
 	digest, err = Save(h, edited, digest, false)
 	noErr(t, err)
 
+	seen := digest
 	run := func(name, project, id string, by *Supervisor) error {
-		_, err := Instantiate(e, name, nil, RunOptions{StartOpts: task.StartOpts{Project: project, Harness: "fake"}, ID: id, Supervisor: by})
+		_, err := Instantiate(e, name, nil, RunOptions{StartOpts: task.StartOpts{Project: project, Harness: "fake"}, ID: id, Digest: seen, Supervisor: by})
 		return err
 	}
 	refused("another project", run("plan-1", "other", "", nil), "for project app")
 	refused("another run ID", run("plan-1", "app", task.NewUUID(), nil), "runs once")
 	refused("an earlier run's plan", run("plan-1", "app", "", &later), "earlier run")
+	seen = ""
+	refused("a seat's run with no digest", run("plan-1", "app", "", &seat), "no digest")
+	seen = old
 	refused("a formula by a seat", run("ship", "app", "", &seat), "no plan")
+	if err := run("plan-1", "app", "", &seat); !errors.Is(err, ErrChanged) {
+		t.Errorf("a plan changed since it was shown: %v", err)
+	}
+	seen = digest
 	if ents, err := os.ReadDir(h.FormulaRuns()); !os.IsNotExist(err) {
 		t.Fatalf("runs after the refusals: %v, %v", ents, err)
 	}
+	// A save between the plan's load and its lock.
+	killPoint = func(p string) {
+		if p == "loaded" {
+			killPoint = func(string) {}
+			later := edited
+			later.Steps = later.Steps[:1]
+			digest, err = Save(h, later, digest, false)
+			noErr(t, err)
+		}
+	}
+	t.Cleanup(func() { killPoint = func(string) {} })
+	if err := run("plan-1", "app", "", &seat); !errors.Is(err, ErrChanged) {
+		t.Fatalf("a plan saved while its run was made: %v", err)
+	}
+	if _, n, err := Runs(e, 1); err != nil || n != 0 {
+		t.Fatalf("%d runs after it, %v", n, err)
+	}
+	digest, err = Save(h, edited, digest, false)
+	noErr(t, err)
 	noErr(t, run("plan-1", "app", "", &seat))
+	seen = ""
+	if err := run("plan-1", "app", edited.Plan.ID, nil); !errors.Is(err, ErrRunExists) {
+		t.Fatalf("second run by the plan's ID with no digest: %v", err)
+	}
+	seen = digest
 	if err := run("plan-1", "app", "", nil); !errors.Is(err, ErrRunExists) || !strings.Contains(err.Error(), edited.Plan.ID) {
 		t.Fatalf("second run: %v", err)
 	}
@@ -190,6 +224,14 @@ func TestPlan(t *testing.T) {
 	}
 	if _, err := SavePlan(h, edited, digest); !errors.Is(err, ErrPlanRan) {
 		t.Fatalf("revision after the run: %v", err)
+	}
+	again := edited
+	again.Name = "plan-2"
+	if _, err := SavePlan(h, again, ""); !errors.Is(err, ErrPlanRan) {
+		t.Fatalf("a new plan under the run's ID: %v", err)
+	}
+	if _, err := SavePlan(h, edited, ""); !errors.Is(err, ErrExists) {
+		t.Fatalf("a replayed write after the run: %v", err)
 	}
 }
 

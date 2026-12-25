@@ -57,13 +57,13 @@ steps:
   - {id: summarize, needs: [implement, document], brief: 'Summarize the change for ${topic}.'}
 ```
 
-With `app` initialized and its harnesses verified, set that project's `worktree: git-worktree` so the two writers can run in parallel. Start the watcher if it isn't running, then try:
+With `app` initialized and its harnesses verified, set that project's `worktree: git-worktree`, or name a layout whose write roles set it: a run refuses a step whose writer works in the primary checkout, a standing layout, and a gate on a layout with no hand-in. Start the watcher if it isn't running, then try:
 
 ```sh
 munsu formula run diamond --project app --var topic=checkout
 ```
 
-`formula list` finds definitions, `formula show diamond` validates and displays one, `formula status` lists recent runs, and `formula status <run-id>` shows the instantiated steps, dependencies, task IDs, and states. A variable without a default is required; repeat `--var name=value` to set more than one. Substitution is literal in `brief` and `layout` and does not run a shell. Omitting `layout` uses the project's configured default. `munsu check` also validates the graph and template references offline.
+`formula list` finds definitions, `formula show diamond` validates and displays one, `formula status` lists recent runs, and `formula status <run-id>` shows the instantiated steps, dependencies, task IDs, and states. A variable without a default is required; repeat `--var name=value` to set more than one. Substitution is literal in `brief` and `layout` and does not run a shell. Omitting `layout` uses the project's configured default. A task step's `profile` names a [profile](configuration.md#profiles) its write roles run as. `munsu check` also validates the graph, template references and profile names offline.
 
 For roles with no harness set in the layout or config, `formula run` records the caller's harness for the watcher. From outside a harness, pass `--harness <name>` or choose a verified harness at the terminal prompt.
 
@@ -71,7 +71,7 @@ All steps enter the task queue together; `munsu queue` shows waiting steps and t
 
 ### Plans
 
-A plan is a formula file with a `plan` block: its id, project, goal and, when a seat proposed it, that seat. munsu writes the block; no save in the editor adds, changes or removes it. A plan runs once, in its project, under its id, so a second approval finds the first run. Once it has its run it can no longer be saved, and a change is a new plan. A seat can run only the plans it proposed; the lead can run any. The block is not proof of who wrote it: any process of your user can edit the file by hand.
+A plan is a formula file with a `plan` block: its id, project, goal and, when a seat proposed it, that seat. munsu writes the block; no save in the editor adds, changes or removes it. A plan runs once, in its project, under its id, so a second approval finds the first run. Once it has its run it can no longer be saved, and a change is a new plan. A seat can run only the plans it proposed; the lead can run any. A plan is refused while a step's layout and profile have no live pass, before anything is queued; a formula leaves that to each step's start. A plan whose id another run already took can no longer be saved or run; propose it again. The block is not proof of who wrote it: any process of your user can edit the file by hand.
 
 ### Bounded repair
 

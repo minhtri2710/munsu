@@ -3,6 +3,7 @@ package esc
 import (
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -20,6 +21,18 @@ func Strip(s string) string {
 		i += n
 	}
 	return b.String()
+}
+
+// Hidden is the first character of s a reader of it cannot see, and whether there is one: a
+// control character other than newline and tab, a text-direction or other format character such
+// as a zero-width mark, or a byte that is not UTF-8.
+func Hidden(s string) (rune, bool) {
+	for _, r := range s {
+		if r == utf8.RuneError || r != '\n' && r != '\t' && unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Bidi_Control) {
+			return r, true
+		}
+	}
+	return 0, false
 }
 
 func OneLine(s string) string { return strings.Join(strings.Fields(Strip(s)), " ") }

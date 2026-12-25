@@ -263,7 +263,7 @@ func newRig(t *testing.T, c Config) *actionRig {
 	a, err := harness.Load("fake", h.Harnesses())
 	noErr(t, err)
 	v := &harness.Verified{}
-	for _, p := range []string{"direct", "clone"} {
+	for _, p := range []string{"direct", "clone", "git-worktree"} {
 		noErr(t, v.Record(h, harness.VerifiedRow{Harness: "fake", Version: "1.2.3", Provider: p, Args: a.ArgsKey("", "", nil), Date: "2026-12-18"}))
 	}
 	noErr(t, os.WriteFile(h.Config(), []byte("projects:\n  app:\n    path: "+repo+"\n"), 0o600))

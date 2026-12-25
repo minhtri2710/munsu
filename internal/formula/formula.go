@@ -39,7 +39,9 @@ type Definition struct {
 type Plan struct {
 	ID      string `yaml:"id" json:"id"`
 	Project string `yaml:"project" json:"project"`
-	Goal    string `yaml:"goal" json:"goal"`
+	// Goal is checked here for size only: whoever takes it from a seat refuses its control and
+	// invisible characters, and whoever draws it strips them.
+	Goal string `yaml:"goal" json:"goal"`
 	// By is the seat that proposed it, nil for the lead.
 	By *Supervisor `yaml:"by,omitempty" json:"by,omitempty"`
 }
@@ -100,7 +102,9 @@ type Step struct {
 	// triggered checks or review fail, counted over all its attempts; 0 is never.
 	Repair int    `yaml:"repair,omitempty" json:"repair,omitempty"`
 	Layout string `yaml:"layout,omitempty" json:"layout,omitempty"`
-	Brief  string `yaml:"brief,omitempty" json:"brief,omitempty"`
+	// Profile is the profile of config.yaml a task step's write roles run as.
+	Profile string `yaml:"profile,omitempty" json:"profile,omitempty"`
+	Brief   string `yaml:"brief,omitempty" json:"brief,omitempty"`
 }
 
 // Kind is what a step does; "" is a task.
@@ -259,8 +263,10 @@ func validateGraph(steps []Step) error {
 			return fmt.Errorf("step %q: trigger is only for check or review", s.ID)
 		case k == KindTask && s.Of != "":
 			return fmt.Errorf("task step %q takes no of; only a check, review or approval step does", s.ID)
-		case k != KindTask && (s.Brief != "" || s.Layout != ""):
-			return fmt.Errorf("%s step %q takes no brief or layout; it gates the hand-in of its of step", k, s.ID)
+		case k != KindTask && (s.Brief != "" || s.Layout != "" || s.Profile != ""):
+			return fmt.Errorf("%s step %q takes no brief, layout or profile; it gates the hand-in of its of step", k, s.ID)
+		case s.Profile != "" && !nameRE().MatchString(s.Profile):
+			return fmt.Errorf("step %q has invalid profile %q; use the name of a profile in config.yaml", s.ID, s.Profile)
 		case k != KindTask && s.Of == "":
 			return fmt.Errorf("%s step %q needs of: the task step whose hand-in it gates", k, s.ID)
 		case s.Retry < 0 || s.Retry >= maxAttempts:

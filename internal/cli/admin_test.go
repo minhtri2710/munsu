@@ -204,11 +204,16 @@ func TestHarnessShowStale(t *testing.T) {
 		{"fakeagent", "fakeagent", "", "", ""},
 		{"ghostbin", "ghostbin", "", "", "no layout role's model, effort and args under fake's spawn keys give its fingerprint " + fp("") + ", so start refuses it"},
 		{"model from config.yaml", "fakeagent", "m1", "m1", ""},
+		{"model from a profile", "fakeagent", "m1", "", ""},
 		{"no model in config.yaml", "fakeagent", "m1", "", "no layout role's model, effort and args under fake's spawn keys give its fingerprint " + fp("m1") + ", so start refuses it"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
-			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Roles: map[string]config.Role{"soldier": {Model: c.model}}}})
+			cfg := config.Config{Defaults: config.Defaults{Roles: map[string]config.Role{"soldier": {Model: c.model}}}}
+			if c.name == "model from a profile" {
+				cfg.Profiles = map[string]config.Profile{"fast": {Harness: "fake", Model: "m1", Use: "small edits"}}
+			}
+			write(t, r.h.Config(), cfg)
 			write(t, r.h.Harnesses("fake.yaml"), []byte(fmt.Sprintf(fake, c.command)))
 			write(t, r.h.Verified(), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+fp(c.passed)+"}\n"))
 			var got struct{ Verified []map[string]any }
