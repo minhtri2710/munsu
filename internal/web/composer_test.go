@@ -124,7 +124,7 @@ func TestComposer(t *testing.T) {
 	if _, err := task.SaveAttachment(task.Env{Home: r.h, Sys: task.OS()}, "com.t", "soldier-1", tk.UUID, "cut", io.MultiReader(strings.NewReader("half"), iotest.ErrReader(io.ErrUnexpectedEOF))); err == nil {
 		t.Fatal("an upload that did not arrive whole was kept")
 	}
-	if left, err := filepath.Glob(filepath.Join(dir, "*cut*")); err != nil || len(left) != 0 {
+	if left, err := filepath.Glob(filepath.Join(dir, "part-*")); err != nil || len(left) != 0 {
 		t.Fatalf("a broken upload left %v %v", left, err)
 	}
 	if ents, err := os.ReadDir(dir); err != nil || len(ents) != 2 {
