@@ -586,7 +586,7 @@ func TestStepSeatFailed(t *testing.T) {
 	m.want("b", StateRunning)
 }
 
-// TestStepRoundsUp: a plan's step stops at three failed hand-ins and is held until the Human
+// TestStepRoundsUp: a plan's step stops at three failed hand-ins and is held until the lead
 // allows one more; a formula's has no limit its layout does not set.
 func TestStepRoundsUp(t *testing.T) {
 	t.Parallel()

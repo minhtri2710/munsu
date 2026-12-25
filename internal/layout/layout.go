@@ -92,7 +92,7 @@ type Limits struct {
 	MaxCostUSD float64 `yaml:"max_cost_usd,omitempty"`
 	MaxTokens  int64   `yaml:"max_tokens,omitempty"`
 	// MaxRounds is how many hand-ins may end their review FAIL before no new round opens until
-	// the Human allows one more. 0 is no limit.
+	// the lead allows one more. 0 is no limit.
 	MaxRounds int `yaml:"max_rounds,omitempty"`
 }
 

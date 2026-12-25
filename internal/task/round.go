@@ -892,7 +892,7 @@ func (t *Task) Failed(rs []taskdir.Round, sha string) error {
 var ErrRounds = errors.New("max_rounds reached")
 
 // RoundsUp refuses any new round of t, as ErrRounds, once as many hand-ins as max_rounds and the
-// Human's MoreRounds allow ended FAIL. A dismissed or STALLED round and a second one on a sha
+// lead's MoreRounds allow ended FAIL. A dismissed or STALLED round and a second one on a sha
 // count for nothing.
 func (t *Task) RoundsUp() error {
 	rs, err := t.dir.Rounds()

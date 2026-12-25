@@ -430,7 +430,7 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 				w.record(t, filepath.Join(w.seatDir(t, s).Handin(), req), taskdir.Answer{Handin: h, Result: "duplicate"})
 			}
 		} else if unread = w.failedSha(t, s, req, h); !unread && !t.Layout.ReviewOnDemand {
-			// At max_rounds it waits, with no check or hook run on it, until the Human allows one.
+			// At max_rounds it waits, with no check or hook run on it, until the lead allows one.
 			if err := t.RoundsUp(); err != nil {
 				unread = true
 				w.unopened(t, rounds+1, h.Sha, err)

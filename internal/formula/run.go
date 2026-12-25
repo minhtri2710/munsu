@@ -81,7 +81,7 @@ type RunStep struct {
 	launch   *Launch
 	// SeatFailed is the failed seat a held step waits on, nil for one held for its merge.
 	SeatFailed *task.SeatFailure `yaml:"-" json:"-"`
-	// roundsUp is whether a held step waits on the Human at its max_rounds.
+	// roundsUp is whether a held step waits on the lead at its max_rounds.
 	roundsUp bool
 }
 
@@ -524,8 +524,8 @@ func (r *Run) read(e task.Env) error {
 // planRounds is the max_rounds of a plan's step whose layout sets none.
 const planRounds = 3
 
-// failures holds each running task step that waits on the Human: on a seat whose harness reported
-// a failed turn, until he starts it again, or at its max_rounds, until he allows one more.
+// failures holds each running task step that waits on the lead: on a seat whose harness reported
+// a failed turn, until it starts it again, or at its max_rounds, until it allows one more.
 func (r *Run) failures(e task.Env) {
 	for i := range r.Steps {
 		s := &r.Steps[i]
