@@ -106,23 +106,34 @@ func (t *Task) reply() (string, error) {
 	return shown(strings.Join(lines, "\n")), err
 }
 
-// StepText is what run uuid of task id, of project, left for a step that needs it: the text its
-// hand-in seat gave with hand-in sha, or with no sha its reply when it handed nothing in. It is
-// quoted as StepRecords' texts are.
-func StepText(e Env, id, uuid, sha string) (project, text string, err error) {
+// StepLeft is what a run of a task left for a step that needs it. Unread is that its text is
+// there and could not be read.
+type StepLeft struct {
+	Project, Text string
+	Unread        bool
+}
+
+// StepText reads what run uuid of task id left: the text its hand-in seat gave with hand-in sha,
+// or with no sha its reply when it handed nothing in, quoted as StepRecords' texts are. err is a
+// task that cannot be read; a text that cannot is Unread.
+func StepText(e Env, id, uuid, sha string) (StepLeft, error) {
 	t, err := LoadAs(e, id, uuid)
 	if err != nil {
-		return "", "", err
+		return StepLeft{}, err
 	}
-	if sha != "" {
-		text, err = t.handInBody(t.HandinSeat(), sha)
-		return t.Project, text, err
+	l := StepLeft{Project: t.Project}
+	handed, err := t.HandedIn()
+	if err != nil {
+		return l, err
 	}
-	if handed, err := t.HandedIn(); handed != "" || err != nil {
-		return t.Project, "", err
+	switch {
+	case sha != "":
+		l.Text, err = t.handInBody(t.HandinSeat(), sha)
+	case handed == "":
+		l.Text, err = t.reply()
 	}
-	text, err = t.reply()
-	return t.Project, text, err
+	l.Unread = err != nil
+	return l, nil
 }
 
 // handInsRead bounds the answered hand-ins handInBody reads to find one sha's.

@@ -50,22 +50,26 @@ func Needs(ctx context.Context, e task.Env, workflow string) (string, []task.Han
 		h := task.HandedOn{Step: n.ID, State: string(n.State)}
 		a, _ := n.current()
 		in := n.Integration
-		var text string
+		var l task.StepLeft
 		switch {
 		case n.State != StateDone:
 			fmt.Fprintf(&b, "step %s: %s, so it hands nothing on.\n", n.ID, n.State)
 		case in != nil && in.UUID == a.UUID && in.State == Merged:
 			h.Sha, h.Merge = in.Sha, in.Merge
 			fmt.Fprintf(&b, "step %s: done. Its reviewed hand-in %s is in this run's branch as %s.\n", n.ID, in.Sha, in.Merge)
-			text, err = r.text(e, a, in.Sha)
+			l, err = r.left(e, a, in.Sha)
 		default:
-			fmt.Fprintf(&b, "step %s: done. It handed in no commit.\n", n.ID)
-			text, err = r.text(e, a, "")
+			// Its layout hands nothing in, or the lead stopped it on a hand-in that held nothing new.
+			fmt.Fprintf(&b, "step %s: done. munsu merged no hand-in of it.\n", n.ID)
+			l, err = r.left(e, a, "")
 		}
 		if err != nil {
 			return "", nil, fmt.Errorf("step %q: %w", n.ID, err)
 		}
-		if q := cut(text, needsCap/len(needs)); q != nil {
+		if l.Unread {
+			b.WriteString("(munsu could not read the text it handed in.)\n")
+		}
+		if q := cut(lineBreaks.Replace(l.Text), needsCap/len(needs)); q != nil {
 			for _, line := range strings.Split(strings.TrimRight(q.Quoted, "\n"), "\n") {
 				b.WriteString(needsQuote + line + "\n")
 			}
@@ -79,11 +83,14 @@ func Needs(ctx context.Context, e task.Env, workflow string) (string, []task.Han
 	return b.String(), from, nil
 }
 
-// text is what attempt a of a step of r left at sha, refused when its task is another project's.
-func (r *Run) text(e task.Env, a Attempt, sha string) (string, error) {
-	project, text, err := task.StepText(e, a.Task, a.UUID, sha)
-	if err == nil && project != r.Project {
-		err = fmt.Errorf("task %s is of project %s, not the run's %s", a.Task, project, r.Project)
+// lineBreaks makes each break a reader may start a line at one the quote mark follows.
+var lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u2028", "\n", "\u2029", "\n", "\u0085", "\n", "\v", "\n", "\f", "\n")
+
+// left is what attempt a of a step of r left at sha, refused when its task is another project's.
+func (r *Run) left(e task.Env, a Attempt, sha string) (task.StepLeft, error) {
+	l, err := task.StepText(e, a.Task, a.UUID, sha)
+	if err == nil && l.Project != r.Project {
+		err = fmt.Errorf("task %s is of project %s, not the run's %s", a.Task, l.Project, r.Project)
 	}
-	return text, err
+	return l, err
 }
