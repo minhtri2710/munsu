@@ -206,7 +206,7 @@ func FailedWhy(f *taskdir.Failure) string {
 		harness.FailedLogin:   "a refused login: log in to the harness again",
 		harness.FailedBilling: "a billing problem: pay or change the account",
 		harness.FailedLimit:   "a rate, usage or load limit: wait until it ends",
-		harness.FailedModel:   "a model it cannot use: pick another model",
+		harness.FailedModel:   "a model it cannot use, which a restart keeps: name another in its layout or profile, then stop it and start it anew",
 		harness.FailedUnknown: "of no kind munsu knows: read its output",
 	}[f.Class]
 }
@@ -238,7 +238,12 @@ func StepFailure(e Env, ref TaskRef) (string, error) {
 			}
 		}
 		f, tag := st.Failed(), t.ID+"/"+name
-		why := tag + ": " + FailedWhy(f) + "; then munsu restart " + tag
+		why := tag + ": " + FailedWhy(f)
+		if run, step, ok := strings.Cut(t.Workflow, "/"); ok && f.Class == harness.FailedModel {
+			why += fmt.Sprintf(": munsu stop %s --discard drops this attempt's work, munsu formula retry %s %s starts the next", t.ID, run, step)
+		} else {
+			why += "; then munsu restart " + tag
+		}
 		if f.Class == harness.FailedUnknown {
 			why += ". It said: " + capText(esc.OneLine(f.Text), 300)
 		}

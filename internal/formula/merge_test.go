@@ -30,7 +30,7 @@ type mergeRig struct {
 	id   string
 }
 
-const mergeHarness = "name: fake\nversion_cmd: [echo, '1.0']\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\nprompt_arg: ['{prompt}']\nheadless: {args: [--print], format: claude-stream-json}\n"
+const mergeHarness = "name: fake\nversion_cmd: [echo, '1.0']\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\nmodel: [--model, '{model}']\nprompt_arg: ['{prompt}']\nheadless: {args: [--print], format: claude-stream-json}\n"
 
 func newMerge(t *testing.T, checks []config.RequiredCheck, steps string) *mergeRig {
 	t.Helper()
@@ -494,7 +494,8 @@ func TestStepStart(t *testing.T) {
 // TestMergeNoHandIn: a step whose layout hands nothing in is done once stopped, and merges nothing.
 // TestStepSeatFailed: a step whose writer or reader met a provider's error is held until that seat
 // starts again, with munsu's words for a known kind and the provider's for another. It is never
-// retried, no reader's failure is a verdict, and what is handed in is not held.
+// retried, no reader's failure is a verdict, and what is handed in is not held. A model it cannot
+// use ends with a new attempt on another.
 func TestStepSeatFailed(t *testing.T) {
 	t.Parallel()
 	m := newMerge(t, nil, "  - {id: a, brief: a}\n  - {id: b, needs: [a], brief: b}\n")
@@ -525,6 +526,30 @@ func TestStepSeatFailed(t *testing.T) {
 	}
 	fail("soldier-1", harness.FailedUnknown, true)
 	m.want("a", StateHeld, "It said: said the provider")
+	fail("soldier-1", harness.FailedModel, true)
+	m.want("a", StateHeld, "munsu stop "+s.Task+" --discard", "munsu formula retry "+m.id+" a")
+	var ad harness.Adapter
+	noErr(t, store.DecodeYAML([]byte(mergeHarness), &ad))
+	for p, edit := range map[string][2]string{
+		m.e.Home.Layouts("one.yaml"): {"write, hand_in", "write, model: m2, hand_in"},
+		m.e.Home.Verified():          {"rows:\n", "rows:\n- {harness: fake, version: '1.0', provider: git-worktree, args: " + ad.ArgsKey("m2", "", nil) + ", headless: true, writer: true}\n"},
+	} {
+		b, err := os.ReadFile(p)
+		noErr(t, err)
+		noErr(t, os.WriteFile(p, []byte(strings.Replace(string(b), edit[0], edit[1], 1)), 0o600))
+	}
+	_, err := task.Stop(context.Background(), m.e, s.Task, task.StopOpts{Discard: true})
+	noErr(t, err)
+	m.want("a", StateFailed)
+	_, err = Retry(m.e, m.id, "a", "")
+	noErr(t, err)
+	m.pump()
+	s = m.want("a", StateRunning)
+	if tk, err := task.Load(m.e, s.Task); err != nil || tk.Layout.Roles["soldier"].Model != "m2" || len(s.Attempts) != 2 {
+		t.Fatalf("attempts %+v, %v", s.Attempts, err)
+	}
+	fail("soldier-1", harness.FailedBilling, true)
+	m.want("a", StateHeld)
 	noErr(t, task.Restart(context.Background(), m.e, s.Task, "soldier-1", false, "", ""))
 	m.want("a", StateRunning)
 
@@ -539,7 +564,9 @@ func TestStepSeatFailed(t *testing.T) {
 	fail("soldier-1", harness.FailedLimit, true)
 	m.want("a", StateHeld, "/soldier-1: ")
 	st, _, err := m.dir("a").Seat("soldier-1").ReadSeat()
-	noErr(t, err)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		noErr(t, err)
+	}
 	in := m.dir("a").Seat("soldier-1").AnsweredHandin()
 	noErr(t, os.MkdirAll(in, 0o700))
 	noErr(t, m.dir("a").WriteYAML(filepath.Join(in, "h1"), taskdir.Answer{Handin: taskdir.Handin{Sha: sha, Gen: st.Gen}, Result: "ok"}))
