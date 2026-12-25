@@ -682,7 +682,7 @@ func TestAdvance(t *testing.T) {
 					if r.State() != StateFailed {
 						t.Fatalf("run %s, want failed", r.State())
 					}
-					_, err := Retry(f.e, f.r.ID, "build", "")
+					_, err := Retry(f.e, f.r.ID, "build", "", "")
 					if tc.manual != "" {
 						if err == nil || !strings.Contains(err.Error(), tc.manual) {
 							t.Fatalf("manual retry: %v, want %q", err, tc.manual)

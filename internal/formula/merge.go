@@ -99,7 +99,7 @@ func (r *Run) makeBranch(e task.Env) error {
 // approval did, as required checks alone are no review.
 func (r *Run) passed(e task.Env, s *RunStep) (sha string, by Kind) {
 	a, ok := s.current()
-	if !ok {
+	if !ok || a.Replaced != nil {
 		return "", ""
 	}
 	t, err := task.LoadAs(e, a.Task, a.UUID)
@@ -138,6 +138,13 @@ func (r *Run) merges(e task.Env) {
 		in := s.Integration
 		if s.stopsDropped() {
 			launch(s, s.Dropped.Sha)
+			return
+		}
+		if a, _ := s.current(); s.replacing() {
+			if a.Replaced.Error != "" {
+				continue
+			}
+			launch(s, "")
 			return
 		}
 		if in != nil && s.Dropped == nil && in.UUID == s.uuid() && in.Error == "" && (in.State != Merged || s.State == StateRunning) {
@@ -186,12 +193,21 @@ func (l Launch) Merge(ctx context.Context, e task.Env) (task.StopResult, error) 
 	defer store.Unflock(lk)
 	var r *Run
 	var in *Integration
-	dropped := false
+	var end func() (task.StopResult, error)
 	err = l.step(e, func(at *Run, s *RunStep, a Attempt) error {
 		if s.launch == nil || *s.launch != l || ctx.Err() != nil {
 			return nil
 		}
-		if dropped = s.Dropped != nil; dropped {
+		if s.Dropped != nil {
+			end = func() (task.StopResult, error) {
+				return l.stopKept(ctx, e, "", func(s *RunStep, _ Attempt) *string { return &s.Dropped.Error })
+			}
+			return nil
+		}
+		if a.Replaced != nil {
+			end = func() (task.StopResult, error) {
+				return l.stopKept(ctx, e, task.StopReplaced, func(_ *RunStep, a Attempt) *string { return &a.Replaced.Error })
+			}
 			return nil
 		}
 		r, in = at, s.Integration
@@ -206,8 +222,8 @@ func (l Launch) Merge(ctx context.Context, e task.Env) (task.StopResult, error) 
 		}
 		return nil
 	})
-	if dropped && err == nil {
-		return l.stopDropped(ctx, e)
+	if end != nil && err == nil {
+		return end()
 	}
 	if err != nil || in == nil {
 		return none, err

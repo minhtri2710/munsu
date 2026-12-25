@@ -635,7 +635,7 @@ func (s *server) retryWorkflow(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	run, err := formula.Retry(e, id, step, attempt)
+	run, err := formula.Retry(e, id, step, attempt, "")
 	if err != nil {
 		s.respond(w, r, 409, title, back, outcome{Kind: kindRefused, Title: "Retry refused", Why: err.Error(), Step: "refresh the run and review this step"})
 		return

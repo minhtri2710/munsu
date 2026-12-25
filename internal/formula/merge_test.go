@@ -227,7 +227,7 @@ func TestMergeHeld(t *testing.T) {
 	const two = "  - {id: b, brief: b}\n  - {id: c, brief: c}\n  - {id: d, needs: [b, c], brief: d}\n"
 	retry := func(m *mergeRig, want string) {
 		m.Helper()
-		_, err := Retry(m.e, m.id, "c", "")
+		_, err := Retry(m.e, m.id, "c", "", "")
 		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
 			m.Fatalf("retry: %v, want %q", err, want)
 		}
@@ -373,7 +373,7 @@ func TestMergeKilled(t *testing.T) {
 				if m.tip() != m.run().Base {
 					t.Fatalf("moved to %s", m.tip())
 				}
-				_, err := Retry(m.e, m.id, "a", "")
+				_, err := Retry(m.e, m.id, "a", "", "")
 				noErr(t, err)
 				m.pump()
 			}
@@ -489,7 +489,7 @@ func TestStepStart(t *testing.T) {
 			git(t, m.repo, "update-ref", ref, head)
 			noErr(t, os.WriteFile(m.e.Home.Layouts("one.yaml"), one, 0o600))
 			m.e.Config.Defaults.Worktree = "git-worktree"
-			_, err = Retry(m.e, m.id, "b", "")
+			_, err = Retry(m.e, m.id, "b", "", "")
 			noErr(t, err)
 			m.pump()
 			m.want("b", StateRunning)
@@ -540,7 +540,7 @@ func TestStepSeatFailed(t *testing.T) {
 	if n := next(); len(n) != 1 || n[0] != (Next{"munsu restart " + s.Task + "/soldier-1 --uuid " + s.uuid() + " --gen 1", false}) {
 		t.Fatalf("next of a failed seat: %+v", n)
 	}
-	if _, err := Retry(m.e, m.id, "a", ""); s.SeatFailed.Seat != "soldier-1" || s.SeatFailed.Gen != 1 || strings.Contains(s.Error, "provider") || err == nil || len(m.step("a").Attempts) != 1 {
+	if _, err := Retry(m.e, m.id, "a", "", ""); s.SeatFailed.Seat != "soldier-1" || s.SeatFailed.Gen != 1 || strings.Contains(s.Error, "provider") || err == nil || len(m.step("a").Attempts) != 1 {
 		t.Fatalf("held as %q, retry %v", s.Error, err)
 	}
 	fail("soldier-1", harness.FailedUnknown, true)
@@ -565,7 +565,7 @@ func TestStepSeatFailed(t *testing.T) {
 	_, err := task.Stop(context.Background(), m.e, s.Task, task.StopOpts{Discard: true})
 	noErr(t, err)
 	m.want("a", StateFailed)
-	_, err = Retry(m.e, m.id, "a", "")
+	_, err = Retry(m.e, m.id, "a", "", "")
 	noErr(t, err)
 	m.pump()
 	s = m.want("a", StateRunning)
@@ -643,7 +643,7 @@ func TestStepRoundsUp(t *testing.T) {
 				return
 			}
 			s := m.want("a", StateHeld, "max_rounds", "munsu review "+m.step("a").Task+" --one-more "+sha)
-			if _, err := Retry(m.e, m.id, "a", ""); err == nil {
+			if _, err := Retry(m.e, m.id, "a", "", ""); err == nil {
 				t.Fatal("a step at its max_rounds was retried")
 			}
 			rep, err := Report(context.Background(), m.e, m.id)
@@ -791,7 +791,7 @@ func TestMergeStopMoved(t *testing.T) {
 			t.Fatalf("the seat's branch is at %s, want %s", got, sha)
 		}
 		git(t, m.repo, "update-ref", ref, head)
-		_, err := Retry(m.e, m.id, "a", "")
+		_, err := Retry(m.e, m.id, "a", "", "")
 		noErr(t, err)
 		m.pump()
 		m.want("a", StateDone)
@@ -822,7 +822,7 @@ func TestRunLeadOnly(t *testing.T) {
 	seat := m.e
 	seat.Task, seat.Seat = m.step("a").Task, "soldier-1"
 	_, made := Instantiate(seat, "f", nil, opts)
-	_, retried := Retry(seat, m.id, "a", "")
+	_, retried := Retry(seat, m.id, "a", "", "")
 	for what, err := range map[string]error{"run": made, "retry": retried} {
 		if err == nil || !strings.Contains(err.Error(), "only the lead") {
 			t.Errorf("%s by a seat: %v", what, err)
@@ -831,7 +831,7 @@ func TestRunLeadOnly(t *testing.T) {
 	if _, n, err := Runs(m.e, 9); err != nil || n != 1 {
 		t.Fatalf("%d runs, %v", n, err)
 	}
-	if _, err := Retry(m.e, m.id, "a", ""); err == nil || strings.Contains(err.Error(), "only the lead") {
+	if _, err := Retry(m.e, m.id, "a", "", ""); err == nil || strings.Contains(err.Error(), "only the lead") {
 		t.Errorf("retry of a running step by the lead: %v", err)
 	}
 	_, err := Instantiate(m.e, "f", nil, opts)

@@ -105,6 +105,17 @@ func TestFormulaInputs(t *testing.T) {
 	}
 }
 
+// TestFormulaText: status names the profile a step runs as and the branch a replaced attempt left.
+func TestFormulaText(t *testing.T) {
+	var b strings.Builder
+	formulaText(&b, &formula.Run{Steps: []formula.RunStep{{Step: formula.Step{ID: "a", Profile: "fast"}, Task: "x.2", Attempts: []formula.Attempt{{N: 1, Replaced: &formula.Replaced{Branches: []string{"munsu/x.1-soldier-1"}}}, {N: 2}}}}})
+	for _, want := range []string{"attempt 2)", "profile fast", "attempt 1 kept munsu/x.1-soldier-1"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("no %q in %q", want, b.String())
+		}
+	}
+}
+
 func TestPlan(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)

@@ -152,7 +152,7 @@ func (r *Run) repairs(e task.Env) {
 		p := &RepairStatus{Used: len(s.Repairs), Max: s.Repair}
 		s.Repairing = p
 		a, ok := s.current()
-		if !ok || s.State != StateRunning {
+		if !ok || s.State != StateRunning || a.Replaced != nil {
 			continue
 		}
 		if err := r.assess(e, s, a, p); err != nil {

@@ -324,7 +324,7 @@ func reasonRead(dir taskdir.Dir, reason StopReason) bool {
 }
 
 // strands is the ids queued behind ref, however far, that never start by themselves once it
-// stopped for why.
+// stopped for why. After StopReplaced the run queues them again, behind the new attempt.
 func strands(home store.Home, ref TaskRef, why StopReason) ([]string, error) {
 	q, err := readQueue(home)
 	var out []string
@@ -334,7 +334,7 @@ func strands(home store.Home, ref TaskRef, why StopReason) ([]string, error) {
 		for _, k := range q {
 			at := TaskRef{k.ID, k.UUID}
 			if !hit[at] && slices.ContainsFunc(k.After, func(d TaskRef) bool {
-				return hit[d] || d == ref && (why == StopDiscard || k.NormalStop && why != StopCommand)
+				return hit[d] || d == ref && (why == StopDiscard || k.NormalStop && why != StopCommand && why != StopReplaced)
 			}) {
 				hit[at], grew, out = true, true, append(out, k.ID)
 			}

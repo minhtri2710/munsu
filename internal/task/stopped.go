@@ -30,6 +30,8 @@ const (
 	StopDiscard StopReason = "discard"
 	StopCouncil StopReason = "council"
 	StopParent  StopReason = "parent"
+	// StopReplaced ends an attempt of a formula step for the next one: the task is not done.
+	StopReplaced StopReason = "replaced"
 )
 
 const (
@@ -46,10 +48,11 @@ func ByPlugin(plugin, command string) StopReason {
 
 // whys are the ls texts of the constant stop reasons.
 var whys = map[StopReason]string{
-	StopCommand: "stopped with munsu stop",
-	StopDiscard: "stopped with munsu stop --discard",
-	StopCouncil: "council concluded; its notice was read",
-	StopParent:  "stopped with its parent task, munsu stop <parent> --children stop",
+	StopCommand:  "stopped with munsu stop",
+	StopDiscard:  "stopped with munsu stop --discard",
+	StopCouncil:  "council concluded; its notice was read",
+	StopReplaced: "stopped for a new attempt of its formula step",
+	StopParent:   "stopped with its parent task, munsu stop <parent> --children stop",
 }
 
 func (r StopReason) write(dir taskdir.Dir) error {

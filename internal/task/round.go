@@ -570,6 +570,16 @@ func (t *Task) HandinMerge(branch string) (git, lead string) {
 	return git, fmt.Sprintf("name it to %s, the hand-in seat, with munsu send %s/%s TEXT, and %[1]s merges it with %[4]s", hs, t.ID, hs, git)
 }
 
+// WriterBranches is the branches munsu made for t's writers, which a stop with Keep leaves.
+func (t *Task) WriterBranches() (out []string) {
+	for _, name := range t.Layout.Seats() {
+		if s, err := t.seat(name); err == nil && s.Branch != "" {
+			out = append(out, s.Branch)
+		}
+	}
+	return out
+}
+
 // Tip returns the tip of the seat's branch in the primary, fetched there first from a
 // clone tree.
 func (t *Task) Tip(ctx context.Context, e Env, seat string) (string, error) {
