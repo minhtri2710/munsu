@@ -631,6 +631,11 @@ func TestStepRoundsUp(t *testing.T) {
 			if _, err := Retry(m.e, m.id, "a", ""); err == nil {
 				t.Fatal("a step at its max_rounds was retried")
 			}
+			rep, err := Report(context.Background(), m.e, m.id)
+			noErr(t, err)
+			if n := rep.Steps[0].Next; len(n) != 1 || n[0] != (Next{"munsu review " + s.Task + " --one-more " + sha, false}) {
+				t.Fatalf("next at max_rounds: %+v", n)
+			}
 			m.pump()
 			m.want("b", StatePending)
 			noErr(t, task.OneMore(m.e, s.Task, sha))
