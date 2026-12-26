@@ -34,6 +34,7 @@ gitconfig through `GIT_CONFIG_GLOBAL`, never yours.
 | `munsu gc` | It deletes `tasks/.done/<record>` older than `--older`, through a `<record>.gc` rename. It moves an unindexed `tasks/.done` to `tasks/.done.unindexed[.<n>]`. It deletes an ended formula run's `formula-runs/<run>/`, its `formulas/<plan>.yaml` and its branch `munsu/run-<run>`, once the base branch holds its result or you deleted that branch. | `~/.munsu/`, your repository | Bounds the stopped records | Not undoable: run `--dry-run` first |
 | `munsu skill --install` | `munsu/SKILL.md` in `~/.claude/skills/` when `~/.claude` exists, and in `~/.agents/skills/` when `~/.codex` or `~/.pi` exists. It replaces only a file it wrote that nobody has edited since. | `$HOME` | Teaches your coding agent to lead munsu | `rm ~/.claude/skills/munsu/SKILL.md ~/.agents/skills/munsu/SKILL.md` |
 | `munsu serve` | `api-receipts.yaml` and `api.lock`, for Idempotency-Key receipts. It makes `secrets/api-token` (mode 600, in a mode 700 dir) when none exists and never replaces one. It reads `secrets/webhook-secret`, which you write. | `~/.munsu/` | The local HTTP API | Remove the files after serve exits. Delete `secrets/api-token` to get a new token at the next start. |
+| A chat in the workbench | `chats/<id>/` holds the chat's record, its mail, the plans shown in it and the agent's `cfg/`, and `chats.lock` the one `munsu serve` that runs the agents. The agent itself writes what it writes in a terminal, its session among it. | `~/.munsu/`, and the harness's own dirs | The chat goes on after a restart, and munsu can end an agent a killed serve left | Close the chat, then remove `chats/<id>/` once serve has exited. The harness's session stays. |
 | `munsu serve --lan` | A self-signed `tls/cert.pem` and `tls/key.pem`, made on first use. `devices.yaml` and `devices.lock` hold paired devices as the SHA-256 of each token. | `~/.munsu/` | HTTPS and device sign-in on the LAN | `munsu device revoke`. Delete `tls/` to get a new certificate. |
 | `munsu harness verify` | Scratch repos and tasks in `verify/`, plus `verify.lock` and the results in `verified.yaml` | `~/.munsu/` | Records the harness versions that passed a live pass | Remove the scratch dirs once no verify runs. Remove `verified.yaml` to forget the results. |
 | `munsu config edit`, `munsu layout new` or `edit`, `munsu schedule add`, `munsu formula run` | `edits/` keeps a refused edit for retry. `layouts/` holds user layouts and copied prompts. `schedules/` holds a schedule and its state. `formula-runs/<run-id>/` holds a run's steps. | `~/.munsu/` | Your own config, written on request | The matching `rm` command, or delete the file |
@@ -77,6 +78,8 @@ Every top-level entry of the home, as `store.Home` names it. You write some of t
 | `watch.wake` | any command the watcher must act on |
 | `api-receipts.yaml` | serve |
 | `api.lock` | serve |
+| `chats/` | serve, plan in a chat, and the watcher's mail to one |
+| `chats.lock` | serve |
 | `conversations.yaml` | the workbench, when its conversation setting changes |
 | `devices.yaml` | serve --lan and device revoke |
 | `devices.lock` | serve --lan and device revoke |

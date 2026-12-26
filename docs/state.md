@@ -14,6 +14,8 @@ Representative paths are shown below; not every host, seat or task creates every
   formulas/<name>.yaml
   formula-runs/<run-id>/run.yaml # formula step names and queue task identities; a dir with only
                                  # run.lock is a creation that was undone, and stays
+  chats/<id>/                    # a workbench chat: chat.yaml, its mail and the plans shown in it
+  chats.lock                     # held by the one munsu serve that runs the chats' agents
   schedules/<name>.yaml          # editable cron specification
   schedules/<name>.state.yaml    # first seen, last fire/task/error, skipped
   prompts/
