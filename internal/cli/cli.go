@@ -19,6 +19,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/formula"
+	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/refusal"
@@ -315,10 +316,15 @@ func (a *app) leadOnly(action string) error {
 }
 
 func (a *app) env(h store.Home, c *config.Config) {
-	a.e = task.Env{Home: h, Config: c, Task: a.caller.task, Seat: a.caller.seat, Chat: a.caller.chat, Cwd: a.cwd, Environ: a.environ, Warn: a.warn, Sys: a.sys,
+	environ := a.environ
+	if a.caller.chat == "" {
+		// This munsu acts for no chat, so what it starts must not take one from the environment.
+		environ = slices.DeleteFunc(slices.Clone(environ), func(kv string) bool { return strings.HasPrefix(kv, harness.ChatEnv+"=") })
+	}
+	a.e = task.Env{Home: h, Config: c, Task: a.caller.task, Seat: a.caller.seat, Chat: a.caller.chat, Cwd: a.cwd, Environ: environ, Warn: a.warn, Sys: a.sys,
 		RunHead: formula.Head, StepNeeds: formula.Needs}
 	if c != nil {
-		a.e.Plugins = plugin.Open(h, c, a.environ, a.runner)
+		a.e.Plugins = plugin.Open(h, c, environ, a.runner)
 	}
 	// One host per name, so a tmux host's resolved panes carry from one call to the next.
 	var mu sync.Mutex

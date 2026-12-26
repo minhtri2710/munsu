@@ -1563,7 +1563,8 @@ munsu watch --once`,
 				return errors.New("munsu watch runs outside a seat; the home's watcher service runs it; " + task.Step(a.e.Up(), "ask %s"))
 			}
 			// A watcher acts for every lead, whoever started it.
-			a.e.Chat = ""
+			a.caller.chat = ""
+			a.env(a.e.Home, a.e.Config)
 			end, err := watch.Run(cmd.Context(), a.e, once)
 			if err == nil && end == watch.Held {
 				holder, res := "another watcher", watchResult{}

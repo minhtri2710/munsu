@@ -324,7 +324,7 @@ func newFixture(t *testing.T) *fixture {
 	noErr(t, os.MkdirAll(bin, 0o700))
 	noErr(t, os.WriteFile(filepath.Join(bin, "fakeagent"), []byte("#!/bin/sh\nexit 1\n"), 0o700))
 	environ := slices.Concat(os.Environ(), []string{"HOME=" + dir, "PATH=" + bin + ":" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=" + gc,
-		"GIT_CONFIG_NOSYSTEM=1", "CLAUDECODE=1", "FOO_TOKEN=secret"})
+		"GIT_CONFIG_NOSYSTEM=1", "CLAUDECODE=1", "FOO_TOKEN=secret", harness.ChatEnv + "=chat"})
 	primary := filepath.Join(dir, "repo")
 	noErr(t, os.CopyFS(primary, os.DirFS(repoTemplate)))
 
@@ -1166,7 +1166,7 @@ func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
 	if path := filepath.SplitList(x.env["PATH"]); slices.Contains(path, ".") || slices.Contains(path, planted) || len(path) == 0 {
 		t.Fatalf("seat PATH %q keeps a relative or seat-writable entry", x.env["PATH"])
 	}
-	for k, v := range map[string]string{"CLAUDECODE": "", "FOO_TOKEN": "", "FAKE_ENV": "1", "MUNSU_TASK": "t1", "MUNSU_GEN": "1",
+	for k, v := range map[string]string{"CLAUDECODE": "", "FOO_TOKEN": "", harness.ChatEnv: "", "FAKE_ENV": "1", "MUNSU_TASK": "t1", "MUNSU_GEN": "1",
 		"MUNSU_BUSY": tk.SeatDir("soldier-1").Busy(), "MUNSU_BRIEF": tk.dir.Brief(), "TMPDIR": s.Tmp, "TMUX_TMPDIR": s.Tmp,
 		"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": tk.SeatDir("soldier-1").GitConfig(), "HOME": f.e.getenv("HOME")} {
 		if x.env[k] != v {

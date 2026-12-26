@@ -25,8 +25,13 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/api"
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/device"
+	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/web"
 )
 
@@ -156,6 +161,68 @@ func startServe(t *testing.T, r *rig, args ...string) (out, errs *lockedBuf, at 
 	}
 	t.Fatalf("serve %v never listened: %s", args, errs)
 	return
+}
+
+// TestChatIdentityEnds: a munsu that a chat's agent runs acts as its chat, and so does what it
+// starts, but a watcher and a serve the agent runs act for every lead, so nothing they start is told
+// of the chat. Each finishes a stopped task's pending stop, whose hook writes down the chat it got.
+func TestChatIdentityEnds(t *testing.T) {
+	const id = "0a1b2c3d-1111-4111-8111-111111111111"
+	for _, tc := range []struct {
+		name, want string
+		run        func(t *testing.T, r *rig)
+	}{
+		{"the agent's own command", id, func(t *testing.T, r *rig) {
+			if code := r.run("stop", "pend"); code != 0 {
+				t.Fatalf("exit %d: %s", code, r.err.String())
+			}
+		}},
+		{"a watcher it runs", "", func(t *testing.T, r *rig) {
+			if code := r.run("watch", "--once"); code != 0 {
+				t.Fatalf("exit %d: %s", code, r.err.String())
+			}
+		}},
+		{"a serve it runs", "", func(t *testing.T, r *rig) {
+			_, _, at, _ := startServe(t, r, "--listen", "127.0.0.1:0")
+			req, err := http.NewRequest("POST", at+"/tasks/pend/stop", strings.NewReader("uuid=u-pend"))
+			noErr(t, err)
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("Origin", at)
+			res, err := http.DefaultClient.Do(req)
+			noErr(t, err)
+			defer res.Body.Close()
+			if b, _ := io.ReadAll(res.Body); res.StatusCode != 200 {
+				t.Fatalf("stop: %d %s", res.StatusCode, b)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.installPlugin(t, "tidy", "hooks: [stop]\n")
+			write(t, r.h.Plugins("tidy", "run"), []byte("#!/bin/sh\nprintf 'chat=%s' \"$MUNSU_CHAT\" > \"$HOME/told\"\necho '{\"ok\": true}'\n"))
+			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: r.home}}})
+			if code := r.run("plugin", "enable", "tidy"); code != 0 {
+				t.Fatalf("enable: %s", r.err.String())
+			}
+			d := taskdir.Dir(doneRec(t, r.h, "pend.100"))
+			l, err := layout.Load("solo", t.TempDir())
+			noErr(t, err)
+			write(t, d.TaskYAML(), task.Task{ID: "pend", UUID: "u-pend", Project: "app", Host: "tmux", Plugins: []string{"tidy"}})
+			write(t, d.LayoutYAML(), l)
+			write(t, d.StopReason(), []byte("stop\n"))
+			write(t, d.PendingApply(), []byte("plugins: [tidy]\nevent: u-pend/stop/apply\n"))
+			task.MarkDonePendingApplyIndex(task.Env{Home: r.h}, "pend.100")
+			// The test process stands for the chat's agent.
+			self, err := proc.Probe(os.Getpid())
+			noErr(t, err)
+			write(t, task.ChatIdent(r.h, id), self)
+			t.Setenv(harness.ChatEnv, id)
+			tc.run(t, r)
+			if got, err := os.ReadFile(filepath.Join(r.home, "told")); string(got) != "chat="+tc.want {
+				t.Errorf("the hook was told %q (%v), want chat=%s", got, err, tc.want)
+			}
+		})
+	}
 }
 
 // TestServeListeners runs the real serve path. By default it listens on loopback over plain
