@@ -37,7 +37,7 @@ func TestServeHandler(t *testing.T) {
 	const old, next = "old-token-000000000000000000000000", "new-token-000000000000000000000000"
 	r := newRig(t, false)
 	creds := api.NewCreds(api.Keys{Token: old})
-	h, err := serveHandler(r.h, creds, nil, func() (task.Env, error) { return task.Env{}, errors.New("unused") }, log.New(io.Discard, "", 0))
+	h, err := serveHandler(r.h, creds, nil, nil, func() (task.Env, error) { return task.Env{}, errors.New("unused") }, log.New(io.Discard, "", 0))
 	noErr(t, err)
 	for _, c := range []struct {
 		method, path, auth string
@@ -83,7 +83,7 @@ func TestServeLANHandler(t *testing.T) {
 	const tok = "lan-token-0000000000000000000000000"
 	r := newRig(t, false)
 	lan := &web.LAN{Devices: device.NewStore(r.h), Pairing: device.NewPairing(device.PairTTL), URL: "https://192.168.1.20:7373"}
-	h, err := serveHandler(r.h, api.NewCreds(api.Keys{Token: tok}), lan, func() (task.Env, error) { return task.Env{}, errors.New("unused") }, log.New(io.Discard, "", 0))
+	h, err := serveHandler(r.h, api.NewCreds(api.Keys{Token: tok}), lan, nil, func() (task.Env, error) { return task.Env{}, errors.New("unused") }, log.New(io.Discard, "", 0))
 	noErr(t, err)
 	for _, c := range []struct {
 		name, from string

@@ -10,12 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -57,38 +54,7 @@ func TestHTTPAPI(t *testing.T) {
 	}))
 	t.Cleanup(receiver.Close)
 
-	logPath := r.path("serve.log")
-	logFile, err := os.Create(logPath)
-	noErr(t, err)
-	cmd := exec.Command(r.path("bin", "munsu"), "serve", "--listen", "127.0.0.1:0", "--webhook", receiver.URL)
-	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = r.repo, r.env, logFile, logFile
-	err = cmd.Start()
-	logFile.Close()
-	noErr(t, err)
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	stop := sync.OnceFunc(func() {
-		_ = cmd.Process.Signal(syscall.SIGTERM)
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Errorf("serve exit: %v: %s", err, read(logPath))
-			}
-		case <-time.After(5 * time.Second):
-			cmd.Process.Kill()
-			<-done
-			t.Error("serve did not stop after SIGTERM")
-		}
-	})
-	t.Cleanup(stop)
-	var base string
-	r.waitFor("HTTP listener", 5*time.Second, func() bool {
-		_, log, found := strings.Cut(read(logPath), "listening on ")
-		if found {
-			base, _, _ = strings.Cut(log, "\n")
-		}
-		return strings.HasPrefix(base, "http://127.0.0.1:")
-	})
+	base, stop, logPath := r.web("--webhook", receiver.URL)
 
 	client := &http.Client{Timeout: 20 * time.Second}
 	request := func(method, path, body string) (int, []byte, error) {

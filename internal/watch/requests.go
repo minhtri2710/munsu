@@ -477,10 +477,8 @@ func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
 	if !posted || t.Parent != "" || t.Lead.IsZero() {
 		return
 	}
-	if host, err := w.e.Host(t.Host); err == nil {
-		text := "munsu: unread messages for stopped task " + t.ID + "; read them in " + r.Moved.SeatDir(taskdir.Lead).Inbox() + "/"
-		w.must(hostJob(t.Host), func() { w.off(func() { host.Notify(t.Lead, text) }) })
-	}
+	text := "unread messages for stopped task " + t.ID + "; read them in " + r.Moved.SeatDir(taskdir.Lead).Inbox() + "/"
+	w.must(hostJob(t.Host), func() { w.off(func() { task.TellLead(w.e, t.Host, t.Lead, text) }) })
 }
 
 // replay acts again on request name, whose action began before a crash and may have run, so

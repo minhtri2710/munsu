@@ -68,7 +68,7 @@ type app struct {
 	draw *sync.Mutex
 	// caller is the seat munsu runs in, its MUNSU_TASK and MUNSU_SEAT, read once in run; both are
 	// empty for the lead.
-	caller struct{ task, seat string }
+	caller struct{ task, seat, chat string }
 	// cfgErr is why config.yaml did not load, for a config-optional command, which then runs
 	// with e.Config and e.Plugins nil.
 	cfgErr error
@@ -108,6 +108,10 @@ func (a *app) run(args []string) int {
 	a.outErr = nil
 	a.cfgErr = nil
 	a.caller.task, a.caller.seat = a.getenv(task.TaskEnv), a.getenv(task.SeatEnv)
+	a.caller.chat = ""
+	if h, err := store.Open(a.environ); err == nil && a.caller.seat == "" {
+		a.caller.chat = task.CallerChat(h, a.environ)
+	}
 	tty, prompt := a.tty, a.prompt
 	if jsonOn(flagWords(args)) {
 		a.tty, a.prompt = false, false
@@ -311,7 +315,7 @@ func (a *app) leadOnly(action string) error {
 }
 
 func (a *app) env(h store.Home, c *config.Config) {
-	a.e = task.Env{Home: h, Config: c, Task: a.caller.task, Seat: a.caller.seat, Cwd: a.cwd, Environ: a.environ, Warn: a.warn, Sys: a.sys,
+	a.e = task.Env{Home: h, Config: c, Task: a.caller.task, Seat: a.caller.seat, Chat: a.caller.chat, Cwd: a.cwd, Environ: a.environ, Warn: a.warn, Sys: a.sys,
 		RunHead: formula.Head, StepNeeds: formula.Needs}
 	if c != nil {
 		a.e.Plugins = plugin.Open(h, c, a.environ, a.runner)

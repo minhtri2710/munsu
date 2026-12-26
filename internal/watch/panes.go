@@ -1051,7 +1051,8 @@ func (w *watcher) held(b box) bool {
 func (w *watcher) ring(b box, steer bool) ringState {
 	t := b.t
 	if b.seat == taskdir.Lead {
-		if t.Lead.IsZero() {
+		if t.Lead.IsZero() || t.Lead.Chat() != "" {
+			// munsu serve, which runs a chat's agent, wakes it.
 			return wait
 		}
 		host, err := w.e.Host(t.Host)
@@ -1148,7 +1149,8 @@ func (g *leadMail) of() (id, of string) {
 // leadPanes queues a ring of each lead pane, none while its last one is queued or runs, behind
 // the ring guards, for the mail no ring has claimed in the lead boxes of the live root tasks led
 // from it and of the formula runs. It claims that mail before the ring, so a crash loses a ring and
-// never doubles one. A host that cannot ring its lead gives it Notify alone.
+// never doubles one. A host that cannot ring its lead gives it Notify alone. A lead that is a chat
+// has no pane: munsu serve, the one owner of its process, wakes it for the same claims.
 func (w *watcher) leadPanes(ts []*task.Task) {
 	groups := map[[2]string]*leadMail{}
 	var keys [][2]string
@@ -1160,7 +1162,7 @@ func (w *watcher) leadPanes(ts []*task.Task) {
 		return groups[k]
 	}
 	for _, t := range ts {
-		if t.Parent != "" || t.Lead.IsZero() {
+		if t.Parent != "" || t.Lead.IsZero() || t.Lead.Chat() != "" {
 			continue
 		}
 		g := group(t.Host, t.Lead)
@@ -1171,6 +1173,9 @@ func (w *watcher) leadPanes(ts []*task.Task) {
 		w.once("", key{"run rings", err.Error()}, err.Error())
 	}
 	for _, r := range rings {
+		if r.Lead.Chat() != "" {
+			continue
+		}
 		g := group(r.Host, r.Lead)
 		g.runs = append(g.runs, r)
 	}

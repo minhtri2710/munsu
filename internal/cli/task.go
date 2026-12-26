@@ -872,7 +872,7 @@ func (a *app) inboxCmd() *cobra.Command {
 	var uuid string
 	var timeout time.Duration
 	c := &cobra.Command{Use: "inbox [<id>]", Short: "Print and ack messages",
-		Long: "Print and ack messages: in a seat its own inbox, else the lead's of every live task and formula run, or with <id> of that task alone. A stopped task's lead mail is read and acked with the --uuid munsu ls names for it.", Args: args(0, 1), Annotations: opens(openWarn), GroupID: "seat",
+		Long: "Print and ack messages: in a seat its own inbox, else the lead's of every live task and formula run, or with <id> of that task alone. The agent of a workbench chat reads the mail of what its chat leads, and every other lead all but the mail of open chats. A stopped task's lead mail is read and acked with the --uuid munsu ls names for it.", Args: args(0, 1), Annotations: opens(openWarn), GroupID: "seat",
 		Example: `munsu inbox
 munsu inbox fix.login --all
 # wait for a message: ` + ui.Dur(inboxWait) + ` by default
@@ -1485,6 +1485,9 @@ munsu attach fix.login/claude`,
 			if o, err := t.Observed(seat); err == nil {
 				return a.attachObserved(tag, o)
 			}
+			if c := t.Lead.Chat(); seat == "lead" && c != "" {
+				return &refusal.Refusal{Why: "the lead of task " + id + " is chat " + c + " of the workbench, which has no pane", Step: "open it in the workbench"}
+			}
 			if seat == "lead" {
 				if at = t.Lead; at.IsZero() {
 					return fmt.Errorf("task %s has no lead pane recorded; see the task with munsu ls %s", id, id)
@@ -1559,6 +1562,8 @@ munsu watch --once`,
 			if a.e.Seat != "" {
 				return errors.New("munsu watch runs outside a seat; the home's watcher service runs it; " + task.Step(a.e.Up(), "ask %s"))
 			}
+			// A watcher acts for every lead, whoever started it.
+			a.e.Chat = ""
 			end, err := watch.Run(cmd.Context(), a.e, once)
 			if err == nil && end == watch.Held {
 				holder, res := "another watcher", watchResult{}

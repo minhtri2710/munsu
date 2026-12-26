@@ -68,6 +68,9 @@ var layers = map[string][]string{
 	"internal/formula": {"internal/esc", "internal/refusal", "internal/store", "internal/task"},
 	// plan writes proposed steps as a formula file; its refusals carry a why and a step.
 	"internal/plan": {"internal/esc", "internal/formula", "internal/layout", "internal/refusal", "internal/store", "internal/task"},
+	// chat owns the processes of the workbench's lead agents and wakes them for munsu mail: harness
+	// starts and speaks to them, proc proves whose they are, task holds the chats' records and mail.
+	"internal/chat": {"internal/harness", "internal/proc", "internal/refusal", "internal/store", "internal/task"},
 	"internal/api":  {"internal/beat", "internal/proc", "internal/refusal", "internal/store", "internal/task", "internal/taskdir"},
 	"internal/snapshot": {"internal/beat", "internal/esc", "internal/harness", "internal/layout", "internal/pane", "internal/plugin",
 		"internal/proc", "internal/store", "internal/task", "internal/taskdir", "internal/ui"},
@@ -77,15 +80,17 @@ var layers = map[string][]string{
 	// refusal to its why and step (refusal), checks the watcher before a start or review (beat,
 	// proc) and gives a page no pane host when config.yaml does not load (pane). It checks paired
 	// devices and mints pairing codes (device), shown as a QR code (qr). It runs workflows and records decisions
-	// (formula), and uses the same locked schedule operations as the CLI (schedule).
-	"internal/web": {"internal/beat", "internal/device", "internal/formula", "internal/pane", "internal/proc", "internal/qr", "internal/refusal", "internal/schedule", "internal/snapshot",
+	// (formula), and uses the same locked schedule operations as the CLI (schedule). It asks the
+	// owner of the lead agents' processes to pass a message on (chat), and starts none itself.
+	"internal/web": {"internal/beat", "internal/chat", "internal/device", "internal/formula", "internal/pane", "internal/proc", "internal/qr", "internal/refusal", "internal/schedule", "internal/snapshot",
 		"internal/store", "internal/task", "internal/taskdir"},
 	// The watcher advances formula runs, as it runs schedules, before it dispatches the queue.
 	"internal/watch": {"internal/beat", "internal/config", "internal/esc", "internal/formula", "internal/harness", "internal/layout", "internal/pane",
 		"internal/plugin", "internal/plugin/hook", "internal/proc", "internal/refusal", "internal/schedule", "internal/store",
 		"internal/task", "internal/taskdir", "internal/worktree", "sdk"},
 	// The CLI is the composition root.
-	"internal/cli": {"internal/api", "internal/asset", "internal/beat", "internal/config", "internal/dashboard", "internal/device", "internal/esc",
+	// cli's serve gives the chats' owner its life, which ends before serve does.
+	"internal/cli": {"internal/api", "internal/asset", "internal/beat", "internal/chat", "internal/config", "internal/dashboard", "internal/device", "internal/esc",
 		"internal/formula", "internal/harness", "internal/layout", "internal/mcp", "internal/pane", "internal/plan", "internal/plugin",
 		"internal/plugin/hook", "internal/proc", "internal/qr", "internal/refusal", "internal/schedule", "internal/service", "internal/snapshot",
 		"internal/store", "internal/task", "internal/taskdir", "internal/ui", "internal/watch", "internal/web", "internal/worktree", "sdk"},

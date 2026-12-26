@@ -36,6 +36,11 @@ func TellRun(e Env, id, project, lead string, n int, text string) error {
 	if err := r.Lead.UnmarshalText([]byte(lead)); err != nil {
 		return err
 	}
+	if c := r.Lead.Chat(); c != "" {
+		if err := store.WriteFile(runChat(e.Home, id), []byte(c), 0o600); err != nil {
+			return err
+		}
+	}
 	if !r.Lead.IsZero() {
 		if err := os.MkdirAll(e.Home.FormulaRuns(".ring"), 0o700); err != nil {
 			return err
@@ -75,7 +80,8 @@ func runBoxes(e Env, wait bool) ([]inboxDir, error) {
 		} else if _, err := os.Lstat(in); err != nil {
 			continue
 		}
-		out = append(out, inboxDir{in, ack, id, id, taskdir.Lead, "", taskdir.Dir(e.Home.FormulaRuns(id))})
+		chat, _ := store.ReadNoFollow(runChat(e.Home, id), 64)
+		out = append(out, inboxDir{in, ack, id, id, taskdir.Lead, "", string(chat), taskdir.Dir(e.Home.FormulaRuns(id))})
 	}
 	return out, err
 }

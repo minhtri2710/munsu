@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/a-h/templ"
+	"github.com/minhtri2710/munsu/internal/chat"
 	"github.com/minhtri2710/munsu/internal/device"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -39,6 +40,8 @@ type Config struct {
 	TermPoll, TermIdle time.Duration
 	// LAN, when set, turns on pairing of devices on the LAN; nil admits this machine alone.
 	LAN *LAN
+	// Chats runs the Human's own agents that chats talk to; nil is a host without chats.
+	Chats *chat.Manager
 }
 
 // LAN is device pairing: the paired devices, the live pairing codes and the https://host:port
@@ -116,6 +119,8 @@ func newServer(c Config) (*server, http.Handler, error) {
 	data("/ui/runs/{id}", s.runJSON)
 	data("/ui/events", s.events)
 	private.HandleFunc("POST /ui/events/{conn}", s.setChannels)
+	private.HandleFunc("POST /ui/chats", s.chatted(s.newChat))
+	private.HandleFunc("POST /ui/chats/{id}/{action}", s.chatted(s.chatAct))
 	page("/reviews", s.reviews)
 	page("/agents", s.agents)
 	private.HandleFunc("POST /tasks", s.start)

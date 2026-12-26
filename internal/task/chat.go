@@ -1,0 +1,298 @@
+package task
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
+)
+
+// ChatWake is the whole message a chat's agent gets for munsu mail, whatever a seat wrote in it: the
+// line a pane is rung with.
+const ChatWake = pane.Doorbell
+
+// Redacted is agent text as a page may show it: with no control characters and no credential.
+func Redacted(s string) string { return shown(s) }
+
+// Chat is chats/<id>/chat.yaml: a conversation the Human has in the workbench with his own agent,
+// which leads the tasks and formula runs it starts. ID, a uuid, also names the harness's session.
+// Only the munsu serve that holds chats.lock writes it once it is made.
+type Chat struct {
+	ID      string
+	Project string
+	Harness string
+	// Dir is the project's path when the chat was made, where its agent always runs.
+	Dir     string
+	Title   string `yaml:",omitempty"`
+	Created time.Time
+	Used    time.Time
+	// Closed is when the Human closed it: its session is his, to continue in a terminal.
+	Closed time.Time `yaml:",omitempty"`
+	// Turn is how the last turn stands, and Queue the messages no turn took up yet.
+	Turn  ChatTurn `yaml:",omitempty"`
+	Queue []string `yaml:",omitempty"`
+	// Seen is the session file as munsu's own process of the chat left it.
+	Seen ChatSeen `yaml:",omitempty"`
+}
+
+// The states of a ChatTurn; "" is a chat with no turn yet.
+const (
+	TurnRunning = "running"
+	TurnDone    = "done"
+	TurnStopped = "stopped"
+	TurnFailed  = "failed"
+	// TurnCut is a turn whose process ended before the turn did.
+	TurnCut = "cut"
+)
+
+type ChatTurn struct {
+	State string    `yaml:",omitempty"`
+	At    time.Time `yaml:",omitempty"`
+	Why   string    `yaml:",omitempty"`
+}
+
+type ChatSeen struct {
+	Size  int64     `yaml:",omitempty"`
+	MTime int64     `yaml:",omitempty"`
+	At    time.Time `yaml:",omitempty"`
+}
+
+func NewChat(e Env, project, harness string) (Chat, error) {
+	p, ok := e.Config.Projects[project]
+	if !ok {
+		return Chat{}, &refusal.Refusal{Why: "no project " + project + " in config.yaml", Step: "add it with munsu init in its repo"}
+	}
+	now := e.Sys.now().UTC()
+	c := Chat{ID: NewUUID(), Project: project, Harness: harness, Dir: p.Path, Created: now, Used: now}
+	if err := os.MkdirAll(e.Home.Chats(c.ID), 0o700); err != nil {
+		return Chat{}, err
+	}
+	return c, SaveChat(e.Home, c)
+}
+
+func SaveChat(h store.Home, c Chat) error { return store.WriteYAML(h.Chats(c.ID, "chat.yaml"), c) }
+
+func LoadChat(h store.Home, id string) (c Chat, err error) {
+	if !taskdir.IsMail(id) {
+		return c, &refusal.Refusal{Why: "that is no chat id", Step: "open a chat from the list"}
+	}
+	err = store.ReadYAML(h.Chats(id, "chat.yaml"), 1<<20, &c)
+	if errors.Is(err, fs.ErrNotExist) {
+		return c, &refusal.Refusal{Why: "there is no chat " + id, Step: "open a chat from the list", Cause: err}
+	}
+	if err == nil && c.ID != id {
+		err = fmt.Errorf("%s names chat %q", h.Chats(id, "chat.yaml"), c.ID)
+	}
+	return c, err
+}
+
+// Chats are the home's chats, the one used last first, and err what kept one from being read.
+func Chats(h store.Home) (cs []Chat, err error) {
+	ents, err := os.ReadDir(h.Chats())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	for _, d := range ents {
+		if !taskdir.IsMail(d.Name()) {
+			continue
+		}
+		c, cerr := LoadChat(h, d.Name())
+		if errors.Is(cerr, fs.ErrNotExist) {
+			continue // its record is still to be written
+		}
+		if err = cmp.Or(err, cerr); cerr == nil {
+			cs = append(cs, c)
+		}
+	}
+	slices.SortStableFunc(cs, func(a, b Chat) int { return b.Used.Compare(a.Used) })
+	return cs, err
+}
+
+// ChatIdent is the file that holds the identity of the process chat id runs, while it does.
+func ChatIdent(h store.Home, id string) string { return h.Chats(id, "ident.yaml") }
+
+// ChatFile is the session file of c: harness.ErrNoSessionFile before its first turn.
+func ChatFile(e Env, c Chat, a *harness.Adapter) (string, error) {
+	return sessionFile(e, a, c.Dir, c.ID)
+}
+
+// CallerChat is the chat whose agent this process runs under, "" for none: the one its env names,
+// once that chat's own process is proven to be above this one. A shell that outlived the agent, or
+// a pane it opened, carries the variable too and is no chat.
+func CallerChat(h store.Home, environ []string) string {
+	id, _ := store.LookupEnv(environ, harness.ChatEnv)
+	if !taskdir.IsMail(id) {
+		return ""
+	}
+	var was proc.Ident
+	if store.ReadYAML(ChatIdent(h, id), 64<<10, &was) != nil {
+		return ""
+	}
+	if now, err := proc.Probe(was.PID); err != nil || !now.SameStart(was) {
+		return ""
+	}
+	if ok, err := proc.Within(was.PID); err != nil || !ok {
+		return ""
+	}
+	return id
+}
+
+func chatInbox(h store.Home, id string) (in, ack string) {
+	return h.Chats(id, "inbox"), h.Chats(id, "ack")
+}
+
+// TellLead tells lead what no task's inbox can hold: a chat gets it as a message of its own, and a
+// pane as its host's notice.
+func TellLead(e Env, host string, lead pane.Addr, text string) error {
+	id := lead.Chat()
+	if id == "" {
+		h, err := e.Host(host)
+		if err != nil {
+			return err
+		}
+		return h.Notify(lead, "munsu: "+text)
+	}
+	in, _ := chatInbox(e.Home, id)
+	d := taskdir.Dir(e.Home.Chats(id))
+	if err := d.Mkdir(in); err != nil {
+		return err
+	}
+	return d.Put(in, taskdir.NoticeName("chat", NewUUID()), taskdir.Message("munsu", taskdir.Lead, false, []byte(text)), time.Now())
+}
+
+// runChat is the file that names the chat which leads formula run id, when one does.
+func runChat(h store.Home, id string) string { return h.FormulaRuns(id, "chat") }
+
+// ownBoxes are those of boxes that munsu inbox reads with no task named: a chat's agent reads what
+// its chat leads, and anyone else all but that, so neither takes mail the other is woken for. The
+// mail of a closed chat is anyone's, as its session goes on in a terminal.
+func ownBoxes(e Env, boxes []inboxDir) []inboxDir {
+	if e.Seat != "" {
+		return boxes
+	}
+	open := map[string]bool{"": false}
+	return slices.DeleteFunc(boxes, func(b inboxDir) bool {
+		if e.Chat != "" {
+			return b.chat != e.Chat
+		}
+		is, ok := open[b.chat]
+		if !ok {
+			c, err := LoadChat(e.Home, b.chat)
+			is = err == nil && c.Closed.IsZero()
+			open[b.chat] = is
+		}
+		return is
+	})
+}
+
+// ChatMail is mail the agent of one chat was not woken for yet: in the lead boxes of its tasks and
+// formula runs, and in its own.
+type ChatMail struct {
+	e     Env
+	tasks []*Task
+	mail  [][]string
+	runs  []RunRing
+	id    string
+	own   []string
+}
+
+// ChatMails is the mail each chat is to be woken for, by chat. err is what kept some from being read.
+func ChatMails(e Env) (map[string]*ChatMail, error) {
+	out := map[string]*ChatMail{}
+	of := func(id string) *ChatMail {
+		if out[id] == nil {
+			out[id] = &ChatMail{e: e, id: id}
+		}
+		return out[id]
+	}
+	ts, _, err := Scan(e)
+	for _, t := range ts {
+		if t.Parent != "" || t.Lead.Chat() == "" {
+			continue
+		}
+		mail, merr := t.UnclaimedLead()
+		if err = cmp.Or(err, merr); len(mail) > 0 {
+			m := of(t.Lead.Chat())
+			m.tasks, m.mail = append(m.tasks, t), append(m.mail, mail)
+		}
+	}
+	runs, rerr := RunRings(e)
+	for _, r := range runs {
+		if id := r.Lead.Chat(); id != "" {
+			m := of(id)
+			m.runs = append(m.runs, r)
+		}
+	}
+	cs, cerr := Chats(e.Home)
+	for _, c := range cs {
+		in, ack := chatInbox(e.Home, c.ID)
+		told, terr := taskdir.SendOrder(in)
+		if !errors.Is(terr, fs.ErrNotExist) {
+			err = cmp.Or(err, terr)
+		}
+		for _, d := range told {
+			if !isFile(filepath.Join(ack, d.Name())) && !isFile(e.Home.Chats(c.ID, "rung", d.Name())) {
+				m := of(c.ID)
+				m.own = append(m.own, d.Name())
+			}
+		}
+	}
+	return out, cmp.Or(err, rerr, cerr)
+}
+
+func isFile(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
+}
+
+// Key names the mail of m: other mail, or more of it, has another.
+func (m *ChatMail) Key() string {
+	var b strings.Builder
+	for i, t := range m.tasks {
+		fmt.Fprintln(&b, t.UUID, m.mail[i])
+	}
+	for _, r := range m.runs {
+		fmt.Fprintln(&b, r.ID, r.msgs)
+	}
+	fmt.Fprint(&b, m.own)
+	return b.String()
+}
+
+// Claim marks the mail of m as woken for, once the agent ended a turn that took the wake up: it is
+// no ack. A task stopped since has no box left to mark.
+func (m *ChatMail) Claim() (err error) {
+	for i, t := range m.tasks {
+		if _, cerr := t.ClaimLead(m.mail[i]); !errors.Is(cerr, fs.ErrNotExist) {
+			err = cmp.Or(err, cerr)
+		}
+	}
+	for _, r := range m.runs {
+		// What the lead read since is not owed any more, and does not count as unread.
+		if r.msgs = slices.DeleteFunc(slices.Clone(r.msgs), func(n string) bool { return !isFile(owedRing(m.e.Home, n)) }); len(r.msgs) > 0 {
+			err = cmp.Or(err, r.Claim(m.e))
+		}
+	}
+	d, rung := taskdir.Dir(m.e.Home.Chats(m.id)), m.e.Home.Chats(m.id, "rung")
+	for _, n := range m.own {
+		werr := d.Mkdir(rung)
+		if werr == nil {
+			werr = d.WriteFileExcl(filepath.Join(rung, n), nil, 0o600)
+		}
+		if !errors.Is(werr, fs.ErrExist) {
+			err = cmp.Or(err, werr)
+		}
+	}
+	return err
+}

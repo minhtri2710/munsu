@@ -46,6 +46,8 @@ type Env struct {
 	Host    func(name string) (pane.Host, error)
 	// Task and Seat are the caller's MUNSU_TASK and MUNSU_SEAT; both are empty for the lead.
 	Task, Seat string
+	// Chat is the chat whose agent calls, which leads what it starts; "" for any other caller.
+	Chat string
 	// Run is the uuid of the task run a review or dismissal was read from, which refuses another
 	// run of that id. It is empty from the CLI, MCP and the watcher, which act on the live one.
 	Run string

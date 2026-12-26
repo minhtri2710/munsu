@@ -437,6 +437,8 @@ func (e Env) rootLead(root *Task) string {
 	}
 	if root.Lead.IsZero() {
 		as = append(as, "no pane")
+	} else if c := root.Lead.Chat(); c != "" {
+		as = append(as, "workbench chat "+c)
 	} else {
 		as = append(as, "pane "+root.Lead.String())
 	}

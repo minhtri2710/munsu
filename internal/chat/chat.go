@@ -1,0 +1,749 @@
+// Package chat runs the agents of the workbench's chats: for each open chat that is in use, one
+// process of the Human's own agent, which leads what it starts through the munsu CLI. The munsu
+// serve that holds chats.lock is the one owner of those processes and the one that wakes them.
+package chat
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
+)
+
+const (
+	poll = 2 * time.Second
+	// idleEnd is how long an agent with nothing to do keeps its process; the next message starts
+	// it again on the same session.
+	idleEnd = 30 * time.Minute
+	// wakeWait bounds the agent's answer to a wake, its start included.
+	wakeWait = 2 * time.Minute
+	hangup   = 10 * time.Second
+	maxTitle = 80
+	// maxText and maxNotes bound what a State holds of a turn.
+	maxText  = 256 << 10
+	maxNotes = 20
+)
+
+// State is what the process of a chat does now. The text in it is the agent's: neither stripped
+// nor redacted.
+type State struct {
+	// On is a process that runs, and Busy a turn it is in.
+	On, Busy bool
+	// Text is the reply being written since the last whole one, Tools the calls that run.
+	Text     string
+	Thinking bool
+	Tools    []Tool
+	Dialogs  []harness.Dialog
+	Steer    []string
+	Queued   []string
+	// Doing is what holds the turn up, a retry or a compaction, and Notes what the agent or munsu
+	// told the Human of this process.
+	Doing     string
+	Notes     []Note
+	Untrusted string
+	// Err is why the agent could not start, or why it last ended by itself.
+	Err error
+}
+
+type Tool struct {
+	ID, Name string
+	Input    json.RawMessage
+}
+
+type Note struct {
+	Text   string
+	Failed bool
+}
+
+// Manager is the owner of the chats' processes, for as long as its Run holds chats.lock.
+type Manager struct {
+	home store.Home
+	load func() (task.Env, error)
+	log  *log.Logger
+	poke chan struct{}
+
+	mu     sync.Mutex
+	owner  bool
+	agents map[string]*agent
+	// rec holds each change of a chat.yaml from its read to its write.
+	rec sync.Mutex
+}
+
+// agent is one chat's process, or its place while none runs.
+type agent struct {
+	id string
+	// op holds one start or end of the process at a time.
+	op sync.Mutex
+
+	mu      sync.Mutex
+	run     *run
+	st      State
+	changed chan struct{}
+	used    time.Time
+	// wake is the mail the running turn, or the next one, was woken for, and took says the agent
+	// took the wake up. held is the key of mail a wake failed for: it waits for the Human's next
+	// message, for other mail or for the next serve, so a broken agent is not woken without end.
+	wake *task.ChatMail
+	took bool
+	held string
+}
+
+// run is one process. gone is set at its LiveExit.
+type run struct {
+	s    *harness.LiveSession
+	gone bool
+}
+
+func New(h store.Home, load func() (task.Env, error), l *log.Logger) *Manager {
+	return &Manager{home: h, load: load, log: l, poke: make(chan struct{}, 1), agents: map[string]*agent{}}
+}
+
+func refuse(why, step string) error { return &refusal.Refusal{Why: why, Step: step} }
+
+// Run owns the chats until ctx ends, then ends every agent and returns once none is left. While
+// another serve of the home owns them it waits for that one's end.
+func (m *Manager) Run(ctx context.Context) {
+	tick := time.NewTicker(poll)
+	defer tick.Stop()
+	var lock *os.File
+	said := false
+	for {
+		if lock == nil {
+			var err error
+			if lock, err = m.own(); err != nil && !said {
+				m.log.Printf("chats: %v", err)
+				said = true
+			}
+		}
+		if lock != nil {
+			m.pass()
+		}
+		select {
+		case <-ctx.Done():
+			if lock != nil {
+				m.end()
+				store.Unflock(lock)
+			}
+			return
+		case <-tick.C:
+		case <-m.poke:
+		}
+	}
+}
+
+// own takes chats.lock and settles what a serve that was killed left: its agents still running,
+// proven to be the ones it started, are ended, and their turns were cut.
+func (m *Manager) own() (*os.File, error) {
+	f, err := store.LockFile(syscall.LOCK_EX|syscall.LOCK_NB, func() (*os.File, error) {
+		return os.OpenFile(m.home.ChatsLock(), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	})
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return nil, errors.New("another munsu serve of this home runs the chats; this one takes them over when it ends")
+	}
+	if err != nil {
+		return nil, err
+	}
+	cs, err := task.Chats(m.home)
+	if err != nil {
+		m.log.Printf("chats: %v", err)
+	}
+	for _, c := range cs {
+		if err := m.settle(c); err != nil {
+			m.log.Printf("chat %s: %v", c.ID, err)
+		}
+	}
+	m.mu.Lock()
+	m.owner = true
+	m.mu.Unlock()
+	return f, nil
+}
+
+func (m *Manager) settle(c task.Chat) error {
+	if err := m.endLeft(c.ID); err != nil || c.Turn.State != task.TurnRunning {
+		return err
+	}
+	seen := c.Seen
+	if e, err := m.load(); err == nil {
+		seen = m.seen(e, c)
+	}
+	return m.update(c.ID, func(c *task.Chat) {
+		c.Seen = seen
+		c.Turn = task.ChatTurn{State: task.TurnCut, At: time.Now().UTC(), Why: "munsu serve ended during this turn"}
+	})
+}
+
+// endLeft ends the process that chat id's ident names, and drops that record once the process is
+// proven gone.
+func (m *Manager) endLeft(id string) error {
+	p := task.ChatIdent(m.home, id)
+	var was proc.Ident
+	if err := store.ReadYAML(p, 64<<10, &was); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if err := harness.EndLive(was, hangup); err != nil {
+		return fmt.Errorf("the agent an earlier munsu serve left running: %w", err)
+	}
+	return os.Remove(p)
+}
+
+// end ends every agent at once and lets none start again.
+func (m *Manager) end() {
+	m.mu.Lock()
+	m.owner = false
+	as := m.agents
+	m.agents = map[string]*agent{}
+	m.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, a := range as {
+		wg.Go(func() { a.op.Lock(); defer a.op.Unlock(); a.end() })
+	}
+	wg.Wait()
+}
+
+// end ends a's process, when it has one. The caller holds a.op.
+func (a *agent) end() {
+	a.mu.Lock()
+	r := a.run
+	a.mu.Unlock()
+	if r != nil {
+		r.s.Close()
+	}
+}
+
+func (m *Manager) agent(id string) (*agent, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.owner {
+		return nil, refuse("another munsu serve of this home runs the chats, or this one is starting or ending", "use the workbench of that one, or try again in a moment")
+	}
+	a := m.agents[id]
+	if a == nil {
+		a = &agent{id: id, changed: make(chan struct{}), used: time.Now()}
+		m.agents[id] = a
+	}
+	return a, nil
+}
+
+func (m *Manager) update(id string, f func(*task.Chat)) error {
+	m.rec.Lock()
+	defer m.rec.Unlock()
+	c, err := task.LoadChat(m.home, id)
+	if err != nil {
+		return err
+	}
+	f(&c)
+	return task.SaveChat(m.home, c)
+}
+
+func (m *Manager) note(id string, f func(*task.Chat)) {
+	if err := m.update(id, f); err != nil {
+		m.log.Printf("chat %s: its record: %v", id, err)
+	}
+}
+
+// pass wakes each idle open chat that has mail, and ends the process of one long idle.
+func (m *Manager) pass() {
+	cs, err := task.Chats(m.home)
+	if err != nil {
+		m.log.Printf("chats: %v", err)
+	}
+	if cs = slices.DeleteFunc(cs, func(c task.Chat) bool { return !c.Closed.IsZero() }); len(cs) == 0 {
+		return
+	}
+	e, err := m.load()
+	if err != nil {
+		return // a config.yaml that does not load is told by every page
+	}
+	mails, err := task.ChatMails(e)
+	if err != nil {
+		m.log.Printf("chats: mail: %v", err)
+	}
+	for _, c := range cs {
+		a, err := m.agent(c.ID)
+		if err != nil {
+			return
+		}
+		mail := mails[c.ID]
+		a.mu.Lock()
+		idle := !a.st.Busy && a.wake == nil && len(a.st.Dialogs) == 0
+		wake := idle && mail != nil && mail.Key() != a.held
+		if wake {
+			a.wake, a.took = mail, false
+		}
+		over := idle && !wake && a.run != nil && time.Since(a.used) > idleEnd
+		a.mu.Unlock()
+		switch {
+		case wake:
+			go m.wake(a, mail)
+		case over:
+			go func() { a.op.Lock(); defer a.op.Unlock(); a.end() }()
+		}
+	}
+}
+
+// wake gives a the one line for mail. It is claimed once a turn that took the line up has ended, so
+// a serve that dies before then wakes a again.
+func (m *Manager) wake(a *agent, mail *task.ChatMail) {
+	ctx, cancel := context.WithTimeout(context.Background(), wakeWait)
+	defer cancel()
+	s, err := m.start(a)
+	if err == nil {
+		err = s.Send(ctx, task.ChatWake, false)
+	}
+	if err == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.wake == mail {
+		a.wake, a.held = nil, mail.Key()
+	}
+	a.st.Err = err
+	a.change()
+}
+
+// New makes a chat of project with the adapter harness. Its agent starts at its first message.
+func (m *Manager) New(project, harnessName string) (task.Chat, error) {
+	e, err := m.load()
+	if err != nil {
+		return task.Chat{}, err
+	}
+	ad, err := harness.Load(harnessName, m.home.Harnesses())
+	if err != nil {
+		return task.Chat{}, err
+	}
+	if !ad.Lives() {
+		return task.Chat{}, refuse("harness "+harnessName+" cannot hold a chat", "choose one that can")
+	}
+	return task.NewChat(e, project, harnessName)
+}
+
+// Send gives chat id a message of the Human: at once when its agent is idle, else before the next
+// step of the turn with steer, or once the turn would end.
+func (m *Manager) Send(ctx context.Context, id, text string, steer bool) error {
+	if strings.TrimSpace(text) == "" {
+		return refuse("the message is empty", "write one")
+	}
+	a, err := m.agent(id)
+	if err != nil {
+		return err
+	}
+	s, err := m.start(a)
+	if err != nil {
+		a.mu.Lock()
+		a.st.Err = err
+		a.change()
+		a.mu.Unlock()
+		return err
+	}
+	a.mu.Lock()
+	left := len(a.st.Steer)+len(a.st.Queued) == 0
+	a.mu.Unlock()
+	m.note(id, func(c *task.Chat) {
+		c.Used = time.Now().UTC()
+		if c.Title == "" {
+			c.Title = title(text)
+		}
+		if left {
+			// An earlier process left these; the Human has seen them, and sends what he wants.
+			c.Queue = nil
+		}
+	})
+	if err := s.Send(ctx, text, steer); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	a.held = ""
+	a.mu.Unlock()
+	return nil
+}
+
+func title(text string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	if r := []rune(line); len(r) > maxTitle {
+		line = strings.TrimSpace(string(r[:maxTitle])) + "…"
+	}
+	return line
+}
+
+// Stop ends the turn of chat id and returns the Human's messages that waited behind it.
+func (m *Manager) Stop(ctx context.Context, id string) ([]string, error) {
+	s, err := m.running(id)
+	if err != nil {
+		return nil, err
+	}
+	queued, err := s.Stop(ctx)
+	mine := slices.DeleteFunc(slices.Clone(queued), func(q string) bool { return q == task.ChatWake })
+	if len(mine) < len(queued) {
+		// The agent never saw that wake, so its mail is still to be woken for.
+		if a, aerr := m.agent(id); aerr == nil {
+			a.mu.Lock()
+			a.wake = nil
+			a.mu.Unlock()
+		}
+	}
+	return mine, err
+}
+
+// Answer is what the Human answers a dialog with.
+type Answer = harness.DialogAnswer
+
+func (m *Manager) Answer(id, dialog string, ans Answer) error {
+	s, err := m.running(id)
+	if err != nil {
+		return err
+	}
+	return s.Answer(dialog, ans)
+}
+
+func (m *Manager) running(id string) (*harness.LiveSession, error) {
+	a, err := m.agent(id)
+	if err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.run == nil {
+		return nil, refuse("the chat's agent does not run now", "send a message to start it")
+	}
+	return a.run.s, nil
+}
+
+// Close ends chat id's agent and gives the shell line that takes its session on in a terminal.
+func (m *Manager) Close(id string) (string, error) {
+	a, err := m.agent(id)
+	if err != nil {
+		return "", err
+	}
+	a.op.Lock()
+	defer a.op.Unlock()
+	a.end()
+	if err := m.update(id, func(c *task.Chat) { c.Closed = time.Now().UTC() }); err != nil {
+		return "", err
+	}
+	c, err := task.LoadChat(m.home, id)
+	if err != nil {
+		return "", err
+	}
+	return m.ResumeLine(c)
+}
+
+// ResumeLine is the shell line that takes c's session on in a terminal.
+func (m *Manager) ResumeLine(c task.Chat) (string, error) {
+	ad, err := harness.Load(c.Harness, m.home.Harnesses())
+	if err != nil {
+		return "", err
+	}
+	argv, err := ad.ResumeArgv(c.ID)
+	if err != nil {
+		return "", err
+	}
+	for i, s := range argv {
+		argv[i] = task.ShellArg(s)
+	}
+	return "cd " + task.ShellArg(c.Dir) + " && " + strings.Join(argv, " "), nil
+}
+
+// Reopen takes chat id back into the workbench, unless its session runs in a terminal now.
+func (m *Manager) Reopen(id string) error {
+	a, err := m.agent(id)
+	if err != nil {
+		return err
+	}
+	a.op.Lock()
+	defer a.op.Unlock()
+	c, err := task.LoadChat(m.home, id)
+	if err != nil {
+		return err
+	}
+	e, err := m.load()
+	if err != nil {
+		return err
+	}
+	if err := m.elsewhere(e, c); err != nil {
+		return err
+	}
+	return m.update(id, func(c *task.Chat) { c.Closed = time.Time{} })
+}
+
+// State is what chat id's agent does now, and a channel closed at its next change.
+func (m *Manager) State(id string) (State, <-chan struct{}, error) {
+	a, err := m.agent(id)
+	if err != nil {
+		return State{}, nil, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	st := a.st
+	st.Tools, st.Dialogs, st.Notes = slices.Clone(st.Tools), slices.Clone(st.Dialogs), slices.Clone(st.Notes)
+	return st, a.changed, nil
+}
+
+// change tells the followers of a. The caller holds a.mu.
+func (a *agent) change() {
+	close(a.changed)
+	a.changed = make(chan struct{})
+}
+
+// start is a's process, started on the chat's session when none runs.
+func (m *Manager) start(a *agent) (*harness.LiveSession, error) {
+	a.op.Lock()
+	defer a.op.Unlock()
+	a.mu.Lock()
+	r := a.run
+	a.used = time.Now()
+	a.mu.Unlock()
+	if r != nil {
+		return r.s, nil
+	}
+	// Under a.op, so an end of the chats that began before now is seen here, and one that begins
+	// later waits for this start and ends it.
+	if now, err := m.agent(a.id); err != nil {
+		return nil, err
+	} else if now != a {
+		return nil, refuse("munsu serve is ending", "try again in a moment")
+	}
+	c, err := task.LoadChat(m.home, a.id)
+	if err != nil {
+		return nil, err
+	}
+	if !c.Closed.IsZero() {
+		return nil, refuse("this chat is closed", "open it again first")
+	}
+	e, err := m.load()
+	if err != nil {
+		return nil, err
+	}
+	ad, err := harness.Load(c.Harness, m.home.Harnesses())
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := os.Stat(c.Dir); err != nil || !fi.IsDir() {
+		return nil, refuse("the chat's project dir "+c.Dir+" is gone", "put it back, or start a new chat")
+	}
+	if err := cmp.Or(m.endLeft(c.ID), m.elsewhere(e, c)); err != nil {
+		return nil, err
+	}
+	r = &run{}
+	a.mu.Lock()
+	a.st = State{On: true}
+	a.change()
+	a.mu.Unlock()
+	r.s, err = ad.StartLive(harness.LiveRun{Session: c.ID, Cwd: c.Dir, CfgDir: m.home.Chats(c.ID, "cfg"), Env: e.Environ, Chat: c.ID, HangupWait: hangup,
+		On:      func(ev harness.LiveEvent) { m.on(a, r, e, c, ev) },
+		OnIdent: func(id proc.Ident) error { return store.WriteYAML(task.ChatIdent(m.home, c.ID), id) }})
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err == nil && r.gone {
+		err = cmp.Or(a.st.Err, harness.ErrLiveEnded)
+	}
+	if err != nil {
+		a.st = State{Err: err}
+		a.change()
+		return nil, err
+	}
+	a.run = r
+	return r.s, nil
+}
+
+// on takes one event of a's process r. It writes the record before it tells anyone.
+func (m *Manager) on(a *agent, r *run, e task.Env, c task.Chat, ev harness.LiveEvent) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	defer a.change()
+	st := &a.st
+	switch ev.Kind {
+	case harness.LiveTurnStart:
+		st.Busy, st.Err = true, nil
+		m.note(a.id, func(c *task.Chat) { c.Turn = task.ChatTurn{State: task.TurnRunning, At: time.Now().UTC()} })
+	case harness.LiveTurnEnd:
+		st.Busy, st.Text, st.Thinking, st.Tools, st.Doing = false, "", false, nil, ""
+		a.used = time.Now()
+		m.turnEnded(a, ev)
+		seen := m.seen(e, c)
+		turn := task.ChatTurn{State: task.TurnDone, At: a.used.UTC()}
+		switch {
+		case ev.Cut:
+			turn.State, turn.Why = task.TurnCut, "the agent's process ended during this turn"
+		case ev.Stopped:
+			turn.State = task.TurnStopped
+		case ev.Err != nil:
+			turn.State, turn.Why = task.TurnFailed, ev.Err.Error()
+		}
+		m.note(a.id, func(c *task.Chat) { c.Turn, c.Seen = turn, seen })
+		select {
+		case m.poke <- struct{}{}:
+		default:
+		}
+	case harness.LiveText:
+		st.Thinking, st.Doing = false, ""
+		if len(st.Text) < maxText {
+			st.Text += ev.Text
+		}
+	case harness.LiveThinking:
+		st.Thinking, st.Doing = true, ""
+	case harness.LiveReply:
+		st.Text, st.Thinking = "", false
+	case harness.LiveUser:
+		if ev.Text == task.ChatWake {
+			a.took = a.wake != nil
+		}
+	case harness.LiveToolStart:
+		st.Text, st.Thinking, st.Doing = "", false, ""
+		st.Tools = append(st.Tools, Tool{ev.ID, ev.Name, ev.Input})
+	case harness.LiveToolEnd:
+		st.Tools = slices.DeleteFunc(st.Tools, func(t Tool) bool { return t.ID == ev.ID })
+	case harness.LiveDialog:
+		st.Dialogs = append(st.Dialogs, *ev.Dialog)
+	case harness.LiveDialogEnd:
+		st.Dialogs = slices.DeleteFunc(st.Dialogs, func(d harness.Dialog) bool { return d.ID == ev.ID })
+	case harness.LiveQueue:
+		mine := func(q []string) []string {
+			return slices.DeleteFunc(slices.Clone(q), func(s string) bool { return s == task.ChatWake })
+		}
+		st.Steer, st.Queued = mine(ev.Steer), mine(ev.Queued)
+		m.note(a.id, func(c *task.Chat) { c.Queue = slices.Concat(st.Steer, st.Queued) })
+	case harness.LiveRetry:
+		st.Doing = "the provider failed and the agent tries again: " + ev.Text
+	case harness.LiveCompact:
+		st.Doing = "the agent shortens the conversation"
+	case harness.LiveNotice:
+		if st.Notes = append(st.Notes, Note{ev.Text, ev.Failed}); len(st.Notes) > maxNotes {
+			st.Notes = st.Notes[1:]
+		}
+	case harness.LiveUntrusted:
+		st.Untrusted = ev.Text
+	case harness.LiveExit:
+		r.gone = true
+		a.run = nil
+		if a.wake != nil {
+			// The process ended with the wake in no turn.
+			a.wake, a.held = nil, a.wake.Key()
+		}
+		// The messages still queued were taken up by no turn; the record keeps them.
+		a.st = State{}
+		if ev.Err != nil {
+			a.st.Err = ev.Err
+			if ev.Text != "" {
+				a.st.Err = fmt.Errorf("%w: %s", ev.Err, ev.Text)
+			}
+		}
+		if err := os.Remove(task.ChatIdent(m.home, a.id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			m.log.Printf("chat %s: %v", a.id, err)
+		}
+		seen := m.seen(e, c)
+		m.note(a.id, func(c *task.Chat) { c.Seen = seen })
+	}
+}
+
+// turnEnded settles the wake of a when its turn ends as ev says; a wake the agent has not taken up
+// yet belongs to the next turn. Mail whose turn failed or was cut was perhaps never read, so it
+// stays unclaimed. The caller holds a.mu.
+func (m *Manager) turnEnded(a *agent, ev harness.LiveEvent) {
+	mail := a.wake
+	if mail == nil || !a.took {
+		return
+	}
+	a.wake = nil
+	if ev.Cut || ev.Err != nil {
+		a.held = mail.Key()
+	} else if err := mail.Claim(); err != nil {
+		a.held = mail.Key()
+		m.log.Printf("chat %s: claim its mail: %v", a.id, err)
+	}
+}
+
+// seen is c's session file as it is now, c.Seen when it does not read.
+func (m *Manager) seen(e task.Env, c task.Chat) task.ChatSeen {
+	fi := m.file(e, c)
+	if fi == nil {
+		return c.Seen
+	}
+	return task.ChatSeen{Size: fi.Size(), MTime: fi.ModTime().UnixNano(), At: time.Now().UTC()}
+}
+
+func (m *Manager) file(e task.Env, c task.Chat) os.FileInfo {
+	ad, err := harness.Load(c.Harness, m.home.Harnesses())
+	if err != nil {
+		return nil
+	}
+	p, err := task.ChatFile(e, c, ad)
+	if err != nil {
+		return nil
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		return nil
+	}
+	return fi
+}
+
+// elsewhere refuses to run c's session while another process seems to hold it: somebody else wrote
+// to its file since munsu's own process ended, and one of the same harness started in the chat's
+// dir since. A harness may hide its arguments, as pi does, so none is asked which session it runs.
+func (m *Manager) elsewhere(e task.Env, c task.Chat) error {
+	fi := m.file(e, c)
+	if fi == nil || c.Seen.At.IsZero() || fi.Size() == c.Seen.Size && fi.ModTime().UnixNano() == c.Seen.MTime {
+		return nil
+	}
+	ad, err := harness.Load(c.Harness, m.home.Harnesses())
+	if err != nil {
+		return err
+	}
+	ps, err := proc.Procs()
+	if err != nil {
+		return err
+	}
+	since := c.Seen.At.Truncate(time.Second)
+	var pids []string
+	for pid, p := range ps {
+		if proc.SameProgram(p.Program, ad.Command[0]) && !p.Start.Before(since) {
+			pids = append(pids, strconv.Itoa(pid))
+		}
+	}
+	if len(pids) == 0 {
+		return nil
+	}
+	bin, err := proc.LookPath("lsof")
+	if err != nil {
+		return err
+	}
+	cwds, err := proc.Cwds(bin)
+	if err != nil {
+		return err
+	}
+	dir := real(c.Dir)
+	for _, w := range cwds {
+		if slices.Contains(pids, w.PID) && real(w.Dir) == dir {
+			return refuse(fmt.Sprintf("the session of this chat went on outside the workbench, and %s, pid %s, runs in %s since, so it may hold it still", c.Harness, w.PID, c.Dir),
+				"end it there first, or start a new chat")
+		}
+	}
+	return nil
+}
+
+func real(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
+}

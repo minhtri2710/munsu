@@ -28,6 +28,9 @@ const FormatPiRPC = "pi-rpc"
 
 var LiveFormats = []string{FormatPiRPC}
 
+// ChatEnv names the chat an agent runs for, in that agent's environment.
+const ChatEnv = "MUNSU_CHAT"
+
 // Live is how a harness holds a conversation with no pane for as long as its process lives: Args
 // follow command, name the conversation {session}, which the same args take back later, and make
 // it speak Format on stdio. None of the adapter's seat args go with them: it is the Human's own
@@ -133,8 +136,10 @@ type LiveRun struct {
 	// CfgDir takes the files the adapter's args name. No seat writes it.
 	CfgDir string
 	Model  string
-	// Env is the agent's environment, less every MUNSU_ variable: the agent is no seat.
-	Env []string
+	// Env is the agent's environment, less every MUNSU_ variable: the agent is no seat. Chat goes
+	// to it as ChatEnv, which tells the munsu it calls whose lead it is.
+	Env  []string
+	Chat string
 	// On gets every event, one at a time and in order. The agent's output is not read while it
 	// runs, so it returns soon, and it calls no method of the LiveSession.
 	On func(LiveEvent)
@@ -183,6 +188,40 @@ type openDialog struct {
 	timer *time.Timer
 }
 
+// EndLive ends the process a munsu that was killed left running, and its group: SIGTERM, then
+// SIGKILL after wait. It signals nothing unless id's pid still is that process.
+func EndLive(id proc.Ident, wait time.Duration) error {
+	same := func() (bool, error) {
+		now, err := proc.Probe(id.PID)
+		if errors.Is(err, proc.ErrNoProcess) {
+			return false, nil
+		}
+		return err == nil && now.SameStart(id) && !now.Defunct, err
+	}
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+		if on, err := same(); err != nil || !on {
+			return err
+		}
+		if g, err := syscall.Getpgid(id.PID); err != nil || g != id.PID {
+			return fmt.Errorf("pid %d is not the leader of its own process group, so it is not ended", id.PID)
+		}
+		syscall.Kill(-id.PID, sig)
+		for until := time.Now().Add(wait); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
+			if on, err := same(); err != nil || !on {
+				return err
+			}
+		}
+	}
+	return fmt.Errorf("pid %d still runs after SIGKILL", id.PID)
+}
+
+// ResumeArgv is the harness's own command that takes session back up in a terminal, run in the
+// dir the session ran in.
+func (a *Adapter) ResumeArgv(session string) ([]string, error) {
+	x := &expander{a: a, s: Spawn{Session: session}}
+	return x.all(slices.Concat(a.Command, a.SessionResume)), x.err
+}
+
 // Lives reports whether the adapter can hold a conversation with no pane.
 func (a *Adapter) Lives() bool { return a.Live != nil }
 
@@ -205,6 +244,9 @@ func (a *Adapter) StartLive(r LiveRun) (*LiveSession, error) {
 		return nil, x.err
 	}
 	env := slices.DeleteFunc(slices.Clone(r.Env), func(kv string) bool { return strings.HasPrefix(kv, "MUNSU_") })
+	if r.Chat != "" {
+		env = append(env, ChatEnv+"="+r.Chat)
+	}
 	path, _ := store.LookupEnv(env, "PATH")
 	bin, err := store.LookPath(argv[0], path)
 	if err != nil {

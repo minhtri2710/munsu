@@ -1,0 +1,8 @@
+name: fakelead
+version_cmd: [fakelead, --version]
+command: [fakelead]
+session_new: [--session-id, "{session}"]
+session_resume: [--session-id, "{session}"]
+session_store: pi
+prompt_arg: [--, "{prompt}"]
+live: {args: [--mode, rpc, --session-id, "{session}"], format: pi-rpc}

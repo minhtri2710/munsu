@@ -1244,11 +1244,9 @@ func dispatchOne(ctx context.Context, e Env, refused map[string]bool) (again str
 		}
 		return q, nil
 	})
-	// No task exists to hold a notice, so the lead's pane is told, as best it can be.
+	// No task exists to hold a notice, so the lead is told, as best it can be.
 	if failed && err == nil && !k.Lead.IsZero() {
-		if host, herr := e.Host(k.Host); herr == nil {
-			_ = host.Notify(k.Lead, "munsu: queued task "+k.ID+" did not start; see why with munsu queue")
-		}
+		_ = TellLead(e, k.Host, k.Lead, "queued task "+k.ID+" did not start; see why with munsu queue")
 	}
 	if err == nil && errors.Is(launchErr, ErrNeedAgain) {
 		again = k.UUID

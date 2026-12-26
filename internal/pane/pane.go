@@ -163,11 +163,12 @@ var (
 
 // Addr is a pane's address on its host: a seat's pane by its tag, a lead's by the host's own
 // id for the pane Adopt found, or a foreign pane, one on the Human's own server that munsu did not
-// launch, by the host's own id for it. Its text, "lead:<id>" for a lead and "pane:<id>" for a
-// foreign pane, is how task.yaml and an observed entry record it.
+// launch, by the host's own id for it. A lead with no pane, an agent the workbench runs, has its
+// chat's id, which no host is given. Its text, "lead:<id>" for a lead, "pane:<id>" for a foreign
+// pane and "chat:<id>" for a chat, is how task.yaml and an observed entry record it.
 type Addr struct {
-	lead, foreign bool
-	id            string
+	lead, foreign, chat bool
+	id                  string
 }
 
 func SeatAddr(tag string) Addr { return Addr{id: tag} }
@@ -176,9 +177,20 @@ func LeadAddr(id string) Addr { return Addr{lead: true, id: id} }
 
 func ForeignAddr(id string) Addr { return Addr{foreign: true, id: id} }
 
+func ChatAddr(id string) Addr { return Addr{chat: true, id: id} }
+
+// Chat is the id of the chat a names, "" for a pane.
+func (a Addr) Chat() string {
+	if a.chat {
+		return a.id
+	}
+	return ""
+}
+
 const (
 	leadPrefix    = "lead:"
 	foreignPrefix = "pane:"
+	chatPrefix    = "chat:"
 )
 
 func (a Addr) String() string {
@@ -187,6 +199,8 @@ func (a Addr) String() string {
 		return leadPrefix + a.id
 	case a.foreign:
 		return foreignPrefix + a.id
+	case a.chat:
+		return chatPrefix + a.id
 	}
 	return a.id
 }
@@ -201,9 +215,13 @@ func (a Addr) MarshalText() ([]byte, error) { return []byte(a.String()), nil }
 func (a *Addr) UnmarshalText(b []byte) error {
 	s := string(b)
 	*a = Addr{}
-	if a.id, a.lead = strings.CutPrefix(s, leadPrefix); !a.lead {
-		a.id, a.foreign = strings.CutPrefix(s, foreignPrefix)
+	for prefix, is := range map[string]*bool{leadPrefix: &a.lead, foreignPrefix: &a.foreign, chatPrefix: &a.chat} {
+		if id, ok := strings.CutPrefix(s, prefix); ok {
+			a.id, *is = id, true
+			return nil
+		}
 	}
+	a.id = s
 	return nil
 }
 

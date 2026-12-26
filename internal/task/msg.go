@@ -116,6 +116,8 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 	if steer && seat == taskdir.Lead && t.Parent == "" {
 		how := "is only notified on " + t.Host + ", never rung"
 		switch {
+		case t.Lead.Chat() != "":
+			how = "runs in the workbench and is woken only between its turns"
 		case t.Lead.IsZero():
 			how = "has no pane, so nothing rings or notifies it"
 		case pane.RingsLead(t.Host):
@@ -492,10 +494,11 @@ func (m Message) Compact() CompactMessage {
 }
 
 // inboxDir is the box of seat seat, or the lead's, of the task id with uuid in dir: in and ack are
-// its dirs. parent is a seat box's task's parent seat, whose mail reads as its lead's.
+// its dirs. parent is a seat box's task's parent seat, whose mail reads as its lead's. chat is the
+// chat that leads it, when one does.
 type inboxDir struct {
-	in, ack, id, uuid, seat, parent string
-	dir                             taskdir.Dir
+	in, ack, id, uuid, seat, parent, chat string
+	dir                                   taskdir.Dir
 }
 
 // msgID is the ID of message name in box b: the task's uuid, the box's seat and the name, so an
@@ -611,7 +614,7 @@ func inboxDirs(e Env, id, uuid string, say, wait bool) ([]inboxDir, error) {
 		if err != nil {
 			return nil, err
 		}
-		return []inboxDir{{t.SeatDir(e.Seat).Inbox(), t.SeatDir(e.Seat).Ack(), t.ID, t.UUID, e.Seat, t.Parent, t.dir}}, nil
+		return []inboxDir{{t.SeatDir(e.Seat).Inbox(), t.SeatDir(e.Seat).Ack(), t.ID, t.UUID, e.Seat, t.Parent, "", t.dir}}, nil
 	}
 	var ts []*Task
 	var err error
@@ -647,10 +650,14 @@ func inboxDirs(e Env, id, uuid string, say, wait bool) ([]inboxDir, error) {
 	}
 	var boxes []inboxDir
 	for _, t := range ts {
-		boxes = append(boxes, inboxDir{t.SeatDir(taskdir.Lead).Inbox(), t.SeatDir(taskdir.Lead).Ack(), t.ID, t.UUID, taskdir.Lead, "", t.dir})
+		boxes = append(boxes, inboxDir{t.SeatDir(taskdir.Lead).Inbox(), t.SeatDir(taskdir.Lead).Ack(), t.ID, t.UUID, taskdir.Lead, "", t.Lead.Chat(), t.dir})
 	}
 	if id == "" {
 		runs, err := runBoxes(e, wait)
+		if e.Chat != "" {
+			in, ack := chatInbox(e.Home, e.Chat)
+			runs = append(runs, inboxDir{in, ack, e.Chat, e.Chat, taskdir.Lead, "", e.Chat, taskdir.Dir(e.Home.Chats(e.Chat))})
+		}
 		return append(boxes, runs...), err
 	}
 	return boxes, nil
@@ -663,6 +670,9 @@ func Inbox(e Env, id, uuid string, all, peek bool) ([]Message, error) {
 	boxes, err := inboxDirs(e, id, uuid, true, false)
 	if err != nil {
 		return nil, err
+	}
+	if id == "" {
+		boxes = ownBoxes(e, boxes)
 	}
 	readRuns(e, boxes)
 	if uuid != "" && !peek {
@@ -722,6 +732,9 @@ func CheckInbox(e Env, id, uuid string) error {
 // holds the id.
 func waitDirs(e Env, id, uuid string, say bool) ([]inboxDir, error) {
 	boxes, err := inboxDirs(e, id, "", say, true)
+	if id == "" {
+		boxes = ownBoxes(e, boxes)
+	}
 	if err == nil && len(boxes) == 0 {
 		err = ErrNoLive
 	}

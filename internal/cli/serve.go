@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/api"
+	"github.com/minhtri2710/munsu/internal/chat"
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/device"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -96,16 +97,18 @@ munsu serve --lan --lan-host 192.168.1.20`,
 				}
 			}
 			runner := plugin.CallerRunner()
-			handler, err := serveHandler(h, creds, lanCfg, func() (task.Env, error) {
+			load := func() (task.Env, error) {
 				cfg, err := config.Load(h)
 				if err != nil {
 					return task.Env{}, err
 				}
 				b := *a
-				b.runner = runner
+				b.runner, b.caller.chat = runner, ""
 				b.env(h, cfg)
 				return b.e, nil
-			}, logger)
+			}
+			chats := chat.New(h, load, logger)
+			handler, err := serveHandler(h, creds, lanCfg, chats, load, logger)
 			if err != nil {
 				return err
 			}
@@ -152,6 +155,11 @@ munsu serve --lan --lan-host 192.168.1.20`,
 				ln.Close()
 				return err
 			}
+			chatCtx, endChats := context.WithCancel(ctx)
+			ended := make(chan struct{})
+			go func() { defer close(ended); chats.Run(chatCtx) }()
+			// No agent of a chat outlives serve.
+			defer func() { endChats(); <-ended }()
 			return serveHTTP(ctx, ln, tlsCfg, handler, hooks, logger)
 		},
 	}
@@ -271,8 +279,8 @@ func (a *app) printAddress(at net.Addr, tlsOn bool) error {
 // serveHandler mounts the API under /v1/, which checks the API token creds holds now, so a SIGHUP
 // reload reaches it, and the workbench everywhere else. With lan, /v1/ refuses every request from
 // an address other than loopback.
-func serveHandler(h store.Home, creds *api.Creds, lan *web.LAN, load func() (task.Env, error), logger *log.Logger) (http.Handler, error) {
-	wb, err := web.New(web.Config{Home: h, Load: load, Log: logger, LAN: lan, Events: api.EventsHandler(h, logger), Activity: api.ActivityHandler(h, logger)})
+func serveHandler(h store.Home, creds *api.Creds, lan *web.LAN, chats *chat.Manager, load func() (task.Env, error), logger *log.Logger) (http.Handler, error) {
+	wb, err := web.New(web.Config{Home: h, Load: load, Log: logger, LAN: lan, Chats: chats, Events: api.EventsHandler(h, logger), Activity: api.ActivityHandler(h, logger)})
 	if err != nil {
 		return nil, err
 	}

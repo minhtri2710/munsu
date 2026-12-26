@@ -104,6 +104,8 @@ func (h Home) Formulas(elem ...string) string {
 func (h Home) FormulaRuns(elem ...string) string {
 	return h.join(append([]string{"formula-runs"}, elem...)...)
 }
+func (h Home) Chats(elem ...string) string { return h.join(append([]string{"chats"}, elem...)...) }
+func (h Home) ChatsLock() string           { return h.join("chats.lock") }
 func (h Home) Harnesses(elem ...string) string {
 	return h.join(append([]string{"harnesses"}, elem...)...)
 }

@@ -1,0 +1,286 @@
+// Command fakelead is the Human's lead agent of the tests: it speaks pi's rpc mode, keeps its
+// conversation in pi's session store under HOME, and does what a message says.
+//
+//	run CMD    runs CMD in sh as a tool call and replies with its output
+//	hold       works until it is steered or stopped
+//	slow       streams its reply a word at a time, a second long
+//	ask KIND   asks with a dialog of that kind and replies with the answer
+//	fail       ends as a provider's error
+//	crash      dies in the middle of the turn
+//	untrusted  says the project is not trusted
+//
+// munsu's wake line runs munsu inbox. Anything else is said back. HOME/fakelead.log gets each start
+// and each message taken up. With FAKELEAD_DEAF it ignores the end of its stdin and SIGTERM.
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+type command struct {
+	ID, Type, Message, StreamingBehavior string
+	Value                                *string
+	Confirmed, Cancelled                 *bool
+}
+
+type agent struct {
+	sid, file string
+
+	mu            sync.Mutex
+	n             int
+	parent        string
+	busy          bool
+	steer, queued []string
+	stop          chan struct{}
+	steered       chan struct{}
+	answer        chan string
+}
+
+type m = map[string]any
+
+func say(v m) {
+	b, _ := json.Marshal(v)
+	os.Stdout.Write(append(b, '\n'))
+}
+
+func text(s string) []m { return []m{{"type": "text", "text": s}} }
+
+func (a *agent) log(s string) {
+	f, err := os.OpenFile(filepath.Join(os.Getenv("HOME"), "fakelead.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err == nil {
+		fmt.Fprintln(f, a.sid, s)
+		f.Close()
+	}
+}
+
+// keep appends a message to the session file, as pi does when it ends.
+func (a *agent) keep(msg m) {
+	now := time.Now().UTC()
+	line := func(v m) {
+		f, err := os.OpenFile(a.file, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			panic(err)
+		}
+		b, _ := json.Marshal(v)
+		f.Write(append(b, '\n'))
+		f.Close()
+	}
+	if a.n == 0 {
+		cwd, _ := os.Getwd()
+		line(m{"type": "session", "version": 3, "id": a.sid, "timestamp": now, "cwd": cwd})
+	}
+	a.n++
+	id := fmt.Sprintf("%08x", a.n)
+	var parent any
+	if a.parent != "" {
+		parent = a.parent
+	}
+	a.parent, msg["timestamp"] = id, now.UnixMilli()
+	line(m{"type": "message", "id": id, "parentId": parent, "timestamp": now, "message": msg})
+}
+
+func (a *agent) message(msg m) {
+	a.keep(msg)
+	say(m{"type": "message_end", "message": msg})
+}
+
+func (a *agent) reply(s string) {
+	for _, w := range strings.SplitAfter(s, " ") {
+		say(m{"type": "message_update", "assistantMessageEvent": m{"type": "text_delta", "delta": w}})
+	}
+	a.message(m{"role": "assistant", "content": text(s), "stopReason": "stop"})
+}
+
+func (a *agent) queue() {
+	say(m{"type": "queue_update", "steering": append([]string{}, a.steer...), "followUp": append([]string{}, a.queued...)})
+}
+
+// turn runs one after another the messages that come in while it lasts.
+func (a *agent) turn(msg string) {
+	say(m{"type": "agent_start"})
+	aborted := false
+	for {
+		a.log("took " + msg)
+		a.message(m{"role": "user", "content": text(msg)})
+		a.do(msg)
+		a.mu.Lock()
+		select {
+		case <-a.stop:
+			aborted = true
+		default:
+		}
+		switch {
+		case aborted:
+		case len(a.steer) > 0:
+			msg, a.steer = a.steer[0], a.steer[1:]
+			a.queue()
+			a.mu.Unlock()
+			continue
+		case len(a.queued) > 0:
+			msg, a.queued = a.queued[0], a.queued[1:]
+			a.queue()
+			a.mu.Unlock()
+			continue
+		}
+		say(m{"type": "agent_settled", "aborted": aborted})
+		a.busy = false
+		a.mu.Unlock()
+		return
+	}
+}
+
+func (a *agent) tool(name string, args m, run func() string) {
+	id := fmt.Sprintf("call%d", a.n)
+	a.message(m{"role": "assistant", "content": []m{{"type": "toolCall", "id": id, "name": name, "arguments": args}}, "stopReason": "toolUse"})
+	say(m{"type": "tool_execution_start", "toolCallId": id, "toolName": name, "args": args})
+	res := run()
+	say(m{"type": "tool_execution_end", "toolCallId": id, "toolName": name, "isError": false, "result": m{"content": text(res)}})
+	a.message(m{"role": "toolResult", "toolCallId": id, "toolName": name, "isError": false, "content": text(res)})
+}
+
+func (a *agent) do(msg string) {
+	verb, arg, _ := strings.Cut(msg, " ")
+	if strings.HasPrefix(msg, ": munsu message waiting") {
+		verb, arg = "run", "munsu inbox"
+	}
+	switch verb {
+	case "run":
+		var res string
+		a.tool("bash", m{"command": arg}, func() string {
+			b, err := exec.Command("/bin/sh", "-c", arg).CombinedOutput()
+			res = string(b)
+			if err != nil {
+				res += err.Error()
+			}
+			return res
+		})
+		a.log("ran " + arg + "\n" + res)
+		a.reply("done: " + res)
+	case "hold":
+		a.tool("bash", m{"command": "make"}, func() string {
+			select {
+			case <-a.stop:
+				return "stopped"
+			case <-a.steered:
+				return "steered"
+			}
+		})
+	case "slow":
+		for i := range 10 {
+			say(m{"type": "message_update", "assistantMessageEvent": m{"type": "text_delta", "delta": fmt.Sprintf("word%d ", i)}})
+			select {
+			case <-a.stop:
+				a.message(m{"role": "assistant", "content": text("word0"), "stopReason": "aborted"})
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+		a.message(m{"role": "assistant", "content": text("word0 to word9"), "stopReason": "stop"})
+	case "ask":
+		say(m{"type": "extension_ui_request", "id": "d" + a.parent, "method": arg, "title": "Sure?", "options": []string{"Allow", "Block"}, "message": "really", "prefill": "draft"})
+		select {
+		case v := <-a.answer:
+			a.reply("answered " + v)
+		case <-a.stop:
+		}
+	case "fail":
+		a.message(m{"role": "assistant", "content": text(""), "stopReason": "error", "errorMessage": "429 rate limit"})
+	case "crash":
+		say(m{"type": "message_update", "assistantMessageEvent": m{"type": "text_delta", "delta": "half"}})
+		fmt.Fprintln(os.Stderr, "boom")
+		os.Exit(3)
+	case "untrusted":
+		say(m{"type": "extension_ui_request", "id": "s", "method": "setStatus", "statusKey": "munsu-trust", "statusText": "refused"})
+		a.reply("told")
+	default:
+		a.reply("you said " + msg)
+	}
+}
+
+func main() {
+	if slices.Contains(os.Args, "--version") {
+		fmt.Println("fakelead 1.0.0")
+		return
+	}
+	i := slices.Index(os.Args, "--session-id")
+	a := &agent{sid: os.Args[i+1], stop: make(chan struct{}), steered: make(chan struct{}, 1), answer: make(chan string)}
+	cwd, _ := os.Getwd()
+	dir := filepath.Join(os.Getenv("HOME"), ".pi", "agent", "sessions", "--"+strings.ReplaceAll(strings.Trim(cwd, "/"), "/", "-")+"--")
+	os.MkdirAll(dir, 0o700)
+	a.file = filepath.Join(dir, time.Now().UTC().Format("2006-01-02T15-04-05.000Z")+"_"+a.sid+".jsonl")
+	if old, _ := filepath.Glob(filepath.Join(dir, "*_"+a.sid+".jsonl")); len(old) == 1 {
+		a.file = old[0]
+		b, _ := os.ReadFile(a.file)
+		a.n = strings.Count(string(b), "\n") - 1
+		a.parent = fmt.Sprintf("%08x", a.n)
+	}
+	a.log(fmt.Sprintf("start pid %d", os.Getpid()))
+	if os.Getenv("FAKELEAD_DEAF") != "" {
+		signal.Ignore(syscall.SIGTERM)
+		defer time.Sleep(time.Minute)
+	}
+	in := bufio.NewScanner(os.Stdin)
+	in.Buffer(nil, 4<<20)
+	for in.Scan() {
+		var c command
+		if json.Unmarshal(in.Bytes(), &c) != nil {
+			os.Exit(4)
+		}
+		var data any
+		a.mu.Lock()
+		switch c.Type {
+		case "prompt":
+			switch {
+			case !a.busy:
+				a.busy, a.stop = true, make(chan struct{})
+				go a.turn(c.Message)
+			case c.StreamingBehavior == "steer":
+				a.steer = append(a.steer, c.Message)
+				a.queue()
+				select {
+				case a.steered <- struct{}{}:
+				default:
+				}
+			default:
+				a.queued = append(a.queued, c.Message)
+				a.queue()
+			}
+		case "clear_queue":
+			data = m{"steering": a.steer, "followUp": a.queued}
+			a.steer, a.queued = nil, nil
+			a.queue()
+		case "abort":
+			if a.busy {
+				select {
+				case <-a.stop:
+				default:
+					close(a.stop)
+				}
+			}
+		case "extension_ui_response":
+			v := "nothing"
+			switch {
+			case c.Value != nil:
+				v = *c.Value
+			case c.Confirmed != nil:
+				v = fmt.Sprint(*c.Confirmed)
+			}
+			a.mu.Unlock()
+			a.answer <- v
+			continue
+		}
+		a.mu.Unlock()
+		say(m{"type": "response", "id": c.ID, "success": true, "data": data})
+	}
+}

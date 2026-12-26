@@ -1364,6 +1364,9 @@ func noLivePass(adapters []*harness.Adapter, known []string, o StartOpts) error 
 // adopt returns the caller's pane address, or the zero Addr when it runs in no pane or there is
 // no host: the lead is then inbox-only. A host that could not say is warned of.
 func (e Env) adopt(host pane.Host) (pane.Addr, error) {
+	if e.Chat != "" {
+		return pane.ChatAddr(e.Chat), nil
+	}
 	if host == nil {
 		return pane.Addr{}, nil
 	}
