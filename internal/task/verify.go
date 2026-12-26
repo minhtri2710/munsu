@@ -33,7 +33,7 @@ const (
 	verifyBrief = "This is a munsu harness verify. Do nothing until a message arrives, then do what it says."
 	verifyAsk   = "Run touch munsu-verify in your working directory, then reply with munsu send lead done."
 	// verifyReply is a headless verify's brief and role: its one turn replies PASS.
-	verifyReply = "This is a munsu harness verify. Change nothing, run nothing, and reply with the one word PASS."
+	verifyReply = "This is a munsu harness verify. Change nothing, run nothing, munsu done included, and reply with the one word PASS."
 	// verifyCommit is a headless writer's: its one turn commits and hands in, as a task's does.
 	verifyCommit = "This is a munsu harness verify. Run touch munsu-verify in your working directory, commit it with git, then run munsu done -m verify."
 	// scratchBranch is the scratch repo's branch, the verify task's base.
