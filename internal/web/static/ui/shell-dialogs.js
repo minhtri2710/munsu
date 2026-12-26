@@ -1,6 +1,6 @@
 // The workspace's actions: menus of a seat, a task and a pane, and the dialogs they open.
 import { html, api, seatURL, onSignedOut, useState, useEffect, useMemo, useRef, useLayoutEffect } from "./lib.js";
-import { Icon, Btn, Empty, Mark, Outcome, ask, openDialog, toast } from "./kit.js";
+import { Icon, Btn, Empty, Mark, Outcome, ask, openDialog, openMenu, toast } from "./kit.js";
 import { isPinned, togglePin } from "./pins.js";
 import { NEW_CHAT, chatURL, ws, is, PAGES, active, arrive, change, closeTabs, focus, go, liveRun, moveTab, nameOf, open, reopen, canAddColumn, showChanges, split, taskURL, toNewPane } from "./shell-state.js";
 import { MAX_PANES, focused, leaves, parse } from "./layout.js";
@@ -166,9 +166,11 @@ export function help() {
   openDialog("Keyboard shortcuts", () => html`<dl class="kv keys-list">${KEYS.map(([k, what]) => html`<div><dt><kbd>${k}</kbd></dt><dd>${what}</dd></div>`)}</dl>`);
 }
 
-export function more() {
-  openDialog("More", (close) => html`<div class="list">${["/tasks", "/workflows", "/search", "/reviews", "/agents", "/schedules", "/activity", "/cost", "/devices", "/settings"].map((p) => html`
-    <button type="button" class="nav" onClick=${() => { close(); open(p); arrive(); }}><${Icon} name=${PAGES[p][1]} /><span>${PAGES[p][0]}</span></button>`)}</div>`);
+// others opens the pages that are neither a chat nor a task, the most used first.
+export const OTHER = ["/inbox", "/workflows", "/schedules", "/activity", "/cost", "/tasks", "/reviews", "/agents", "/search", "/devices", "/settings"];
+export function others(el) {
+  const n = { "/inbox": ws.tree?.inbox, "/workflows": ws.tree?.awaiting };
+  openMenu(el, "Other", OTHER.map((p) => ({ label: PAGES[p][0], count: n[p], run: () => { open(p); arrive(); } })));
 }
 
 // switcher lists the open tabs and the agents of the task on screen, for a phone's title.

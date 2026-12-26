@@ -224,7 +224,7 @@ test("a reader comes back to the place and the open folds", async ({ page, rig }
     // A window too low for the side column, as a phone held sideways is with notes showing.
     const size = page.viewportSize();
     await page.setViewportSize({ width: 900, height: 300 });
-    await page.getByRole("button", { name: "Settings", exact: true }).focus();
+    await page.getByRole("button", { name: "Other", exact: true }).focus();
     expect(await around()).toEqual([]);
     await page.setViewportSize(size);
     await at.evaluate((e) => e.scrollIntoView({ block: "start" }));

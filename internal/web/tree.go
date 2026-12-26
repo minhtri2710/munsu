@@ -53,6 +53,8 @@ type treeView struct {
 	// Inbox counts the lead's unacked messages, less those an open chat's agent reads, and Awaiting the workflow steps and results that await a decision.
 	Inbox    int `json:"inbox"`
 	Awaiting int `json:"awaiting"`
+	// Results is the runs whose result awaits approval.
+	Results []resultNeed `json:"results"`
 	// More is whether stopped runs older than Stopped exist.
 	More bool `json:"more"`
 }
@@ -60,7 +62,7 @@ type treeView struct {
 // emptyTree is a tree of nothing. Its lists, and a run's, are never null, which the browser would
 // have to tell from empty.
 func emptyTree(why string) treeView {
-	return treeView{Error: why, Notes: []string{}, Mail: []heldMail{}, Projects: []string{}, Runs: []treeRun{}, Stopped: []treeStopped{}}
+	return treeView{Error: why, Notes: []string{}, Mail: []heldMail{}, Projects: []string{}, Runs: []treeRun{}, Stopped: []treeStopped{}, Results: []resultNeed{}}
 }
 
 type treeWatcher struct {
@@ -250,7 +252,7 @@ func (s *server) readTree() (treeView, boardView) {
 		}
 	}
 	out.Notes, out.Mail = append(out.Notes, v.Other...), v.StoppedMail
-	out.Runs, out.Awaiting = append(out.Runs, v.Runs...), v.Awaiting
+	out.Runs, out.Awaiting, out.Results = append(out.Runs, v.Runs...), v.Awaiting, append(out.Results, v.Results...)
 	if v.RunsNote != "" {
 		out.Notes = append(out.Notes, v.RunsNote)
 	}
@@ -279,7 +281,7 @@ func (s *server) runsOf(e task.Env, cards []card, runs []formula.Listed, runsErr
 		v := workflowOf(l.Run, "")
 		awaiting += v.awaiting()
 		if v.Result && !v.Approved {
-			results = append(results, resultNeed{v.ID, fmt.Sprintf("%.40s (%.6s)", oneLine(v.Formula), v.ID), "/workflows/" + v.ID + "#result", resultWaits})
+			results = append(results, resultNeed{v.ID, fmt.Sprintf("%.40s (%.6s)", oneLine(v.Formula), v.ID), "/workflows/" + v.ID + "#result", resultWaits, chatOf(l.Run.Lead)})
 		}
 		for _, d := range v.Decisions {
 			decide[d.UUID] = decideNeed(d)

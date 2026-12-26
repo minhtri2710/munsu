@@ -198,6 +198,7 @@ test("a plan is approved in the chat, its work shows beside it, and its result i
   await expect(work.getByRole("region", { name: "Run Ship it all" })).toContainText("polish");
   await expect(cards.last().locator(".card-head")).toContainText("has its run");
   await expect(work.getByRole("button", { name: /^Talk to / }).first()).toBeVisible({ timeout: 60_000 });
+  await expect(doing(page)).toContainText("its work goes on");
   await checkView(page, info, "chat-work");
 
   const result = tab(page).getByRole("region", { name: "Result of Ship it all" });
@@ -207,7 +208,13 @@ test("a plan is approved in the chat, its work shows beside it, and its result i
   await expect(result).not.toContainText("merge --no-ff");
   if (phone) await work.getByRole("button", { name: /^Work/ }).click();
   await checkView(page, info, "chat-result");
+  // What waits is one press away, however far up it is.
+  await log(page).evaluate((e) => { e.scrollTop = 0; });
+  await tab(page).getByRole("button", { name: "Show it" }).click();
+  await expect(result.getByRole("button", { name: "Approve result" })).toBeInViewport({ ratio: 1 });
+  await expect(result.getByRole("button", { name: "Approve result" })).toBeFocused();
   await result.getByRole("button", { name: "Approve result" }).click();
+  await expect(tab(page).getByRole("button", { name: "Show it" })).toHaveCount(0);
   await expect(result).toContainText("merge --no-ff", { timeout: 15_000 });
   await expect(result.getByRole("button", { name: "Approve result" })).toHaveCount(0);
   await expect(work).toHaveCount(0);
@@ -235,6 +242,25 @@ test("a plan is declined with a reason", async ({ page }, info) => {
   await expect(card).toContainText("You said: too big");
   await expect(log(page)).toContainText("Why: too big");
   await expect(card.getByRole("button")).toHaveCount(0);
+});
+
+test("the message box stays above a keyboard the browser lays over the page", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "a phone's keyboard");
+  // Chromium shrinks the page itself, so the smaller visual viewport of Safari is played.
+  await page.addInitScript(() => {
+    const v = new EventTarget();
+    Object.assign(v, { scale: 1, height: innerHeight });
+    Object.defineProperty(window, "visualViewport", { value: v });
+  });
+  await begin(page, "hello");
+  await expect(log(page)).toContainText("you said hello");
+  const size = page.viewportSize().height, bottom = () => box(page).evaluate((e) => e.getBoundingClientRect().bottom);
+  const keyboard = (h) => page.evaluate((height) => { visualViewport.height = height; visualViewport.dispatchEvent(new Event("resize")); }, size - h);
+  await keyboard(330);
+  expect(await bottom()).toBeLessThanOrEqual(size - 330);
+  await checkView(page, info, "chat-keyboard");
+  await keyboard(0);
+  expect(await bottom()).toBeGreaterThan(size - 330);
 });
 
 test("an agent of the chat's work is opened, messaged and stopped from beside the chat", async ({ page }, info) => {

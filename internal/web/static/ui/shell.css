@@ -62,10 +62,12 @@
 .tree .row:hover .acts, .tree .row:focus-within .acts { display: flex; }
 .tree .row:hover .acts ~ *, .tree .row:focus-within .acts ~ * { display: none; }
 .tree-empty { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0 2px 26px; padding: 4px 4px 4px 12px; border: 1px dashed var(--line-2); border-radius: 12px; font-size: 12px; color: var(--text-3); }
-.foot-row { grid-column: 1 / -1; display: flex; align-items: center; gap: 2px; padding: 2px 2px 0; }
-.foot-row .ib[aria-current=page] { background: var(--sel); color: var(--strong); }
-.side-foot { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; padding-top: 6px; border-top: 1px solid var(--line); }
-.side-foot .nav { font-size: 12.5px; color: var(--text-2); min-height: 30px; }
+.side-foot { display: flex; align-items: center; flex: none; margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line); }
+.side-foot .nav { width: auto; color: var(--text-2); }
+/* Many that wait scroll, so the tree keeps its room. */
+.waits-on { flex: none; max-height: 24vh; overflow-y: auto; }
+.waits-on .side-label { padding-top: 0; }
+.waits-on .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .watcher { display: flex; align-items: center; gap: 6px; margin-left: auto; padding-right: 6px; white-space: nowrap; font-size: 11px; color: var(--text-3); }
 .led { width: 7px; height: 7px; border-radius: 99px; background: currentColor; }
 
@@ -193,7 +195,7 @@
   .title-text { min-width: 0; text-align: left; }
   .title-text span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .title-text small { display: block; font-size: 11.5px; font-weight: 400; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #bar { grid-area: bar; display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; margin: 4px 8px calc(8px + env(safe-area-inset-bottom)); padding: 4px; border: 1px solid var(--line-2); border-radius: 99px; background: var(--card); box-shadow: inset 0 1px 0 var(--hi), var(--shadow); }
+  #bar { grid-area: bar; display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; margin: 4px 8px calc(8px + env(safe-area-inset-bottom)); padding: 4px; border: 1px solid var(--line-2); border-radius: 99px; background: var(--card); box-shadow: inset 0 1px 0 var(--hi), var(--shadow); }
   #bar button { position: relative; display: grid; justify-items: center; align-content: center; gap: 1px; min-height: 48px; border-radius: 99px; font-size: 11px; font-weight: 500; color: var(--text-2); }
   #bar button[aria-current=page] { background: var(--sel); color: var(--strong); }
   #bar button.plus { width: 52px; justify-self: center; background: var(--raised); border: 1px solid var(--line-2); color: var(--strong); }

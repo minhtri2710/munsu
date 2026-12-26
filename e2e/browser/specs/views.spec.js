@@ -113,6 +113,21 @@ test.describe("search", () => {
 test.describe("other views", () => {
   test("devices, inbox and a missing page", async ({ page, rig, allowed }, info) => {
     await openHome(page, rig);
+    // The pages that are neither a chat nor a task are one menu, which the keyboard walks and leaves.
+    if (info.project.name === "desktop") {
+      const other = page.getByRole("button", { name: "Other", exact: true }), items = page.getByRole("menu", { name: "Other" }).getByRole("menuitem");
+      await other.focus();
+      await page.keyboard.press("Enter");
+      await expect(items.first()).toBeFocused();
+      // The menu leaves its button free, so a second click picks nothing.
+      const [menu, button] = await Promise.all([page.getByRole("menu", { name: "Other" }).boundingBox(), other.boundingBox()]);
+      expect(menu.y + menu.height).toBeLessThanOrEqual(button.y);
+      for (const name of ["Inbox", "Workflows", "Schedules", "Activity", "Cost", "Overview", "Devices", "Settings"]) await expect(items.filter({ hasText: name })).toHaveCount(1);
+      await page.keyboard.press("End");
+      await expect(items.last()).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(other).toBeFocused();
+    }
     await openPage(page, info, "Devices");
     await expect(page).toHaveURL(rig.base + "/devices");
     await expect(page.getByText("LAN pairing is off")).toBeVisible();

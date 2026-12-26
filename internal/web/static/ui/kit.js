@@ -122,7 +122,7 @@ export function toast(text) {
   over.draw();
 }
 
-// openMenu opens a menu at el. An item is { label, run, why, checked }, why disabling it and
+// openMenu opens a menu at el. An item is { label, run, why, checked, count }, why disabling it and
 // saying so, or null for a rule. at, a pointer event, opens it there instead.
 export function openMenu(el, label, items, at) {
   over.menu = { el, label, items, at: at && { x: at.clientX, y: at.clientY } };
@@ -162,9 +162,11 @@ export function ask({ title, text, ok, danger }) {
 function Menu({ menu }) {
   const ref = useRef(null);
   useLayoutEffect(() => {
-    const m = ref.current, r = menu.at ? { bottom: menu.at.y, right: menu.at.x + m.offsetWidth } : menu.el.getBoundingClientRect();
+    const m = ref.current, r = menu.at ? { top: menu.at.y, bottom: menu.at.y, right: menu.at.x + m.offsetWidth } : menu.el.getBoundingClientRect();
     m.showPopover?.();
-    m.style.top = Math.max(8, Math.min(r.bottom + 4, innerHeight - m.offsetHeight - 8)) + "px";
+    // Above what opened it where there is no room below, so it never lies under the pointer.
+    const below = r.bottom + 4, above = r.top - 4 - m.offsetHeight, last = innerHeight - m.offsetHeight - 8;
+    m.style.top = Math.max(8, below > last && above >= 8 ? above : Math.min(below, last)) + "px";
     m.style.left = Math.max(8, Math.min(r.right - m.offsetWidth, innerWidth - m.offsetWidth - 8)) + "px";
     m.querySelector("button:not(:disabled)")?.focus();
     const away = (e) => { if (!m.contains(e.target)) close(false); };
@@ -187,7 +189,7 @@ function Menu({ menu }) {
   };
   return html`<div id="menu" role="menu" popover="manual" aria-label=${menu.label} ref=${ref} onKeyDown=${keys}>
     ${menu.items.map((it) => it ? html`<button type="button" role=${it.checked === undefined ? "menuitem" : "menuitemradio"} aria-checked=${it.checked === undefined ? null : String(it.checked)} tabindex="-1" disabled=${!!it.why}
-      onClick=${() => { close(); it.run(); }}><span>${it.label}</span>${it.why ? html`<small>${it.why}</small>` : it.checked ? html`<${Icon} name="check" />` : null}</button>` : html`<hr />`)}
+      onClick=${() => { close(); it.run(); }}><span>${it.label}</span>${it.why ? html`<small>${it.why}</small>` : it.checked ? html`<${Icon} name="check" />` : it.count ? html`<span class="count">${it.count}</span>` : null}</button>` : html`<hr />`)}
   </div>`;
 }
 

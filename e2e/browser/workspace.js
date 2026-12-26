@@ -5,23 +5,13 @@ export const tab = (page) => page.locator(".tab-body:not([hidden])");
 const phone = (info) => info.project.name === "phone";
 const side = (page) => page.getByRole("navigation", { name: "Workbench" });
 
-// openPage opens one of the workspace's pages from its navigation. On a phone that is the bottom
-// bar, or the list under More, both on the task list; on a desktop the tree's foot, or the palette.
+// openPage opens one of the workspace's pages from the Other menu: at the tree's foot on a desktop, in
+// the bottom bar on a phone. An entry's name can end with a count.
 export async function openPage(page, info, name) {
-  if (!phone(info)) {
-    const item = side(page).getByRole("button", { name, exact: true });
-    if (await item.count()) return item.click();
-    await side(page).getByRole("button", { name: /^Go to/ }).click();
-    const palette = page.getByRole("dialog", { name: "Go to" });
-    await palette.getByRole("combobox").fill(name);
-    return palette.getByRole("option", { name, exact: true }).click();
-  }
-  await toTasks(page);
-  const bar = page.getByRole("navigation", { name: "Sections" });
-  const item = bar.getByRole("button", { name: new RegExp("^" + name) });
-  if (await item.count()) return item.click();
-  await bar.getByRole("button", { name: "More" }).click();
-  await page.getByRole("dialog", { name: "More" }).getByRole("button", { name, exact: true }).click();
+  if (phone(info)) await toTasks(page);
+  const nav = phone(info) ? page.getByRole("navigation", { name: "Sections" }) : side(page);
+  await nav.getByRole("button", { name: "Other", exact: true }).click();
+  await page.getByRole("menu", { name: "Other" }).getByRole("menuitem", { name: new RegExp("^" + name + "( ?\\d+)?$") }).click();
 }
 
 // toTasks goes back to a phone's task list when a tab covers it.

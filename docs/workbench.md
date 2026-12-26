@@ -68,7 +68,7 @@ the workbench.
 | --- | --- |
 | `/` | The [chat](#lead-chat) used last, or a new one |
 | `/chats/new`, `/chats/{id}` | A new chat, with the earlier ones; one chat |
-| `/tasks` | The overview; on a phone, the list of chats and tasks |
+| `/tasks` | The overview (**Other**); on a phone, the list of chats and tasks |
 | `/tasks/{id}` | One task |
 | `/tasks/{id}/seats/{seat}/chat` | A seat's [conversation](#conversations) and [composer](#composer) |
 | `/tasks/{id}/seats/{seat}` | A seat's generations, hold, restart and capabilities |
@@ -89,12 +89,16 @@ one run of a task id.
 
 ### The workspace
 
-**The tree** on the left lists projects, their tasks and each task's agents, with a child task under
+The side starts with your chats, then **Waiting on you**: the tasks and results that wait and that no open
+chat already counts. Below them are the tasks. **Other**, at its foot, has the rest: the inbox, workflows,
+schedules, activity, cost, the overview, reviews, agents, search, devices and settings.
+
+**The tree** lists projects, their tasks and each task's agents, with a child task under
 the agent that started it, and each project's newest stopped runs folded at its end. Filter it by text,
 or show **All**, **Needs you**, **In progress** or **Done**, each with its count. A row's menu holds,
 releases, restarts, reviews, stops and pins; pins stay in that browser. A home with no project says
-how to add one. A task with mail to you shows the newest message's sender and first line. On a phone,
-**Waiting on you** lists the tasks that wait, those with a waiting seat first.
+how to add one. A task with mail to you shows the newest message's sender and first line. **Waiting on
+you** names the tasks with a waiting seat first.
 
 **An agent's state** is what munsu's records prove. Running and idle need a harness that reports both
 the start and the end of a turn; codex reports only the end, so its live seats read **unknown**, as does
@@ -111,8 +115,8 @@ that waits on you and is not on screen.
 **Keys.** `Ctrl K` or `⌘ K` goes to a task, agent, page or action, `/` filters the tree and `?` lists the
 rest. In a seat's terminal the keys are the seat's. The theme follows the system's light or dark setting.
 
-**On a phone** the chats and tasks are one list, with a bar for the chat, the tasks, the inbox, a new task
-and the other pages, and a tab fills the screen.
+**On a phone** the chats and tasks are one list, with a bar for the chat, the tasks, a new task and
+**Other**, and a tab fills the screen.
 
 **New task** is `munsu start <id> --project P -m BRIEF [--layout L] [--harness H]`: the project is
 chosen from `config.yaml`'s projects. Like the CLI, it refuses with `409` while the home's watcher is
@@ -196,7 +200,7 @@ schedule can still be removed if its files can be read and its name is valid.
 
 ### Search
 
-`/search` (**Search** in the go-to palette, or under **More** on a phone) finds a line of text in the
+`/search` (**Search** in the go-to palette, or under **Other**) finds a line of text in the
 briefs, mail, hand-ins, reviews, check results and journals of live and stopped tasks, filtered by
 project, task and kind. It reads what [`munsu search`](flows.md#search-task-text) reads, with the
 same matching, redaction and limits, except that it never searches conversations with agents: a
@@ -286,9 +290,12 @@ munsu's own records, never from what the agent says:
   folds, and is not there while there is nothing to show.
 
 A chat with something that waits on you says **needs you** in the list, and counts in the window's
-title. The mail of its tasks does not: the agent is woken for that. A plan's approval is a message, not a lock: the agent has your rights and could run a plan
-without it. Nor does a click on a card prove that a person made it, since any program on this machine
-can send one; see [Who gets in](#who-gets-in).
+title. The mail of its tasks does not: the agent is woken for that. **Show it**, on the line at the top
+of the chat, goes to the first card that waits.
+
+A plan's approval is a message, not a lock: the agent has your rights and could run a plan without it.
+Nor does a click on a card prove that a person made it, since any program on this machine can send one;
+see [Who gets in](#who-gets-in).
 
 **A chat is as strong as your shell.** The agent has all your rights on this machine and asks only what
 your own settings make it ask. A paired device therefore sees no chat until you allow paired devices

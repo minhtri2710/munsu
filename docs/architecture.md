@@ -20,6 +20,8 @@ flowchart LR
     Task -->|"Run lifecycle hooks"| Plugins["Executable plugins"]
     Watch -->|"Run lifecycle hooks"| Plugins
     Client["HTTP client"] -->|"Bearer token"| Serve["munsu serve"]
+    Serve -->|"Runs and wakes a chat's lead agent"| Chat["Lead agent of a chat"]
+    Chat -->|"Runs munsu commands"| CLI
     Browser["Browser or paired phone"] -->|"This machine, or a device cookie"| Serve
     Serve -->|"List, start, stop, review, send and type"| Task
     Serve -->|"Observe task changes"| Home
@@ -43,7 +45,7 @@ A `headless` block with `format: acp` runs an [Agent Client Protocol](https://ag
 ## Names used in code
 
 - A **task** is a globally named unit of work within a munsu home. It records a UUID, project, brief, layout, seats, and Git base.
-- A **seat** is an agent instance with a role and an address such as `fix-config/soldier-1`. Round readers add a suffix such as `reviewer-1.r2`. The **lead** coordinates the task; `lead` is a special mailbox address, not a regular layout role. A child task reports to its parent seat.
+- A **seat** is an agent instance with a role and an address such as `fix-config/soldier-1`. Round readers add a suffix such as `reviewer-1.r2`. The **lead** coordinates the task; `lead` is a special mailbox address, not a regular layout role. A lead is a pane, or a **chat**: a conversation in the workbench with an agent that `munsu serve` runs with no pane, recorded in `chats/<id>/`. A child task reports to its parent seat.
 - A **host** manages panes; a **harness** is the coding-agent program and its adapter; a **worktree provider** manages the checkout or tree. A **layout** describes roles, counts, access, and permissions.
 - A **hand-in** submits a commit and summary. A **round** records which SHA was reviewed and its outcome. A **doorbell** tells a recipient to read their inbox; it is not the message itself.
 
@@ -69,6 +71,8 @@ no file or commit of the seat's tree is changed.
 | [`internal/task`](../internal/task), [`internal/worktree`](../internal/worktree), [`internal/formula`](../internal/formula) | Task lifecycle, Git operations, seats, worktree providers, review rules, and formula workflows. `formula` also owns saving a definition (the only writer of `formulas/`, under the same checks a run makes) and laying out its graph for a diagram. |
 | [`internal/store`](../internal/store), [`internal/taskdir`](../internal/taskdir) | Filesystem primitives, home and task paths, and record formats. |
 | [`internal/watch`](../internal/watch), [`internal/schedule`](../internal/schedule), [`internal/beat`](../internal/beat), [`internal/service`](../internal/service) | File and pane processing, cron schedules, watcher readiness, and OS service management. |
+| [`internal/chat`](../internal/chat) | The lead agents of the workbench's chats: one long-lived process each, started, resumed, woken for mail and ended by the one `munsu serve` that holds `chats.lock`. The harness layer (`harness.Live`) speaks the agent's own protocol, so nothing above it knows which harness it is. |
+| [`internal/plan`](../internal/plan) | Plans a lead proposes with `munsu plan`, and what became of each version shown in a chat. |
 | [`internal/api`](../internal/api) | Local HTTP API (`munsu serve`) and signed outbound lifecycle webhooks. |
 | [`internal/web`](../internal/web), [`internal/device`](../internal/device), [`internal/qr`](../internal/qr) | The browser workbench (`web.New(Config)` returns an `http.Handler` with no dependency on cobra or serve's listener, so another host can mount it), `--lan` device pairing with serve's self-signed certificate, and the QR encoder for pairing links. See [Browser workbench](workbench.md). |
 | [`internal/mcp`](../internal/mcp) | MCP stdio server (`munsu mcp serve`) whose tools are scoped to the caller's role: a writer seat, a reader seat, or the lead. |

@@ -25,6 +25,10 @@ No release has been tagged yet. Breaking changes below are for users of earlier 
 
 ### Changes
 
+- The workbench opens on a chat with your own lead agent, which `munsu serve` runs with no terminal (pi
+  for now; `live` is the new adapter key). Its plans and results show as cards to approve, its work
+  beside the conversation, and munsu wakes it for the mail of what it leads. The board moved from `/` to
+  `/tasks`, and the rarely used pages are under **Other**. See [lead chat](docs/workbench.md#lead-chat).
 - The workbench creates and edits workflows: a diagram of the steps with a form for each, a YAML
   preview, and a save that checks what a run checks and never replaces a file changed since it
   was opened. It loses a file's comments, once confirmed. The run page shows the same diagram

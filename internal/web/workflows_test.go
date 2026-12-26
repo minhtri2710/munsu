@@ -605,7 +605,7 @@ func TestRunResult(t *testing.T) {
 		}
 	}
 	get("/workflows", 200, "1 awaiting you", "pill-warn\">awaiting<")
-	get("/ui/tree", 200, "\"awaiting\":1")
+	get("/ui/tree", 200, "\"awaiting\":1", "\"results\":[{\"id\":\""+id+"\"")
 	if home := get("/tasks", 200, "<dt>needs you</dt><dd>1</dd>", "href=\"/workflows/"+id+"#result\">ship ("+id[:6]+")</a> <span>"+html.EscapeString(resultWaits)); strings.Count(home, "data-need=") != 1 {
 		t.Fatalf("a result that awaits is not listed once: %s", home)
 	}

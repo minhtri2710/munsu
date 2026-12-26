@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect, openHome, mark } from "../fixtures.js";
-import { tab } from "../workspace.js";
+import { openPage, tab } from "../workspace.js";
 
 // A request the service worker sees is not one a route here can answer.
 test.use({ serviceWorkers: "block" });
@@ -259,12 +259,12 @@ test("seats, hidden and closed tabs keep apart", async ({ page, rig }) => {
   for (const id of [a, b]) rig.munsu("stop", id, "--discard");
 });
 
-test("a refused draft shows in the editor that sent it", async ({ page, rig, allowed }) => {
+test("a refused draft shows in the editor that sent it", async ({ page, rig, allowed }, info) => {
   const dir = path.join(rig.munsuHome, "formulas");
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.writeFileSync(path.join(dir, "twice.yaml"), "name: twice\nsteps:\n  - {id: one, brief: \"\\n\\nTwo lines down.\"}\n", { mode: 0o600 });
   await openHome(page, rig);
-  await page.getByRole("navigation", { name: "Workbench" }).getByRole("button", { name: "Workflows" }).click();
+  await openPage(page, info, "Workflows");
   await tab(page).getByRole("link", { name: "New workflow" }).click();
   await expect(tab(page).locator("[id$=__wf-name]")).toBeVisible();
   await page.getByRole("tab", { name: "Workflows" }).click();

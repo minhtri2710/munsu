@@ -1,5 +1,7 @@
 /* The chat with the lead agent, over the seat conversation's and the composer's own rules. */
-.doing { flex: none; margin: 0 8px; border-bottom: 1px solid var(--line); font-size: 12.5px; color: var(--text-2); }
+.chat-head { display: flex; flex: none; align-items: flex-start; gap: 8px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.chat-head > .chip { flex: none; margin-top: 5px; }
+.doing { flex: 1; min-width: 0; font-size: 12.5px; color: var(--text-2); }
 .doing > summary { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 6px; border-radius: 8px; cursor: pointer; list-style: none; }
 .doing > summary > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doing dl { max-height: 40cqh; overflow: auto; padding: 0 10px 8px 26px; }
@@ -21,6 +23,7 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chats .nav > .muted { flex: none; }
 @media (max-width: 759px), (pointer: coarse) {
   .doing > summary, .chats .nav { min-height: 44px; }
+  .chat-head > .chip { margin-top: 12px; }
   .pick select { min-height: 44px; font-size: 16px; }
 }
 
@@ -50,6 +53,7 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .card .plan-steps { display: grid; gap: 2px; margin: 0; padding-left: 20px; white-space: normal; }
 .plan-steps summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 28px; padding: 2px 6px; border-radius: 8px; cursor: pointer; list-style: none; }
 .plan-steps details > p { padding: 0 6px; }
+.plan-steps li::marker { font-size: 13px; }
 .meta-line { overflow-wrap: anywhere; font-size: 12px; }
 .card .files-changed { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; white-space: normal; }
 .files-changed li { display: flex; justify-content: space-between; gap: 10px; }

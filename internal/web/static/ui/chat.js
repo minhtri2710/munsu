@@ -8,7 +8,7 @@ import { readDraft, writeDraft } from "./drafts.js";
 import { Markdown } from "./markdown.js";
 import { NoProject } from "./shell-dialogs.js";
 import { WorkView, PlanCard, ResultCard, cardsOf } from "./work.js";
-import { NEW_CHAT, chatURL, is, open, toHub, ws } from "./shell-state.js";
+import { NEW_CHAT, change, chatURL, is, open, toHub, ws } from "./shell-state.js";
 
 const urlOf = (id, verb) => "/ui/chats/" + encodeURIComponent(id) + "/" + verb;
 const chatName = (c) => c.title || "New chat";
@@ -67,11 +67,11 @@ function Ask({ id, d }) {
 const doing = (st) => st.dialogs.length ? "Waiting for your answer" : st.doing ? st.doing : st.tools.length ? "Running " + st.tools.at(-1) : st.text ? "Writing a reply" : st.thinking ? "Thinking" : st.busy ? "Working"
   : st.closed ? "Closed" : st.err || st.turn === "failed" || st.turn === "cut" ? "Stopped by a failure" : st.turn ? "Done, waiting for you" : "Ready for your first message";
 
-// Status is that line, which opens to the details behind it.
-function Status({ st, needs }) {
+// Status is that line, which opens to the details behind it. going is whether work it started goes on.
+function Status({ st, needs, going }) {
   const waits = st.steer.length + st.queued.length, mine = needs > 0 && !st.busy && !st.dialogs.length && !st.closed, tone = st.dialogs.length || mine ? "warn" : st.busy ? "run" : st.err || st.turn === "failed" || st.turn === "cut" ? "bad" : "quiet";
   const rows = [["Project", st.project], ["Works in", st.dir], ["Harness", st.harness], ["Process", st.on ? "runs" : "starts with your next message"], ["Runs now", st.tools.join("\n")], ["Waiting messages", waits ? String(waits) : ""]];
-  return html`<details class="doing"><summary><${Icon} name="chev" /><span class=${"led " + tone + (st.busy ? " live" : "")}></span><span role="status">${mine ? (needs === 1 ? "1 thing waits on you" : needs + " things wait on you") : doing(st)}</span></summary>
+  return html`<details class="doing"><summary><${Icon} name="chev" /><span class=${"led " + tone + (st.busy ? " live" : "")}></span><span role="status">${mine ? (needs === 1 ? "1 thing waits on you" : needs + " things wait on you") : going && !st.busy && st.turn === "done" && !st.err ? "Done for now, its work goes on" : doing(st)}</span></summary>
     <dl class="kv">${rows.filter(([, v]) => v).map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl></details>`;
 }
 
@@ -101,6 +101,12 @@ export function Chat({ id, visible }) {
   const [steer, setSteer] = useState(false), [busy, setBusy] = useState(false), [said, say] = useState(null), alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
   const type = (v) => { setText(v); writeDraft(principal, id, "chat", v); };
+  // The list comes later than the chat itself, which has its name from its first message on.
+  const live = (v) => {
+    setSt(v);
+    const list = ws.chats?.chats, c = list?.find((x) => x.id === id);
+    if (list && c?.title !== v.title) change(() => { ws.chats = { ...ws.chats, chats: c ? list.map((x) => x === c ? { ...x, title: v.title } : x) : [v, ...list] }; });
+  };
   const back = (list) => type([...list, readDraft(principal, id, "chat")].filter((t) => t.trim()).join("\n\n"));
   const post = async (verb, json = {}) => {
     setBusy(true);
@@ -133,16 +139,19 @@ export function Chat({ id, visible }) {
   };
   const toTerminal = (line) => openDialog("Go on in a terminal", () => html`<p>The chat is closed here, and its agent has ended. Run this to go on with the same conversation:</p><pre class="wrap copy" tabindex="0">${line}</pre>
     <div class="actions"><${Btn} kind="primary" data-autofocus onClick=${() => navigator.clipboard.writeText(line).then(() => toast("Copied."), () => toast("The browser did not allow the copy; select the line instead."))}>Copy<//></div>`);
+  // toCard brings the first card that waits into view, which may have arisen long ago.
+  const view = useRef(null), waits = work?.plans?.some((p) => p.state === "waiting") || work?.results?.some((r) => !r.approved);
+  const toCard = () => { const card = view.current.querySelector(".log .card.warn-edge"); card?.scrollIntoView({ block: "center" }); card?.querySelector("button")?.focus({ preventScroll: true }); };
+  const going = work?.runs?.some((r) => r.state === "running") || ws.tree?.runs?.some((r) => r.chat === id && r.live);
   const menu = (e) => openMenu(e.currentTarget, "Chat actions", [
     { label: "New chat", run: () => open(NEW_CHAT) },
     st.closed ? { label: "Open it here again", run: () => post("reopen") } : { label: "Close and go on in a terminal", run: away }]);
-  return html`<div class="view chat-view">
-    <div class="view-head">${st && html`<${Mark} kind=${st.harness} state=${markOf({ ...st, needs: work?.needs })} /><span class="path">${chatName(st)}</span><${Chip}>${st.project}<//><span class="spacer"></span><span class="meta">${st.harness}</span>
+  return html`<div class="view chat-view" ref=${view}>
+    <div class="chat-head">${st && html`<${Status} st=${st} needs=${work?.needs || 0} going=${going} />${waits && !st.closed && html`<${Btn} kind="sm" onClick=${toCard}>Show it<//>`}<${Chip}>${st.project}<//>
       <${IconBtn} icon="more" label="Chat actions" aria-haspopup="menu" onClick=${menu} />`}</div>
-    ${st && html`<${Status} st=${st} needs=${work?.needs || 0} />`}
     <div class="chat-mid">${st && html`<${WorkView} chat=${id} work=${work} />`}<div class="chat-main">
     <${Talk} id=${"chat " + id} visible=${visible} label="Chat with your lead agent" name="Agent" live=${!!st?.busy} own=${(i) => i.type === "user"}
-      params=${{ kind: "chat", task: id }} on=${{ live: setSt }} over=${() => { setSt(null); setWork(null); }} earlier=${(at) => urlOf(id, "conversation") + "?" + new URLSearchParams({ before: at })}
+      params=${{ kind: "chat", task: id }} on=${{ live }} over=${() => { setSt(null); setWork(null); }} earlier=${(at) => urlOf(id, "conversation") + "?" + new URLSearchParams({ before: at })}
       cards=${cardsOf(st && work)} draw=${(c) => c.plan ? html`<${PlanCard} chat=${id} plan=${c.plan} closed=${st?.closed} />` : c.result ? html`<${ResultCard} chat=${id} result=${c.result} />` : html`<p class="muted mark-line">${c.text}</p>`} empty=${st && !st.taken && !st.busy && html`<${Empty} title="Nothing said yet"><p>Say what you want done. The agent starts with your first message.</p><//>`}>
       ${st && html`<${Now} st=${st} back=${back} />`}<//>
     <div class="composer-wrap">

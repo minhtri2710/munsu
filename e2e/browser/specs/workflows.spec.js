@@ -138,6 +138,12 @@ test("a settled run awaits the one approval of its result", async ({ page, rig }
   await checkView(page, info, "workflow-result");
   // The overview lists it among what waits on the Human, and leads there.
   await openPage(page, info, "Overview");
+  if (info.project.name === "desktop") {
+    // So does the navigation, by itself.
+    await page.getByRole("group", { name: "Waiting on you" }).getByRole("button", { name: /^Result of wfresult/ }).click();
+    await expect(page).toHaveURL((u) => u.pathname === "/workflows/" + run.id);
+    await openPage(page, info, "Overview");
+  }
   const waits = tab(page).locator(`[data-need="${run.id}"]`);
   await expect(waits).toContainText("the run's result awaits your approval");
   await checkView(page, info, "overview-result");
@@ -235,6 +241,10 @@ steps:
   rig.munsu("restart", build + "/soldier-1");
   await expect(row).toHaveAttribute("data-state", "done", { timeout: 60_000 });
   await expect(need).toHaveCount(0);
+  // Its result would wait on the Human in every later spec.
+  const status = () => rig.json("formula", "status", run.id);
+  await rig.waitFor("the run's result", 30_000, () => status().state === "awaiting");
+  rig.munsu("formula", "accept", run.id, "--sha", status().head);
 });
 
 test("a hand-in munsu repairs needs nobody until its repairs are used up", async ({ page, rig }, info) => {

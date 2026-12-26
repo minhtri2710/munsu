@@ -154,8 +154,8 @@ dialog.palette .dlg-head { display: none; }
 .pal input:focus-visible { outline: 0; }
 .pal ul { list-style: none; max-height: min(440px, 60vh); overflow-y: auto; margin-top: 6px; }
 .pal li { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 12px; border-radius: 12px; cursor: pointer; font-size: 13.5px; }
-.pal li > span:not(.mark) { white-space: nowrap; }
-.pal li small { margin-left: auto; color: var(--text-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pal li > span:not(.mark) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pal li small { flex: none; max-width: 45%; margin-left: auto; color: var(--text-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pal li[aria-selected=true], .pal li[role=option]:hover { background: var(--sel); }
 .pal li.group { min-height: 28px; cursor: default; font-size: 12px; font-weight: 600; color: var(--text-3); }
 .kv div { display: grid; grid-template-columns: 100px 1fr; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }

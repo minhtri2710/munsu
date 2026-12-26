@@ -6,7 +6,7 @@ import { isPinned, onPins, pins } from "./pins.js";
 import { chatName, markOf, saysOf } from "./chat.js";
 import { NEW_CHAT, chatURL, idOf, nameOf, ws, is, PAGES, active, change, firstOf, open, taskURL } from "./shell-state.js";
 import { keyOf } from "./layout.js";
-import { NoProject, newTask, palette, seatItems, taskItems, taskState } from "./shell-dialogs.js";
+import { NoProject, OTHER, newTask, others, palette, seatItems, taskItems, taskState } from "./shell-dialogs.js";
 
 const isDone = (r) => r.lane === "ready" || r.lane === "delivered";
 const FILTERS = [["all", "All", () => true], ["needs", "Needs you", (r) => r.needs.length > 0], ["run", "In progress", (r) => r.live && !isDone(r)], ["done", "Done", isDone]];
@@ -21,12 +21,25 @@ const inProject = (r) => !ws.project || r.project === ws.project;
 // waiting is the runs that wait on the Human, those with a seat that waits first.
 const stuck = (r) => r.seats.some((s) => s.state === "waiting" || s.attention);
 export const waiting = () => runsOf().filter((r) => r.needs.length).sort((a, b) => stuck(b) - stuck(a));
-// needing is how much waits on the Human: the runs, and of an open chat its question and what it counts
-// itself, its own runs among them.
+// apart is what waits on the Human in no open chat, which says so itself: runs, and results to approve.
+const openChats = () => (ws.chats?.chats || []).filter((c) => !c.closed);
+function apart() {
+  const of = new Set(openChats().map((c) => c.id)), own = (r) => !of.has(r.chat);
+  return { runs: waiting().filter(own), results: (ws.tree?.results || []).filter(own) };
+}
+// needing is how much waits on the Human, an open chat's question and what it counts itself among it.
 export function needing() {
-  const chats = (ws.chats?.chats || []).filter((c) => !c.closed), of = new Set(chats.map((c) => c.id));
-  const runs = waiting().filter((r) => !of.has(r.chat)).length, own = chats.reduce((n, c) => n + c.needs + (c.asks ? 1 : 0), 0);
-  return { n: runs + own, what: own ? "thing" : "task" };
+  const { runs, results } = apart(), own = openChats().reduce((n, c) => n + c.needs + (c.asks ? 1 : 0), 0);
+  return { n: runs.length + results.length + own, what: own || results.length ? "thing" : "task" };
+}
+
+// Waits is apart as a group of buttons, each to what waits: rows on a desktop, a strip on a phone.
+function Waits({ phone }) {
+  const { runs, results } = apart(), cls = phone ? "btn" : "nav", mine = phone ? runs.filter(inProject) : runs;
+  if (!mine.length && !results.length) return null;
+  return html`<div class=${phone ? "chips strip" : "waits-on"} role="group" aria-label="Waiting on you">${!phone && html`<p class="side-label">Waiting on you</p>`}
+    ${mine.map((r) => html`<button type="button" class=${cls} key=${r.id} title=${idOf(r) + ": " + r.needs[0]} onClick=${() => open(firstOf(r))}><${Mark} kind="task" state=${taskState(r)} /><span class="name"><${Name} text=${nameOf(r)} /></span></button>`)}
+    ${results.map((r) => html`<button type="button" class=${cls} key=${r.id} title=${r.text} onClick=${() => open(r.href)}><${Icon} name="branch" /><span class="name">Result of ${r.name}</span></button>`)}</div>`;
 }
 
 function Filters() {
@@ -172,7 +185,8 @@ const CHATS = 5;
 function Chats() {
   const list = ws.chats?.chats;
   if (!list) return null;
-  const at = active().path, open_ = list.filter((c) => !c.closed), top = open_.filter((c, i) => i < CHATS || c.asks || c.needs || chatURL(c.id) === at);
+  // Over a phone's list no tab is on screen.
+  const at = ws.hub ? "" : active().path, open_ = list.filter((c) => !c.closed), top = open_.filter((c, i) => i < CHATS || c.asks || c.needs || chatURL(c.id) === at);
   return html`<div class="chats" role="group" aria-label="Chats">
     <button type="button" class="nav" aria-current=${at === NEW_CHAT ? "page" : null} onClick=${() => open(NEW_CHAT)}><${Icon} name="plus" /><span>New chat</span></button>
     ${top.map((c) => html`<button type="button" class="nav" key=${c.id} aria-current=${at === chatURL(c.id) ? "page" : null} onClick=${() => open(chatURL(c.id))} title=${chatName(c) + " · " + c.project}>
@@ -187,21 +201,19 @@ const bare = () => !ws.tree.projects.length && !ws.tree.runs.length && !ws.tree.
 const Body = ({ children }) => !ws.tree ? html`<p class="muted tree-wait" role="status">Reading the tasks…</p>` : ws.tree.error ? html`<${Outcome} data=${{ kind: "error", title: ws.tree.error, step: "munsu doctor names what is wrong" }} />` : bare() ? html`<${NoProject} />` : children;
 
 export function Side() {
-  const at = active().path.split(/[?#]/)[0], cur = (p) => (at === p ? "page" : null);
-  const nav = (p, n) => html`<button type="button" class="nav" aria-current=${cur(p)} onClick=${() => open(p)}><${Icon} name=${PAGES[p][1]} /><span>${PAGES[p][0]}</span>${n ? html`<span class="count">${n}</span>` : null}</button>`;
+  const at = active().path.split(/[?#]/)[0];
   return html`<nav id="side" aria-label="Workbench">
     <div class="side-head"><${Brand} />
       <${IconBtn} icon="back" label="Back" onClick=${() => history.back()} /><${IconBtn} icon="chev" label="Forward" onClick=${() => history.forward()} />
       <${IconBtn} icon="search" label="Go to (Ctrl K)" onClick=${() => palette()} /><${IconBtn} icon="side" label="Hide the tree" onClick=${() => change(() => { ws.side = false; })} /></div>
-    <${Chats} />
+    <${Chats} /><${Waits} />
     <input type="search" id="tree-filter" class="filter" placeholder="Filter tasks and agents…  /" aria-label="Filter tasks and agents" autocomplete="off" autocapitalize="off" spellcheck=${false} value=${ws.query} onInput=${(e) => change(() => { ws.query = e.target.value; })} />
     <button type="button" class="nav" onClick=${() => newTask()}><${Icon} name="plus" /><span>New task</span></button>
     <${Filters} />
     <p class="side-label">Projects</p>
     <${Body}><${Tree} /><//>
     <${Notes} />
-    <div class="side-foot">${nav("/tasks")}${nav("/inbox", ws.tree?.inbox)}${nav("/workflows", ws.tree?.awaiting)}
-      <div class="foot-row">${["/schedules", "/activity", "/cost", "/devices", "/settings"].map((p) => html`<${IconBtn} icon=${PAGES[p][1]} label=${PAGES[p][0]} aria-current=${cur(p)} onClick=${() => open(p)} />`)}<${Status} /></div></div>
+    <div class="side-foot"><button type="button" class="nav" aria-haspopup="menu" aria-current=${OTHER.includes(at) ? "page" : null} onClick=${(e) => others(e.currentTarget)}><${Icon} name="more" /><span>Other</span></button><${Status} /></div>
   </nav>`;
 }
 
@@ -217,15 +229,15 @@ function Card({ run, kids }) {
 
 // Hub is a phone's first screen: the projects, what waits, the filters and a card for each task.
 export function Hub() {
-  const need = waiting().filter(inProject), shown = runsOf().filter((r) => inProject(r) && test(ws.filter)(r) && matches(r)), old = stoppedOf().filter(inProject);
+  const shown = runsOf().filter((r) => inProject(r) && test(ws.filter)(r) && matches(r)), old = stoppedOf().filter(inProject);
   const kids = (tag) => shown.filter((r) => r.parent === tag), has = new Set(shown.flatMap((r) => r.seats.map((s) => r.id + "/" + s.name)));
   const scope = (label, value) => ({ label, checked: ws.project === value, run: () => change(() => { ws.project = value; }) });
   usePins();
   const top = shown.filter((r) => !has.has(r.parent) || r.parent.split("/")[0] === r.id).sort((a, b) => isPinned("task " + b.id) - isPinned("task " + a.id));
   return html`<nav id="side" aria-label="Workbench">
     <div class="hub-head"><div class="pill-bar"><button type="button" class="brand" aria-haspopup="menu" onClick=${(e) => openMenu(e.currentTarget, "Project", [scope("All projects", ""), ...(ws.tree?.projects || []).map((p) => scope(p, p))])}>${ws.project || "All projects"}<${Icon} name="down" /></button></div>
-      <div class="pill-bar"><${IconBtn} icon="search" label="Go to" onClick=${() => palette()} /><${IconBtn} icon="gear" label="Settings" onClick=${() => open("/settings")} /></div></div>
-    ${need.length > 0 && html`<div class="chips strip" role="group" aria-label="Waiting on you">${need.map((r) => html`<${Btn} key=${r.id} onClick=${() => open(firstOf(r))}><${Mark} kind="task" state=${taskState(r)} /><span title=${idOf(r)}><${Name} text=${nameOf(r)} /></span><//>`)}</div>`}
+      <div class="pill-bar"><${IconBtn} icon="search" label="Go to" onClick=${() => palette()} /></div></div>
+    <${Waits} phone />
     <${Chats} />
     <${Filters} /><${Notes} />
     <p class="p-label">Tasks</p>

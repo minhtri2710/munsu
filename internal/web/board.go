@@ -198,7 +198,14 @@ type boardView struct {
 }
 
 // resultNeed is a run whose result awaits approval, and the way to it.
-type resultNeed struct{ ID, Name, Href, Text string }
+type resultNeed struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Href string `json:"href"`
+	Text string `json:"text"`
+	// Chat is the chat whose agent leads the run, "" for none.
+	Chat string `json:"chat"`
+}
 
 // ArchiveHref is the overview at archive offset off.
 func (v boardView) ArchiveHref(off int) string {
