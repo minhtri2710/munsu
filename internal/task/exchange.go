@@ -399,7 +399,9 @@ func Traces(dir taskdir.Dir, ids []string) ([]ExchangeTrace, error) {
 		}
 		out = append(out, xt)
 	}
-	// Opened is to the second, so the id orders a tie.
-	slices.SortFunc(out, func(a, b ExchangeTrace) int { return cmp.Or(a.Opened.Compare(b.Opened), cmp.Compare(a.ID, b.ID)) })
+	// Opened is to the second, so in a tie the depth puts a parent before its child, then the id.
+	slices.SortFunc(out, func(a, b ExchangeTrace) int {
+		return cmp.Or(a.Opened.Compare(b.Opened), cmp.Compare(a.Depth, b.Depth), cmp.Compare(a.ID, b.ID))
+	})
 	return out, nil
 }

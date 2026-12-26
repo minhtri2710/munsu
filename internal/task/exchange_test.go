@@ -288,4 +288,14 @@ func TestTraceExchange(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a child of its parent's second whose id sorts first", func(t *testing.T) {
+		dir := taskdir.Dir(t.TempDir())
+		child, parent := "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+		noErr(t, dir.OpenExchange(taskdir.Exchange{ID: parent, Opened: opened}))
+		noErr(t, dir.OpenExchange(taskdir.Exchange{ID: child, Root: parent, Parent: parent, Depth: 1, Opened: opened}))
+		xs, err := Traces(dir, []string{child, parent})
+		if err != nil || len(xs) != 2 || xs[0].ID != parent || xs[1].ID != child {
+			t.Fatalf("traced %+v: %v, want the parent, then its child", xs, err)
+		}
+	})
 }
