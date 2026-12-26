@@ -54,6 +54,9 @@ func TestTell(t *testing.T) {
 		m.want("b", StateHeld, "uncommitted changes")
 		held := "step b held, attempt 1 at " + sha
 		m.wantTold(held)
+		if at := m.run().ResultTold(); !at.IsZero() {
+			t.Fatalf("a run with no result was told of one at %s", at)
+		}
 		_, err := Retry(m.e, m.id, "b", "", "")
 		noErr(t, err)
 		m.wantTold(held, held)
@@ -65,7 +68,14 @@ func TestTell(t *testing.T) {
 		m.pump()
 		m.deliver("b", "b.txt", "b\n")
 		m.wantTold(held, held, "step b failed, attempt 1\nthe run ended failed", "the run is awaiting your approval of "+m.tip())
+		at := m.run().ResultTold()
+		if at.IsZero() {
+			t.Fatal("a result that was told has no time")
+		}
 		noErr(t, m.approve(m.e, m.tip()))
+		if now := m.run().ResultTold(); !now.Equal(at) {
+			t.Fatalf("the approval moved the result from %s to %s", at, now)
+		}
 		if got := m.told(); len(got) != 4 {
 			t.Fatalf("told of the lead's own approval: %q", got)
 		}

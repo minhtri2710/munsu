@@ -81,8 +81,9 @@ var layers = map[string][]string{
 	// proc) and gives a page no pane host when config.yaml does not load (pane). It checks paired
 	// devices and mints pairing codes (device), shown as a QR code (qr). It runs workflows and records decisions
 	// (formula), and uses the same locked schedule operations as the CLI (schedule). It asks the
-	// owner of the lead agents' processes to pass a message on (chat), and starts none itself.
-	"internal/web": {"internal/beat", "internal/chat", "internal/device", "internal/formula", "internal/pane", "internal/proc", "internal/qr", "internal/refusal", "internal/schedule", "internal/snapshot",
+	// owner of the lead agents' processes to pass a message on (chat), and starts none itself. It
+	// shows the plans a chat's agent proposed and records the Human's answer to one (plan).
+	"internal/web": {"internal/beat", "internal/chat", "internal/device", "internal/formula", "internal/pane", "internal/plan", "internal/proc", "internal/qr", "internal/refusal", "internal/schedule", "internal/snapshot",
 		"internal/store", "internal/task", "internal/taskdir"},
 	// The watcher advances formula runs, as it runs schedules, before it dispatches the queue.
 	"internal/watch": {"internal/beat", "internal/config", "internal/esc", "internal/formula", "internal/harness", "internal/layout", "internal/pane",

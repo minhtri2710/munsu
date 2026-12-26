@@ -23,3 +23,38 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
   .doing > summary, .chats .nav { min-height: 44px; }
   .pick select { min-height: 44px; font-size: 16px; }
 }
+
+/* What the chat's agent proposed and started: the work beside the conversation where the pane is wide,
+   over it where it is not. */
+.chat-mid { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.chat-main { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.work-view { flex: none; margin: 0 8px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.work-view .nav { min-width: 0; }
+.work-view .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.work-view .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-head { width: 100%; }
+.work-list { display: grid; gap: 10px; max-height: 38cqh; overflow: auto; padding: 4px 0 10px; }
+.work-run { display: grid; gap: 4px; min-width: 0; }
+.work-run ul { display: grid; gap: 4px; margin: 0; padding: 0 0 0 10px; list-style: none; border-left: 1px solid var(--line-2); }
+.work-run li { min-width: 0; }
+.work-run p { padding: 0 10px; overflow-wrap: anywhere; }
+.work-step, .work-agent { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 28px; }
+.work-step > .nav, .work-agent > .nav { flex: 1; }
+@container (min-width: 860px) {
+  .chat-mid { flex-direction: row-reverse; }
+  .work-view.open { display: flex; flex-direction: column; width: 290px; min-height: 0; margin: 0; padding: 6px 8px; border-bottom: 0; border-left: 1px solid var(--line); }
+  .work-view:not(.open) { width: auto; margin: 0; padding: 6px 8px; border-bottom: 0; }
+  .work-view.open .work-list { flex: 1; align-content: start; max-height: none; min-height: 0; }
+}
+.goal { font-size: 15px; font-weight: 500; color: var(--strong); white-space: pre-wrap; }
+.card .plan-steps { display: grid; gap: 2px; margin: 0; padding-left: 20px; white-space: normal; }
+.plan-steps summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 28px; padding: 2px 6px; border-radius: 8px; cursor: pointer; list-style: none; }
+.plan-steps details > p { padding: 0 6px; }
+.meta-line { overflow-wrap: anywhere; font-size: 12px; }
+.card .files-changed { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; white-space: normal; }
+.files-changed li { display: flex; justify-content: space-between; gap: 10px; }
+.files-changed code { min-width: 0; overflow-wrap: anywhere; }
+.files-changed span { flex: none; }
+@media (max-width: 759px), (pointer: coarse) {
+  .plan-steps summary, .work-view .nav { min-height: 44px; }
+}

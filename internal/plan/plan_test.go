@@ -231,3 +231,68 @@ func TestWrite(t *testing.T) {
 	_, err = Write(e, over)
 	want(t, err, "")
 }
+
+// TestProposals: what the agent of a chat writes is kept with the chat, each revision as it was, and
+// its state follows the plan's file and its run. A plan nobody's chat wrote is in none.
+func TestProposals(t *testing.T) {
+	e := env(t)
+	h, chat := e.Home, task.NewUUID()
+	req := Request{ID: task.NewUUID(), Project: "app", Goal: "ship it", Text: []byte("steps: [{id: a, brief: x}]\n")}
+	other := req
+	other.ID = task.NewUUID()
+	_, err := Write(e, other)
+	want(t, err, "")
+	e.Chat = chat
+	states := func(wants ...string) []Proposal {
+		t.Helper()
+		ps, err := Proposals(h, chat)
+		want(t, err, "")
+		var got []string
+		for _, p := range ps {
+			st, err := p.State(h)
+			want(t, err, "")
+			got = append(got, st)
+		}
+		if strings.Join(got, " ") != strings.Join(wants, " ") {
+			t.Fatalf("states %q, want %q", got, wants)
+		}
+		return ps
+	}
+	states()
+	d, err := Write(e, req)
+	want(t, err, "")
+	p := states(Waiting)[0]
+	p.Decided, p.Why = p.At, "too big"
+	want(t, Record(h, chat, p), "")
+	// The same write again keeps the answer.
+	_, err = Write(e, req)
+	want(t, err, "")
+	states(Declined)
+
+	req.Name, req.Digest, req.Text = d.Name, d.Digest, []byte("steps: [{id: a, brief: y}]\n")
+	d, err = Write(e, req)
+	want(t, err, "")
+	p = states(Replaced, Waiting)[1]
+	p.Decided, p.Yes = p.At, true
+	want(t, Record(h, chat, p), "")
+	states(Replaced, Approved)
+
+	// Another hand changes the file: what it holds now is asked for anew.
+	file := h.Formulas(d.Name + ".yaml")
+	was, err := os.ReadFile(file)
+	want(t, err, "")
+	want(t, os.WriteFile(file, []byte(strings.Replace(string(was), "brief: \"y\"", "brief: \"z\"", 1)+"# mine\n"), 0o600), "")
+	states(Replaced, Replaced, Waiting)
+	want(t, os.WriteFile(file, was, 0o600), "")
+
+	want(t, os.MkdirAll(h.FormulaRuns(d.Plan.ID), 0o700), "")
+	want(t, store.WriteYAML(h.FormulaRuns(d.Plan.ID, "run.yaml"), formula.Run{ID: d.Plan.ID, Digest: d.Digest}), "")
+	states(Replaced, Ran)
+	want(t, os.RemoveAll(h.FormulaRuns(d.Plan.ID)), "")
+	want(t, os.Remove(file), "")
+	states(Removed, Removed)
+	want(t, os.WriteFile(h.Chats(chat, "plans", "plan-x.yaml"), []byte("digest: x\n"), 0o600), "")
+	if ps, err := Proposals(h, chat); err == nil || len(ps) != 2 {
+		t.Fatalf("a broken record: %d proposals, %v", len(ps), err)
+	}
+}

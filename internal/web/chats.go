@@ -40,6 +40,8 @@ type chatView struct {
 	Why  string `json:"why"`
 	// Asks is whether the agent waits on an answer.
 	Asks bool `json:"asks"`
+	// Needs counts the plans, results and tasks of it that wait on the Human.
+	Needs int `json:"needs"`
 }
 
 // chatLive is what the page shows beside the conversation: what its process does now.
@@ -159,7 +161,11 @@ func (s *server) openChats(_ context.Context, p who, _ channel) (feed, *notice) 
 			l.Chats = []chatView{}
 			for _, c := range cs[:min(len(cs), chatsShown)] {
 				st, _, _ := s.cfg.Chats.State(c.ID)
-				l.Chats = append(l.Chats, viewOf(c, st))
+				v := viewOf(c, st)
+				if c.Closed.IsZero() {
+					v.Needs = s.workOf(c).Needs
+				}
+				l.Chats = append(l.Chats, v)
 			}
 			if !slices.Equal(shown, l.Chats) || shown == nil {
 				if !send("chats", l) {
@@ -327,6 +333,8 @@ func (s *server) chatAct(w http.ResponseWriter, r *http.Request) {
 		Option *int
 		Yes    bool
 		Cancel bool
+		// Digest names the plan that Yes is for, and Why is the reason of a no.
+		Digest, Why string
 	}
 	if !chatIn(w, r, &in) {
 		return
@@ -351,6 +359,8 @@ func (s *server) chatAct(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		err = m.Answer(id, in.Dialog, chat.Answer{Value: in.Value, Yes: in.Yes, Cancel: in.Cancel})
+	case "plan":
+		err = s.decidePlan(ctx, id, in.Digest, in.Yes, strings.TrimSpace(in.Why))
 	case "close":
 		out["resume"], err = m.Close(id)
 	case "reopen":

@@ -21,6 +21,13 @@ const inProject = (r) => !ws.project || r.project === ws.project;
 // waiting is the runs that wait on the Human, those with a seat that waits first.
 const stuck = (r) => r.seats.some((s) => s.state === "waiting" || s.attention);
 export const waiting = () => runsOf().filter((r) => r.needs.length).sort((a, b) => stuck(b) - stuck(a));
+// needing is how much waits on the Human: the runs, and of an open chat its question and what it counts
+// itself, its own runs among them.
+export function needing() {
+  const chats = (ws.chats?.chats || []).filter((c) => !c.closed), of = new Set(chats.map((c) => c.id));
+  const runs = waiting().filter((r) => !of.has(r.chat)).length, own = chats.reduce((n, c) => n + c.needs + (c.asks ? 1 : 0), 0);
+  return { n: runs + own, what: own ? "thing" : "task" };
+}
 
 function Filters() {
   const runs = runsOf().filter(inProject), old = (ws.tree?.stopped || []).filter(inProject).length;
@@ -165,11 +172,11 @@ const CHATS = 5;
 function Chats() {
   const list = ws.chats?.chats;
   if (!list) return null;
-  const at = active().path, open_ = list.filter((c) => !c.closed), top = open_.filter((c, i) => i < CHATS || chatURL(c.id) === at);
+  const at = active().path, open_ = list.filter((c) => !c.closed), top = open_.filter((c, i) => i < CHATS || c.asks || c.needs || chatURL(c.id) === at);
   return html`<div class="chats" role="group" aria-label="Chats">
     <button type="button" class="nav" aria-current=${at === NEW_CHAT ? "page" : null} onClick=${() => open(NEW_CHAT)}><${Icon} name="plus" /><span>New chat</span></button>
     ${top.map((c) => html`<button type="button" class="nav" key=${c.id} aria-current=${at === chatURL(c.id) ? "page" : null} onClick=${() => open(chatURL(c.id))} title=${chatName(c) + " · " + c.project}>
-      <${Mark} kind=${c.harness} state=${markOf(c)} /><span class="name">${chatName(c)}</span><span class=${c.asks ? "chip warn" : "muted"}>${saysOf(c)}</span></button>`)}</div>`;
+      <${Mark} kind=${c.harness} state=${markOf(c)} /><span class="name">${chatName(c)}</span><span class=${c.asks || c.needs ? "chip warn" : "muted"}>${saysOf(c)}</span></button>`)}</div>`;
 }
 
 const Brand = () => html`<button type="button" class="brand" aria-label="munsu chat" onClick=${() => open("/")}>

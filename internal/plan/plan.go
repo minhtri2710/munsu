@@ -166,8 +166,19 @@ func offers(e task.Env, project, name string) error {
 }
 
 // Write saves r as a plan and returns it as stored, with its name and digest. A write that was
-// already made returns the stored plan, so a replayed request gets its first answer.
+// already made returns the stored plan, so a replayed request gets its first answer. A plan the
+// agent of a chat writes is a proposal in that chat too.
 func Write(e task.Env, r Request) (formula.Definition, error) {
+	d, err := write(e, r)
+	if err == nil && e.Chat != "" {
+		if err := propose(e.Home, e.Chat, d); err != nil {
+			return d, fmt.Errorf("plan %s is written, but its chat cannot show it: %w", d.Name, err)
+		}
+	}
+	return d, err
+}
+
+func write(e task.Env, r Request) (formula.Definition, error) {
 	var none formula.Definition
 	if err := shown("the goal", r.Goal); err != nil {
 		return none, err

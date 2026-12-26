@@ -85,7 +85,9 @@ type QueueItem struct {
 	Blocked []string   `json:"blocked,omitempty"`
 	// Stuck is an entry that never starts by itself: its start failed, or a prerequisite is proven
 	// unable to complete. One that cannot be read proves nothing.
-	Stuck    bool `json:"stuck,omitempty"`
+	Stuck bool `json:"stuck,omitempty"`
+	// Chat is the chat that leads it, "" for none.
+	Chat     string `json:"-"`
 	terminal bool
 	// full is why it waits for a slot of its run (runFull).
 	full string
@@ -393,7 +395,7 @@ func liveSteps(e Env) (map[string][]string, error) {
 }
 
 func (view *queueView) status(k queuedStart) QueueItem {
-	v := QueueItem{ID: k.ID, Project: k.Project, Workflow: k.Workflow, Harness: k.Harness, State: QueueReady}
+	v := QueueItem{ID: k.ID, Project: k.Project, Workflow: k.Workflow, Harness: k.Harness, Chat: k.Lead.Chat(), State: QueueReady}
 	for _, d := range k.After {
 		v.After = append(v.After, d.ID)
 		if k.NormalStop {

@@ -9,7 +9,7 @@ import { Composer, clearDrafts } from "./composer.js";
 import { Terminal } from "./terminal.js";
 import { Changes, Diff } from "./changes.js";
 import { Page } from "./page.js";
-import { Side, Hub, waiting } from "./shell-tree.js";
+import { Side, Hub, waiting, needing } from "./shell-tree.js";
 import { help, more, newTask, palette, paneItems, seatItems, switcher, taskItems, KEYS } from "./shell-dialogs.js";
 import { NEW_CHAT, homeTabs, ws, media, is, unpinTabs, roomFor, columnsQuery, canAddColumn, idOf, nameOf, active, change, closeTabs, firstOf, focus, go, iconOf, liveRun, moved, moveTab, open, select, split, start, taskURL, titleOf, toHub, toTab } from "./shell-state.js";
 import * as L from "./layout.js";
@@ -250,7 +250,7 @@ function Panel({ run, dock, phone }) {
 function Bar() {
   const at = ws.hub ? "hub" : active().path.split(/[?#]/)[0];
   const item = (label, icon, run, on, n) => html`<button type="button" aria-current=${on ? "page" : null} onClick=${run}><${Icon} name=${icon} /><span>${label}</span>${n ? html`<span class="count">${n}</span>` : null}</button>`;
-  return html`<nav id="bar" aria-label="Sections">${item("Chat", "chat", () => open("/"), at.startsWith("/chats/"), (ws.chats?.chats || []).filter((c) => c.asks).length)}${item("Tasks", "tasks", toHub, at === "hub", waiting().length)}${item("Inbox", "inbox", () => open("/inbox"), at === "/inbox", ws.tree?.inbox)}
+  return html`<nav id="bar" aria-label="Sections">${item("Chat", "chat", () => open("/"), at.startsWith("/chats/"), (ws.chats?.chats || []).filter((c) => !c.closed && (c.asks || c.needs)).length)}${item("Tasks", "tasks", toHub, at === "hub", waiting().length)}${item("Inbox", "inbox", () => open("/inbox"), at === "/inbox", ws.tree?.inbox)}
     <button type="button" class="plus" aria-label="New task" onClick=${() => newTask()}><${Icon} name="plus" /></button>${item("More", "more", more, false)}</nav>`;
 }
 
@@ -292,11 +292,11 @@ function Shell() {
   useEffect(homeTabs);
   const phone = useMedia(media.phone), wide = useMedia(media.split), dock = useMedia(media.dock), at = useShown();
   const panel = ws.panel.open && at.run && !(phone && ws.hub);
-  // How many tasks wait on the Human, said when it rises and not at load.
-  const need = ws.tree && !ws.tree.error ? waiting().length : null, before = useRef(null), [said, say] = useState("");
+  // How much waits on the Human, said when it rises and not at load.
+  const all = needing(), need = ws.tree && !ws.tree.error ? all.n : null, before = useRef(null), [said, say] = useState("");
   useEffect(() => {
     if (need === null) return;
-    say(before.current !== null && need > before.current ? need + (need === 1 ? " task needs you" : " tasks need you") : "");
+    say(before.current !== null && need > before.current ? need + " " + all.what + (need === 1 ? " needs you" : "s need you") : "");
     before.current = need;
   }, [need]);
   useEffect(() => { document.title = (need ? "(" + need + ") " : "") + (phone && ws.hub ? "Tasks" : at.title) + " · munsu"; });

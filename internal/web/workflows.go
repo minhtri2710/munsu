@@ -295,6 +295,7 @@ func (s *server) accept(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, title, back, err, ws)
 		return
 	}
+	s.treeMoved()
 	s.respond(w, r, http.StatusOK, title, back, outcome{Kind: kindDone, Title: "Result approved", Lines: []line{{Subject: short(sha), Text: " is approved; the run page gives the command that merges it"}},
 		Warnings: ws.all(), Link: back, LinkText: "Back to the run"})
 }

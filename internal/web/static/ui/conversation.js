@@ -128,8 +128,8 @@ function resume(held, now) {
 // names it to come back to, earlier the address of the page before a cursor, own whether an item is
 // the Human's own, draw a munsu card, name who answers, more the buttons beside a refusal and empty
 // what shows while nothing was said. over is told why it stopped, or null once it is dropped. The
-// children come after its last entry.
-export function Talk({ id: key, params, on, visible, label, name, live, earlier: before, own, draw, more, empty, over: ended, children }) {
+// children come after its last entry. cards are more cards, which another channel sends, by their time.
+export function Talk({ id: key, params, on, visible, label, name, live, earlier: before, own, draw, more, empty, over: ended, cards: more_ = [], children }) {
   const [page, setPage] = useState(null);
   const [over, setOver] = useState(null);
   const [again, setAgain] = useState(0);
@@ -241,6 +241,8 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
     setPage((p) => p && { ...p, older: res.data.older, items: merge(res.data.items, p.items), cards: byTime(merge(res.data.cards, p.cards)) });
   };
 
+  // A card older than the first entry shown waits for its page.
+  const since = page?.older && Date.parse(page.items.find((i) => i.at)?.at), cards = page ? byTime([...page.cards, ...more_.filter((c) => !(Date.parse(c.at) < since))]) : [];
   let body;
   if (over) {
     body = html`<${Empty} title=${over.why}><p>${over.step}</p><div class="actions"><${Btn} kind="ghost sm" onClick=${() => { setOver(null); setAgain((n) => n + 1); }}>Try again<//>${more}</div><//>`;
@@ -252,8 +254,8 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
       ${page.unavailable
         ? html`<${Empty} title=${page.unavailable.why}><p>${page.unavailable.step}</p>${page.unavailable.terminal && more}<//>`
         : html`<p class="muted redacted">munsu redacts likely credentials here and can miss some.</p>`}
-      ${!page.unavailable && !page.items.length && !page.cards.length && empty}
-      ${rows(page.items, page.cards).map((r) => {
+      ${!page.unavailable && !page.items.length && !cards.length && empty}
+      ${rows(page.items, cards).map((r) => {
         const id = r.steps ? r.steps[0].id : r.card ? r.card.id : r.item.id;
         return html`<div class="entry" key=${id} data-at=${id}>${r.steps ? html`<${Steps} items=${r.steps} folds=${place.folds} waiting=${live && r.steps.at(-1) === page.items.at(-1)} />`
           : r.card ? draw(r.card) : html`<${Said} item=${r.item} name=${name} folds=${place.folds} />`}</div>`;

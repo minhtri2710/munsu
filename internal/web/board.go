@@ -77,6 +77,10 @@ type card struct {
 	// Gate is the required-checks state of Sha, "" when the card has no sha.
 	Gate  task.GateState
 	Seats []seatCard
+	// Chat is the chat whose agent leads it, "" for none. chatReads is whether that chat is open, so
+	// that its agent, not the Human, is woken for the mail to the lead.
+	Chat      string
+	chatReads bool
 	// run is the live run the card is of, nil for a queued start.
 	run *snapshot.Task
 }
@@ -190,6 +194,7 @@ type boardView struct {
 	Results  []resultNeed
 	Names    map[string]string
 	RunsNote string
+	runs     []formula.Listed
 }
 
 // resultNeed is a run whose result awaits approval, and the way to it.
@@ -319,7 +324,7 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 		}
 	}
 	runs, _, runsErr := formula.Runs(e, workflowsShown)
-	v.Names = namesOf(runs)
+	v.Names, v.runs = namesOf(runs), runs
 	repairs := repairsOf(runs)
 	// Said once each: the page draws the watcher's step beside its note, counts the task dirs
 	// that do not load in a notice of its own, and draws stopped runs' mail apart.
@@ -432,7 +437,7 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 }
 
 func queuedCard(k task.QueueItem) card {
-	c := card{ID: k.ID, Project: k.Project, Lane: laneQueued, Queued: true, QState: string(k.State), Tone: "quiet"}
+	c := card{ID: k.ID, Project: k.Project, Lane: laneQueued, Queued: true, QState: string(k.State), Tone: "quiet", Chat: k.Chat}
 	if k.Harness != "" {
 		c.Harnesses = []string{k.Harness}
 	}
@@ -464,6 +469,10 @@ func queuedCard(k task.QueueItem) card {
 // record of this run says that sha is; a record that cannot be read never counts as either.
 func liveCard(e task.Env, t snapshot.Task) card {
 	c := card{ID: t.ID, UUID: t.UUID, Project: t.Project, Layout: t.Layout, Lane: laneRunning, Tone: "quiet", run: &t}
+	if c.Chat = chatOf(t.Lead); c.Chat != "" {
+		ch, err := task.LoadChat(e.Home, c.Chat)
+		c.chatReads = err == nil && ch.Closed.IsZero()
+	}
 	c.lane(e, t)
 	if c.Sha != "" && t.Run != nil && c.Gate == "" {
 		c.Gate = t.Run.Gate(e, c.Sha).State

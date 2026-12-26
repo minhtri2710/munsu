@@ -24,6 +24,14 @@ review_on_demand: true
 watch: {silent_after: 20m, review_timeout: 45m}
 `;
 
+// The layout of a chat's plans: its writer and its reader are headless, so a step ends by itself.
+const planLayoutYAML = `name: planned
+roles:
+  soldier:  {harness: fake, count: 1, access: write, hand_in: true, headless: true, worktree: git-worktree, prompt: soldier.md}
+  reviewer: {harness: fake, count: 1, access: read, headless: true, prompt: reviewer.md}
+limits: {max_seats: 2}
+`;
+
 function sh(file, args, opts = {}) {
   return execFileSync(file, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts });
 }
@@ -249,6 +257,10 @@ ${lead ? `  docs: {path: ${docs}}\n` : ""}`,
     rig.token = crypto.randomBytes(32).toString("hex");
     fs.writeFileSync(path.join(mh, "secrets", "api-token"), rig.token + "\n", { mode: 0o600 });
     rig.munsu("harness", "verify", "fake", "--project", "app");
+    if (lead) {
+      fs.writeFileSync(path.join(mh, "layouts", "planned.yaml"), planLayoutYAML, { mode: 0o600 });
+      rig.munsu("harness", "verify", "fake", "--project", "app", "--layout", "planned", "--headless");
+    }
 
     rig.start("watch", ["watch"]);
     await waitFor("a ready watcher", 30000, () => {

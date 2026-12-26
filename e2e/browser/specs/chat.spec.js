@@ -1,6 +1,8 @@
 // The chat with the Human's lead agent: the page the workbench opens on. It has a rig of its own,
 // whose only serve holds the chats and whose lead is e2e/testdata/fakelead, which does what a
 // message says.
+import fs from "node:fs";
+import path from "node:path";
 import { test, expect, checkView } from "../fixtures.js";
 import { setup } from "../rig.js";
 import { tab } from "../workspace.js";
@@ -149,4 +151,115 @@ test("a chat closes to go on in a terminal, and opens here again", async ({ page
   await say(page, "and now");
   await expect(log(page)).toContainText("you said and now");
   await expect(log(page)).toContainText("you said remember this");
+});
+
+test("a plan is approved in the chat, its work shows beside it, and its result is approved there", async ({ page, allowed }, info) => {
+  const steps = path.join(rig.root, "steps-" + info.project.name + ".yaml"), phone = info.project.name === "phone";
+  const plan = (brief) => fs.writeFileSync(steps, `steps:
+  - {id: build, layout: planned, brief: "soldier: ${brief} > ${info.project.name}.txt && git add -A && git commit -qm work && munsu done -m work"}
+  - {id: polish, needs: [build], layout: planned, brief: "soldier: echo more > more-${info.project.name}.txt && git add -A && git commit -qm more && munsu done -m more"}
+`);
+  plan("echo one");
+  await begin(page, "run munsu plan --project app -m 'Ship <b>it</b>' --file " + steps + " --json");
+  const cards = tab(page).getByRole("region", { name: /^Plan plan-/ });
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText("Ship <b>it</b>");
+  await expect(cards).toContainText("waits for your approval");
+  await expect(cards.locator("li").nth(1)).toContainText("after build · planned");
+  await expect(doing(page)).toContainText("1 thing waits on you");
+  await expect(page).toHaveTitle(/^\(1\) /, { timeout: 15_000 });
+  await checkView(page, info, "chat-plan");
+
+  // The plan changes under the page: a yes to the old one is refused and the new one is shown.
+  const [, name] = /plan (plan-\w+)/i.exec(await cards.getAttribute("aria-label"));
+  const { digest } = JSON.parse(fs.readFileSync(path.join(rig.home, "fakelead.log"), "utf8").split(" ran munsu plan").at(-1).match(/\{[^}]*\}/)[0]);
+  plan("echo two");
+  allowed.push(/status of 409/);
+  await page.route("**/ui/chats/*/plan", async (route) => {
+    rig.munsu("plan", "--project", "app", "-m", "Ship it all", "--file", steps, "--name", name, "--digest", digest);
+    await route.continue();
+  }, { times: 1 });
+  await cards.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(cards.first()).toContainText("no longer the plan you were shown");
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toContainText("replaced");
+  await expect(cards.last()).toContainText("Ship it all");
+  await cards.last().getByRole("button", { name: "Approve", exact: true }).dblclick();
+  await expect(cards.last().locator(".card-head")).toContainText("approved");
+  await expect(cards.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+  await expect(log(page).locator(".msg.you").filter({ hasText: "I approve plan" })).toHaveCount(1);
+  await expect(log(page)).toContainText("you said I approve plan");
+
+  const run = /munsu formula run .* --digest \w+/.exec(await log(page).locator(".msg.you").filter({ hasText: "I approve plan" }).innerText())[0];
+  await say(page, "run " + run + " --json");
+  const work = tab(page).getByRole("complementary", { name: "Work of this chat" });
+  await expect(work).toBeVisible({ timeout: 15_000 });
+  if (phone) await work.getByRole("button", { name: /^Work/ }).click();
+  await expect(work.getByRole("region", { name: "Run Ship it all" })).toContainText("polish");
+  await expect(cards.last().locator(".card-head")).toContainText("has its run");
+  await expect(work.getByRole("button", { name: /^Talk to / }).first()).toBeVisible({ timeout: 60_000 });
+  await checkView(page, info, "chat-work");
+
+  const result = tab(page).getByRole("region", { name: "Result of Ship it all" });
+  await expect(result).toBeVisible({ timeout: 120_000 });
+  await expect(result).toContainText("2 files changed");
+  await expect(result).toContainText("waits for your approval");
+  await expect(result).not.toContainText("merge --no-ff");
+  if (phone) await work.getByRole("button", { name: /^Work/ }).click();
+  await checkView(page, info, "chat-result");
+  await result.getByRole("button", { name: "Approve result" }).click();
+  await expect(result).toContainText("merge --no-ff", { timeout: 15_000 });
+  await expect(result.getByRole("button", { name: "Approve result" })).toHaveCount(0);
+  await expect(work).toHaveCount(0);
+  await checkView(page, info, "chat-result-approved");
+  // The cards stay where they arose.
+  await say(page, "what now");
+  await expect(log(page)).toContainText("you said what now");
+  await page.reload();
+  await expect(log(page).locator(".entry").last()).toContainText("you said what now");
+  await expect(cards).toHaveCount(2);
+  await result.getByRole("button", { name: "See the diff" }).click();
+  await expect(tab(page)).toContainText(info.project.name + ".txt");
+});
+
+test("a plan is declined with a reason", async ({ page }, info) => {
+  const steps = path.join(rig.root, "no-" + info.project.name + ".yaml");
+  fs.writeFileSync(steps, "steps: [{id: a, layout: planned, brief: x}]\n");
+  await begin(page, "run munsu plan --project app -m 'Rewrite it' --file " + steps);
+  const card = tab(page).getByRole("region", { name: /^Plan plan-/ });
+  await card.getByRole("button", { name: "Decline…" }).click();
+  await card.getByRole("textbox", { name: "Why not" }).fill("too big");
+  await checkView(page, info, "chat-plan-decline");
+  await card.getByRole("button", { name: "Decline the plan" }).click();
+  await expect(card.locator(".card-head")).toContainText("declined");
+  await expect(card).toContainText("You said: too big");
+  await expect(log(page)).toContainText("Why: too big");
+  await expect(card.getByRole("button")).toHaveCount(0);
+});
+
+test("an agent of the chat's work is opened, messaged and stopped from beside the chat", async ({ page }, info) => {
+  const id = "side." + info.project.name, work = tab(page).getByRole("complementary", { name: "Work of this chat" });
+  await begin(page, "run munsu start " + id + " --project app -m 'Say hello.'");
+  const chat = page.url(), unfold = async () => {
+    await expect(work).toBeVisible({ timeout: 15_000 });
+    if (info.project.name === "phone") await work.getByRole("button", { name: /^Work/ }).click();
+  };
+  await unfold();
+  await work.getByRole("button", { name: new RegExp("^Talk to soldier-1 of " + id) }).click();
+  await expect(page).toHaveURL(new RegExp("/tasks/" + id + "/seats/soldier-1"));
+  await tab(page).getByRole("textbox", { name: /^Message to/ }).fill("hello from beside");
+  await tab(page).getByRole("button", { name: "Send", exact: true }).click();
+  await expect(tab(page)).toContainText("hello from beside");
+  await expect(tab(page).getByRole("textbox", { name: /^Message to/ })).toHaveValue("");
+
+  await page.goto(chat);
+  await unfold();
+  await work.getByRole("button", { name: "Actions of " + id, exact: true }).click();
+  await page.getByRole("menuitem", { name: "Preview stop…" }).click();
+  const stop = page.getByRole("dialog", { name: "Stop " + id });
+  await stop.getByRole("checkbox").check();
+  await stop.getByRole("button", { name: "Preview" }).click();
+  await stop.getByRole("button", { name: "Stop " + id }).click();
+  await stop.getByRole("button", { name: "Close", exact: true }).last().click();
+  await expect(work).toHaveCount(0, { timeout: 15_000 });
 });

@@ -271,6 +271,25 @@ or sooner when the agent says so. A crash, a limit or a missing login shows with
   up to its last whole word.
 - One serve of a home runs the chats. A second one waits until the first ends.
 
+What the agent proposes and starts shows in the chat as cards, each where it arose. They come from
+munsu's own records, never from what the agent says:
+
+- **A plan** that it wrote with `munsu plan`: the goal, the steps, what each waits for, its layout and brief. **Approve** sends
+  your yes to the agent as a message that names exactly that plan and digest; **Decline…** sends your
+  no, with a reason if you give one. Each version of a plan has a card of its own. An answer to one that
+  changed since is refused, and the new version shows; the same answer twice is sent once.
+- **A result** of a run that awaits your approval: the branch, the commit, the files that changed, what
+  to know before a merge, and **Approve result**, which is `munsu formula accept`. munsu never merges it
+  into your branch; once approved, the card has the command.
+- **Work**, beside the conversation or above it where the window is narrow, has the chat's unfinished
+  runs and live tasks: the state of each step, and the agents, which open their own conversation. It
+  folds, and is not there while there is nothing to show.
+
+A chat with something that waits on you says **needs you** in the list, and counts in the window's
+title. The mail of its tasks does not: the agent is woken for that. A plan's approval is a message, not a lock: the agent has your rights and could run a plan
+without it. Nor does a click on a card prove that a person made it, since any program on this machine
+can send one; see [Who gets in](#who-gets-in).
+
 **A chat is as strong as your shell.** The agent has all your rights on this machine and asks only what
 your own settings make it ask. A paired device therefore sees no chat until you allow paired devices
 in the settings, as for conversations. From then on it can do all that you can in a chat: read them,

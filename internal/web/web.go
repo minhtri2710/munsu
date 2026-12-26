@@ -14,6 +14,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/a-h/templ"
@@ -67,6 +68,8 @@ type server struct {
 	hub    hub
 	tree   treeCache
 	spans  spanCache
+	// deciding holds one answer to a plan at a time.
+	deciding sync.Mutex
 	// channels are the live views a workspace window can open, by kind.
 	channels map[string]opener
 }
@@ -90,6 +93,7 @@ func newServer(c Config) (*server, http.Handler, error) {
 	s.channels["conversation"] = s.openConversation
 	s.channels["chats"] = s.openChats
 	s.channels["chat"] = s.openChat
+	s.channels["work"] = s.openWork
 	private := http.NewServeMux()
 	// A page's URL answers a browser with the workspace, which opens it as a tab, and the
 	// workspace with the page's own content.
@@ -124,6 +128,7 @@ func newServer(c Config) (*server, http.Handler, error) {
 	data("/ui/events", s.events)
 	private.HandleFunc("POST /ui/events/{conn}", s.setChannels)
 	data("/ui/chats/{id}/conversation", s.chatted(s.chatConversation))
+	data("/ui/chats/{id}/results/{run}", s.chatted(s.chatResult))
 	private.HandleFunc("POST /ui/chats", s.chatted(s.newChat))
 	private.HandleFunc("POST /ui/chats/{id}/{action}", s.chatted(s.chatAct))
 	page("/reviews", s.reviews)

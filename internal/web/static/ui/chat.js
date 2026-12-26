@@ -1,12 +1,13 @@
 // The chat with the Human's own lead agent, which munsu serve runs with no terminal: the
 // conversation from its session, what it does right now, the questions it asks, and the box he
 // writes in. Every text arrives redacted and is drawn as text.
-import { html, api, principal, store, useEffect, useMedia, useRef, useState } from "./lib.js";
+import { html, api, principal, store, useChannel, useEffect, useMedia, useRef, useState } from "./lib.js";
 import { Btn, Chip, Empty, Icon, IconBtn, Mark, Outcome, openDialog, openMenu, toast } from "./kit.js";
 import { Talk } from "./conversation.js";
 import { readDraft, writeDraft } from "./drafts.js";
 import { Markdown } from "./markdown.js";
 import { NoProject } from "./shell-dialogs.js";
+import { WorkView, PlanCard, ResultCard, cardsOf } from "./work.js";
 import { NEW_CHAT, chatURL, is, open, toHub, ws } from "./shell-state.js";
 
 const urlOf = (id, verb) => "/ui/chats/" + encodeURIComponent(id) + "/" + verb;
@@ -14,8 +15,8 @@ const chatName = (c) => c.title || "New chat";
 export { chatName };
 
 // markOf is a chat's badge: what waits on the Human first.
-export const markOf = (c) => c.closed ? "stopped" : c.asks ? "waiting" : c.turn === "running" ? "running" : c.turn === "failed" || c.turn === "cut" ? "bad" : "idle";
-export const saysOf = (c) => c.closed ? "closed" : c.asks ? "asks you" : { running: "working", failed: "failed", cut: "was cut off", stopped: "stopped" }[c.turn] || "idle";
+export const markOf = (c) => c.closed ? "stopped" : c.asks || c.needs ? "waiting" : c.turn === "running" ? "running" : c.turn === "failed" || c.turn === "cut" ? "bad" : "idle";
+export const saysOf = (c) => c.closed ? "closed" : c.asks ? "asks you" : c.needs ? "needs you" : { running: "working", failed: "failed", cut: "was cut off", stopped: "stopped" }[c.turn] || "idle";
 
 // lost is what a send with no answer says: it may have gone.
 const lost = (res) => res.status === 0 ? { ...res.data, why: "The message may have gone.", step: "check that munsu serve runs, and look at the chat before sending it again" } : { kind: "refused", ...res.data };
@@ -67,10 +68,10 @@ const doing = (st) => st.dialogs.length ? "Waiting for your answer" : st.doing ?
   : st.closed ? "Closed" : st.err || st.turn === "failed" || st.turn === "cut" ? "Stopped by a failure" : st.turn ? "Done, waiting for you" : "Ready for your first message";
 
 // Status is that line, which opens to the details behind it.
-function Status({ st }) {
-  const waits = st.steer.length + st.queued.length, tone = st.dialogs.length ? "warn" : st.busy ? "run" : st.err || st.turn === "failed" || st.turn === "cut" ? "bad" : "quiet";
+function Status({ st, needs }) {
+  const waits = st.steer.length + st.queued.length, mine = needs > 0 && !st.busy && !st.dialogs.length && !st.closed, tone = st.dialogs.length || mine ? "warn" : st.busy ? "run" : st.err || st.turn === "failed" || st.turn === "cut" ? "bad" : "quiet";
   const rows = [["Project", st.project], ["Works in", st.dir], ["Harness", st.harness], ["Process", st.on ? "runs" : "starts with your next message"], ["Runs now", st.tools.join("\n")], ["Waiting messages", waits ? String(waits) : ""]];
-  return html`<details class="doing"><summary><${Icon} name="chev" /><span class=${"led " + tone + (st.busy ? " live" : "")}></span><span role="status">${doing(st)}</span></summary>
+  return html`<details class="doing"><summary><${Icon} name="chev" /><span class=${"led " + tone + (st.busy ? " live" : "")}></span><span role="status">${mine ? (needs === 1 ? "1 thing waits on you" : needs + " things wait on you") : doing(st)}</span></summary>
     <dl class="kv">${rows.filter(([, v]) => v).map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl></details>`;
 }
 
@@ -95,6 +96,8 @@ function Now({ st, back }) {
 // Chat is one chat: { id, visible }.
 export function Chat({ id, visible }) {
   const [st, setSt] = useState(null), [text, setText] = useState(() => readDraft(principal, id, "chat"));
+  const [work, setWork] = useState(null);
+  useChannel(visible ? { kind: "work", task: id } : null, { work: setWork, refused: () => setWork(null), end: () => setWork(null) });
   const [steer, setSteer] = useState(false), [busy, setBusy] = useState(false), [said, say] = useState(null), alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
   const type = (v) => { setText(v); writeDraft(principal, id, "chat", v); };
@@ -134,12 +137,13 @@ export function Chat({ id, visible }) {
     { label: "New chat", run: () => open(NEW_CHAT) },
     st.closed ? { label: "Open it here again", run: () => post("reopen") } : { label: "Close and go on in a terminal", run: away }]);
   return html`<div class="view chat-view">
-    <div class="view-head">${st && html`<${Mark} kind=${st.harness} state=${markOf(st)} /><span class="path">${chatName(st)}</span><${Chip}>${st.project}<//><span class="spacer"></span><span class="meta">${st.harness}</span>
+    <div class="view-head">${st && html`<${Mark} kind=${st.harness} state=${markOf({ ...st, needs: work?.needs })} /><span class="path">${chatName(st)}</span><${Chip}>${st.project}<//><span class="spacer"></span><span class="meta">${st.harness}</span>
       <${IconBtn} icon="more" label="Chat actions" aria-haspopup="menu" onClick=${menu} />`}</div>
-    ${st && html`<${Status} st=${st} />`}
+    ${st && html`<${Status} st=${st} needs=${work?.needs || 0} />`}
+    <div class="chat-mid">${st && html`<${WorkView} chat=${id} work=${work} />`}<div class="chat-main">
     <${Talk} id=${"chat " + id} visible=${visible} label="Chat with your lead agent" name="Agent" live=${!!st?.busy} own=${(i) => i.type === "user"}
-      params=${{ kind: "chat", task: id }} on=${{ live: setSt }} over=${() => setSt(null)} earlier=${(at) => urlOf(id, "conversation") + "?" + new URLSearchParams({ before: at })}
-      draw=${(c) => html`<p class="muted mark-line">${c.text}</p>`} empty=${st && !st.taken && !st.busy && html`<${Empty} title="Nothing said yet"><p>Say what you want done. The agent starts with your first message.</p><//>`}>
+      params=${{ kind: "chat", task: id }} on=${{ live: setSt }} over=${() => { setSt(null); setWork(null); }} earlier=${(at) => urlOf(id, "conversation") + "?" + new URLSearchParams({ before: at })}
+      cards=${cardsOf(st && work)} draw=${(c) => c.plan ? html`<${PlanCard} chat=${id} plan=${c.plan} closed=${st?.closed} />` : c.result ? html`<${ResultCard} chat=${id} result=${c.result} />` : html`<p class="muted mark-line">${c.text}</p>`} empty=${st && !st.taken && !st.busy && html`<${Empty} title="Nothing said yet"><p>Say what you want done. The agent starts with your first message.</p><//>`}>
       ${st && html`<${Now} st=${st} back=${back} />`}<//>
     <div class="composer-wrap">
       ${st?.closed ? html`<div class="column"><div class="blocked"><p>This chat is closed. Its conversation goes on in a terminal with:</p><pre class="wrap" tabindex="0">${st.resume}</pre>
@@ -150,7 +154,7 @@ export function Chat({ id, visible }) {
           <span class="spacer"></span>
           ${st?.busy && html`<button type="button" class="stop" aria-label="Stop the turn" title="Stop the turn" disabled=${busy} onClick=${stop}><${Icon} name="stop" /></button>`}<//>`}
       ${said && html`<div class="column"><${Outcome} data=${said} /></div>`}
-    </div></div>`;
+    </div></div></div></div>`;
 }
 
 // NewChat is the first screen: where to work, and the first message.

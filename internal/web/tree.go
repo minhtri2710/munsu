@@ -50,7 +50,7 @@ type treeView struct {
 	Projects []string      `json:"projects"`
 	Runs     []treeRun     `json:"runs"`
 	Stopped  []treeStopped `json:"stopped"`
-	// Inbox counts the lead's unacked messages and Awaiting the workflow steps and results that await a decision.
+	// Inbox counts the lead's unacked messages, less those an open chat's agent reads, and Awaiting the workflow steps and results that await a decision.
 	Inbox    int `json:"inbox"`
 	Awaiting int `json:"awaiting"`
 	// More is whether stopped runs older than Stopped exist.
@@ -78,13 +78,15 @@ type treeRun struct {
 	Project string `json:"project"`
 	Layout  string `json:"layout"`
 	Parent  string `json:"parent"`
-	Live    bool   `json:"live"`
-	Queued  string `json:"queued"`
-	Lane    string `json:"lane"`
-	Title   string `json:"title"`
-	Tone    string `json:"tone"`
-	State   string `json:"state"`
-	Sha     string `json:"sha"`
+	// Chat is the chat whose agent leads the run, "" for none.
+	Chat   string `json:"chat"`
+	Live   bool   `json:"live"`
+	Queued string `json:"queued"`
+	Lane   string `json:"lane"`
+	Title  string `json:"title"`
+	Tone   string `json:"tone"`
+	State  string `json:"state"`
+	Sha    string `json:"sha"`
 	// Needs is what of the run waits on the Human, each in one line.
 	Needs []string `json:"needs"`
 	// Lead is the seat that exited or waits, when the first of Needs says so, else "".
@@ -135,7 +137,10 @@ type treeCache struct {
 	at   time.Time
 	data json.RawMessage
 	runs []treeRun
-	mail mailLines
+	// board is what the tree was read from, and work what each chat asked for since did, by it.
+	board boardView
+	work  map[string]chatWork
+	mail  mailLines
 }
 
 // mailLines is the newest unacked message to the lead of each live run, by the run's uuid, so a
@@ -185,13 +190,13 @@ func (s *server) treeRead(age time.Duration) (json.RawMessage, []treeRun) {
 	s.tree.mu.Lock()
 	defer s.tree.mu.Unlock()
 	if s.tree.data == nil || time.Since(s.tree.at) >= age {
-		v := s.readTree()
+		v, board := s.readTree()
 		b, err := json.Marshal(v)
 		if err != nil {
 			s.cfg.Log.Printf("web: tree: %v", err)
 			b, _ = json.Marshal(emptyTree("the tree cannot be read; see the munsu serve logs"))
 		}
-		s.tree.data, s.tree.runs, s.tree.at = b, v.Runs, time.Now()
+		s.tree.data, s.tree.runs, s.tree.board, s.tree.work, s.tree.at = b, v.Runs, board, map[string]chatWork{}, time.Now()
 	}
 	return s.tree.data, s.tree.runs
 }
@@ -221,7 +226,7 @@ func (s *server) follow(ctx context.Context, c *conn) {
 	}
 }
 
-func (s *server) readTree() treeView {
+func (s *server) readTree() (treeView, boardView) {
 	e, cfgErr := s.cfg.Load()
 	if cfgErr != nil {
 		e = task.Env{Home: s.cfg.Home, Sys: task.OS(), Host: func(string) (pane.Host, error) { return nil, cfgErr }}
@@ -229,7 +234,7 @@ func (s *server) readTree() treeView {
 	v, err := s.board(e, cfgErr, filters{}, true, 0)
 	if err != nil {
 		s.cfg.Log.Printf("web: read the board for the tree: %v", err)
-		return emptyTree("the tasks cannot be read; see the munsu serve logs")
+		return emptyTree("the tasks cannot be read; see the munsu serve logs"), v
 	}
 	out := emptyTree("")
 	out.Watcher, out.Projects, out.More = treeWatcher{State: v.Watcher, Note: v.WatcherNote}, append(out.Projects, v.Projects...), v.ArchiveMore > 0
@@ -250,14 +255,14 @@ func (s *server) readTree() treeView {
 		out.Notes = append(out.Notes, v.RunsNote)
 	}
 	for _, c := range v.Cards {
-		if c.run != nil {
+		if c.run != nil && !c.chatReads {
 			out.Inbox += c.run.Unacked
 		}
 	}
 	for _, a := range v.Archive {
 		out.Stopped = append(out.Stopped, treeStopped{a.ID, a.UUID, v.Names[a.UUID], a.Project, a.Shown, a.Why, a.Unreadable})
 	}
-	return out
+	return out, v
 }
 
 // runsOf is cards as the tree shows them, each with what of it waits on the Human, and how many
@@ -372,7 +377,7 @@ func turnReports(e task.Env) func(harness string) bool {
 
 // treeRunOf is the run or queued start of card c.
 func (s *server) treeRunOf(c card, reports func(harness string) bool) treeRun {
-	r := treeRun{ID: c.ID, UUID: c.UUID, Project: c.Project, Layout: c.Layout, Live: !c.Queued, Queued: c.QState, Lane: c.Lane, Title: c.title(), Tone: c.Tone,
+	r := treeRun{ID: c.ID, UUID: c.UUID, Project: c.Project, Layout: c.Layout, Chat: c.Chat, Live: !c.Queued, Queued: c.QState, Lane: c.Lane, Title: c.title(), Tone: c.Tone,
 		State: c.State, Sha: c.Sha, Needs: []string{}, Notes: append(append([]string{}, c.Hints...), c.Warn...), Seats: []treeSeat{}, Observed: []treeObserved{}}
 	if c.run == nil {
 		if c.Queued && c.Tone != "quiet" {
@@ -381,7 +386,11 @@ func (s *server) treeRunOf(c card, reports func(harness string) bool) treeRun {
 		return r
 	}
 	exited := c.undone()
-	r.Parent, r.Mail = c.run.Parent, c.run.Unacked
+	t := *c.run
+	if c.chatReads {
+		t.Unacked, t.InboxError = 0, ""
+	}
+	r.Parent, r.Mail = t.Parent, t.Unacked
 	// What of its work waits leads: a row and a card show the first alone.
 	if c.Blocked != "" && c.Repair == "" {
 		r.Needs = append(r.Needs, c.Blocked)
@@ -392,7 +401,7 @@ func (s *server) treeRunOf(c card, reports func(harness string) bool) treeRun {
 	if c.Lane == laneChanges && c.Blocked == "" && c.Repair == "" {
 		r.Needs = append(r.Needs, c.State)
 	}
-	needs, lead := s.runNeeds(*c.run, exited)
+	needs, lead := s.runNeeds(t, exited)
 	if len(r.Needs) == 0 {
 		r.Lead = lead
 	}

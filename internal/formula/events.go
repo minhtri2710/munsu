@@ -4,14 +4,17 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
-// Told is what the lead was last told of a run: N counts the messages, and Marks is what stood then.
+// Told is what the lead was last told of a run: N counts the messages, Marks is what stood
+// then, and Result is when the message that named the run's result was written.
 type Told struct {
-	N     int      `yaml:"n"`
-	Marks []string `yaml:"marks,omitempty"`
+	N      int       `yaml:"n"`
+	Marks  []string  `yaml:"marks,omitempty"`
+	Result time.Time `yaml:"result,omitempty"`
 }
 
 // marks is what of r the lead must know now, a line each, in munsu's words and ids alone: what a
@@ -45,12 +48,23 @@ func (r *Run) marks() (out []string) {
 	}
 	switch st := r.State(); {
 	case st == StateAwaiting:
-		out = append(out, "the run is awaiting your approval of "+r.Head)
+		out = append(out, resultMark+r.Head)
 	case st == StateFailed:
 		out = append(out, "the run ended failed")
 	}
 	return out
 }
+
+// ResultTold is when the lead was told of r's result, zero until then and while it has none.
+func (r *Run) ResultTold() time.Time {
+	switch st := r.State(); {
+	case st == StateDone, st == StateAwaiting && slices.Contains(r.Told.Marks, resultMark+r.Head):
+		return r.Told.Result
+	}
+	return time.Time{}
+}
+
+const resultMark = "the run is awaiting your approval of "
 
 // turning is whether s waits on a gate of a step whose repair may still turn that gate, so that what
 // its FAIL blocks is no news yet.
@@ -82,6 +96,9 @@ func (r *Run) tell(e task.Env) error {
 		text := "formula run " + r.ID + "\n" + strings.Join(fresh, "\n") + "\nread it with: munsu formula status " + r.ID + "\n"
 		if err := task.TellRun(e, r.ID, r.Project, r.Lead, r.Told.N, text); err != nil {
 			return err
+		}
+		if slices.Contains(fresh, resultMark+r.Head) {
+			r.Told.Result = time.Now().UTC().Truncate(time.Second)
 		}
 		killPoint("told")
 	}
