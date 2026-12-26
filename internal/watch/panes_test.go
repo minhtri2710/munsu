@@ -575,6 +575,12 @@ func TestPanes(t *testing.T) {
 		minute := func(f *fixture) { f.clock = f.clock.Add(time.Minute) }
 		moving := func(f *fixture) { minute(f); f.host.screen["t1/soldier-1"] = []string{"working on"} }
 		round := func(f *fixture) { f.handIn("t1"); f.files() }
+		fail := func(f *fixture) {
+			f.vote("t1", "reviewer-1.r1", "FAIL")
+			f.vote("t1", "reviewer-2.r1", "FAIL")
+			f.files()
+			acks(f)
+		}
 		// cut hands in a second sha while round 1 is open, which supersedes it.
 		cut := func(f *fixture) { round(f); f.clock = f.clock.Add(time.Second); round(f) }
 		replaced := func(f *fixture) { noErr(t, task.Restart(context.Background(), f.e, "t1", "soldier-1", false, "", "")) }
@@ -616,6 +622,7 @@ func TestPanes(t *testing.T) {
 			{"owed: an inbox unreadable at the turn end, then readable", "", "soldier-1", func(f *fixture) { noErr(t, os.MkdirAll(inbox(f), 0o700)) }, []turn{{time.Second, mode(inbox, 0o300)}, {0, mode(inbox, 0o700)}}, 1, false},
 			{"owed: a round file unreadable at the turn end, then readable", "", "reviewer-1.r1", round, []turn{{time.Second, mode(rounds, 0)}, {0, mode(rounds, 0o600)}}, 1, false},
 			{"handed in", "", "soldier-1", round, []turn{{0, nil}}, 0, false},
+			{"handed in, idle since, its round then failed", "", "soldier-1", round, []turn{{0, nil}, {0, fail}}, 0, false},
 			{"a reader that voted", "", "reviewer-1.r1", func(f *fixture) { round(f); f.vote("t1", "reviewer-1.r1", "PASS") }, []turn{{0, nil}}, 0, false},
 			{"held", "", "soldier-1", held, []turn{{0, nil}}, 0, false},
 			{"owed: held, then released", "", "soldier-1", held, []turn{{0, nil}, {0, func(f *fixture) { noErr(t, task.Hold(f.e, "t1/soldier-1", false)) }}}, 1, false},
