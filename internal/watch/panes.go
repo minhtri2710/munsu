@@ -358,14 +358,19 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 
 // nudge weighs seat s's turn end at end, which seen.poll passed on: while the seat owes its
 // round's hand-in or verdict, it gets a reminder, or the lead a notice, as nudgeFor decides. It
-// reports a turn end to weigh again: one nudgeFor puts off, or one of a seat with a hold or unacked
-// mail, or with an ack after it while its screen changed within nudgeGap, as codex, which writes
-// only done, is then in its next turn. The reminders in its inbox, keyed by the turn end, are the
-// record, so a watcher restart sends none again. Its doorbell rings behind the same guards as
-// any mail, so it never types into a pane someone types in.
+// reports a turn end to weigh again: one nudgeFor puts off, one whose round file or inbox cannot be
+// read, or one of a seat with a hold or unacked mail, or with an ack after it while its screen
+// changed within nudgeGap, as codex, which writes only done, is then in its next turn. The
+// reminders in its inbox, keyed by the turn end, are the record, so a watcher restart sends none
+// again. Its doorbell rings behind the same guards as any mail, so it never types into a pane
+// someone types in.
 func (w *watcher) nudge(t *task.Task, s string, st *taskdir.Seat, sn *seen, end time.Time) (later bool) {
-	round, what, ok := w.owes(t, s, st)
-	if !ok {
+	round, what, err := w.owes(t, s, st)
+	if err != nil {
+		w.unread(t, err)
+		return true
+	}
+	if what == "" {
 		return false
 	}
 	// An ack of end's own mtime came before it: the seat reads its mail, then ends its turn.
@@ -376,8 +381,8 @@ func (w *watcher) nudge(t *task.Task, s string, st *taskdir.Seat, sn *seen, end 
 	tag := seatTag(t, s)
 	ents, err := os.ReadDir(w.seatDir(t, s).Inbox())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		w.once(t.ID, key{"nudge", tag}, fmt.Sprintf("read the inbox of %s: %v; it gets no reminder", tag, err))
-		return false
+		w.once(t.ID, key{"nudge", tag}, fmt.Sprintf("read the inbox of %s: %v; it gets no reminder until it can be read", tag, err))
+		return true
 	}
 	names := make([]string, len(ents))
 	for i, d := range ents {
@@ -399,31 +404,31 @@ func (w *watcher) nudge(t *task.Task, s string, st *taskdir.Seat, sn *seen, end 
 
 // owes reports the round seat s, read as st, owes what for: a hand-in writer, the round its next
 // hand-in opens, while none is pending, reviewed or passed; a reader, its open round's verdict.
-// A round file that cannot be read owes nothing.
-func (w *watcher) owes(t *task.Task, s string, st *taskdir.Seat) (round int, what string, ok bool) {
+// what is "" for a seat that owes nothing; err is why the round files cannot be read.
+func (w *watcher) owes(t *task.Task, s string, st *taskdir.Seat) (round int, what string, err error) {
 	r := t.Layout.Roles[st.Role]
 	// A seat a stop left alive owes nothing to a task the lead is ending.
 	if w.pending(t, s) || t.StopAgain(s) != "" {
-		return 0, "", false
+		return 0, "", nil
 	}
 	if r.Access == layout.AccessRead {
 		rd, open, err := t.ReaderRound(s)
-		return rd.N, "a verdict", err == nil && open && !exists(w.seatDir(t, s).Verdict())
+		if err != nil || !open || exists(w.seatDir(t, s).Verdict()) {
+			return 0, "", err
+		}
+		return rd.N, "a verdict", nil
 	}
 	if !r.HandIn || r.Access != layout.AccessWrite {
-		return 0, "", false
+		return 0, "", nil
 	}
 	rs, err := t.Dir().Rounds()
-	if err != nil {
-		return 0, "", false
-	}
-	if n := len(rs); n > 0 && rs[n-1].Outcome != taskdir.RoundFail {
-		return 0, "", false
+	if n := len(rs); err != nil || n > 0 && rs[n-1].Outcome != taskdir.RoundFail {
+		return 0, "", err
 	}
 	if sha, err := t.Unreviewed(); err != nil || sha != "" {
-		return 0, "", false
+		return 0, "", err
 	}
-	return len(rs) + 1, "a hand-in", true
+	return len(rs) + 1, "a hand-in", nil
 }
 
 // lapsed marks seat s absent for why when the open round has passed review_timeout, whatever its

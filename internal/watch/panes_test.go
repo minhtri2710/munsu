@@ -579,6 +579,11 @@ func TestPanes(t *testing.T) {
 		cut := func(f *fixture) { round(f); f.clock = f.clock.Add(time.Second); round(f) }
 		replaced := func(f *fixture) { noErr(t, task.Restart(context.Background(), f.e, "t1", "soldier-1", false, "", "")) }
 		stale := func(f *fixture) { hookAt(f, "soldier-1", "gen=1 state=done") }
+		mode := func(path func(f *fixture) string, m os.FileMode) func(f *fixture) {
+			return func(f *fixture) { noErr(t, os.Chmod(path(f), m)) }
+		}
+		inbox := func(f *fixture) string { return f.sd("t1", "soldier-1").Inbox() }
+		rounds := func(f *fixture) string { return f.dir("t1").Round() }
 		stopping := func(f *fixture) {
 			noErr(t, store.WriteYAML(f.dir("t1").StopPending(), map[string]string{"cmd": "munsu stop t1"}))
 		}
@@ -608,6 +613,8 @@ func TestPanes(t *testing.T) {
 			}}}, 1, false},
 			{"owed: a restarted watcher sends none again", "", "soldier-1", nil, []turn{{0, nil}, {0, restart}}, 1, false},
 			{"owed: a reader's verdict", "", "reviewer-1.r1", round, []turn{{0, nil}}, 1, false},
+			{"owed: an inbox unreadable at the turn end, then readable", "", "soldier-1", func(f *fixture) { noErr(t, os.MkdirAll(inbox(f), 0o700)) }, []turn{{time.Second, mode(inbox, 0o300)}, {0, mode(inbox, 0o700)}}, 1, false},
+			{"owed: a round file unreadable at the turn end, then readable", "", "reviewer-1.r1", round, []turn{{time.Second, mode(rounds, 0)}, {0, mode(rounds, 0o600)}}, 1, false},
 			{"handed in", "", "soldier-1", round, []turn{{0, nil}}, 0, false},
 			{"a reader that voted", "", "reviewer-1.r1", func(f *fixture) { round(f); f.vote("t1", "reviewer-1.r1", "PASS") }, []turn{{0, nil}}, 0, false},
 			{"held", "", "soldier-1", held, []turn{{0, nil}}, 0, false},
