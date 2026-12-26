@@ -11,6 +11,11 @@ session_rewind: [--fork, "{source}", --session-id, "{session}"]
 headless:
   args: [-p, --mode, json, --session-id, "{session}"]
   format: pi-jsonl
+# A chat with the Human's own agent, with his settings and extensions, none of the seat args below
+# and no trust given for him: pi-live.ts only tells munsu when pi does not trust the project.
+live:
+  args: [--mode, rpc, --session-id, "{session}", -e, "{asset:pi-live.ts}"]
+  format: pi-rpc
 deny_tools: [--exclude-tools, ask_user_question]
 isolate:
   argv: [--no-approve, --no-mcp]

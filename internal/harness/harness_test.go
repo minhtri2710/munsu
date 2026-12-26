@@ -236,6 +236,9 @@ func TestLoad(t *testing.T) {
 		{"session_rewind with no session_resume", "fake", base + "session_store: claude\nsession_rewind: [\"{source}\", \"{point}\", \"{session}\"]\n", "session_rewind needs"},
 		{"{point} in another key", "fake", base + "session_new: [\"{point}\"]\n", "{point}…only the session_rewind key…not session_new"},
 		{"headless format outside the set", "fake", base + "headless: {format: text}\n", `fake.yaml: headless format "text" is not one of`},
+		{"live with its format and {session}", "fake", base + "live: {args: [\"{session}\"], format: pi-rpc}\n", ""},
+		{"live format outside the set", "fake", base + "live: {args: [\"{session}\"], format: pi-jsonl}\n", "live needs {session}"},
+		{"live with no {session}", "fake", base + "live: {format: pi-rpc}\n", "live needs {session}"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

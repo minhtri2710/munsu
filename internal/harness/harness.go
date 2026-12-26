@@ -67,7 +67,7 @@ func Relaunch(code, name string) string {
 
 var places = []store.Place{{T: reflect.TypeFor[Adapter](), Where: "at the top level"},
 	{T: reflect.TypeFor[Isolate](), Where: "under isolate"}, {T: reflect.TypeFor[Composer](), Where: "under composer"},
-	{T: reflect.TypeFor[Headless](), Where: "under headless"}}
+	{T: reflect.TypeFor[Headless](), Where: "under headless"}, {T: reflect.TypeFor[Live](), Where: "under live"}}
 
 type Adapter struct {
 	Name          string   `yaml:",omitempty"`
@@ -112,6 +112,8 @@ type Adapter struct {
 	// Headless runs the harness without a pane for a role that sets headless; nil is an
 	// adapter that has no such mode.
 	Headless *Headless `yaml:",omitempty"`
+	// Live holds a chat with the Human's own agent without a pane; nil is an adapter that cannot.
+	Live *Live `yaml:",omitempty"`
 	// Builtin is an adapter Load read from the built-ins, not the user's harnesses dir.
 	Builtin bool `yaml:"-"`
 
@@ -193,6 +195,10 @@ func Load(name, userDir string) (*Adapter, error) {
 	if a.Headless != nil && !slices.Contains(Formats, a.Headless.Format) {
 		return nil, fmt.Errorf("%s: headless format %q is not one of %s", at, a.Headless.Format, strings.Join(Formats, ", "))
 	}
+	// The conversation is taken back by the id munsu made.
+	if a.Live != nil && (!slices.Contains(LiveFormats, a.Live.Format) || !holds(a.Live.Args, "{session}")) {
+		return nil, fmt.Errorf("%s: live needs {session} in its args and a format of %s", at, strings.Join(LiveFormats, ", "))
+	}
 	for _, p := range a.QuietIgnore {
 		re, err := regexp.Compile(p)
 		if err != nil {
@@ -213,7 +219,7 @@ func Load(name, userDir string) (*Adapter, error) {
 	}{{"command", a.Command}, {"session_new", a.SessionNew}, {"session_resume", a.SessionResume}, {"session_fork", a.SessionFork}, {"session_rewind", a.SessionRewind}, {"approval", a.Approval},
 		{"args", a.Args}, {"model", a.Model}, {"effort", a.Effort}, {"deny_tools", a.DenyTools}, {"isolate.argv", a.Isolate.Argv},
 		{"prompt_arg", a.PromptArg}, {"env", values(a.EnvVars)}, {"isolate.env", values(a.Isolate.Env)},
-		{"session_dir", []string{a.SessionDir}}, {"isolate.plant", []string{a.Isolate.Plant}}, {"headless.args", a.headlessArgs()}} {
+		{"session_dir", []string{a.SessionDir}}, {"isolate.plant", []string{a.Isolate.Plant}}, {"headless.args", a.headlessArgs()}, {"live.args", a.liveArgs()}} {
 		x := &expander{a: a, s: everyValue, key: k.key}
 		if x.all(k.tmpls); x.err != nil {
 			return nil, fmt.Errorf("%s: %w", at, x.err)
