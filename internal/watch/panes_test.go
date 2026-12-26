@@ -575,6 +575,10 @@ func TestPanes(t *testing.T) {
 		minute := func(f *fixture) { f.clock = f.clock.Add(time.Minute) }
 		moving := func(f *fixture) { minute(f); f.host.screen["t1/soldier-1"] = []string{"working on"} }
 		round := func(f *fixture) { f.handIn("t1"); f.files() }
+		half := func(f *fixture) { f.clock = f.clock.Add(30 * time.Second) }
+		mail := func(f *fixture) {
+			f.w.notice(box{f.load("t1"), "soldier-1"}, f.nk(task.NoticeDecide, "t1", "", 9), "x")
+		}
 		fail := func(f *fixture) {
 			f.vote("t1", "reviewer-1.r1", "FAIL")
 			f.vote("t1", "reviewer-2.r1", "FAIL")
@@ -621,6 +625,21 @@ func TestPanes(t *testing.T) {
 			{"owed: a reader's verdict", "", "reviewer-1.r1", round, []turn{{0, nil}}, 1, false},
 			{"owed: an inbox unreadable at the turn end, then readable", "", "soldier-1", func(f *fixture) { noErr(t, os.MkdirAll(inbox(f), 0o700)) }, []turn{{time.Second, mode(inbox, 0o300)}, {0, mode(inbox, 0o700)}}, 1, false},
 			{"owed: a round file unreadable at the turn end, then readable", "", "reviewer-1.r1", round, []turn{{time.Second, mode(rounds, 0)}, {0, mode(rounds, 0o600)}}, 1, false},
+			{"reminded once, no turn end since", "", "soldier-1", nil, []turn{{0, nil}, {0, minute}}, 1, true},
+			{"reminded twice, no turn end since", "", "soldier-1", nil, []turn{{0, nil}, {time.Minute, nil}, {0, minute}}, 2, true},
+			{"a reader reminded once, no turn end since", "", "reviewer-1.r1", round, []turn{{0, nil}, {0, minute}}, 1, true},
+			{"reminded, no turn end since across a watcher restart", "", "soldier-1", nil, []turn{{0, nil}, {0, restart}, {0, minute}}, 1, true},
+			{"reminded, idle, a watcher just restarted", "", "soldier-1", nil, []turn{{0, nil}, {0, func(f *fixture) { minute(f); restart(f) }}}, 1, false},
+			{"reminded, idle, its screen moving", "", "soldier-1", nil, []turn{{0, nil}, {0, moving}}, 1, false},
+			{"reminded, idle, its ack half a minute old", "", "soldier-1", nil, []turn{{0, nil}, {0, func(f *fixture) { half(f); acks(f) }}, {0, half}}, 1, false},
+			{"reminded, idle, then held", "", "soldier-1", nil, []turn{{0, nil}, {0, held}, {0, minute}}, 1, false},
+			{"reminded, no turn end since a hold that ended", "", "soldier-1", nil, []turn{{0, nil}, {0, held}, {0, minute}, {0, func(f *fixture) { noErr(t, task.Hold(f.e, "t1/soldier-1", false)) }}}, 1, true},
+			{"reminded, idle, then flagged", "", "soldier-1", nil, []turn{{0, nil}, {0, func(f *fixture) { f.host.screen["t1/soldier-1"] = []string{"DIALOG?"} }}, {0, minute}}, 1, false},
+			{"reminded, idle, then unread mail", "", "soldier-1", nil, []turn{{0, nil}, {0, func(f *fixture) { minute(f); mail(f) }}}, 1, false},
+			{"reminded, then handed in", "", "soldier-1", nil, []turn{{0, nil}, {0, round}, {0, minute}}, 1, false},
+			{"reminded, then voted", "", "reviewer-1.r1", round, []turn{{0, nil}, {0, func(f *fixture) { f.vote("t1", "reviewer-1.r1", "PASS"); f.files() }}, {0, minute}}, 1, false},
+			{"reminded, its round then failed, a watcher restarted", "", "soldier-1", nil, []turn{{0, nil}, {0, func(f *fixture) { round(f); fail(f); restart(f) }}, {0, minute}}, 1, false},
+			{"a reader reminded, its round then cut", "", "reviewer-1.r1", round, []turn{{0, nil}, {0, func(f *fixture) { f.clock = f.clock.Add(time.Second); round(f) }}, {0, minute}}, 1, false},
 			{"handed in", "", "soldier-1", round, []turn{{0, nil}}, 0, false},
 			{"handed in, idle since, its round then failed", "", "soldier-1", round, []turn{{0, nil}, {0, fail}}, 0, false},
 			{"a reader that voted", "", "reviewer-1.r1", func(f *fixture) { round(f); f.vote("t1", "reviewer-1.r1", "PASS") }, []turn{{0, nil}}, 0, false},
@@ -674,8 +693,19 @@ func TestPanes(t *testing.T) {
 				}
 			}
 			lead := f.key("nudge", "t1", tc.seat, 1, "lead")
-			if len(got) != tc.nudges || slices.Contains(f.inbox("t1", "lead"), lead) != tc.lead {
+			var want []string
+			if tc.lead {
+				want = []string{lead}
+			}
+			told := slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return !strings.HasPrefix(n, f.key("nudge", "t1", tc.seat)+"_") })
+			if len(got) != tc.nudges || !slices.Equal(told, want) {
 				t.Fatalf("%s: reminders %v, lead %v", tc.row, got, f.inbox("t1", "lead"))
+			}
+			for _, n := range told {
+				idle, text := strings.Contains(tc.row, "no turn end since"), f.read(filepath.Join(f.sd("t1", "lead").Inbox(), n))
+				if strings.Contains(text, "ended its turn again") == idle || idle && !strings.Contains(text, fmt.Sprintf("after %s and has sat idle since", task.Count(tc.nudges, "reminder"))) {
+					t.Fatalf("%s: lead's notice %q", tc.row, text)
+				}
 			}
 			step := map[bool]string{true: "run munsu done PASS|FAIL|BLOCKED -m REASONS in your shell", false: "run munsu done -m SUMMARY in your shell"}[strings.Contains(tc.seat, ".r")]
 			for i, n := range got {
@@ -685,7 +715,7 @@ func TestPanes(t *testing.T) {
 				}
 			}
 			if tc.lead {
-				f.notice("t1", lead, []string{"t1/soldier-1", "round 1", "munsu attach t1/soldier-1"}, nil)
+				f.notice("t1", lead, []string{"t1/" + tc.seat, "round 1", "munsu attach t1/" + tc.seat}, nil)
 			}
 		}
 	})

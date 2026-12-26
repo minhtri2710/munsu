@@ -209,31 +209,37 @@ const (
 	nudgeLater          // weigh the same turn end again on the next full poll
 	nudgeRemind
 	nudgeLead
+	nudgeIdle // the lead's notice of a seat that made no turn end since its last reminder
 )
 
 // nudgeFor weighs, at now, a turn end at end of a seat that owes round its hand-in or verdict,
 // given the names in its inbox, its reminders among them named pre, then the round, then the turn
-// end's UnixNano. A turn end any round's reminder names was weighed, as a restarted watcher finds after
-// a round failed meanwhile; sent counts this round's. A reminder comes nudgeGap past the turn end
-// the last one names, up to nudgeCap a round, and a turn end sooner than that waits for it, as an
-// idle seat makes no other; the lead's notice follows the first turn end past the cap, as the gap
-// spaces only reminders.
-func nudgeFor(names []string, pre string, round int, end, now time.Time) (nudgeAct, int) {
-	sent, last := 0, time.Time{}
+// end's UnixNano. A turn end another round's reminder names was weighed, as a restarted watcher
+// finds after a round failed meanwhile. One this round's names waits until the seat is still, its
+// screen and acks nudgeGap old, and then goes to the lead; sent counts this round's. A reminder
+// comes nudgeGap past the turn end the last one names, up to nudgeCap a round, and a turn end
+// sooner than that waits for it, as an idle seat makes no other; the lead's notice follows the
+// first turn end past the cap, as the gap spaces only reminders.
+func nudgeFor(names []string, pre string, round int, end, now time.Time, still bool) (nudgeAct, int) {
+	sent, last, named := 0, time.Time{}, false
 	for _, n := range names {
 		rn, ns, _ := strings.Cut(strings.TrimPrefix(n, pre), "_")
 		at, err := strconv.ParseInt(ns, 10, 64)
 		if !strings.HasPrefix(n, pre) || err != nil {
 			continue
 		}
-		if at == end.UnixNano() {
-			return nudgeNone, sent
-		}
 		if rn == strconv.Itoa(round) {
 			sent, last = sent+1, time.Unix(0, max(at, last.UnixNano()))
+			named = named || at == end.UnixNano()
+		} else if at == end.UnixNano() {
+			return nudgeNone, 0
 		}
 	}
 	switch {
+	case named && still:
+		return nudgeIdle, sent
+	case named:
+		return nudgeLater, sent
 	case sent >= nudgeCap:
 		return nudgeLead, sent
 	case sent > 0 && now.Sub(last) < nudgeGap:
