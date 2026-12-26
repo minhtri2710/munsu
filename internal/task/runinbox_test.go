@@ -56,6 +56,28 @@ func TestRunInbox(t *testing.T) {
 		t.Fatalf("all mail %+v: %v", msgs, err)
 	}
 	post("run_3")
+	// Mail of a run whose chat cannot be read is given to nobody.
+	noErr(t, os.Symlink("elsewhere", runChat(f.e.Home, id)))
+	if msgs, err := Inbox(f.e, "", "", false, false); err == nil {
+		t.Fatalf("a run whose chat cannot be read gave %+v", msgs)
+	}
+	noErr(t, os.Remove(runChat(f.e.Home, id)))
+	if msgs, err := Inbox(f.e, "", "", false, true); err != nil || len(msgs) != 1 {
+		t.Fatalf("a run no chat leads gave %+v: %v", msgs, err)
+	}
+	// Nor is mail of a chat whose record cannot be read, while that of a chat that is gone is anyone's.
+	chat := NewUUID()
+	noErr(t, os.WriteFile(runChat(f.e.Home, id), []byte(chat), 0o600))
+	noErr(t, os.MkdirAll(f.e.Home.Chats(chat), 0o700))
+	noErr(t, os.WriteFile(f.e.Home.Chats(chat, "chat.yaml"), []byte("id: ["), 0o600))
+	if msgs, err := Inbox(f.e, "", "", false, true); err != nil || len(msgs) != 0 {
+		t.Fatalf("a chat whose record cannot be read gave %+v: %v", msgs, err)
+	}
+	noErr(t, os.RemoveAll(f.e.Home.Chats(chat)))
+	if msgs, err := Inbox(f.e, "", "", false, true); err != nil || len(msgs) != 1 {
+		t.Fatalf("a chat that is gone gave %+v: %v", msgs, err)
+	}
+	noErr(t, os.Remove(runChat(f.e.Home, id)))
 	seat := f.e
 	tk, err := f.start("t1")
 	noErr(t, err)

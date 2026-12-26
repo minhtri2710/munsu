@@ -283,7 +283,8 @@ func ownBoxes(e Env, boxes []inboxDir) []inboxDir {
 		is, ok := open[b.chat]
 		if !ok {
 			c, err := LoadChat(e.Home, b.chat)
-			is = err == nil && c.Closed.IsZero()
+			// A record that cannot be read may be an open chat's.
+			is = err == nil && c.Closed.IsZero() || err != nil && !errors.Is(err, fs.ErrNotExist)
 			open[b.chat] = is
 		}
 		return is

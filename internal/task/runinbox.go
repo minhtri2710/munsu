@@ -80,7 +80,11 @@ func runBoxes(e Env, wait bool) ([]inboxDir, error) {
 		} else if _, err := os.Lstat(in); err != nil {
 			continue
 		}
-		chat, _ := store.ReadNoFollow(runChat(e.Home, id), 64)
+		// A run whose chat cannot be read is nobody's to take, as that chat is woken for its mail.
+		chat, err := store.ReadNoFollow(runChat(e.Home, id), 64)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
 		out = append(out, inboxDir{in, ack, id, id, taskdir.Lead, "", string(chat), taskdir.Dir(e.Home.FormulaRuns(id))})
 	}
 	return out, err
