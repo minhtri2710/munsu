@@ -80,6 +80,8 @@ test("the changes panel shows a hand-in and decides it", async ({ page, rig }, i
   await panel.getByRole("button", { name: /^Changes/ }).click();
   // Why no decision is offered shows where Approve would be, not only under Review.
   const record = path.join(rig.munsuHome, "formula-runs", run, "run.yaml");
+  // The watcher holds the build for its uncommitted file, then tells the lead: its last write of the run.
+  await rig.waitFor("the held build told", 30_000, () => fs.readFileSync(record, "utf8").includes("step build held"));
   const kept = fs.readFileSync(record);
   fs.writeFileSync(record, "not: [a run");
   await expect(panel).toContainText("so no decision is offered here");
