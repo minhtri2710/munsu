@@ -124,8 +124,12 @@ function resume(held, now) {
     cards: byTime(merge(held.cards.filter((c) => Date.parse(c.at) < Date.parse(first.at)), now.cards)) };
 }
 
-// Conversation is a seat's conversation: { run, seat, visible, open, show }.
-export function Conversation({ run, seat, visible, open, show }) {
+// Talk is a conversation as serve sends it: params is its channel and on what else that sends, id
+// names it to come back to, earlier the address of the page before a cursor, own whether an item is
+// the Human's own, draw a munsu card, name who answers, more the buttons beside a refusal and empty
+// what shows while nothing was said. over is told why it stopped, or null once it is dropped. The
+// children come after its last entry.
+export function Talk({ id: key, params, on, visible, label, name, live, earlier: before, own, draw, more, empty, over: ended, children }) {
   const [page, setPage] = useState(null);
   const [over, setOver] = useState(null);
   const [again, setAgain] = useState(0);
@@ -135,7 +139,6 @@ export function Conversation({ run, seat, visible, open, show }) {
   // drawn counts the pages that replaced what was shown, so a late answer of an older one is dropped.
   const drawn = useRef(0);
   const box = useRef(null), stick = useRef(true), grown = useRef(0);
-  const key = [run.uuid, seat.name, seat.gen].join(" ");
   if (!places.has(key)) places.set(key, { session: "", at: null, folds: new Set() });
   const place = places.get(key);
   // back counts the pages read to get to the place again, null once there.
@@ -153,12 +156,14 @@ export function Conversation({ run, seat, visible, open, show }) {
     }
     setPage(null);
     setOver(why);
+    ended?.(why);
   };
   // Nothing is kept of a tab that is not on screen: who may read it can change meanwhile.
   useEffect(() => { if (!visible) drop(null); }, [visible]);
   // A late answer to a tab that has gone is dropped too.
   useEffect(() => () => { drawn.current++; }, []);
-  const state = useChannel(visible ? { kind: "conversation", task: run.id, seat: seat.name, uuid: run.uuid, gen: seat.gen, try: again } : null, {
+  const state = useChannel(visible ? { ...params, try: again } : null, {
+    ...on,
     page: (p) => {
       drawn.current++;
       // A place belongs to its session.
@@ -176,7 +181,7 @@ export function Conversation({ run, seat, visible, open, show }) {
       const has = new Set([...held.current?.items || [], ...held.current?.cards || []].map((x) => x.id));
       const added = [...more.items, ...more.cards].filter((x) => !has.has(x.id));
       // One's own message is followed to the end.
-      if (added.some((c) => c.type === "mail" && short(c.from, run) === "lead" && short(c.to, run) === seat.name)) stick.current = true;
+      if (added.some(own)) stick.current = true;
       if (added.length && !stick.current) setFresh(true);
       setPage((p) => p && { ...p, items: merge(p.items, more.items), cards: byTime(merge(p.cards, more.cards)) });
     },
@@ -204,6 +209,11 @@ export function Conversation({ run, seat, visible, open, show }) {
     back.current = null;
     grown.current = 0;
   }, [page]);
+  // What is below the entries grows too, as a reply being written.
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (el && page && back.current === null && stick.current) el.scrollTop = el.scrollHeight;
+  });
 
   // Where the reader is, by the first entry that reaches into view.
   const note = (e) => {
@@ -219,8 +229,7 @@ export function Conversation({ run, seat, visible, open, show }) {
   const earlier = async () => {
     const of = drawn.current;
     setLoading(true);
-    const q = new URLSearchParams({ uuid: run.uuid, before: page.older });
-    const res = await api(`/tasks/${encodeURIComponent(run.id)}/seats/${encodeURIComponent(seat.name)}/conversation?${q}`);
+    const res = await api(before(page.older));
     setLoading(false);
     if (of !== drawn.current) return;
     if (!res.ok) {
@@ -232,38 +241,46 @@ export function Conversation({ run, seat, visible, open, show }) {
     setPage((p) => p && { ...p, older: res.data.older, items: merge(res.data.items, p.items), cards: byTime(merge(res.data.cards, p.cards)) });
   };
 
-  const terminal = !seat.headless && html`<${Btn} kind="sm" onClick=${() => show("terminal")}>Open terminal<//>`;
   let body;
   if (over) {
-    body = html`<${Empty} title=${over.why}><p>${over.step}</p><div class="actions"><${Btn} kind="ghost sm" onClick=${() => { setOver(null); setAgain((n) => n + 1); }}>Try again<//>${terminal}</div><//>`;
+    body = html`<${Empty} title=${over.why}><p>${over.step}</p><div class="actions"><${Btn} kind="ghost sm" onClick=${() => { setOver(null); setAgain((n) => n + 1); }}>Try again<//>${more}</div><//>`;
   } else if (!page) {
     body = html`<p class="muted" role="status">${state === "waiting" ? "Waiting for munsu serve…" : "Reading the conversation…"}</p>`;
   } else {
     body = html`
       ${page.older && html`<${Btn} kind="ghost sm" disabled=${loading} onClick=${earlier}>${loading ? "Reading…" : "Show earlier"}<//>`}
       ${page.unavailable
-        ? html`<${Empty} title=${page.unavailable.why}><p>${page.unavailable.step}</p>${page.unavailable.terminal && terminal}<//>`
+        ? html`<${Empty} title=${page.unavailable.why}><p>${page.unavailable.step}</p>${page.unavailable.terminal && more}<//>`
         : html`<p class="muted redacted">munsu redacts likely credentials here and can miss some.</p>`}
-      ${!page.unavailable && !page.items.length && !page.cards.length && html`<${Empty} title="Nothing said yet"><p>${run.live ? "It shows here once the agent takes its first turn." : "The task stopped before anything was said."}</p><//>`}
+      ${!page.unavailable && !page.items.length && !page.cards.length && empty}
       ${rows(page.items, page.cards).map((r) => {
         const id = r.steps ? r.steps[0].id : r.card ? r.card.id : r.item.id;
-        return html`<div class="entry" key=${id} data-at=${id}>${r.steps ? html`<${Steps} items=${r.steps} folds=${place.folds} waiting=${run.live && r.steps.at(-1) === page.items.at(-1)} />`
-          : r.card ? html`<${Card} card=${r.card} run=${run} seat=${seat} open=${open} />`
-          : html`<${Said} item=${r.item} name=${seat.name} folds=${place.folds} />`}</div>`;
+        return html`<div class="entry" key=${id} data-at=${id}>${r.steps ? html`<${Steps} items=${r.steps} folds=${place.folds} waiting=${live && r.steps.at(-1) === page.items.at(-1)} />`
+          : r.card ? draw(r.card) : html`<${Said} item=${r.item} name=${name} folds=${place.folds} />`}</div>`;
       })}
+      ${children}
       ${state === "waiting" && html`<p class="muted" role="status">The connection is lost; this may be out of date.</p>`}
       ${fresh && html`<${JumpLatest} onClick=${() => { box.current.scrollTop = box.current.scrollHeight; }} />`}`;
   }
-  return html`<div class="body log" ref=${box} tabindex="0" aria-label=${"Conversation of " + run.id + "/" + seat.name}
-    onScroll=${note}>
-    <div class="column">${body}
+  return html`<div class="body log" ref=${box} tabindex="0" aria-label=${label} onScroll=${note}><div class="column">${body}</div></div>`;
+}
+
+// Conversation is a seat's conversation: { run, seat, visible, open, show }.
+export function Conversation({ run, seat, visible, open, show }) {
+  const mine = (c) => c.type === "mail" && short(c.from, run) === "lead" && short(c.to, run) === seat.name;
+  return html`<${Talk} id=${[run.uuid, seat.name, seat.gen].join(" ")} visible=${visible} label=${"Conversation of " + run.id + "/" + seat.name} name=${seat.name} live=${run.live} own=${mine}
+      params=${{ kind: "conversation", task: run.id, seat: seat.name, uuid: run.uuid, gen: seat.gen }}
+      earlier=${(at) => `/tasks/${encodeURIComponent(run.id)}/seats/${encodeURIComponent(seat.name)}/conversation?${new URLSearchParams({ uuid: run.uuid, before: at })}`}
+      draw=${(card) => html`<${Card} card=${card} run=${run} seat=${seat} open=${open} />`}
+      more=${!seat.headless && html`<${Btn} kind="sm" onClick=${() => show("terminal")}>Open terminal<//>`}
+      empty=${html`<${Empty} title="Nothing said yet"><p>${run.live ? "It shows here once the agent takes its first turn." : "The task stopped before anything was said."}</p><//>`}>
       ${run.live && seat.attention && html`<div class="card warn-edge" role="status"><div class="card-head"><${Icon} name="alert" /><b>${seat.name} ${seat.label || "needs you"}</b></div>
         <p class="muted">munsu flags what waits on you and answers no dialog.</p>
         ${!seat.headless && html`<div class="card-actions"><${Btn} kind="primary sm" onClick=${() => { show("terminal"); arrive(); }}>Answer in the terminal<//></div>`}</div>`}
       ${run.live && seat.undone && html`<div class="card warn-edge" role="status"><div class="card-head"><${Icon} name="alert" /><b>${seat.name} exited</b></div>
         <p class="muted">It left work undone.</p>
         <div class="card-actions"><${Btn} kind="primary sm" onClick=${() => restart(run, seat, false)}>Restart…<//></div></div>`}
-    </div></div>`;
+    <//>`;
 }
 
 // AccessSetting is the settings row that lets paired devices read conversations.
@@ -279,8 +296,8 @@ export function AccessSetting() {
     if (res.ok) set(res.data);
   };
   return html`<div class="setting">
-    <div><b id="paired-label">Paired devices read conversations</b>
-      <p class="muted" id="paired-help">Off: conversations are shown only on the machine that runs munsu. Seat terminals and munsu mail stay visible to paired devices either way, and can show the same words. Redaction can miss things.</p>
+    <div><b id="paired-label">Paired devices read conversations and use chats</b>
+      <p class="muted" id="paired-help">Off: conversations and chats are shown only on the machine that runs munsu. On: a paired device can also tell your lead agent what to do, and that agent runs here with all your rights. Seat terminals and munsu mail stay visible to paired devices either way, and can show the same words. Redaction can miss things.</p>
       ${access && !access.may_change && html`<p class="muted">Change this on the machine that runs munsu.</p>`}
       ${failed && html`<p class="warn" role="alert">${failed.why}. ${failed.step}</p>`}
     </div>

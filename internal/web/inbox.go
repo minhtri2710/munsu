@@ -133,7 +133,7 @@ func (s *server) leadInbox(w http.ResponseWriter, r *http.Request) {
 		}
 		path = "/tasks/" + id + "/inbox"
 	}
-	title, back := "Inbox", "/"
+	title, back := "Inbox", "/tasks"
 	if id != "" {
 		title, back = "Inbox of "+id, pinned("/tasks/"+id, uuid)
 	}

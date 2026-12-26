@@ -11,6 +11,7 @@ export function parse(path) {
   const url = new URL(path, "http://munsu");
   const at = url.pathname.split("/").slice(1).map((s) => { try { return decodeURIComponent(s); } catch { return s; } });
   const uuid = url.searchParams.get("uuid") || "";
+  if (at[0] === "chats" && at[1] && !at[2]) return { kind: "chat", chat: at[1], page: url.pathname };
   if (at[0] !== "tasks" || !at[1]) return { kind: "page", page: url.pathname };
   const of = { task: at[1], uuid };
   if (at[2] === "seats" && at[3] && (at[4] === "chat" || at[4] === "terminal") && !at[5]) return { ...of, kind: "seat", seat: at[3], view: at[4] };
@@ -76,7 +77,7 @@ export function put(l, pane, tab) {
   l.focus = pane.id;
 }
 
-// drop takes tab i out of pane; an empty pane goes, and the last one shows the overview.
+// drop takes tab i out of pane; an empty pane goes, and the last one shows the chat.
 export function drop(l, pane, i) {
   const [tab] = pane.tabs.splice(i, 1);
   pane.active = Math.max(0, Math.min(pane.active - (i < pane.active ? 1 : 0), pane.tabs.length - 1));

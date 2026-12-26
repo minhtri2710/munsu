@@ -31,7 +31,11 @@ test("pair a device, then revoke it", async ({ page, rig, browser, allowed }, in
     await checkView(phone, info, "pair-confirm");
     await phone.getByLabel("Device name").fill(name);
     await phone.getByRole("button", { name: "Pair" }).click();
+    // A chat is an agent with all the rights of this machine's user, so a device gets none by itself.
     await expect(phone).toHaveURL(rig.lanBase + "/");
+    await expect(phone.getByText("chats are shown only on the machine that runs munsu")).toBeVisible();
+    await checkView(phone, info, "chat-paired");
+    await phone.getByRole("button", { name: "Open the tasks" }).click();
     await expect(phone.getByRole("navigation", { name: "Workbench" })).toBeVisible();
     await expect(phone.getByRole("group", { name: "Show" })).toBeVisible();
     await openPage(phone, info, "Settings");

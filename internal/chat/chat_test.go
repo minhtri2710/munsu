@@ -389,8 +389,15 @@ func TestOwner(t *testing.T) {
 func TestClose(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
-	r.send("hi")
-	r.turn(task.TurnDone)
+	r.send("hold")
+	r.until("the turn", func() bool { st, _, _ := r.m.State(r.id); return st.Busy })
+	if _, err := r.m.Close(r.id); err == nil || !strings.Contains(err.Error(), "stop the turn") {
+		t.Fatalf("closed in a turn: %v", err)
+	}
+	if _, err := r.m.Stop(t.Context(), r.id); err != nil {
+		t.Fatal(err)
+	}
+	r.turn(task.TurnStopped)
 	id := r.pid()
 	line, err := r.m.Close(r.id)
 	noErr(t, err)

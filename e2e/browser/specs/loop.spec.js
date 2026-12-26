@@ -252,7 +252,7 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   if (info.project.name === "phone") await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(task(page, info, id)).toHaveCount(0);
   await openPage(page, info, "Overview");
-  await expect(page).toHaveURL(rig.base + "/");
+  await expect(page).toHaveURL(rig.base + "/tasks");
   const archived = tab(page).locator('[id$=__archive] [data-archived="' + id + '"] a').first();
   await expect(archived).toHaveAttribute("href", new RegExp("^/tasks/" + id.replace(".", "\\.") + "\\?uuid=.+"));
   await checkView(page, info, "overview-archive");

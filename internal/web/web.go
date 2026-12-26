@@ -88,6 +88,8 @@ func newServer(c Config) (*server, http.Handler, error) {
 		hub: hub{conns: map[string]*conn{}}, channels: map[string]opener{}}
 	s.channels["terminal"] = s.openTerminal
 	s.channels["conversation"] = s.openConversation
+	s.channels["chats"] = s.openChats
+	s.channels["chat"] = s.openChat
 	private := http.NewServeMux()
 	// A page's URL answers a browser with the workspace, which opens it as a tab, and the
 	// workspace with the page's own content.
@@ -112,13 +114,16 @@ func newServer(c Config) (*server, http.Handler, error) {
 			content(w, r)
 		})
 	}
-	page("/{$}", s.home)
+	page("/{$}", whole)
+	page("/chats/{id}", whole)
+	page("/tasks", s.home)
 	page("/settings", whole)
 	page("/tasks/{id}/seats/{seat}/chat", whole)
 	data("/ui/tree", s.treePage)
 	data("/ui/runs/{id}", s.runJSON)
 	data("/ui/events", s.events)
 	private.HandleFunc("POST /ui/events/{conn}", s.setChannels)
+	data("/ui/chats/{id}/conversation", s.chatted(s.chatConversation))
 	private.HandleFunc("POST /ui/chats", s.chatted(s.newChat))
 	private.HandleFunc("POST /ui/chats/{id}/{action}", s.chatted(s.chatAct))
 	page("/reviews", s.reviews)

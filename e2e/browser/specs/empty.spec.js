@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect, checkView } from "../fixtures.js";
-import { openPage } from "../workspace.js";
+import { openPage, tab } from "../workspace.js";
 
 test("a home without a project says what to do next", async ({ page, rig }, info) => {
   const home = fs.mkdtempSync(path.join(rig.root, "empty.")), mh = path.join(home, ".munsu");
@@ -17,7 +17,10 @@ test("a home without a project says what to do next", async ({ page, rig }, info
     await rig.waitFor("the address of the empty home", 15_000, () => /Open the workbench: http:\/\/\S+\/\n/.test(said));
     const home = /Open the workbench: (\S+)/.exec(said)[1];
     await page.goto(home);
-    await expect(page).toHaveURL(home);
+    await expect(page).toHaveURL(home + "chats/new");
+    await expect(tab(page)).toContainText("munsu init");
+    await checkView(page, info, "empty-chat");
+    await page.goto(home + "tasks");
     const side = page.getByRole("navigation", { name: "Workbench" });
     await expect(side).toContainText("No project yet");
     await expect(side).toContainText("munsu init");
@@ -42,7 +45,8 @@ test("a home without a project says what to do next", async ({ page, rig }, info
 
     fs.rmSync(path.join(mh, "tasks"), { recursive: true, force: true });
     fs.writeFileSync(path.join(mh, "tasks"), "");
-    await page.goto(home);
+    await page.goto(home + (info.project.name === "phone" ? "tasks" : ""));
+    if (info.project.name === "desktop") await expect(tab(page)).toContainText("munsu doctor");
     await expect(side.getByRole("alert")).toContainText("the tasks cannot be read");
     await checkView(page, info, "tree-error");
     await page.getByRole("button", { name: /^Go to/ }).click();

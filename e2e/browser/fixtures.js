@@ -40,11 +40,11 @@ export const test = base.extend({
   },
 });
 
-// openHome opens the address munsu serve prints, as the Human types it: nothing else is asked.
+// openHome opens the tasks at the address munsu serve prints: nothing else is asked.
 export async function openHome(page, rig, base = rig.base) {
-  await page.goto(base + "/");
+  await page.goto(base + "/tasks");
   await expect(page.getByRole("navigation", { name: "Workbench" })).toBeVisible();
-  await expect(page).toHaveURL(base + "/");
+  await expect(page).toHaveURL(base + "/tasks");
 }
 
 // mark tags the page's window; same() is true while the page has not reloaded since.

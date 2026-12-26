@@ -65,7 +65,7 @@ func TestChangesRoutes(t *testing.T) {
 	} {
 		c.set()
 		noErr(t, tk.Dir().WriteYAML(filepath.Join(early, "h1"), taskdir.Answer{Handin: taskdir.Handin{Sha: held}, Result: "refused: required checks blocked it"}))
-		for _, path := range []string{"/", "/ui/tree"} {
+		for _, path := range []string{"/tasks", "/ui/tree"} {
 			_, body := do(t, browser, r.srv, call{"GET", path, nil, nil})
 			if !strings.Contains(body, "is blocked by required checks") || strings.Contains(body, c.old) || strings.Count(body, "hand-in ddddddd is blocked") > 2 {
 				t.Errorf("%s: %s: want the blocked line and not %q: %s", c.name, path, c.old, body)
@@ -111,7 +111,7 @@ func TestChangesRoutes(t *testing.T) {
 	}{{"blocked", false}, {"passed", true}} {
 		noErr(t, tk.Dir().WriteChecks(taskdir.CheckRecord{UUID: tk.UUID, Sha: sha, Passed: c.ok, Results: []taskdir.CheckResult{{Name: "lint", Command: []string{"lint", "it"}, OK: c.ok, ExitCode: map[bool]int{false: 2}[c.ok]}}}))
 		why := "blocked by required checks: lint (exit 2)"
-		for path, mark := range map[string]string{"/tasks/fix.login": why, "/ui/tree": why, "/": why, page: "\"blocked\":{"} {
+		for path, mark := range map[string]string{"/tasks/fix.login": why, "/ui/tree": why, "/tasks": why, page: "\"blocked\":{"} {
 			_, body := do(t, browser, r.srv, call{"GET", path, nil, nil})
 			if strings.Contains(body, mark) == c.ok {
 				t.Errorf("%s: %s shows %q: %v", c.name, path, mark, !c.ok)
@@ -132,7 +132,7 @@ func TestChangesRoutes(t *testing.T) {
 	noErr(t, store.WriteYAML(taskdir.Dir(r.h.Tasks("fix.login")).TaskYAML(), tk))
 	code, b, body = get(page + "?uuid=" + tk.UUID + "&sha=" + sha)
 	// Several things of one task wait: the overview and the tree count the task once.
-	_, overview := do(t, browser, r.srv, call{"GET", "/", nil, nil})
+	_, overview := do(t, browser, r.srv, call{"GET", "/tasks", nil, nil})
 	_, tree := do(t, browser, r.srv, call{"GET", "/ui/tree", nil, nil})
 	var seen treeView
 	noErr(t, json.Unmarshal([]byte(tree), &seen))
@@ -146,7 +146,7 @@ func TestChangesRoutes(t *testing.T) {
 	}
 	// The overview, reviews and agents show the name, with the id in the title; a task of no
 	// workflow shows its id, as the rows of TestTaskActions assert.
-	for _, path := range []string{"/", "/reviews", "/agents"} {
+	for _, path := range []string{"/tasks", "/reviews", "/agents"} {
 		if _, body := do(t, browser, r.srv, call{"GET", path, nil, nil}); !strings.Contains(body, "title=\"fix.login\"") || !strings.Contains(body, ">gated · build ("+run.ID[:6]+")</a>") {
 			t.Errorf("%s does not name the run: %s", path, body)
 		}
@@ -418,7 +418,7 @@ func TestOverviewWaiting(t *testing.T) {
 		}, nil, true},
 	} {
 		c.set()
-		_, body := do(t, browser, r.srv, call{"GET", "/", nil, nil})
+		_, body := do(t, browser, r.srv, call{"GET", "/tasks", nil, nil})
 		for _, w := range c.want {
 			if w = strings.ReplaceAll(w, "{run}", run); !strings.Contains(body, w) {
 				t.Errorf("%s: the overview lacks %q", c.name, w)

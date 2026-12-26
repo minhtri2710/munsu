@@ -198,9 +198,9 @@ type resultNeed struct{ ID, Name, Href, Text string }
 // ArchiveHref is the overview at archive offset off.
 func (v boardView) ArchiveHref(off int) string {
 	if off == 0 {
-		return "/#archive"
+		return "/tasks#archive"
 	}
-	return "/?stopped=" + strconv.Itoa(off) + "#archive"
+	return "/tasks?stopped=" + strconv.Itoa(off) + "#archive"
 }
 
 // reviewed is whether c is a run the review center lists: one with a hand-in in checks, in
@@ -250,7 +250,7 @@ func (v boardView) Agents() (shown []agentRow, all int) {
 
 // home is the overview: counts, what waits on the Human and a page of stopped runs.
 func (s *server) home(w http.ResponseWriter, r *http.Request) {
-	if v, ok := s.read(w, r, "Overview", "/", true); ok {
+	if v, ok := s.read(w, r, "Overview", "/tasks", true); ok {
 		s.render(w, r, http.StatusOK, homePage(v))
 	}
 }

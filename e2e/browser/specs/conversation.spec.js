@@ -94,7 +94,7 @@ test("a dialog is answered in the terminal, which takes the focus", async ({ pag
     const held = "a.phone", chips = page.getByRole("group", { name: "Waiting on you" }).getByRole("button");
     rig.munsu("start", held, "--project", "app", "-m", "Wait.");
     rig.munsu("hold", held + "/soldier-1");
-    await page.goto(rig.base + "/");
+    await page.goto(rig.base + "/tasks");
     await expect(chips.filter({ hasText: held })).toBeVisible();
     await expect(chips.first()).toContainText(id);
     rig.munsu("stop", held, "--discard");

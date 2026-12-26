@@ -55,6 +55,10 @@ the test, except the one 401, 404 or 409 a spec names just before the step that 
   (`?`, `g t`, `g i`, `/`, Ctrl K and Esc). It also searches for a word in a task's brief, live
   and stopped, and opens the hit's task page.
 
+- `specs/chat.spec.js` has a rig of its own, whose lead agent is `e2e/testdata/fakelead`: it starts a
+  chat from the empty page, follows a reply as it is written, queues, steers and stops, reloads in a
+  turn, answers each kind of question, restarts serve in a turn, crashes the agent, and closes a chat
+  to a terminal and opens it again. Markup in what the agent says stays text.
 - `specs/tabs.spec.js` opens two pages of one kind as tabs: every form acts on the task of its own tab
   and answers there, a refresh keeps the typed text, caret and focus, hidden and closed tabs ask for
   nothing, and a principal that ended is seen though the element that asked is gone.

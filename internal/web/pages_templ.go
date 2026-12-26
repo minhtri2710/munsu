@@ -454,7 +454,7 @@ func homePage(v boardView) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, "<section id=\"home\" class=\"board\" hx-get=\"/\" hx-select=\"#home\" hx-swap=\"outerHTML\" hx-trigger=\"every 5s, journal from:body\"><dl class=\"stats\" aria-label=\"Now\"><div><dt>active tasks</dt><dd>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, "<section id=\"home\" class=\"board\" hx-get=\"/tasks\" hx-select=\"#home\" hx-swap=\"outerHTML\" hx-trigger=\"every 5s, journal from:body\"><dl class=\"stats\" aria-label=\"Now\"><div><dt>active tasks</dt><dd>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -5177,7 +5177,7 @@ func notFoundPage() templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 470, "<div class=\"empty\"><p class=\"empty-title\">Nothing here</p><p><a class=\"link\" href=\"/\">Back to tasks</a></p></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 470, "<div class=\"empty\"><p class=\"empty-title\">Nothing here</p><p><a class=\"link\" href=\"/tasks\">Back to tasks</a></p></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

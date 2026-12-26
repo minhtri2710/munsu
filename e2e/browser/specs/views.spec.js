@@ -147,13 +147,13 @@ test.describe("other views", () => {
       await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeHidden();
       await page.keyboard.press("g");
       await page.keyboard.press("t");
-      await expect(page).toHaveURL(rig.base + "/");
+      await expect(page).toHaveURL(rig.base + "/tasks");
       // / focuses the filter while a task is live, else opens the palette; either way the keys
       // typed next go into a field, not to the shortcuts.
       await page.keyboard.press("/");
       await expect(page.locator(":focus")).toHaveAttribute("type", "search");
       await page.keyboard.type("gi");
-      await expect(page).toHaveURL(rig.base + "/");
+      await expect(page).toHaveURL(rig.base + "/tasks");
       await page.keyboard.press("Escape");
       await expect(page.getByRole("dialog", { name: "Go to" })).toBeHidden();
       await page.evaluate(() => document.activeElement?.blur());
@@ -205,6 +205,6 @@ test.describe("other views", () => {
     await expect(page.getByText("Nothing here")).toBeVisible();
     await checkView(page, info, "not-found");
     await page.getByRole("link", { name: "Back to tasks" }).click();
-    await expect(page).toHaveURL(rig.base + "/");
+    await expect(page).toHaveURL(rig.base + "/tasks");
   });
 });

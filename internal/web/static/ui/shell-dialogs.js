@@ -2,7 +2,7 @@
 import { html, api, seatURL, onSignedOut, useState, useEffect, useMemo, useRef, useLayoutEffect } from "./lib.js";
 import { Icon, Btn, Empty, Mark, Outcome, ask, openDialog, toast } from "./kit.js";
 import { isPinned, togglePin } from "./pins.js";
-import { ws, is, PAGES, active, arrive, change, closeTabs, focus, go, liveRun, moveTab, nameOf, open, reopen, canAddColumn, showChanges, split, taskURL, toNewPane } from "./shell-state.js";
+import { NEW_CHAT, chatURL, ws, is, PAGES, active, arrive, change, closeTabs, focus, go, liveRun, moveTab, nameOf, open, reopen, canAddColumn, showChanges, split, taskURL, toNewPane } from "./shell-state.js";
 import { MAX_PANES, focused, leaves, parse } from "./layout.js";
 
 const enc = encodeURIComponent;
@@ -155,19 +155,19 @@ function Start({ project, close }) {
     <label>Layout (optional)<input ...${field("layout")} ...${plain} /></label>
     <label>Harness (optional)<input ...${field("harness")} ...${plain} /></label>
     <div class="wide" aria-live="polite"><${Outcome} data=${said} take />
-      ${said?.link && said.link !== "/" && html`<${Btn} kind="sm" onClick=${() => { close(); open(said.link); }}>${said.linkText}<//>`}</div>
+      ${said?.link && said.link !== "/tasks" && html`<${Btn} kind="sm" onClick=${() => { close(); open(said.link); }}>${said.linkText}<//>`}</div>
     <div class="actions wide"><${Btn} type="submit" kind="primary" busy=${busy}>Start<//></div>
   </form>`;
 }
 
-export const KEYS = [["Ctrl K or ⌘ K", "go to a task, agent, page or action"], ["/", "filter the tree"], ["g t", "overview"], ["g r", "reviews"], ["g a", "agents"], ["g w", "workflows"],
+export const KEYS = [["Ctrl K or ⌘ K", "go to a task, agent, page or action"], ["/", "filter the tree"], ["g h", "chat"], ["g t", "tasks"], ["g r", "reviews"], ["g a", "agents"], ["g w", "workflows"],
   ["g e", "activity"], ["g c", "cost"], ["g i", "inbox"], ["g d", "devices"], ["j / k", "next or previous file of a hand-in"], ["Enter", "send the message"], ["Shift Enter", "a new line in the message"], ["@", "name a file or an agent in the message"], ["↑ ↓ ← →", "move in the tree, the tabs and the menus, or size a pane"], ["?", "these keys"], ["Esc", "close"]];
 export function help() {
   openDialog("Keyboard shortcuts", () => html`<dl class="kv keys-list">${KEYS.map(([k, what]) => html`<div><dt><kbd>${k}</kbd></dt><dd>${what}</dd></div>`)}</dl>`);
 }
 
 export function more() {
-  openDialog("More", (close) => html`<div class="list">${["/", "/search", "/reviews", "/agents", "/schedules", "/activity", "/cost", "/devices", "/settings"].map((p) => html`
+  openDialog("More", (close) => html`<div class="list">${["/tasks", "/workflows", "/search", "/reviews", "/agents", "/schedules", "/activity", "/cost", "/devices", "/settings"].map((p) => html`
     <button type="button" class="nav" onClick=${() => { close(); open(p); arrive(); }}><${Icon} name=${PAGES[p][1]} /><span>${PAGES[p][0]}</span></button>`)}</div>`);
 }
 
@@ -202,17 +202,18 @@ function Palette({ close, pane }) {
   const [query, setQuery] = useState(""), [at, setAt] = useState(0);
   const list = useRef(null), field = useRef(null);
   const all = useMemo(() => {
-    const out = [["Actions", "New task", "", () => html`<${Icon} name="plus" />`, () => newTask()]], add = (...e) => out.push(e);
+    const out = [["Actions", "New chat", "", () => html`<${Icon} name="chat" />`, () => open(NEW_CHAT)], ["Actions", "New task", "", () => html`<${Icon} name="plus" />`, () => newTask()]], add = (...e) => out.push(e);
     const splits = [canAddColumn() && ["Split right", "row", "splitR"], is("split") && ["Split down", "col", "splitD"]];
     if (leaves(ws.layout.root).length < MAX_PANES) for (const [label, dir, icon] of splits.filter(Boolean)) add("Actions", label, "", () => html`<${Icon} name=${icon} />`, () => split(focused(ws.layout), dir));
     const runs = ws.tree?.runs || [];
+    for (const c of ws.chats?.chats || []) add("Chats", c.title || "New chat", c.project, () => html`<${Icon} name="chat" />`, () => open(chatURL(c.id)));
     for (const r of runs) add("Tasks", nameOf(r), r.project + " · " + r.title, () => html`<${Mark} kind="task" state=${taskState(r)} />`, () => open(taskURL(r.id)), r.id);
     for (const r of runs) for (const s of r.seats) add("Agents", nameOf(r) + " / " + s.name, s.harness + " · " + s.label, () => html`<${Mark} kind=${s.harness} state=${s.state} />`, () => open(seatURL(r.id, s.name)), r.id);
     for (const [p, [title, icon]] of Object.entries(PAGES)) add("Pages", title, "", () => html`<${Icon} name=${icon} />`, () => open(p));
     for (const r of ws.tree?.stopped || []) if (r.uuid) add("Stopped", nameOf(r), r.project + " · " + r.at.slice(0, 10), () => html`<${Mark} kind="task" state="stopped" />`, () => open(taskURL(r.id, r.uuid)), r.id);
     return out;
   }, []);
-  const groups = ["Actions", "Tasks", "Agents", "Pages", "Stopped"];
+  const groups = ["Actions", "Chats", "Tasks", "Agents", "Pages", "Stopped"];
   let shown = all.map((e, i) => ({ e, i, s: query.trim() ? score(e[1] + " " + e[2] + " " + e[0] + " " + (e[5] || ""), query) : 0 })).filter((x) => x.s >= 0);
   if (query.trim()) shown.sort((a, b) => a.s - b.s || a.i - b.i);
   shown = shown.slice(0, 60).sort((a, b) => query.trim() ? 0 : groups.indexOf(a.e[0]) - groups.indexOf(b.e[0]) || a.i - b.i).map((x) => x.e);

@@ -1,0 +1,25 @@
+/* The chat with the lead agent, over the seat conversation's and the composer's own rules. */
+.doing { flex: none; margin: 0 8px; border-bottom: 1px solid var(--line); font-size: 12.5px; color: var(--text-2); }
+.doing > summary { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 6px; border-radius: 8px; cursor: pointer; list-style: none; }
+.doing > summary > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doing dl { max-height: 40cqh; overflow: auto; padding: 0 10px 8px 26px; }
+.doing dd { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.led.live { animation: breathe 1.6s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: .35; } }
+.waits { display: grid; gap: 6px; justify-items: end; }
+.msg.you.waiting { opacity: .7; border-style: dashed; }
+.new-chat > .column { min-height: 100%; justify-content: center; }
+.new-chat .composer.column { max-width: none; padding: 0; }
+.new-chat .item > span.grow { overflow: hidden; text-overflow: ellipsis; }
+.pick select { max-width: 200px; min-height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 99px; background: var(--field); font-size: 12.5px; }
+.pick select option { background: var(--stage); }
+pre.copy { padding: 10px 12px; border-radius: 12px; background: var(--canvas); border: 1px solid var(--line); }
+pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chats { display: grid; gap: 1px; flex: none; }
+.chats .nav { min-width: 0; }
+.chats .nav > .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chats .nav > .muted { flex: none; }
+@media (max-width: 759px), (pointer: coarse) {
+  .doing > summary, .chats .nav { min-height: 44px; }
+  .pick select { min-height: 44px; font-size: 16px; }
+}

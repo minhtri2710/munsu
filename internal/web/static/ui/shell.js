@@ -1,8 +1,9 @@
 // The workspace: the tree, up to four panes of tabs, the changes panel, and on a phone one screen at
 // a time. A tab's body is placed over its pane rather than inside it, so moving a tab or splitting
 // a pane never builds it again and nothing typed in it is lost.
-import { html, render, api, startStream, useFeed, useMedia, useState, useEffect, useLayoutEffect, useReducer, useRef, useErrorBoundary, seatURL, paired, onSignedOut } from "./lib.js";
+import { html, render, api, startStream, useChannel, useFeed, useMedia, useState, useEffect, useLayoutEffect, useReducer, useRef, useErrorBoundary, seatURL, paired, onSignedOut } from "./lib.js";
 import { Overlays, Icon, IconBtn, Btn, Chip, Mark, Name, Empty, Outcome, giving, modal, openMenu, toneOf, RUN_TONE } from "./kit.js";
+import { Chat, NewChat } from "./chat.js";
 import { Conversation, AccessSetting } from "./conversation.js";
 import { Composer, clearDrafts } from "./composer.js";
 import { Terminal } from "./terminal.js";
@@ -10,7 +11,7 @@ import { Changes, Diff } from "./changes.js";
 import { Page } from "./page.js";
 import { Side, Hub, waiting } from "./shell-tree.js";
 import { help, more, newTask, palette, paneItems, seatItems, switcher, taskItems, KEYS } from "./shell-dialogs.js";
-import { ws, media, is, unpinTabs, roomFor, columnsQuery, canAddColumn, idOf, nameOf, active, change, closeTabs, firstOf, focus, go, iconOf, liveRun, moved, moveTab, open, select, split, start, taskURL, titleOf, toHub, toTab } from "./shell-state.js";
+import { NEW_CHAT, homeTabs, ws, media, is, unpinTabs, roomFor, columnsQuery, canAddColumn, idOf, nameOf, active, change, closeTabs, firstOf, focus, go, iconOf, liveRun, moved, moveTab, open, select, split, start, taskURL, titleOf, toHub, toTab } from "./shell-state.js";
 import * as L from "./layout.js";
 
 // Guard keeps a fault of one part from the rest of the workspace.
@@ -86,6 +87,8 @@ function Tab({ tab, style, visible, focused, on, phone }) {
   const page = () => html`<${Page} path=${tab.path} was=${tab.was} visible=${visible} beat=${ws.tree} run=${x.task && !x.uuid && liveRun(x.task)?.uuid || ""} open=${open} go=${(p) => go(tab, p)} moved=${(p) => moved(tab, p)}
     onTitle=${(t) => { if (tab.title !== t) change(() => { tab.title = t; }); }} onDirty=${(d) => { if (d) ws.dirty.add(tab.id); else ws.dirty.delete(tab.id); }} />`;
   const body = () => {
+    if (x.kind === "chat" && x.page !== NEW_CHAT) return html`<${Chat} key=${x.chat} id=${x.chat} visible=${visible} />`;
+    if (x.kind === "chat" || x.page === "/") return html`<${NewChat} go=${(p) => go(tab, p)} />`;
     if (x.kind === "page") return x.page === "/settings" ? html`<${Settings} />` : page();
     if (x.kind === "task") return run?.queued ? html`<${Queued} run=${run} />` : page();
     if (!run) return html`<div class="body"><div class="column">${error ? html`<${Outcome} data=${error} />` : html`<p class="muted" role="status">Loading…</p>`}</div></div>`;
@@ -247,12 +250,12 @@ function Panel({ run, dock, phone }) {
 function Bar() {
   const at = ws.hub ? "hub" : active().path.split(/[?#]/)[0];
   const item = (label, icon, run, on, n) => html`<button type="button" aria-current=${on ? "page" : null} onClick=${run}><${Icon} name=${icon} /><span>${label}</span>${n ? html`<span class="count">${n}</span>` : null}</button>`;
-  return html`<nav id="bar" aria-label="Sections">${item("Tasks", "tasks", toHub, at === "hub", waiting().length)}${item("Inbox", "inbox", () => open("/inbox"), at === "/inbox", ws.tree?.inbox)}
-    <button type="button" class="plus" aria-label="New task" onClick=${() => newTask()}><${Icon} name="plus" /></button>${item("Workflows", "flow", () => open("/workflows"), at === "/workflows", ws.tree?.awaiting)}${item("More", "more", more, false)}</nav>`;
+  return html`<nav id="bar" aria-label="Sections">${item("Chat", "chat", () => open("/"), at.startsWith("/chats/"), (ws.chats?.chats || []).filter((c) => c.asks).length)}${item("Tasks", "tasks", toHub, at === "hub", waiting().length)}${item("Inbox", "inbox", () => open("/inbox"), at === "/inbox", ws.tree?.inbox)}
+    <button type="button" class="plus" aria-label="New task" onClick=${() => newTask()}><${Icon} name="plus" /></button>${item("More", "more", more, false)}</nav>`;
 }
 
 const typing = (el) => !!el?.closest?.("input, textarea, select, [contenteditable], .term, [data-term-screen]");
-const JUMPS = { t: "/", r: "/reviews", a: "/agents", w: "/workflows", e: "/activity", c: "/cost", i: "/inbox", d: "/devices" };
+const JUMPS = { h: "/", t: "/tasks", r: "/reviews", a: "/agents", w: "/workflows", e: "/activity", c: "/cost", i: "/inbox", d: "/devices" };
 let prefix = 0;
 function keys(e) {
   if (e.defaultPrevented || e.isComposing) return;
@@ -285,6 +288,8 @@ function Shell() {
   ws.draw = draw;
   ws.tree = useFeed().tree || ws.tree;
   useEffect(unpinTabs, [ws.tree]);
+  useChannel({ kind: "chats" }, { chats: (l) => change(() => { ws.chats = l; }), refused: (why) => change(() => { ws.chats = { refused: why }; }), end: (why) => change(() => { ws.chats = { refused: why }; }) });
+  useEffect(homeTabs);
   const phone = useMedia(media.phone), wide = useMedia(media.split), dock = useMedia(media.dock), at = useShown();
   const panel = ws.panel.open && at.run && !(phone && ws.hub);
   // How many tasks wait on the Human, said when it rises and not at load.
@@ -297,7 +302,7 @@ function Shell() {
   useEffect(() => { document.title = (need ? "(" + need + ") " : "") + (phone && ws.hub ? "Tasks" : at.title) + " · munsu"; });
   // A window that stops being a phone has no hub to show.
   useEffect(() => { if (!phone && ws.hub) change(() => { ws.hub = false; }); }, [phone]);
-  const top = !["page", "task"].includes(at.x.kind) || at.x.kind === "task" || !["/", "/inbox", "/workflows"].includes(at.x.page);
+  const top = !["/", NEW_CHAT, "/tasks", "/inbox"].includes(at.x.page);
   // The status leads the frame: after it, it would make the page a pixel too tall and so scroll.
   return html`<p class="sr" role="status">${said}</p><div class=${"frame" + (panel && dock ? " panel" : "") + (ws.side ? "" : " no-side")} data-screen=${phone && ws.hub ? "hub" : "tab"}>
     <div class="lead">${!phone && html`<button type="button" class="skip" onClick=${toTab}>Skip to the open tab</button>`}

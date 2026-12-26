@@ -197,7 +197,7 @@ func (s *server) taskID(w http.ResponseWriter, r *http.Request) (string, bool) {
 
 // start is munsu start <id> --project P -m BRIEF [--layout L] [--harness H].
 func (s *server) start(w http.ResponseWriter, r *http.Request) {
-	const title, back = "Start a task", "/"
+	const title, back = "Start a task", "/tasks"
 	if !s.form(w, r, title, back) {
 		return
 	}
@@ -221,7 +221,7 @@ func (s *server) start(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil && t.Queued != nil:
 		s.respond(w, r, http.StatusAccepted, title, back, outcome{Kind: kindDone, Title: "Queued " + t.ID,
-			Lines: []line{{Text: "munsu starts it once the queue admits it"}}, Warnings: ws.all(), Link: "/", LinkText: "Back to tasks"})
+			Lines: []line{{Text: "munsu starts it once the queue admits it"}}, Warnings: ws.all(), Link: "/tasks", LinkText: "Back to tasks"})
 	case err == nil:
 		s.respond(w, r, http.StatusCreated, title, back, outcome{Kind: kindDone, Title: "Started " + t.ID,
 			Warnings: ws.all(), Link: "/tasks/" + t.ID, LinkText: "Open " + t.ID})

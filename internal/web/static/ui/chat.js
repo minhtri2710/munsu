@@ -1,0 +1,198 @@
+// The chat with the Human's own lead agent, which munsu serve runs with no terminal: the
+// conversation from its session, what it does right now, the questions it asks, and the box he
+// writes in. Every text arrives redacted and is drawn as text.
+import { html, api, principal, store, useEffect, useMedia, useRef, useState } from "./lib.js";
+import { Btn, Chip, Empty, Icon, IconBtn, Mark, Outcome, openDialog, openMenu, toast } from "./kit.js";
+import { Talk } from "./conversation.js";
+import { readDraft, writeDraft } from "./drafts.js";
+import { Markdown } from "./markdown.js";
+import { NoProject } from "./shell-dialogs.js";
+import { NEW_CHAT, chatURL, is, open, toHub, ws } from "./shell-state.js";
+
+const urlOf = (id, verb) => "/ui/chats/" + encodeURIComponent(id) + "/" + verb;
+const chatName = (c) => c.title || "New chat";
+export { chatName };
+
+// markOf is a chat's badge: what waits on the Human first.
+export const markOf = (c) => c.closed ? "stopped" : c.asks ? "waiting" : c.turn === "running" ? "running" : c.turn === "failed" || c.turn === "cut" ? "bad" : "idle";
+export const saysOf = (c) => c.closed ? "closed" : c.asks ? "asks you" : { running: "working", failed: "failed", cut: "was cut off", stopped: "stopped" }[c.turn] || "idle";
+
+// lost is what a send with no answer says: it may have gone.
+const lost = (res) => res.status === 0 ? { ...res.data, why: "The message may have gone.", step: "check that munsu serve runs, and look at the chat before sending it again" } : { kind: "refused", ...res.data };
+
+// Box is where he writes: Enter sends, and on a touch keyboard breaks the line.
+function Box({ label, placeholder, text, set, send, busy, focus, children }) {
+  const coarse = useMedia("(pointer: coarse)"), ref = useRef(null);
+  useEffect(() => { if (focus && !coarse) ref.current.focus(); }, []);
+  const keys = (e) => {
+    // Safari gives the Enter that ends a composition as key code 229, not as composing.
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === "Enter" && !e.shiftKey && (!coarse || e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); }
+  };
+  return html`<form class="composer column" onSubmit=${(e) => { e.preventDefault(); send(); }}><div class="box">
+    <textarea ref=${ref} rows="1" value=${text} aria-label=${label} placeholder=${placeholder} onInput=${(e) => set(e.target.value)} onKeyDown=${keys}></textarea>
+    <div class="composer-row">${children}<button type="submit" class="send" aria-label="Send" title="Send" disabled=${busy || !text.trim()}><${Icon} name="send" /></button></div>
+  </div></form>`;
+}
+
+// Ask is a question of the agent, answered once.
+function Ask({ id, d }) {
+  const [text, set] = useState(d.kind === "editor" ? d.text : ""), [busy, setBusy] = useState(false), [said, say] = useState(null);
+  const answer = async (ans) => {
+    if (busy) return;
+    setBusy(true);
+    const res = await api(urlOf(id, "answer"), { json: { dialog: d.id, ...ans } });
+    // Answered, it goes from the chat by itself.
+    if (!res.ok) { setBusy(false); say(res.data); }
+  };
+  const field = { value: text, "aria-label": d.title || "Answer", onInput: (e) => set(e.target.value) };
+  return html`<div class="card warn-edge" role="group" aria-label=${"The agent asks: " + d.title}>
+    <div class="card-head"><${Icon} name="alert" /><b>${d.title || "The agent asks you"}</b></div>
+    ${d.kind === "confirm" && d.text && html`<p>${d.text}</p>`}
+    <form class="form" onSubmit=${(e) => { e.preventDefault(); answer({ value: text }); }}>
+      ${d.kind === "input" && html`<input type="text" autocomplete="off" placeholder=${d.text} ...${field} />`}
+      ${d.kind === "editor" && html`<textarea rows="5" ...${field}></textarea>`}
+      <${Outcome} data=${said} />
+      <div class="card-actions">
+        ${d.kind === "select" && d.options.map((o, i) => html`<${Btn} key=${i} kind="sm" busy=${busy} onClick=${() => answer({ option: i })}>${o}<//>`)}
+        ${d.kind === "confirm" && html`<${Btn} kind="primary sm" busy=${busy} onClick=${() => answer({ yes: true })}>Yes<//><${Btn} kind="sm" busy=${busy} onClick=${() => answer({ yes: false })}>No<//>`}
+        ${(d.kind === "input" || d.kind === "editor") && html`<${Btn} type="submit" kind="primary sm" busy=${busy}>Answer<//>`}
+        <${Btn} kind="ghost sm" busy=${busy} onClick=${() => answer({ cancel: true })}>Dismiss<//>
+      </div>
+    </form></div>`;
+}
+
+// doing is what the agent does now, in words.
+const doing = (st) => st.dialogs.length ? "Waiting for your answer" : st.doing ? st.doing : st.tools.length ? "Running " + st.tools.at(-1) : st.text ? "Writing a reply" : st.thinking ? "Thinking" : st.busy ? "Working"
+  : st.closed ? "Closed" : st.err || st.turn === "failed" || st.turn === "cut" ? "Stopped by a failure" : st.turn ? "Done, waiting for you" : "Ready for your first message";
+
+// Status is that line, which opens to the details behind it.
+function Status({ st }) {
+  const waits = st.steer.length + st.queued.length, tone = st.dialogs.length ? "warn" : st.busy ? "run" : st.err || st.turn === "failed" || st.turn === "cut" ? "bad" : "quiet";
+  const rows = [["Project", st.project], ["Works in", st.dir], ["Harness", st.harness], ["Process", st.on ? "runs" : "starts with your next message"], ["Runs now", st.tools.join("\n")], ["Waiting messages", waits ? String(waits) : ""]];
+  return html`<details class="doing"><summary><${Icon} name="chev" /><span class=${"led " + tone + (st.busy ? " live" : "")}></span><span role="status">${doing(st)}</span></summary>
+    <dl class="kv">${rows.filter(([, v]) => v).map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl></details>`;
+}
+
+const Waits = ({ title, list, children }) => list.length > 0 && html`<div class="waits" role="group" aria-label=${title}><p class="muted">${title}</p>${list.map((t) => html`<div class="msg you waiting"><${Markdown} text=${t} /></div>`)}${children}</div>`;
+
+function Now({ st, back }) {
+  const failed = !st.busy && (st.turn === "failed" || st.turn === "cut");
+  return html`
+    ${st.untrusted && html`<div class="refusal"><p><b>This project's own agent settings are left out</b></p><p>${st.harness} does not trust ${st.project} yet.</p><p><b>Next step: </b>start ${st.harness} once in the project in a terminal and trust it there.</p></div>`}
+    ${st.taken && (st.taken.type === "munsu" ? html`<p class="muted mark-line">${st.taken.text}</p>` : html`<div class="msg you"><${Markdown} text=${st.taken.text} /></div>`)}
+    ${st.text && html`<div class="msg writing"><${Markdown} text=${st.text} /></div>`}
+    ${st.dialogs.map((d) => html`<${Ask} key=${d.id} id=${st.id} d=${d} />`)}
+    ${failed && html`<div class="refusal" role="alert"><p><b>${st.turn === "cut" ? "The turn was cut off" : "The turn failed"}</b></p><p>${st.err?.why || st.why}</p><p><b>Next step: </b>${st.turn === "cut" ? "send a message, and the agent goes on in the same conversation" : "send your message again, or check the agent's login and model in a terminal"}</p></div>`}
+    ${!st.busy && st.turn === "stopped" && html`<p class="muted mark-line">You stopped this turn.</p>`}
+    ${st.err && !failed && html`<div class="refusal" role="alert"><p><b>The agent does not run</b></p><p>${st.err.why}</p><p><b>Next step: </b>${st.err.step}</p></div>`}
+    ${st.notes.map((n) => html`<p class=${"mark-line " + (n.warn ? "warn" : "muted")}>${n.text}</p>`)}
+    <${Waits} title="Goes in at the agent's next step" list=${st.steer} />
+    <${Waits} title="Waits for this turn to end" list=${st.queued} />
+    <${Waits} title="Never reached the agent" list=${st.left}><div class="card-actions"><${Btn} kind="sm" onClick=${() => back(st.left)}>Put back in the box<//></div><//>`;
+}
+
+// Chat is one chat: { id, visible }.
+export function Chat({ id, visible }) {
+  const [st, setSt] = useState(null), [text, setText] = useState(() => readDraft(principal, id, "chat"));
+  const [steer, setSteer] = useState(false), [busy, setBusy] = useState(false), [said, say] = useState(null), alive = useRef(true);
+  useEffect(() => () => { alive.current = false; }, []);
+  const type = (v) => { setText(v); writeDraft(principal, id, "chat", v); };
+  const back = (list) => type([...list, readDraft(principal, id, "chat")].filter((t) => t.trim()).join("\n\n"));
+  const post = async (verb, json = {}) => {
+    setBusy(true);
+    say(null);
+    const res = await api(urlOf(id, verb), { json });
+    if (!alive.current) return res;
+    setBusy(false);
+    if (!res.ok) say(verb === "send" ? lost(res) : { kind: "refused", ...res.data });
+    return res;
+  };
+  const send = async () => {
+    if (busy || !text.trim()) return;
+    const sent = text, res = await post("send", { text: sent, steer: !!st?.busy && steer });
+    if (!res.ok) return;
+    // Steering is for one message.
+    setSteer(false);
+    if (readDraft(principal, id, "chat") === sent) writeDraft(principal, id, "chat", "");
+    if (alive.current) setText((now) => now === sent ? "" : now);
+  };
+  const stop = async () => {
+    const res = await post("stop");
+    if (res.ok && res.data.queued?.length) {
+      back(res.data.queued);
+      toast("Stopped. What waited is back in the box.");
+    }
+  };
+  const away = async () => {
+    const res = await post("close");
+    if (res.ok) toTerminal(res.data.resume);
+  };
+  const toTerminal = (line) => openDialog("Go on in a terminal", () => html`<p>The chat is closed here, and its agent has ended. Run this to go on with the same conversation:</p><pre class="wrap copy" tabindex="0">${line}</pre>
+    <div class="actions"><${Btn} kind="primary" data-autofocus onClick=${() => navigator.clipboard.writeText(line).then(() => toast("Copied."), () => toast("The browser did not allow the copy; select the line instead."))}>Copy<//></div>`);
+  const menu = (e) => openMenu(e.currentTarget, "Chat actions", [
+    { label: "New chat", run: () => open(NEW_CHAT) },
+    st.closed ? { label: "Open it here again", run: () => post("reopen") } : { label: "Close and go on in a terminal", run: away }]);
+  return html`<div class="view chat-view">
+    <div class="view-head">${st && html`<${Mark} kind=${st.harness} state=${markOf(st)} /><span class="path">${chatName(st)}</span><${Chip}>${st.project}<//><span class="spacer"></span><span class="meta">${st.harness}</span>
+      <${IconBtn} icon="more" label="Chat actions" aria-haspopup="menu" onClick=${menu} />`}</div>
+    ${st && html`<${Status} st=${st} />`}
+    <${Talk} id=${"chat " + id} visible=${visible} label="Chat with your lead agent" name="Agent" live=${!!st?.busy} own=${(i) => i.type === "user"}
+      params=${{ kind: "chat", task: id }} on=${{ live: setSt }} over=${() => setSt(null)} earlier=${(at) => urlOf(id, "conversation") + "?" + new URLSearchParams({ before: at })}
+      draw=${(c) => html`<p class="muted mark-line">${c.text}</p>`} empty=${st && !st.taken && !st.busy && html`<${Empty} title="Nothing said yet"><p>Say what you want done. The agent starts with your first message.</p><//>`}>
+      ${st && html`<${Now} st=${st} back=${back} />`}<//>
+    <div class="composer-wrap">
+      ${st?.closed ? html`<div class="column"><div class="blocked"><p>This chat is closed. Its conversation goes on in a terminal with:</p><pre class="wrap" tabindex="0">${st.resume}</pre>
+          <div class="card-actions"><${Btn} kind="sm" busy=${busy} onClick=${() => post("reopen")}>Open it here again<//></div></div></div>`
+        : html`<${Box} label="Message to your lead agent" text=${text} set=${type} send=${send} busy=${busy} placeholder=${st?.busy ? (steer ? "Steer the running turn…" : "Add something, for after this turn…") : "Reply, or say what is next…"}>
+          ${st?.busy && html`<div class="seg" role="group" aria-label="When it lands"><button type="button" aria-pressed=${String(!steer)} onClick=${() => setSteer(false)}>Queue</button>
+            <button type="button" aria-pressed=${String(steer)} onClick=${() => setSteer(true)}>Steer</button></div>`}
+          <span class="spacer"></span>
+          ${st?.busy && html`<button type="button" class="stop" aria-label="Stop the turn" title="Stop the turn" disabled=${busy} onClick=${stop}><${Icon} name="stop" /></button>`}<//>`}
+      ${said && html`<div class="column"><${Outcome} data=${said} /></div>`}
+    </div></div>`;
+}
+
+// NewChat is the first screen: where to work, and the first message.
+export function NewChat({ go }) {
+  const list = ws.chats, projects = ws.tree?.projects || [], harnesses = list?.harnesses || [], had = store.get("chat", {});
+  const [text, set] = useState(() => readDraft(principal, "new", "chat")), [project, setProject] = useState(had.project), [harness, setHarness] = useState(had.harness);
+  const [busy, setBusy] = useState(false), [said, say] = useState(null);
+  if (!ws.tree || !list) return html`<div class="body"><div class="column"><p class="muted" role="status">Loading…</p></div></div>`;
+  if (list.refused) return html`<${Empty} title=${list.refused.why}><p>${list.refused.step}</p><div class="actions"><${Btn} kind="sm" onClick=${() => is("phone") ? toHub() : open("/tasks")}>Open the tasks<//></div><//>`;
+  if (ws.tree.error) return html`<${Empty} title=${ws.tree.error}><p>munsu doctor names what is wrong.</p><//>`;
+  if (!projects.length) return html`<${NoProject} />`;
+  if (!harnesses.length) return html`<${Empty} title="No harness here can hold a chat"><p>See the harnesses munsu knows with <code>munsu check</code>.</p><//>`;
+  const at = projects.includes(project) ? project : projects[0], by = harnesses.includes(harness) ? harness : harnesses[0];
+  const type = (v) => { set(v); writeDraft(principal, "new", "chat", v); };
+  const send = async () => {
+    if (busy || !text.trim()) return;
+    setBusy(true);
+    say(null);
+    const made = await api("/ui/chats", { json: { project: at, harness: by } });
+    if (!made.ok) {
+      setBusy(false);
+      return say({ kind: "refused", ...made.data });
+    }
+    store.set("chat", { project: at, harness: by });
+    const { id } = made.data;
+    writeDraft(principal, "new", "chat", "");
+    // The chat keeps the message when the agent does not start, and says why.
+    writeDraft(principal, id, "chat", text);
+    const res = await api(urlOf(id, "send"), { json: { text } });
+    if (res.ok) writeDraft(principal, id, "chat", "");
+    go(chatURL(id));
+  };
+  const recent = list.chats.slice(0, 20);
+  return html`<div class="body new-chat"><div class="column">
+    <h2 class="big">What should your lead agent do?</h2>
+    <p class="muted">It is your own agent, as you run it in a terminal, with all your rights on this machine. It starts tasks and plans for you, and they show here and in the terminal alike.</p>
+    <${Box} label="First message to your lead agent" placeholder="Describe the work, or ask what is going on…" text=${text} set=${type} send=${send} busy=${busy} focus>
+      <label class="pick"><span class="sr">Project</span><select value=${at} onChange=${(e) => setProject(e.target.value)}>${projects.map((p) => html`<option value=${p}>${p}</option>`)}</select></label>
+      ${harnesses.length > 1 && html`<label class="pick"><span class="sr">Harness</span><select value=${by} onChange=${(e) => setHarness(e.target.value)}>${harnesses.map((h) => html`<option value=${h}>${h}</option>`)}</select></label>`}
+      <span class="spacer"></span>${busy && html`<span class="muted" role="status">Starting the agent…</span>`}<//>
+    <${Outcome} data=${said} />
+    ${recent.length > 0 && html`<h2>Earlier chats</h2><div class="list">${recent.map((c) => html`<button type="button" class="item" key=${c.id} onClick=${() => open(chatURL(c.id))}><${Mark} kind=${c.harness} state=${markOf(c)} />
+      <span class="grow"><b>${chatName(c)}</b></span><${Chip}>${c.project}<//><span class="muted">${saysOf(c)}</span></button>`)}</div>`}
+  </div></div>`;
+}

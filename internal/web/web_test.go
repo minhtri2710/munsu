@@ -107,7 +107,7 @@ func TestWorkbench(t *testing.T) {
 		want   []string
 		header [2]string
 	}{
-		{"the overview lists tasks", call{"GET", "/", nil, nil}, 200,
+		{"the overview lists tasks", call{"GET", "/tasks", nil, nil}, 200,
 			[]string{"active tasks</dt><dd>1<", "1 task dir does", `href="/static/`}, [2]string{"Content-Security-Policy", "default-src 'self'"}},
 		{"worker is revalidated", call{"GET", "/sw.js", nil, nil}, 200, []string{assetURL("ui/shell.js")}, [2]string{"Cache-Control", "no-cache"}},
 		{"the workspace", call{"GET", "/", map[string]string{"Sec-Fetch-Mode": "navigate"}, nil}, 200, []string{`<div id="app">`, assetURL("ui/shell.js")}, [2]string{}},

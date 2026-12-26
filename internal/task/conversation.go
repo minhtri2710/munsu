@@ -241,8 +241,10 @@ func conversationOf(e Env, id, name, uuid string) (*conversationSource, error) {
 }
 
 // epoch names the conversation a page is of: it changes with the run and the session.
-func (c *conversationSource) epoch() string {
-	sum := sha256.Sum256([]byte(c.t.UUID + " " + c.session))
+func (c *conversationSource) epoch() string { return epochOf(c.t.UUID + " " + c.session) }
+
+func epochOf(s string) string {
+	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:8])
 }
 
@@ -255,52 +257,65 @@ func (c *Transcripts) Page(ctx context.Context, e Env, id, name, uuid, before st
 		return ConversationPage{}, err
 	}
 	p := ConversationPage{Session: src.epoch(), Harness: src.harness, Items: []ConversationItem{}, Cards: []ConversationCard{}, Unavailable: src.none}
-	var since, until time.Time
-	unread := 0
+	var w harness.TranscriptPage
 	if src.none == nil {
-		at, ok := strings.CutPrefix(before, p.Session+":")
-		if before != "" && !ok {
-			return ConversationPage{}, errConversationMoved
+		w, err = c.entries(ctx, &p, src.store, src.path, before)
+		if errors.Is(err, harness.ErrNoSessionFile) {
+			p.Unavailable, err = &NoConversation{Why: "the conversation file is gone", Step: "open the conversation again", Terminal: !src.t.Headless(name)}, nil
 		}
-		f := c.follow(src.store, src.path)
-		w, err := f.t.Page(at, conversationEntries)
-		switch {
-		case errors.Is(err, harness.ErrMoved):
-			return ConversationPage{}, errConversationMoved
-		case errors.Is(err, harness.ErrNoSessionFile):
-			p.Unavailable = &NoConversation{Why: "the conversation file is gone", Step: "open the conversation again", Terminal: !src.t.Headless(name)}
-		case err != nil:
+		if err != nil {
 			return ConversationPage{}, err
 		}
-		// An entry takes a while to redact, and nobody reads a page that was given up.
-		for _, b := range w.Blocks {
-			if err := ctx.Err(); err != nil {
-				return ConversationPage{}, err
-			}
-			p.Items = append(p.Items, f.item(b))
-		}
-		p.Last, until = w.Last, w.Next
-		if before == "" {
-			unread = w.Unread
-		}
-		if w.Older != "" {
-			p.Older = p.Session + ":" + w.Older
-			if len(p.Items) > 0 {
-				since = p.Items[0].At
-			}
-		} else if w.Cut {
-			p.Items = append([]ConversationItem{{ID: "cut", Type: harness.BlockCompaction, Text: "Earlier entries are past what munsu reads."}}, p.Items...)
-		}
 	}
-	if p.Cards, err = src.cards(e, since, until); err != nil {
+	var since time.Time
+	if p.Older != "" && len(p.Items) > 0 {
+		since = p.Items[0].At
+	}
+	if p.Cards, err = src.cards(e, since, w.Next); err != nil {
 		return ConversationPage{}, err
 	}
-	// An entry that does not read is told, never left out in silence.
-	if unread > 0 {
-		p.Cards = append(p.Cards, ConversationCard{ID: "unread", At: atEnd, Type: cardUnreadable,
-			Text: fmt.Sprintf("munsu could not read %s of this conversation, so not all of it shows here. The harness may have changed its file format.", strconv.Itoa(unread)+" "+Plural(unread, "entry", "entries"))})
-	}
+	p.tellUnread(w, before)
 	return p, nil
+}
+
+// entries reads into p the entries before cursor before of the session file at path.
+func (c *Transcripts) entries(ctx context.Context, p *ConversationPage, ss harness.Sessions, path, before string) (harness.TranscriptPage, error) {
+	at, ok := strings.CutPrefix(before, p.Session+":")
+	if before != "" && !ok {
+		return harness.TranscriptPage{}, errConversationMoved
+	}
+	f := c.follow(ss, path)
+	w, err := f.t.Page(at, conversationEntries)
+	if errors.Is(err, harness.ErrMoved) {
+		err = errConversationMoved
+	}
+	if err != nil {
+		return harness.TranscriptPage{}, err
+	}
+	// An entry takes a while to redact, and nobody reads a page that was given up.
+	for _, b := range w.Blocks {
+		if err := ctx.Err(); err != nil {
+			return harness.TranscriptPage{}, err
+		}
+		p.Items = append(p.Items, f.item(b))
+	}
+	p.Last = w.Last
+	if w.Older != "" {
+		p.Older = p.Session + ":" + w.Older
+	} else if w.Cut {
+		p.Items = append([]ConversationItem{{ID: "cut", Type: harness.BlockCompaction, Text: "Earlier entries are past what munsu reads."}}, p.Items...)
+	}
+	return w, nil
+}
+
+// tellUnread adds to the newest page the entries that did not read: they are told, never left out
+// in silence.
+func (p *ConversationPage) tellUnread(w harness.TranscriptPage, before string) {
+	if before != "" || w.Unread == 0 {
+		return
+	}
+	p.Cards = append(p.Cards, ConversationCard{ID: "unread", At: atEnd, Type: cardUnreadable,
+		Text: fmt.Sprintf("munsu could not read %s of this conversation, so not all of it shows here. The harness may have changed its file format.", strconv.Itoa(w.Unread)+" "+Plural(w.Unread, "entry", "entries"))})
 }
 
 // Stamp changes whenever a page of seat name may: the conversation it is of, its file's size

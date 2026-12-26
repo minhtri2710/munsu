@@ -396,11 +396,12 @@ for (const [what, answer] of [["ended", { status: 401, headers: { "HX-Redirect":
     page.on("framenavigated", (f) => left.push(new URL(f.url()).pathname));
     await page.evaluate(() => sessionStorage.setItem("munsu.draft.x", "unsent"));
     const asked = Promise.withResolvers();
-    await page.route(rig.base + "/", (route) => (route.request().headers()["hx-request"] ? asked.resolve(route) : route.continue()));
+    await page.route(rig.base + "/tasks", (route) => (route.request().headers()["hx-request"] ? asked.resolve(route) : route.continue()));
     const route = await asked.promise;
     await page.evaluate(() => document.querySelector("[id$=__home]").remove());
     await route.fulfill({ contentType: "text/html", body: "<p>not for this window</p>", ...answer });
-    await expect.poll(() => left[0]).toBe("/");
+    // One without a sign-in goes to the start, another's window loads anew where it is.
+    await expect.poll(() => left[0]).toBe(what === "ended" ? "/" : "/tasks");
     await page.waitForLoadState();
     expect(await kept.same()).toBe(false);
     expect(left).not.toContain("/elsewhere");

@@ -36,6 +36,8 @@ const (
 	wakeWait = 2 * time.Minute
 	hangup   = 10 * time.Second
 	maxTitle = 80
+	// maxWaiting bounds the text of the messages that wait for a turn, which chat.yaml keeps.
+	maxWaiting = 1 << 20
 	// maxText and maxNotes bound what a State holds of a turn.
 	maxText  = 256 << 10
 	maxNotes = 20
@@ -185,7 +187,7 @@ func (m *Manager) settle(c task.Chat) error {
 	}
 	return m.update(c.ID, func(c *task.Chat) {
 		c.Seen = seen
-		c.Turn = task.ChatTurn{State: task.TurnCut, At: time.Now().UTC(), Why: "munsu serve ended during this turn"}
+		c.Turn.State, c.Turn.At, c.Turn.Why = task.TurnCut, time.Now().UTC(), "munsu serve ended during this turn"
 	})
 }
 
@@ -321,6 +323,21 @@ func (m *Manager) wake(a *agent, mail *task.ChatMail) {
 	a.change()
 }
 
+// Harnesses are the adapters that can hold a chat.
+func (m *Manager) Harnesses() []string {
+	names, err := harness.Adapters.List(m.home.Harnesses())
+	if err != nil {
+		m.log.Printf("chats: %v", err)
+	}
+	out := []string{}
+	for _, n := range names {
+		if a, err := harness.Load(n, m.home.Harnesses()); err == nil && a.Lives() {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // New makes a chat of project with the adapter harness. Its agent starts at its first message.
 func (m *Manager) New(project, harnessName string) (task.Chat, error) {
 	e, err := m.load()
@@ -356,8 +373,14 @@ func (m *Manager) Send(ctx context.Context, id, text string, steer bool) error {
 		return err
 	}
 	a.mu.Lock()
-	left := len(a.st.Steer)+len(a.st.Queued) == 0
+	n, left := len(text), true
+	for _, q := range slices.Concat(a.st.Steer, a.st.Queued) {
+		n, left = n+len(q), false
+	}
 	a.mu.Unlock()
+	if n > maxWaiting {
+		return refuse("over 1 MiB of messages would wait for the agent", "let it take some up first")
+	}
 	m.note(id, func(c *task.Chat) {
 		c.Used = time.Now().UTC()
 		if c.Title == "" {
@@ -436,6 +459,12 @@ func (m *Manager) Close(id string) (string, error) {
 	}
 	a.op.Lock()
 	defer a.op.Unlock()
+	a.mu.Lock()
+	busy := a.st.Busy
+	a.mu.Unlock()
+	if busy {
+		return "", refuse("the agent works on a turn, which closing the chat would cut", "stop the turn or wait for its end, then close the chat")
+	}
 	a.end()
 	if err := m.update(id, func(c *task.Chat) { c.Closed = time.Now().UTC() }); err != nil {
 		return "", err
@@ -589,7 +618,10 @@ func (m *Manager) on(a *agent, r *run, e task.Env, c task.Chat, ev harness.LiveE
 		case ev.Err != nil:
 			turn.State, turn.Why = task.TurnFailed, ev.Err.Error()
 		}
-		m.note(a.id, func(c *task.Chat) { c.Turn, c.Seen = turn, seen })
+		m.note(a.id, func(c *task.Chat) {
+			turn.Said, turn.SaidAt = c.Turn.Said, c.Turn.SaidAt
+			c.Turn, c.Seen = turn, seen
+		})
 		select {
 		case m.poke <- struct{}{}:
 		default:
@@ -607,6 +639,7 @@ func (m *Manager) on(a *agent, r *run, e task.Env, c task.Chat, ev harness.LiveE
 		if ev.Text == task.ChatWake {
 			a.took = a.wake != nil
 		}
+		m.note(a.id, func(c *task.Chat) { c.Turn.Said, c.Turn.SaidAt = ev.Text, time.Now().UTC() })
 	case harness.LiveToolStart:
 		st.Text, st.Thinking, st.Doing = "", false, ""
 		st.Tools = append(st.Tools, Tool{ev.ID, ev.Name, ev.Input})

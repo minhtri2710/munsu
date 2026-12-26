@@ -345,7 +345,7 @@ func TestTaskActions(t *testing.T) {
 	const reader = "reviewer-1.r1"
 	zero := strings.Repeat("0", 40)
 	board := func() call { return call{"GET", "/ui/tree", nil, nil} }
-	home := func() call { return call{"GET", "/", nil, nil} }
+	home := func() call { return call{"GET", "/tasks", nil, nil} }
 	reviews := func() call { return call{"GET", "/reviews", nil, nil} }
 	agents := func() call { return call{"GET", "/agents", nil, nil} }
 	in := func(lane string) string { return "\"lane\":\"" + lane + "\"" }
@@ -445,7 +445,7 @@ func TestTaskActions(t *testing.T) {
 		{"agents filters seats by harness and counts what it hides", nil, func() call { return call{"GET", "/agents?harness=other", nil, nil} }, 200,
 			[]string{"Seats of live runs: 0 of 1, filtered", "No seat matches these filters", "hx-get=\"/agents?harness=other\""}, []string{"data-agent="}},
 		{"reviews refuses a lane it has none of", nil, func() call { return call{"GET", "/reviews?lane=merged", nil, nil} }, 400, []string{"is not a lane", "href=\"/reviews\""}, nil},
-		{"board refuses a lane it has none of", nil, func() call { return call{"GET", "/?lane=merged", hx, nil} }, 400, []string{"is not a lane"}, nil},
+		{"board refuses a lane it has none of", nil, func() call { return call{"GET", "/tasks?lane=merged", hx, nil} }, 400, []string{"is not a lane"}, nil},
 		{"agents filters to a lane and a harness", nil, func() call { return call{"GET", "/agents?lane=running&harness=fake", hx, nil} }, 200,
 			[]string{"data-agent=\"fix.login/soldier-1\"", "hx-get=\"/agents?harness=fake&amp;lane=running\""}, []string{"No seat matches"}},
 		{"agents filters out another project", nil, func() call { return call{"GET", "/agents?project=web", hx, nil} }, 200,
@@ -591,7 +591,7 @@ func TestTaskActions(t *testing.T) {
 		{"stop of the previewed run stops it", func() { r.host.setUnknown(false) }, func() call {
 			return call{"POST", "/tasks/fix.login/stop", hx, url.Values{"uuid": {uuid()}}}
 		}, 200, []string{"fix.login stopped"}, nil},
-		{"board lists the stopped run by its uuid and no live card", func() { noErr(t, os.Remove(r.h.Queue())) }, func() call { return call{"GET", "/", nil, nil} }, 200,
+		{"board lists the stopped run by its uuid and no live card", func() { noErr(t, os.Remove(r.h.Queue())) }, func() call { return call{"GET", "/tasks", nil, nil} }, 200,
 			[]string{"id=\"archive\"", "data-archived=\"fix.login\"", "href=\"/tasks/fix.login?uuid={run}\"", "stopped with munsu stop", "active tasks</dt><dd>0<"},
 			[]string{"data-task=\"fix.login\""}},
 		{"a run that stops during the read is listed once, as live", func() {
@@ -609,8 +609,8 @@ func TestTaskActions(t *testing.T) {
 			[]string{"data-run=\"{run}\"", "task.stopped"}, []string{"No event matches"}},
 		{"agents lists no seat once the run stops", nil, agents, 200, []string{"No live seat", "Seats of live runs: 0<"}, []string{"data-agent="}},
 		{"a run of no such uuid is 404", nil, func() call { return call{"GET", "/tasks/fix.login?uuid=not-a-run", nil, nil} }, 404, []string{"No such task"}, nil},
-		{"board refuses a page of stopped runs that is no page", nil, func() call { return call{"GET", "/?stopped=-1", nil, nil} }, 400, []string{"is not a page of stopped runs"}, nil},
-		{"board pages stopped runs past the last", nil, func() call { return call{"GET", "/?stopped=15", nil, nil} }, 200, []string{"No stopped run here", ">Newer<"}, []string{"data-archived="}},
+		{"board refuses a page of stopped runs that is no page", nil, func() call { return call{"GET", "/tasks?stopped=-1", nil, nil} }, 400, []string{"is not a page of stopped runs"}, nil},
+		{"board pages stopped runs past the last", nil, func() call { return call{"GET", "/tasks?stopped=15", nil, nil} }, 200, []string{"No stopped run here", ">Newer<"}, []string{"data-archived="}},
 		{"stopped task page is its read-only record", nil, func() call { return call{"GET", "/tasks/fix.login", nil, nil} }, 200,
 			[]string{"pill-stopped", "read-only", "data-round=\"1\"", "PASS"}, []string{"/stop/preview", "/review\"", "id=\"dismiss__", "class=\"next\"", "data-live", "action=\"/send\""}},
 		{"a refresh while a start has the id leaves the page as it is", func() {

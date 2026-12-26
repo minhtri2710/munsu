@@ -192,8 +192,10 @@ export class Rig {
   }
 }
 
-// setup builds the rig and returns it with its teardown; a failure part way ends what it started.
-export async function setup() {
+// setup builds the rig and returns it with its teardown; a failure part way ends what it started. With
+// lead it is the rig of a lead agent's chats: that agent, two projects, and one serve, as the serve that
+// holds the chats of a home must be the one the specs restart.
+export async function setup({ lead = false } = {}) {
   await sweep();
   const root = fs.realpathSync(fs.mkdtempSync("/tmp/mwbe."));
   const state = {
@@ -214,6 +216,7 @@ export async function setup() {
     sh("go", ["build", "-o", path.join(state.bin, "munsu"), "."], { cwd: repoRoot, env: process.env });
     fs.copyFileSync(path.join(testdata, "fake"), path.join(state.bin, "fake"));
     fs.chmodSync(path.join(state.bin, "fake"), 0o755);
+    if (lead) sh("go", ["build", "-o", path.join(state.bin, "fakelead"), "./e2e/testdata/fakelead"], { cwd: repoRoot, env: process.env });
     fs.symlinkSync(sh("/bin/sh", ["-c", "command -v tmux"], { env: process.env }).trim(), path.join(state.bin, "tmux"));
 
     fs.writeFileSync(path.join(state.home, ".gitconfig"), "[user]\n\tname = e2e\n\temail = e2e@localhost\n[init]\n\tdefaultBranch = main\n");
@@ -222,6 +225,9 @@ export async function setup() {
     git("init", "-q");
     git("add", "README");
     git("commit", "-qm", "init");
+
+    const docs = path.join(root, "docs");
+    if (lead) git("clone", "-q", state.repo, docs);
 
     const mh = rig.munsuHome;
     for (const d of ["layouts", "harnesses", "secrets"]) fs.mkdirSync(path.join(mh, d), { recursive: true, mode: 0o700 });
@@ -234,11 +240,12 @@ projects:
     path: ${state.repo}
     required_checks:
       - {name: readme, command: [sh, -c, "echo checking the readme; test -s README && echo readme ok"]}
-`,
+${lead ? `  docs: {path: ${docs}}\n` : ""}`,
       { mode: 0o600 },
     );
     fs.writeFileSync(path.join(mh, "layouts", "webloop.yaml"), layoutYAML, { mode: 0o600 });
     fs.copyFileSync(path.join(testdata, "fake.yaml"), path.join(mh, "harnesses", "fake.yaml"));
+    if (lead) fs.copyFileSync(path.join(testdata, "fakelead.yaml"), path.join(mh, "harnesses", "fakelead.yaml"));
     rig.token = crypto.randomBytes(32).toString("hex");
     fs.writeFileSync(path.join(mh, "secrets", "api-token"), rig.token + "\n", { mode: 0o600 });
     rig.munsu("harness", "verify", "fake", "--project", "app");
@@ -253,6 +260,7 @@ projects:
     rig.port = await freePort();
     rig.base = `http://127.0.0.1:${rig.port}`;
     await rig.startServe();
+    if (lead) return { rig, stateFile, teardown: () => teardown(stateFile) };
     // A second serve with --lan, on loopback too, serves the pairing views over HTTPS with its
     // self-signed certificate; its log holds the pairing link it prints.
     rig.lanPort = await freePort();

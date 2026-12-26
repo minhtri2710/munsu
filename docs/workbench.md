@@ -1,6 +1,7 @@
 # Browser workbench
 
-`munsu serve` also serves a browser workbench at `/`: the tasks, seats, review rounds, seat terminals,
+`munsu serve` also serves a browser workbench at `/`. It opens on a [chat with your lead
+agent](#lead-chat), and beside it shows the tasks, seats, review rounds, seat terminals,
 mail and hand-ins that the CLI shows, in one [workspace](#the-workspace) that works on a desktop and
 on a phone. The workspace is drawn in the browser (Preact with htm); the pages in its tabs are
 rendered on the server (templ), and htmx sends their forms and refreshes. The scripts are embedded in
@@ -65,7 +66,9 @@ the workbench.
 
 | Path | View |
 | --- | --- |
-| `/` | The workspace as you left it; in a tab, the overview |
+| `/` | The [chat](#lead-chat) used last, or a new one |
+| `/chats/new`, `/chats/{id}` | A new chat, with the earlier ones; one chat |
+| `/tasks` | The overview; on a phone, the list of chats and tasks |
 | `/tasks/{id}` | One task |
 | `/tasks/{id}/seats/{seat}/chat` | A seat's [conversation](#conversations) and [composer](#composer) |
 | `/tasks/{id}/seats/{seat}` | A seat's generations, hold, restart and capabilities |
@@ -79,7 +82,7 @@ the workbench.
 | `/activity`, `/cost`, `/search` | Events of every run; spend and budgets; text search |
 | `/schedules` | Scheduled tasks |
 | `/devices` | Paired devices |
-| `/settings` | Conversations on paired devices, the keyboard shortcuts, and on a paired device **Sign out** |
+| `/settings` | Conversations and chats on paired devices, the keyboard shortcuts, and on a paired device **Sign out** |
 
 Each address opens the workspace with that page as a tab, so links and bookmarks work; `?uuid=` pins
 one run of a task id.
@@ -108,8 +111,8 @@ that waits on you and is not on screen.
 **Keys.** `Ctrl K` or `⌘ K` goes to a task, agent, page or action, `/` filters the tree and `?` lists the
 rest. In a seat's terminal the keys are the seat's. The theme follows the system's light or dark setting.
 
-**On a phone** the tasks are a list of cards with a bar for the inbox, a new task, workflows and the
-other pages, and a tab fills the screen.
+**On a phone** the chats and tasks are one list, with a bar for the chat, the tasks, the inbox, a new task
+and the other pages, and a tab fills the screen.
 
 **New task** is `munsu start <id> --project P -m BRIEF [--layout L] [--harness H]`: the project is
 chosen from `config.yaml`'s projects. Like the CLI, it refuses with `409` while the home's watcher is
@@ -243,6 +246,36 @@ Action results show in the page, not as a new one, with the status the CLI's out
 refusal (with its why and step), `413` for a form over its cap and `500` for an internal fault whose
 detail is only in serve's log.
 
+### Lead chat
+
+A chat is a conversation with your own lead agent: the one you would start in a terminal, with your
+settings, extensions and login, in the directory of the project you choose. `munsu serve` runs it with
+no terminal, and it calls the `munsu` CLI to start and follow tasks and plans. What it starts is in the
+same records as what an agent in a terminal starts, so both see all of it; the two conversations stay
+apart. Only a harness whose adapter has a [`live`](configuration.md) section can hold a chat, which is pi for now.
+
+The line on top says what the agent does now, and opens to the project, the directory and the
+running tools. While it works, **Queue** sends a message for after the turn, **Steer** one for its next
+step, and **Stop** ends the turn and puts the messages that waited back in the box. A question of the
+agent shows in the chat and is answered there; one that nobody answers is dismissed after 24 hours,
+or sooner when the agent says so. A crash, a limit or a missing login shows with its next step.
+
+- munsu wakes the agent when a task it leads sends it mail, once for each new message and never in
+  the middle of a turn. A plain `munsu inbox` gives that agent the mail of its own tasks only.
+- An agent that did nothing for 30 minutes is ended; your next message starts it again in the same
+  conversation. When serve ends, its agents end with it, and a turn cut that way says so.
+- **Close and go on in a terminal** ends the agent and gives the command that takes the conversation
+  on there. **Open it here again** is refused while a terminal may still hold it.
+- pi leaves out a project's own settings and extensions until you trust the project in a terminal; the chat says when it does.
+- The conversation is read and redacted as a seat's is, below. A reply that is being written shows
+  up to its last whole word.
+- One serve of a home runs the chats. A second one waits until the first ends.
+
+**A chat is as strong as your shell.** The agent has all your rights on this machine and asks only what
+your own settings make it ask. A paired device therefore sees no chat until you allow paired devices
+in the settings, as for conversations. From then on it can do all that you can in a chat: read them,
+start one, send, steer and stop, answer the agent's questions, close and open again.
+
 ### Conversations
 
 A claude or pi seat shows its conversation, whichever pane host runs it: what you and the agent
@@ -290,7 +323,7 @@ by default, is changed only from this machine, not by a paired device, and is ke
 `~/.munsu/conversations.yaml`; a file munsu cannot read means off. An open conversation ends when
 the setting goes off, or the device is revoked. Where it is refused, a seat's
 rewind still lists its turns by time and newer commits, without their prompts. The setting covers
-conversations only: a paired device still sees seat terminals and munsu mail, which can show the
+conversations and [chats](#lead-chat) only: a paired device still sees seat terminals and munsu mail, which can show the
 same words. The browser's search never searches conversations.
 
 ### One seat

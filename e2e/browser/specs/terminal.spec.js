@@ -249,7 +249,7 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
   await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/terminal");
   await expect(status).toHaveText("live");
   await typeBye();
-  await page.goto(rig.base + "/");
+  await page.goto(rig.base + "/tasks");
   await expect.poll(held, { timeout: 3_000 }).toBe(false);
   expect(rig.munsu("ls", id)).not.toContain(typed);
 
@@ -280,7 +280,7 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
 
 test("terminal frames draw colours, wide text and large screens", async ({ page, rig }, info) => {
   await openHome(page, rig);
-  await page.goto(rig.base + "/");
+  await page.goto(rig.base + "/tasks");
   const got = await page.evaluate(async () => {
     const url = document.querySelector('link[rel=modulepreload][href$="ui/terminal-screen.js"]').href;
     const { screen } = await import(url);

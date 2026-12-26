@@ -2,6 +2,8 @@ package task
 
 import (
 	"cmp"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -18,6 +20,9 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
+
+// maxChat bounds a chat.yaml, which holds the messages that wait, however YAML writes them.
+const maxChat = 32 << 20
 
 // ChatWake is the whole message a chat's agent gets for munsu mail, whatever a seat wrote in it: the
 // line a pane is rung with.
@@ -61,6 +66,10 @@ type ChatTurn struct {
 	State string    `yaml:",omitempty"`
 	At    time.Time `yaml:",omitempty"`
 	Why   string    `yaml:",omitempty"`
+	// Said is the last message the agent took up, at SaidAt. Its harness may write it to the session
+	// file only with its reply, or never when it dies before.
+	Said   string    `yaml:",omitempty"`
+	SaidAt time.Time `yaml:",omitempty"`
 }
 
 type ChatSeen struct {
@@ -88,7 +97,7 @@ func LoadChat(h store.Home, id string) (c Chat, err error) {
 	if !taskdir.IsMail(id) {
 		return c, &refusal.Refusal{Why: "that is no chat id", Step: "open a chat from the list"}
 	}
-	err = store.ReadYAML(h.Chats(id, "chat.yaml"), 1<<20, &c)
+	err = store.ReadYAML(h.Chats(id, "chat.yaml"), maxChat, &c)
 	if errors.Is(err, fs.ErrNotExist) {
 		return c, &refusal.Refusal{Why: "there is no chat " + id, Step: "open a chat from the list", Cause: err}
 	}
@@ -126,6 +135,90 @@ func ChatIdent(h store.Home, id string) string { return h.Chats(id, "ident.yaml"
 // ChatFile is the session file of c: harness.ErrNoSessionFile before its first turn.
 func ChatFile(e Env, c Chat, a *harness.Adapter) (string, error) {
 	return sessionFile(e, a, c.Dir, c.ID)
+}
+
+// ChatPage is the page of c's conversation before cursor before, "" for the newest. A chat whose
+// session has no file yet has an empty one.
+func (t *Transcripts) ChatPage(ctx context.Context, e Env, c Chat, before string) (ConversationPage, error) {
+	p := ConversationPage{Session: epochOf(c.ID), Harness: c.Harness, Items: []ConversationItem{}, Cards: []ConversationCard{}}
+	a, err := harness.Load(c.Harness, e.Home.Harnesses())
+	if err != nil {
+		return p, err
+	}
+	ss, ok := harness.SessionsOf(a)
+	if !ok {
+		p.Unavailable = &NoConversation{Why: "munsu cannot read the conversations of " + a.Name, Step: "close the chat and go on in a terminal"}
+		return p, nil
+	}
+	path, err := ChatFile(e, c, a)
+	if err == nil {
+		var w harness.TranscriptPage
+		if w, err = t.entries(ctx, &p, ss, path, before); err == nil {
+			p.tellUnread(w, before)
+		}
+	}
+	if errors.Is(err, harness.ErrNoSessionFile) {
+		err = nil
+	}
+	return p, err
+}
+
+// ChatStamp changes whenever the session file of c does.
+func ChatStamp(e Env, c Chat) (string, error) {
+	a, err := harness.Load(c.Harness, e.Home.Harnesses())
+	if err != nil {
+		return "", err
+	}
+	path, err := ChatFile(e, c, a)
+	if errors.Is(err, harness.ErrNoSessionFile) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	fi, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprint(path, " ", fi.Size(), " ", fi.ModTime().UnixNano()), nil
+}
+
+// Taken is the item of the message t's turn took up, nil when p shows it already or none was.
+func (t ChatTurn) Taken(p ConversationPage) *ConversationItem {
+	if t.Said == "" {
+		return nil
+	}
+	it := itemOf(harness.Block{ID: "taken", Type: harness.BlockUser, At: t.SaidAt, Text: t.Said})
+	// The harness stamps the message a moment before it says that it took it up.
+	since := t.SaidAt.Add(-10 * time.Second)
+	if slices.ContainsFunc(p.Items, func(i ConversationItem) bool { return i.Type == it.Type && i.Text == it.Text && !i.At.Before(since) }) {
+		return nil
+	}
+	return &it
+}
+
+// Writing is a reply that is still being written as a page may show it. Its last word waits: it may
+// be the start of a credential, which redaction matches only once it is whole.
+func Writing(s string) string {
+	s = s[:strings.LastIndexAny(s, " \n\t")+1]
+	s, _ = bounded(s, saidMax)
+	return s
+}
+
+// ToolLine names a running tool call in one line.
+func ToolLine(name string, input json.RawMessage) string {
+	it := itemOf(harness.Block{Type: harness.BlockTool, Name: name, Input: input})
+	first, _, _ := strings.Cut(it.Tool.Input, "\n")
+	if _, v, ok := strings.Cut(first, ": "); ok {
+		first = v
+	}
+	if r := []rune(first); len(r) > 120 {
+		first = string(r[:120]) + "…"
+	}
+	return strings.TrimSpace(it.Tool.Name + " " + first)
 }
 
 // CallerChat is the chat whose agent this process runs under, "" for none: the one its env names,

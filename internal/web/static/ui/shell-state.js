@@ -18,6 +18,8 @@ export const canAddColumn = () => is("split") && roomFor(L.columns(ws.layout.roo
 export const ws = {
   layout: L.restore(store.get("layout", null)),
   tree: null,
+  // chats is { harnesses, chats } as serve sends them, or { refused } with why it does not.
+  chats: null,
   // hub is whether a phone shows the task list rather than a tab.
   hub: false,
   side: store.get("side", true),
@@ -36,7 +38,7 @@ export const ws = {
 };
 
 export const PAGES = {
-  "/": ["Overview", "tasks"], "/inbox": ["Inbox", "inbox"], "/workflows": ["Workflows", "flow"], "/reviews": ["Reviews", "check"], "/agents": ["Agents", "chat"],
+  "/": ["Chat", "chat"], "/tasks": ["Overview", "tasks"], "/inbox": ["Inbox", "inbox"], "/workflows": ["Workflows", "flow"], "/reviews": ["Reviews", "check"], "/agents": ["Agents", "chat"],
   "/schedules": ["Schedules", "clock"], "/activity": ["Activity", "pulse"], "/cost": ["Cost", "cost"], "/search": ["Search", "search"], "/devices": ["Devices", "device"], "/settings": ["Settings", "gear"],
 };
 
@@ -57,11 +59,12 @@ export function titleOf(tab) {
   if (x.kind === "seat") return taskName(x) + " / " + x.seat;
   if (x.kind === "diff") return x.file.split("/").pop();
   if (x.kind === "task") return taskName(x);
+  if (x.kind === "chat") return x.page === NEW_CHAT ? "New chat" : ws.chats?.chats?.find((c) => c.id === x.chat)?.title || "Chat";
   return PAGES[x.page]?.[0] || tab.title || x.seat || (x.task && taskName(x)) || "Page";
 }
 export function iconOf(tab) {
   const x = L.parse(tab.path);
-  return x.kind === "diff" ? "file" : x.kind === "task" ? "tasks" : PAGES[x.page]?.[1] || (x.page?.startsWith("/workflows") ? "flow" : "file");
+  return x.kind === "diff" ? "file" : x.kind === "task" ? "tasks" : x.kind === "chat" ? "chat" : PAGES[x.page]?.[1] || (x.page?.startsWith("/workflows") ? "flow" : "file");
 }
 
 // save keeps the layout in this browser, without what was searched for.
@@ -82,7 +85,7 @@ export function change(f) {
 const here = () => location.pathname + location.search + location.hash;
 // visit makes the address the active tab's, as a new step of the history or in place of this one.
 export function visit(step = true) {
-  const to = ws.hub ? "/" : active().path, state = { hub: ws.hub };
+  const to = ws.hub ? "/tasks" : active().path, state = { hub: ws.hub };
   if (to === here() && !!history.state?.hub === ws.hub) return;
   history[step ? "pushState" : "replaceState"](state, "", to);
 }
@@ -95,6 +98,36 @@ function unpinned(path) {
   const url = new URL(path, location.origin);
   url.searchParams.delete("uuid");
   return url.pathname + url.search + url.hash;
+}
+
+// "/" is the chat used last, and a new one when none is open. chatHome is its address, "/" while the
+// chats are not known or are not for this window.
+export const NEW_CHAT = "/chats/new";
+export const chatURL = (id) => "/chats/" + enc(id);
+export function chatHome() {
+  if (!ws.chats?.chats) return "/";
+  const last = ws.chats.chats.find((c) => !c.closed);
+  return last ? chatURL(last.id) : NEW_CHAT;
+}
+
+// homeTabs gives each tab at "/" the address of the chat it shows. One that is open already goes, unless
+// that empties its pane.
+export function homeTabs() {
+  const to = chatHome();
+  if (to === "/") return;
+  const at = L.find(ws.layout, (t) => t.path === "/");
+  if (!at) return;
+  const other = L.find(ws.layout, (t) => t.path === to);
+  if (other && at.pane.tabs.length > 1) {
+    const front = at.tab === active();
+    L.drop(ws.layout, at.pane, at.i);
+    if (front) {
+      other.pane.active = other.pane.tabs.indexOf(other.tab);
+      ws.layout.focus = other.pane.id;
+    }
+  } else at.tab.path = to;
+  visit(false);
+  change();
 }
 
 // unpinTabs drops the uuid from each tab whose run the tree now lists as live, as one opened before
@@ -113,7 +146,7 @@ export function unpinTabs() {
 // open shows path: in the tab that has it, else in a new one of the focused pane, or with
 // "beside" in a pane next to it. A hand-in's address opens its task with the changes panel at it.
 export function open(path, where, step = true) {
-  path = unpinned(path);
+  path = path === "/" ? chatHome() : unpinned(path);
   const x = L.parse(path), l = ws.layout;
   if (x.kind === "handin") {
     const y = L.parse(active().path);
@@ -209,7 +242,7 @@ export function reopen() {
 export function split(pane, dir) {
   if (dir === "row" && !canAddColumn()) return;
   const x = L.parse(pane.tabs[pane.active].path), run = x.task && liveRun(x.task, x.uuid);
-  const want = [...(run?.seats || []).map((s) => "/tasks/" + enc(run.id) + "/seats/" + enc(s.name) + "/chat"), run && taskURL(run.id), "/", "/inbox", "/activity", "/workflows", "/cost"];
+  const want = [...(run?.seats || []).map((s) => "/tasks/" + enc(run.id) + "/seats/" + enc(s.name) + "/chat"), run && taskURL(run.id), chatHome(), "/tasks", "/inbox", "/activity", "/workflows", "/cost"];
   const path = want.find((p) => p && !L.find(ws.layout, (t) => L.keyOf(t.path) === L.keyOf(p))) || "/search";
   const made = L.addPane(ws.layout, pane, dir);
   if (!made) return;
@@ -240,12 +273,12 @@ export function firstOf(run) {
   return taskURL(run.id) + (run.mail && run.needs.length === 1 ? "/inbox" : "");
 }
 
-// start opens the address the page was loaded at. "/" is the workspace as it was left, or on a
-// phone the task list.
+// start opens the address the page was loaded at: "/" the chat, and on a phone "/tasks" the task
+// list.
 export function start() {
   const path = here();
-  ws.hub = path === "/" && is("phone");
-  if (path !== "/") open(path, undefined, false);
+  ws.hub = path === "/tasks" && is("phone");
+  if (!ws.hub) open(path, undefined, false);
   visit(false);
   window.addEventListener("popstate", (e) => {
     if (e.state?.hub && is("phone")) change(() => { ws.hub = true; });

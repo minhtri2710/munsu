@@ -371,7 +371,7 @@ func TestStepWaitsForSlot(t *testing.T) {
 		{"/workflows/" + id, "<p class=\"note\">" + why + "</p>", "data-need=\"docs"},
 		{"/ui/tree", "\"state\":\"waits: " + why + "\",\"sha\":\"\",\"needs\":[]", "never starts by itself"},
 		{"/ui/tree", "\"id\":\"docs.1\",\"uuid\":\"\",\"name\":\"ship · docs (" + id[:6] + ")\"", "\"name\":\"\""},
-		{"/", "queued</dt><dd>1<", ">docs.1</a>"},
+		{"/tasks", "queued</dt><dd>1<", ">docs.1</a>"},
 	} {
 		if res, body := do(t, browser, r.srv, call{"GET", c.path, nil, nil}); res.StatusCode != 200 || !strings.Contains(body, c.want) || strings.Contains(body, c.need) {
 			t.Errorf("%s: %d, want %q and no %q: %s", c.path, res.StatusCode, c.want, c.need, body)
@@ -464,7 +464,7 @@ func TestRepairNeeds(t *testing.T) {
 			t.Errorf("%s: needs %q, state %q, want %q", c.name, one.Needs, one.State, c.needs)
 		}
 		listed := strings.Join(c.needs, "; ")
-		if home := get("/"); strings.Count(home, "data-need=\"build.2\"") != min(1, len(c.needs)) || !strings.Contains(home, listed) {
+		if home := get("/tasks"); strings.Count(home, "data-need=\"build.2\"") != min(1, len(c.needs)) || !strings.Contains(home, listed) {
 			t.Errorf("%s: the overview wants %q: %s", c.name, listed, home)
 		}
 		advice := "munsu repairs it, " + c.says
@@ -606,7 +606,7 @@ func TestRunResult(t *testing.T) {
 	}
 	get("/workflows", 200, "1 awaiting you", "pill-warn\">awaiting<")
 	get("/ui/tree", 200, "\"awaiting\":1")
-	if home := get("/", 200, "<dt>needs you</dt><dd>1</dd>", "href=\"/workflows/"+id+"#result\">ship ("+id[:6]+")</a> <span>"+html.EscapeString(resultWaits)); strings.Count(home, "data-need=") != 1 {
+	if home := get("/tasks", 200, "<dt>needs you</dt><dd>1</dd>", "href=\"/workflows/"+id+"#result\">ship ("+id[:6]+")</a> <span>"+html.EscapeString(resultWaits)); strings.Count(home, "data-need=") != 1 {
 		t.Fatalf("a result that awaits is not listed once: %s", home)
 	}
 	body := get(page, 200, "data-need=\"result\"", "pill-warn\" data-run-state=\"awaiting\">awaiting you<", "name=\"sha\" value=\""+head+"\"")
@@ -640,7 +640,7 @@ func TestRunResult(t *testing.T) {
 	accept(r.sha, hx, 409, "not "+r.sha)
 	get(page, 200, "Approve result")
 	accept(head, hx, 200, "Result approved")
-	if home := get("/", 200, "<dt>needs you</dt><dd>0</dd>"); strings.Contains(home, "data-need=") {
+	if home := get("/tasks", 200, "<dt>needs you</dt><dd>0</dd>"); strings.Contains(home, "data-need=") {
 		t.Fatalf("an approved result still needs somebody: %s", home)
 	}
 	if body := get(page, 200, "is approved.", "data-merge-command>git -C ", "merge --no-ff "+head); strings.Contains(body, "Approve result") || strings.Contains(body, "data-need") {

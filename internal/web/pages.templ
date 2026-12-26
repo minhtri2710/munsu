@@ -90,7 +90,7 @@ templ page(title string) {
 // runs. The live tasks themselves are the workspace's tree.
 templ homePage(v boardView) {
 	@shell("Overview") {
-		<section id="home" class="board" hx-get="/" hx-select="#home" hx-swap="outerHTML" hx-trigger="every 5s, journal from:body">
+		<section id="home" class="board" hx-get="/tasks" hx-select="#home" hx-swap="outerHTML" hx-trigger="every 5s, journal from:body">
 			<dl class="stats" aria-label="Now">
 				<div><dt>active tasks</dt><dd>{ strconv.Itoa(v.Stats.Tasks) }</dd></div>
 				<div><dt>active seats</dt><dd>{ strconv.Itoa(v.Stats.Seats) }</dd></div>
@@ -795,7 +795,7 @@ templ notFoundPage() {
 	@shell("Not found") {
 		<div class="empty">
 			<p class="empty-title">Nothing here</p>
-			<p><a class="link" href="/">Back to tasks</a></p>
+			<p><a class="link" href="/tasks">Back to tasks</a></p>
 		</div>
 	}
 }

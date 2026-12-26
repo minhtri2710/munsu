@@ -49,7 +49,7 @@ func TestServeHandler(t *testing.T) {
 		{"GET", "/v1/health", old, 200, "application/json", `"status":"ok"`},
 		{"OPTIONS", "/v1/health", "", 401, "application/json", ""},
 		{"GET", "/v1/no-route", old, 404, "application/json", "route not found"},
-		{"GET", "/", "", 200, "text/html", "No live tasks"},
+		{"GET", "/tasks", "", 200, "text/html", "No live tasks"},
 		{"GET", "/tasks/no.such/events", "", 404, "application/json", "task not found"},
 		{"reload", "", next, 0, "", ""},
 		{"GET", "/v1/health", old, 401, "application/json", "bearer"},
@@ -276,7 +276,7 @@ func TestServeListeners(t *testing.T) {
 		{"this machine with the stored cert", "GET", "/devices", nil, 200, "devices/pair"},
 		{"confirm page", "GET", "/pair?code=" + code, nil, 200, `name="code"`},
 		{"first pair", "POST", "/pair", url.Values{"code": {code}, "name": {"test phone"}}, 303, ""},
-		{"paired device lists tasks", "GET", "/", nil, 200, "No live tasks"},
+		{"paired device lists tasks", "GET", "/tasks", nil, 200, "No live tasks"},
 		{"paired device mints no code", "POST", "/devices/pair", url.Values{}, 403, "this machine"},
 		{"reused code", "POST", "/pair", url.Values{"code": {code}, "name": {"again"}}, 401, "not valid"},
 	} {

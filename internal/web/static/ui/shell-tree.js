@@ -3,7 +3,8 @@
 import { html, seatURL, useState, useEffect, useRef, useFeed } from "./lib.js";
 import { Icon, IconBtn, Btn, Chip, Mark, Name, Empty, Outcome, openMenu, toneOf } from "./kit.js";
 import { isPinned, onPins, pins } from "./pins.js";
-import { idOf, nameOf, ws, is, PAGES, active, change, firstOf, open, taskURL } from "./shell-state.js";
+import { chatName, markOf, saysOf } from "./chat.js";
+import { NEW_CHAT, chatURL, idOf, nameOf, ws, is, PAGES, active, change, firstOf, open, taskURL } from "./shell-state.js";
 import { keyOf } from "./layout.js";
 import { NoProject, newTask, palette, seatItems, taskItems, taskState } from "./shell-dialogs.js";
 
@@ -104,10 +105,10 @@ function rows() {
     const key = "stopped " + p, unfolded = ws.closed.has(key) !== !all;
     out.push(html`<div key=${key} role="treeitem" class="row l2" aria-level="2" aria-expanded=${String(unfolded)} aria-label=${"stopped tasks of " + p} tabindex="-1" data-fold=${key} data-flip="" onClick=${() => toggle(key)}>
       <span class=${"chev" + (unfolded ? " down" : "")}><${Icon} name="chev" /></span><span class="name">Stopped</span><span class="count plain">${gone.length}</span></div>`);
-    if (unfolded) gone.forEach((r, i) => out.push(html`<${Row} key=${"old " + r.uuid + r.at} level=${3} last=${i === gone.length - 1} path=${r.uuid ? taskURL(r.id, r.uuid) : "/"} name=${nameOf(r)} hint=${idOf(r)} mark=${html`<${Mark} kind="task" state="stopped" />`}
+    if (unfolded) gone.forEach((r, i) => out.push(html`<${Row} key=${"old " + r.uuid + r.at} level=${3} last=${i === gone.length - 1} path=${r.uuid ? taskURL(r.id, r.uuid) : "/tasks"} name=${nameOf(r)} hint=${idOf(r)} mark=${html`<${Mark} kind="task" state="stopped" />`}
       label=${nameOf(r) + ", stopped " + r.at + (r.unreadable ? ", its record cannot be read" : "")} tags=${html`<span class="tag">${r.at.slice(0, 10)}</span>`} />`));
   }
-  if (tree.more && (ws.filter === "all" || ws.filter === "done") && !ws.query) out.push(html`<div key="more" class="tree-more"><${Btn} kind="sm ghost" onClick=${() => open("/#archive")}>Older stopped runs<//></div>`);
+  if (tree.more && (ws.filter === "all" || ws.filter === "done") && !ws.query) out.push(html`<div key="more" class="tree-more"><${Btn} kind="sm ghost" onClick=${() => open("/tasks#archive")}>Older stopped runs<//></div>`);
   return out;
 }
 
@@ -159,7 +160,19 @@ function Notes() {
   return notes.length ? html`<ul class="side-notes" tabindex="0" aria-label="Notes">${notes.map((n) => html`<li>${n}</li>`)}</ul>` : null;
 }
 
-const Brand = () => html`<button type="button" class="brand" aria-label="munsu overview" onClick=${() => open("/")}>
+// Chats is the chats used last, with the one on screen; all of them are under New chat.
+const CHATS = 5;
+function Chats() {
+  const list = ws.chats?.chats;
+  if (!list) return null;
+  const at = active().path, open_ = list.filter((c) => !c.closed), top = open_.filter((c, i) => i < CHATS || chatURL(c.id) === at);
+  return html`<div class="chats" role="group" aria-label="Chats">
+    <button type="button" class="nav" aria-current=${at === NEW_CHAT ? "page" : null} onClick=${() => open(NEW_CHAT)}><${Icon} name="plus" /><span>New chat</span></button>
+    ${top.map((c) => html`<button type="button" class="nav" key=${c.id} aria-current=${at === chatURL(c.id) ? "page" : null} onClick=${() => open(chatURL(c.id))} title=${chatName(c) + " · " + c.project}>
+      <${Mark} kind=${c.harness} state=${markOf(c)} /><span class="name">${chatName(c)}</span><span class=${c.asks ? "chip warn" : "muted"}>${saysOf(c)}</span></button>`)}</div>`;
+}
+
+const Brand = () => html`<button type="button" class="brand" aria-label="munsu chat" onClick=${() => open("/")}>
   <svg viewBox="0 0 32 32" class="brand-mark" aria-hidden="true"><rect width="32" height="32" rx="9" class="bm-bg" /><path d="M8 23V11M8 14.5c1-3.5 8-4.5 8 1V23M16 15.5c1-4.5 8-5.5 8 1V23" class="bm-m" /></svg>munsu</button>`;
 
 const bare = () => !ws.tree.projects.length && !ws.tree.runs.length && !ws.tree.stopped.length;
@@ -173,13 +186,14 @@ export function Side() {
     <div class="side-head"><${Brand} />
       <${IconBtn} icon="back" label="Back" onClick=${() => history.back()} /><${IconBtn} icon="chev" label="Forward" onClick=${() => history.forward()} />
       <${IconBtn} icon="search" label="Go to (Ctrl K)" onClick=${() => palette()} /><${IconBtn} icon="side" label="Hide the tree" onClick=${() => change(() => { ws.side = false; })} /></div>
+    <${Chats} />
     <input type="search" id="tree-filter" class="filter" placeholder="Filter tasks and agents…  /" aria-label="Filter tasks and agents" autocomplete="off" autocapitalize="off" spellcheck=${false} value=${ws.query} onInput=${(e) => change(() => { ws.query = e.target.value; })} />
     <button type="button" class="nav" onClick=${() => newTask()}><${Icon} name="plus" /><span>New task</span></button>
     <${Filters} />
     <p class="side-label">Projects</p>
     <${Body}><${Tree} /><//>
     <${Notes} />
-    <div class="side-foot">${nav("/inbox", ws.tree?.inbox)}${nav("/workflows", ws.tree?.awaiting)}
+    <div class="side-foot">${nav("/tasks")}${nav("/inbox", ws.tree?.inbox)}${nav("/workflows", ws.tree?.awaiting)}
       <div class="foot-row">${["/schedules", "/activity", "/cost", "/devices", "/settings"].map((p) => html`<${IconBtn} icon=${PAGES[p][1]} label=${PAGES[p][0]} aria-current=${cur(p)} onClick=${() => open(p)} />`)}<${Status} /></div></div>
   </nav>`;
 }
@@ -205,10 +219,11 @@ export function Hub() {
     <div class="hub-head"><div class="pill-bar"><button type="button" class="brand" aria-haspopup="menu" onClick=${(e) => openMenu(e.currentTarget, "Project", [scope("All projects", ""), ...(ws.tree?.projects || []).map((p) => scope(p, p))])}>${ws.project || "All projects"}<${Icon} name="down" /></button></div>
       <div class="pill-bar"><${IconBtn} icon="search" label="Go to" onClick=${() => palette()} /><${IconBtn} icon="gear" label="Settings" onClick=${() => open("/settings")} /></div></div>
     ${need.length > 0 && html`<div class="chips strip" role="group" aria-label="Waiting on you">${need.map((r) => html`<${Btn} key=${r.id} onClick=${() => open(firstOf(r))}><${Mark} kind="task" state=${taskState(r)} /><span title=${idOf(r)}><${Name} text=${nameOf(r)} /></span><//>`)}</div>`}
+    <${Chats} />
     <${Filters} /><${Notes} />
     <p class="p-label">Tasks</p>
     <${Body}><div class="cards">${top.map((r) => html`<${Card} key=${r.id} run=${r} kids=${kids} />`)}
-      ${ws.filter === "done" && old.map((r) => html`<article class="t-card" key=${r.uuid + r.at}><button type="button" class="t-main" onClick=${() => open(r.uuid ? taskURL(r.id, r.uuid) : "/")}><${Mark} kind="task" state="stopped" size="lg" /><span class="t-text" title=${idOf(r)}><b>${nameOf(r)}</b><span class="muted">${r.project} · stopped ${r.at.slice(0, 10)}</span></span></button></article>`)}
+      ${ws.filter === "done" && old.map((r) => html`<article class="t-card" key=${r.uuid + r.at}><button type="button" class="t-main" onClick=${() => open(r.uuid ? taskURL(r.id, r.uuid) : "/tasks")}><${Mark} kind="task" state="stopped" size="lg" /><span class="t-text" title=${idOf(r)}><b>${nameOf(r)}</b><span class="muted">${r.project} · stopped ${r.at.slice(0, 10)}</span></span></button></article>`)}
       ${!top.length && !(ws.filter === "done" && old.length) && html`<${Empty} title=${ws.filter === "all" ? "No live tasks" : "Nothing here"}><p>${ws.filter === "all" ? "Start one with the + below." : "No task matches this filter."}</p><//>`}</div><//>
   </nav>`;
 }

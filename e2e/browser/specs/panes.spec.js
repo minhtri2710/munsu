@@ -232,7 +232,8 @@ test("two windows of four live panes each answer at once", async ({ page, rig },
   const windows = [page, await page.context().newPage()], streams = [0, 0];
   for (const [i, w] of windows.entries()) {
     w.on("request", (r) => { if (r.method() === "GET" && r.url().endsWith("/ui/events")) streams[i]++; });
-    await w.goto(rig.base + "/");
+    // The address of a tab the layout has already, so none is added.
+    await w.goto(rig.base + "/tasks/live1/seats/soldier-1/terminal");
     await expect(tab(w)).toHaveCount(4);
     await expect(w.locator("[data-term-status]")).toHaveText(["live", "live"]);
   }

@@ -58,7 +58,7 @@ test("the workspace lists a live task's agents over one stream", async ({ page, 
   await openHome(page, rig);
   const streams = [];
   page.on("request", (r) => { if (r.url().includes("/ui/events") && r.method() === "GET") streams.push(r.url()); });
-  await page.goto(rig.base + "/");
+  await page.goto(rig.base + "/tasks");
   await agent(page, info, id, "soldier-1").click();
   await expect(page.getByLabel("Conversation of " + id + "/soldier-1")).toBeVisible();
   await checkView(page, info, "workspace");

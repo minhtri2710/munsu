@@ -102,7 +102,7 @@ func (s *server) detail(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		status, o := s.classify(r, "Task "+id, err)
-		s.respond(w, r, status, "Task "+id, "/", o)
+		s.respond(w, r, status, "Task "+id, "/tasks", o)
 		return
 	}
 	if r.Header.Get("HX-Request") != "" {
