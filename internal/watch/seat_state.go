@@ -15,8 +15,8 @@ import (
 const (
 	// stuckAfter is three times the slowest start in the Human-run proof logs (claude, about 19 s).
 	stuckAfter = 60 * time.Second
-	// nudgeCap is the reminders a seat gets per round; nudgeGap is how far apart the turn ends
-	// they follow must be.
+	// nudgeCap is the reminders a seat gets per round; nudgeGap is how long after the turn end one
+	// names the next may come.
 	nudgeCap = 2
 	nudgeGap = time.Minute
 )
@@ -34,7 +34,7 @@ type seen struct {
 	// input is the mtime of the input hook line a flag already covers, so a line the flag was
 	// cleared past raises nothing again; over is the mtime of the input line its screen proved
 	// answered, so it holds no ring; peeked is the hook state's mtime young last read; turn is
-	// the mtime of the last turn end nudge weighed.
+	// the mtime of the last turn end nudge decided on, zero while it is to be weighed again.
 	input, over, peeked, turn time.Time
 }
 
@@ -205,18 +205,20 @@ func (sn *seen) raised(p pollStep, recorded bool) {
 type nudgeAct int
 
 const (
-	nudgeNone nudgeAct = iota
+	nudgeNone  nudgeAct = iota
+	nudgeLater          // weigh the same turn end again on the next full poll
 	nudgeRemind
 	nudgeLead
 )
 
-// nudgeFor weighs a turn end at end of a seat that owes round its hand-in or verdict, given the
-// names in its inbox, its reminders among them named pre, then the round, then the turn end's
-// UnixNano. A turn end any round's reminder names was weighed, as a restarted watcher finds after
-// a round failed meanwhile; sent counts this round's. A reminder follows a turn end nudgeGap past
-// the last, up to nudgeCap a round; the lead's notice follows the first turn end past the cap,
-// as the gap spaces only reminders.
-func nudgeFor(names []string, pre string, round int, end time.Time) (nudgeAct, int) {
+// nudgeFor weighs, at now, a turn end at end of a seat that owes round its hand-in or verdict,
+// given the names in its inbox, its reminders among them named pre, then the round, then the turn
+// end's UnixNano. A turn end any round's reminder names was weighed, as a restarted watcher finds after
+// a round failed meanwhile; sent counts this round's. A reminder comes nudgeGap past the turn end
+// the last one names, up to nudgeCap a round, and a turn end sooner than that waits for it, as an
+// idle seat makes no other; the lead's notice follows the first turn end past the cap, as the gap
+// spaces only reminders.
+func nudgeFor(names []string, pre string, round int, end, now time.Time) (nudgeAct, int) {
 	sent, last := 0, time.Time{}
 	for _, n := range names {
 		rn, ns, _ := strings.Cut(strings.TrimPrefix(n, pre), "_")
@@ -234,8 +236,8 @@ func nudgeFor(names []string, pre string, round int, end time.Time) (nudgeAct, i
 	switch {
 	case sent >= nudgeCap:
 		return nudgeLead, sent
-	case sent > 0 && end.Sub(last) < nudgeGap:
-		return nudgeNone, sent
+	case sent > 0 && now.Sub(last) < nudgeGap:
+		return nudgeLater, sent
 	}
 	return nudgeRemind, sent
 }

@@ -562,6 +562,18 @@ func TestPanes(t *testing.T) {
 			noErr(t, store.WriteYAML(f.dir("t1").LayoutYAML(), l))
 		}
 		restart := func(f *fixture) { f.w = newWatcher(context.Background(), f.e, f.sys) }
+		// ack is the seat reading its mail at the fixture's time, as hookAt is its turn's end.
+		ack := func(f *fixture, seat string) {
+			for _, n := range f.inbox("t1", seat) {
+				p := filepath.Join(f.sd("t1", seat).Ack(), n)
+				noErr(t, errors.Join(os.WriteFile(p, nil, 0o600), os.Chtimes(p, f.clock, f.clock)))
+			}
+		}
+		acks := func(f *fixture) { ack(f, "soldier-1") }
+		late := func(f *fixture) { f.clock = f.clock.Add(time.Second); acks(f) }
+		// minute passes with no turn end, as at an idle seat.
+		minute := func(f *fixture) { f.clock = f.clock.Add(time.Minute) }
+		moving := func(f *fixture) { minute(f); f.host.screen["t1/soldier-1"] = []string{"working on"} }
 		round := func(f *fixture) { f.handIn("t1"); f.files() }
 		// cut hands in a second sha while round 1 is open, which supersedes it.
 		cut := func(f *fixture) { round(f); f.clock = f.clock.Add(time.Second); round(f) }
@@ -579,15 +591,19 @@ func TestPanes(t *testing.T) {
 		}{
 			{"owed: a reminder a turn, two in all, then the lead", "", "soldier-1", nil, []turn{{0, nil}, {time.Minute, nil}, {time.Minute, nil}}, 2, true},
 			{"owed: turn ends under a minute apart", "", "soldier-1", nil, []turn{{0, nil}, {30 * time.Second, nil}}, 1, false},
+			{"owed: a quick answer, then idle", "", "soldier-1", nil, []turn{{0, nil}, {2 * time.Second, nil}, {0, minute}}, 2, false},
+			{"owed: a quick answer to both reminders, then idle", "", "soldier-1", nil, []turn{{0, nil}, {2 * time.Second, nil}, {0, minute}, {2 * time.Second, nil}}, 2, true},
+			{"owed: a quick answer, then idle across a watcher restart", "", "soldier-1", nil, []turn{{0, nil}, {2 * time.Second, nil}, {0, restart}, {0, minute}}, 2, false},
+			{"owed: a quick answer, its ack of the turn end's mtime", "", "soldier-1", nil, []turn{{0, nil}, {2 * time.Second, acks}, {0, moving}}, 2, false},
+			{"owed: an ack after the turn end, the screen moving, as codex mid-turn", "", "soldier-1", nil, []turn{{0, nil}, {2 * time.Second, nil}, {0, late}, {0, moving}}, 1, false},
+			{"owed: an ack after the turn end, the screen still for a minute", "", "soldier-1", nil, []turn{{0, nil}, {2 * time.Second, nil}, {0, late}, {0, minute}}, 2, false},
 			{"owed: past both reminders, a turn end under a minute on", "", "soldier-1", nil, []turn{{0, nil}, {time.Minute, nil}, {30 * time.Second, nil}}, 2, true},
 			{"owed: a restarted watcher after a failed round, the same turn end", "", "soldier-1", nil, []turn{{0, nil}, {0, func(f *fixture) {
 				round(f)
 				f.vote("t1", "reviewer-1.r1", "FAIL")
 				f.vote("t1", "reviewer-2.r1", "FAIL")
 				f.files()
-				for _, n := range f.inbox("t1", "soldier-1") {
-					os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Ack(), n), nil, 0o600)
-				}
+				acks(f)
 				restart(f)
 			}}}, 1, false},
 			{"owed: a restarted watcher sends none again", "", "soldier-1", nil, []turn{{0, nil}, {0, restart}}, 1, false},
@@ -595,6 +611,7 @@ func TestPanes(t *testing.T) {
 			{"handed in", "", "soldier-1", round, []turn{{0, nil}}, 0, false},
 			{"a reader that voted", "", "reviewer-1.r1", func(f *fixture) { round(f); f.vote("t1", "reviewer-1.r1", "PASS") }, []turn{{0, nil}}, 0, false},
 			{"held", "", "soldier-1", held, []turn{{0, nil}}, 0, false},
+			{"owed: held, then released", "", "soldier-1", held, []turn{{0, nil}, {0, func(f *fixture) { noErr(t, task.Hold(f.e, "t1/soldier-1", false)) }}}, 1, false},
 			{"its layout sets no_nudge", "", "soldier-1", off, []turn{{0, nil}}, 0, false},
 			{"owed: review_on_demand, nothing handed in", "lone", "soldier-1", nil, []turn{{0, nil}}, 1, false},
 			{"review_on_demand, handed in and unreviewed", "lone", "soldier-1", round, []turn{{0, nil}}, 0, false},
@@ -632,8 +649,8 @@ func TestPanes(t *testing.T) {
 				}
 				f.panes()
 				// The seat reads what it got, so the next turn end is weighed.
-				for _, n := range f.inbox("t1", tc.seat) {
-					os.WriteFile(filepath.Join(f.sd("t1", tc.seat).Ack(), n), nil, 0o600)
+				if len(f.w.unacked(box{f.load("t1"), tc.seat})) > 0 {
+					ack(f, tc.seat)
 				}
 			}
 			var got []string

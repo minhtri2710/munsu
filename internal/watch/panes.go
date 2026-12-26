@@ -347,8 +347,8 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	case p.silent:
 		w.toLead(t, t.NoticeKey(task.NoticeSilent, s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.UTC().Format(time.RFC3339), tag))
 	}
-	if !p.nudge.IsZero() {
-		w.nudge(t, s, st, p.nudge)
+	if !p.nudge.IsZero() && w.nudge(t, s, st, sn, p.nudge) {
+		sn.turn = time.Time{}
 	}
 	if p.stuck {
 		w.toLead(t, t.NoticeKey(task.NoticeStuck, s, st.Gen), fmt.Sprintf("seat %[1]s, generation %[2]d: its start screen has not changed for over a minute and no hook state, ready marker or ack came; it may be a dialog munsu has no marker for, or a slow start. munsu presses nothing: look with munsu attach %[1]s.", tag, st.Gen))
@@ -356,27 +356,34 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	return false
 }
 
-// nudge weighs seat s's turn end at end, which seen.poll passed on once: while the seat owes
-// its round's hand-in or verdict, has no hold or unacked mail, it gets a reminder, or the lead
-// a notice, as nudgeFor decides. The reminders in its inbox, keyed by the turn end, are the
+// nudge weighs seat s's turn end at end, which seen.poll passed on: while the seat owes its
+// round's hand-in or verdict, it gets a reminder, or the lead a notice, as nudgeFor decides. It
+// reports a turn end to weigh again: one nudgeFor puts off, or one of a seat with a hold or unacked
+// mail, or with an ack after it while its screen changed within nudgeGap, as codex, which writes
+// only done, is then in its next turn. The reminders in its inbox, keyed by the turn end, are the
 // record, so a watcher restart sends none again. Its doorbell rings behind the same guards as
 // any mail, so it never types into a pane someone types in.
-func (w *watcher) nudge(t *task.Task, s string, st *taskdir.Seat, end time.Time) {
+func (w *watcher) nudge(t *task.Task, s string, st *taskdir.Seat, sn *seen, end time.Time) (later bool) {
 	round, what, ok := w.owes(t, s, st)
-	if !ok || exists(w.seatDir(t, s).Hold()) || len(w.unacked(box{t, s})) > 0 {
-		return
+	if !ok {
+		return false
+	}
+	// An ack of end's own mtime came before it: the seat reads its mail, then ends its turn.
+	if exists(w.seatDir(t, s).Hold()) || len(w.unacked(box{t, s})) > 0 ||
+		w.sys.now().Sub(sn.since) < nudgeGap && w.acked(t, s, end.Add(1)) {
+		return true
 	}
 	tag := seatTag(t, s)
 	ents, err := os.ReadDir(w.seatDir(t, s).Inbox())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		w.once(t.ID, key{"nudge", tag}, fmt.Sprintf("read the inbox of %s: %v; it gets no reminder", tag, err))
-		return
+		return false
 	}
 	names := make([]string, len(ents))
 	for i, d := range ents {
 		names[i] = d.Name()
 	}
-	act, sent := nudgeFor(names, t.NoticeKey(task.NoticeNudge, s).String()+"_", round, end)
+	act, sent := nudgeFor(names, t.NoticeKey(task.NoticeNudge, s).String()+"_", round, end, w.sys.now())
 	switch act {
 	case nudgeLead:
 		w.toLead(t, t.NoticeKey(task.NoticeNudge, s, round, "lead"), fmt.Sprintf("seat %s ended its turn again without %s for round %d, after %d reminders; munsu sends it no more. Look with munsu attach %s.", tag, what, round, nudgeCap, tag))
@@ -387,6 +394,7 @@ func (w *watcher) nudge(t *task.Task, s string, st *taskdir.Seat, end time.Time)
 		}
 		w.notice(box{t, s}, t.NoticeKey(task.NoticeNudge, s, round, end.UnixNano()), fmt.Sprintf("your turn ended, and task %s still has no %s from you for round %d: %s. If you are waiting on an answer, go on waiting. (reminder %d of %d)", t.ID, strings.TrimPrefix(what, "a "), round, step, sent+1, nudgeCap))
 	}
+	return act == nudgeLater
 }
 
 // owes reports the round seat s, read as st, owes what for: a hand-in writer, the round its next

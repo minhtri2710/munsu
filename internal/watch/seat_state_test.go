@@ -159,17 +159,19 @@ func TestNudgeFor(t *testing.T) {
 	for _, tc := range []struct {
 		row   string
 		names []string
+		late  time.Duration // how long after the turn end it is weighed
 		want  nudgeAct
 		n     int
 	}{
-		{"none sent", []string{"mail_1"}, nudgeRemind, 0},
-		{"one sent a minute ago", []string{sent(1, -time.Minute)}, nudgeRemind, 1},
-		{"one sent under a minute ago", []string{sent(1, -30*time.Second)}, nudgeNone, 1},
-		{"the cap reached", []string{sent(1, -2*time.Minute), sent(1, -time.Second)}, nudgeLead, 2},
-		{"this turn end weighed already, as a restarted watcher finds", []string{sent(2, 0)}, nudgeNone, 0},
-		{"another round's reminders", []string{sent(2, -2*time.Minute), sent(2, -time.Second)}, nudgeRemind, 0},
+		{"none sent", []string{"mail_1"}, 0, nudgeRemind, 0},
+		{"one sent a minute ago", []string{sent(1, -time.Minute)}, 0, nudgeRemind, 1},
+		{"one sent under a minute ago", []string{sent(1, -30*time.Second)}, 0, nudgeLater, 1},
+		{"the same turn end once the minute is over", []string{sent(1, -30*time.Second)}, 30 * time.Second, nudgeRemind, 1},
+		{"the cap reached", []string{sent(1, -2*time.Minute), sent(1, -time.Second)}, 0, nudgeLead, 2},
+		{"this turn end weighed already, as a restarted watcher finds", []string{sent(2, 0)}, 0, nudgeNone, 0},
+		{"another round's reminders", []string{sent(2, -2*time.Minute), sent(2, -time.Second)}, 0, nudgeRemind, 0},
 	} {
-		act, n := nudgeFor(tc.names, pre, 1, end)
+		act, n := nudgeFor(tc.names, pre, 1, end, end.Add(tc.late))
 		if act != tc.want || n != tc.n {
 			t.Fatalf("%s: %v %d, want %v %d", tc.row, act, n, tc.want, tc.n)
 		}
