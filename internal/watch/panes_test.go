@@ -663,7 +663,7 @@ func TestPanes(t *testing.T) {
 			if len(got) != tc.nudges || slices.Contains(f.inbox("t1", "lead"), lead) != tc.lead {
 				t.Fatalf("%s: reminders %v, lead %v", tc.row, got, f.inbox("t1", "lead"))
 			}
-			step := map[bool]string{true: "munsu done PASS|FAIL|BLOCKED", false: "munsu done -m"}[strings.Contains(tc.seat, ".r")]
+			step := map[bool]string{true: "run munsu done PASS|FAIL|BLOCKED -m REASONS in your shell", false: "run munsu done -m SUMMARY in your shell"}[strings.Contains(tc.seat, ".r")]
 			for i, n := range got {
 				text := f.read(filepath.Join(f.sd("t1", tc.seat).Inbox(), n))
 				if !strings.Contains(text, step) || !strings.Contains(text, "round 1") || !strings.Contains(text, fmt.Sprintf("reminder %d of 2", i+1)) {

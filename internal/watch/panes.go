@@ -388,9 +388,9 @@ func (w *watcher) nudge(t *task.Task, s string, st *taskdir.Seat, sn *seen, end 
 	case nudgeLead:
 		w.toLead(t, t.NoticeKey(task.NoticeNudge, s, round, "lead"), fmt.Sprintf("seat %s ended its turn again without %s for round %d, after %d reminders; munsu sends it no more. Look with munsu attach %s.", tag, what, round, nudgeCap, tag))
 	case nudgeRemind:
-		step := "hand in with munsu done -m SUMMARY once your work is committed"
+		step := "once your work is committed, run munsu done -m SUMMARY in your shell; writing it in your reply hands in nothing"
 		if what == "a verdict" {
-			step = "end with munsu done PASS|FAIL|BLOCKED -m REASONS"
+			step = "run munsu done PASS|FAIL|BLOCKED -m REASONS in your shell; writing it in your reply records nothing"
 		}
 		w.notice(box{t, s}, t.NoticeKey(task.NoticeNudge, s, round, end.UnixNano()), fmt.Sprintf("your turn ended, and task %s still has no %s from you for round %d: %s. If you are waiting on an answer, go on waiting. (reminder %d of %d)", t.ID, strings.TrimPrefix(what, "a "), round, step, sent+1, nudgeCap))
 	}
