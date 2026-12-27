@@ -1,6 +1,7 @@
 /* The chat with the lead agent, over the seat conversation's and the composer's own rules. */
 .chat-head { display: flex; flex: none; align-items: flex-start; gap: 8px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
-.chat-head > .chip { flex: none; margin-top: 5px; }
+/* As tall as the closed summary, so what is beside it keeps its centre while the details are open. */
+.head-side { display: flex; flex: none; align-items: center; gap: 8px; height: 30px; }
 .doing { flex: 1; min-width: 0; font-size: 12.5px; color: var(--text-2); }
 .doing > summary { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 6px; border-radius: 8px; cursor: pointer; list-style: none; }
 .doing > summary > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -24,7 +25,7 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 759px), (pointer: coarse) {
   .doing > summary, .chats .nav { min-height: 44px; }
   .answer > summary { align-items: center; min-height: 44px; }
-  .chat-head > .chip { margin-top: 12px; }
+  .head-side { height: 44px; }
 }
 
 /* What the chat's agent proposed and started: the work beside the conversation where the pane is wide,

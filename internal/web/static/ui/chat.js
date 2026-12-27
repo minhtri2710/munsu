@@ -153,8 +153,8 @@ export function Chat({ id, visible }) {
     { label: "New chat", run: () => open(NEW_CHAT) },
     st.closed ? { label: "Open it here again", run: () => post("reopen") } : { label: "Close and go on in a terminal", run: away }]);
   return html`<div class="view chat-view" ref=${view}>
-    <div class="chat-head">${st && html`<${Status} st=${st} needs=${work?.needs || 0} going=${going} />${waits && !st.closed && html`<${Btn} kind="sm" onClick=${toCard}>Show it<//>`}<${Chip}>${st.project}<//>
-      <${IconBtn} icon="more" label="Chat actions" aria-haspopup="menu" onClick=${menu} />`}</div>
+    <div class="chat-head">${st && html`<${Status} st=${st} needs=${work?.needs || 0} going=${going} /><div class="head-side">${waits && !st.closed && html`<${Btn} kind="sm" onClick=${toCard}>Show it<//>`}<${Chip}>${st.project}<//>
+      <${IconBtn} icon="more" label="Chat actions" aria-haspopup="menu" onClick=${menu} /></div>`}</div>
     <div class="chat-mid">${st && html`<${WorkView} chat=${id} work=${work} />`}<div class="chat-main">
     <${Talk} id=${"chat " + id} visible=${visible} label="Chat with your lead agent" name="Agent" live=${!!st?.busy} own=${(i) => i.type === "user"} yours=${yours}
       params=${{ kind: "chat", task: id }} on=${{ live }} over=${() => { setSt(null); setWork(null); }} earlier=${(at) => urlOf(id, "conversation") + "?" + new URLSearchParams({ before: at })}
