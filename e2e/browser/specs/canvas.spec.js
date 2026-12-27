@@ -244,6 +244,83 @@ test("an edit on the canvas is not lost unasked", async ({ page }, info) => {
   expect(fs.readFileSync(formula(name), "utf8")).not.toContain(typed);
 });
 
+test("a workflow changed on disk shows as it is now, unless that would lose an edit", async ({ page, allowed }, info) => {
+  const name = "shared-" + info.project.name, change = (from, to) => fs.writeFileSync(formula(name), fs.readFileSync(formula(name), "utf8").replaceAll(from, to));
+  written(name);
+  await begin(page, "hello");
+  await toggle(page);
+  await choose(page, name);
+  await expect(node(page, "ship")).toBeVisible();
+  // The agent changes it as he watches.
+  await say(page, "run sed -i.bak 's/id: ship/id: publish/' " + formula(name) + " && rm " + formula(name) + ".bak && munsu formula show " + name + " | tail -1");
+  await expect(node(page, "publish")).toBeVisible({ timeout: 15_000 });
+  await expect(node(page, "ship")).toHaveCount(0);
+
+  // With an edit he is told and keeps it, and a save is refused.
+  await node(page, "publish").click();
+  await expect(canvas(page).locator('[data-editing="publish"]')).toBeVisible();
+  await field(page, "step-brief").fill("Mine.");
+  const notice = canvas(page).locator("[data-changed]");
+  change("id: check", "id: inspect");
+  await expect(page.locator(".toast")).toContainText("changed since you opened it", { timeout: 15_000 });
+  await expect(notice).toContainText("changed since you opened it");
+  await expect(field(page, "step-brief")).toHaveValue("Mine.");
+  await expect(node(page, "check")).toBeVisible();
+  await checkView(page, info, "canvas-changed");
+  await field(page, "preview").click();
+  await expect(notice).toBeVisible();
+  allowed.push(/status of 409/);
+  await field(page, "save").click();
+  await expect(canvas(page)).toContainText("Not saved");
+  await expect(field(page, "step-brief")).toHaveValue("Mine.");
+  expect(fs.readFileSync(formula(name), "utf8")).not.toContain("Mine.");
+  // The same workflow chosen again is read anew, once he gives his edit up.
+  await choose(page, name);
+  await leave(page).getByRole("button", { name: "Leave them" }).click();
+  await expect(node(page, "inspect")).toBeVisible();
+  await expect(notice).toHaveCount(0);
+
+  // A file that does not read for a moment changes nothing but a word of it, and one removed goes.
+  const good = fs.readFileSync(formula(name), "utf8");
+  fs.writeFileSync(formula(name), "steps: [");
+  await expect(notice).toContainText("does not read now", { timeout: 15_000 });
+  await expect(node(page, "inspect")).toBeVisible();
+  fs.writeFileSync(formula(name), good);
+  await expect(notice).toHaveCount(0, { timeout: 15_000 });
+  allowed.push(/status of 404/);
+  fs.rmSync(formula(name));
+  await expect(canvas(page)).toContainText(name + " is no longer there", { timeout: 15_000 });
+});
+
+test("what is on the canvas is named in the chat's box, and nothing is sent", async ({ page }, info) => {
+  const name = "named-" + info.project.name, steps = path.join(rig.root, name + ".yaml"), text = tab(page).getByRole("textbox", { name: "Message to your lead agent" });
+  fs.writeFileSync(steps, 'steps:\n  - {id: only, layout: planned, brief: "soldier: exit 1"}\n');
+  written(name);
+  await begin(page, "run munsu plan --project app -m 'Say; more' --file " + steps);
+  const card = tab(page).locator(".plan-card");
+  await expect(card).toHaveCount(1, { timeout: 15_000 });
+  const plan = /plan-\w+/.exec(await card.getAttribute("aria-label"))[0];
+  await expect(tab(page).locator(".doing > summary")).toContainText("1 thing waits on you");
+  const posts = [];
+  page.on("request", (r) => { if (r.method() === "POST" && !r.url().includes("/ui/events")) posts.push(r.url()); });
+  await toggle(page);
+  const mention = canvas(page).getByRole("button", { name: "Mention it in the chat" });
+  await text.fill("My own words");
+  await mention.click();
+  await expect(text).toHaveValue("My own words\n\nPlan " + plan + " (munsu formula show " + plan + "): ");
+  await choose(page, name);
+  await canvas(page).getByRole("button", { name: "Make the canvas larger" }).click();
+  await mention.click();
+  const said = "My own words\n\nPlan " + plan + " (munsu formula show " + plan + "):\n\nWorkflow " + name + " (munsu formula show " + name + "): ";
+  await expect(text).toHaveValue(said);
+  await expect(text).toBeFocused();
+  await page.keyboard.type("split it");
+  await expect(text).toHaveValue(said + "split it");
+  await mention.click();
+  await expect(text).toHaveValue(said + "split it");
+  expect(posts).toEqual([]);
+});
+
 test("a chosen workflow that is gone says so, and with none there is one to make", async ({ page, allowed }, info) => {
   const name = "old-" + info.project.name, other = "kept-" + info.project.name;
   written(name);

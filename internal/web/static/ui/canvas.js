@@ -47,9 +47,19 @@ function Offer({ title, text, runs, got, choose }) {
     <${Btn} kind=${names.length || runs.length ? "" : "primary"} onClick=${() => choose(NEW)}>New workflow<//><//></div>`;
 }
 
+// mentionOf is how what is at the address own matched is named to the agent, by munsu's ids alone, "" for
+// nothing: none of it is another's words, as the agent reads it as the Human's.
+function mentionOf(own, plan) {
+  const name = own?.[3] || "";
+  if (plan) return "Plan " + plan.name + " (munsu formula show " + plan.name + "): ";
+  if (own?.[2]) return /^[a-z0-9][a-z0-9-]*$/.test(name) ? "Workflow " + name + " (munsu formula show " + name + "): " : "";
+  return own && own[1] !== "create" ? "Run " + own[1] + " (munsu formula status " + own[1] + "): " : "";
+}
+
 // Canvas shows what kept says of chat, in project. work is the chat's work, null while it is not known.
-export function Canvas({ work, project, visible, kept, keep, onDirty }) {
-  const dirty = useRef(false), last = useRef(null), [title, setTitle] = useState("");
+// mention puts a text in the box of the chat, and is null where there is none.
+export function Canvas({ work, project, visible, kept, keep, onDirty, mention }) {
+  const [loads, load] = useState(0), dirty = useRef(false), last = useRef(null), [title, setTitle] = useState("");
   // The work goes and comes with the connection, and what is shown stays meanwhile.
   if (work) last.current = work;
   const runs = [...(last.current?.runs || [])].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
@@ -57,11 +67,17 @@ export function Canvas({ work, project, visible, kept, keep, onDirty }) {
   const gone = title === NOT_FOUND, [names, again] = useNames(visible && (!path || gone));
   const run = runs.find((r) => runURL(r.id) === at), name = own?.[3] && decodeURIComponent(own[3]);
   const what = run ? run.name : name || (at === NEW ? "New workflow" : title.replace(/^Workflow /, ""));
+  const says = mention && mentionOf(own, run?.plan && last.current.plans.find((p) => p.digest === run.plan));
   const show = (to) => { setTitle(""); keep({ path: to }); };
   // go shows another page here. The run form asks for a project, and the chat has one.
   const go = async (to) => {
     if (to && /^\/workflows\/new\/[^?]+$/.test(to) && project) to += "?" + new URLSearchParams({ project });
-    if (to === kept.path || dirty.current && to !== path && !(await leaving())) return;
+    // What is shown already is loaded again when that drops an edit of it, which he agrees to.
+    if (to === kept.path && !dirty.current) return;
+    if (dirty.current) {
+      if (!(await leaving())) return;
+      load((n) => n + 1);
+    }
     show(to);
   };
   const choose = async (e) => {
@@ -71,11 +87,12 @@ export function Canvas({ work, project, visible, kept, keep, onDirty }) {
       { head: "Workflows" }, ...(res.ok ? res.data.map((n) => pick(n, editURL(n), n === name)) : [{ label: "They could not be read", why: res.data.why, run() {} }]), pick("New workflow", NEW, at === NEW)]);
   };
   return html`<aside class=${"canvas-view" + (kept.large ? " large" : "")} aria-label="Canvas of this chat" hidden=${!kept.shown}>
-    <div class="canvas-head"><button type="button" class="nav chooser" aria-haspopup="menu" aria-label=${"Choose what the canvas shows, now " + (what || "nothing")} title=${what} onClick=${choose}><${Icon} name="flow" /><b class="name">${what || "Choose a workflow"}</b><${Icon} name="down" /></button>
+    <div class="canvas-head"><button type="button" class="nav chooser" aria-haspopup="menu" aria-label=${"Choose what the canvas shows, now " + (what || "nothing")} title=${what} onClick=${choose}><${Icon} name="flow" /><b class="name">${what || "Choose a workflow"}</b><${Icon} name="down" /></button><span class="spacer"></span>
+      ${says && !gone && html`<${IconBtn} icon="chat" label="Mention it in the chat" onClick=${() => mention(says)} />`}
       <${IconBtn} icon="grow" label=${kept.large ? "Make the canvas smaller" : "Make the canvas larger"} aria-pressed=${String(!!kept.large)} onClick=${() => keep({ large: !kept.large })} /></div>
     ${!path ? html`<${Offer} title="Nothing on the canvas yet" text=${names?.ok && !names.data.length ? "There is no workflow yet. A workflow is a set of steps you save and run again." : "Choose a workflow. A plan your agent proposes shows here by itself."} runs=${[]} got=${names} choose=${go} />`
       : gone && html`<${Offer} title=${(what && what !== NOT_FOUND ? what : "What you chose") + " is no longer there"} runs=${runs.filter((r) => r !== run)} got=${names} choose=${go} />`}
-    ${path && html`<div class="canvas-page" hidden=${gone}><${Page} path=${path} visible=${visible && !gone} beat=${ws.tree} run="" go=${go} moved=${(to) => keep({ path: to })} open=${(to, where) => OWN.test(to.split(/[?#]/)[0]) && !where ? go(to) : open(to, where)}
+    ${path && html`<div class="canvas-page" hidden=${gone}><${Page} key=${loads} path=${path} visible=${visible && !gone} beat=${ws.tree} run="" go=${go} moved=${(to) => keep({ path: to })} open=${(to, where) => OWN.test(to.split(/[?#]/)[0]) && !where ? go(to) : open(to, where)}
       onTitle=${setTitle} onDirty=${(d) => { dirty.current = d; onDirty(d); }} /></div>`}
   </aside>`;
 }

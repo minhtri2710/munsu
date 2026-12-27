@@ -284,6 +284,28 @@ func TestWorkflowEditor(t *testing.T) {
 		t.Fatalf("no word of the name: %s", body)
 	}
 
+	// The page asks what became of the file it read.
+	get("/workflows/edit/flow", 200)
+	opened := editorFields(t, body).Get("opened")
+	for _, tc := range []struct{ name, file, want string }{
+		{"as it was", "", ""},
+		{"another", "name: flow\nsteps: [{id: b, brief: x}]\n", "data-loads"},
+		{"one that does not read", "steps: [", "does not read now"},
+		{"none", "gone", "was removed"},
+	} {
+		switch tc.file {
+		case "":
+		case "gone":
+			noErr(t, os.Remove(path))
+		default:
+			noErr(t, os.WriteFile(path, []byte(tc.file), 0o600))
+		}
+		get("/workflows/edit/flow?opened="+opened, 200)
+		if !strings.Contains(body, tc.want) || (tc.want == "") != !strings.Contains(body, "data-changed") || strings.Contains(body, "<form") {
+			t.Errorf("%s: %s", tc.name, body)
+		}
+	}
+
 	// A plan keeps the block munsu wrote, whatever the page posts for it, and runs under its own ID.
 	plan := formula.Definition{Name: "plan-1", Plan: &formula.Plan{ID: "838a01ea-7517-4c05-a4f8-c92aba805da1", Project: "app", Goal: "<b>ship</b>"}, Steps: []formula.Step{{ID: "a", Brief: "x"}}}
 	_, err = formula.SavePlan(r.h, plan, "")

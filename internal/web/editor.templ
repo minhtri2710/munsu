@@ -50,6 +50,11 @@ templ editorForm(v editorView) {
 				for _, n := range v.Notes {
 					<p class="note" data-note>{ n }</p>
 				}
+				if v.Opened != "" {
+					<div hx-get={ "/workflows/edit/" + v.Def.Name + "?opened=" + v.Opened } hx-trigger="every 5s" hx-target="this" hx-swap="innerHTML" hx-disabled-elt="unset" data-change aria-live="polite">
+						@editorChange(v.Change)
+					</div>
+				}
 			</section>
 			<div class="split">
 			<section class="panel split-main" aria-labelledby="graph-h">
@@ -101,6 +106,19 @@ templ editorForm(v editorView) {
 			</section>
 		</fieldset>
 	</form>
+}
+
+// editorChange says what became of the file while it is open here. ui/page.js loads the page again for
+// data-loads when nothing in it is unsaved.
+templ editorChange(c fileChange) {
+	if c.Why != "" {
+		<p class="note warn" data-changed data-loads?={ c.Loads }>
+			{ c.Why }
+			if c.Loads {
+				<a class="link" href={ templ.SafeURL("/workflows/edit/" + c.Name) } target="_blank" rel="noopener">Open the file as it is now</a>
+			}
+		</p>
+	}
 }
 
 func dirtyValue(dirty bool) string {

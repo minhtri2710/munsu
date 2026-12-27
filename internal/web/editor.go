@@ -67,6 +67,7 @@ type editorView struct {
 	Result   *outcome
 	Saved    bool
 	Diagram  diagramView
+	Change   fileChange
 }
 
 func (s *server) createWorkflow(w http.ResponseWriter, r *http.Request) {
@@ -80,6 +81,10 @@ func (s *server) editWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
+	if opened := r.URL.Query().Get("opened"); opened != "" {
+		s.render(w, r, http.StatusOK, editorChange(changeOf(e.Home, name, opened)))
+		return
+	}
 	d, invalid, err := formula.Open(e.Home, name)
 	if err != nil {
 		s.render(w, r, http.StatusNotFound, errorPage(unopened(e.Home, name, editorTitle), "This workflow cannot be edited here; fix the file in a text editor. "+err.Error()))
@@ -100,10 +105,37 @@ func (s *server) editWorkflow(w http.ResponseWriter, r *http.Request) {
 	s.editor(w, r, http.StatusOK, v)
 }
 
+// fileChange is what became of a workflow's file since the editor read it, nothing when Why is "".
+type fileChange struct {
+	Name, Opened, Why string
+	// Loads is whether the page can show the file as it is now, or that it is gone.
+	Loads bool
+}
+
+// changeOf is what became of the file of formula name, which the editor read at the digest opened.
+func changeOf(h store.Home, name, opened string) fileChange {
+	c := fileChange{Name: name, Opened: opened}
+	d, _, err := formula.Open(h, name)
+	switch {
+	case err == nil && d.Digest == opened:
+	case err == nil:
+		c.Why, c.Loads = "The file of this workflow changed since you opened it. Your edit is still here, and a save of it will be refused.", true
+	case unopened(h, name, "") == notFound:
+		c.Why, c.Loads = "The file of this workflow was removed since you opened it. Your edit is still here.", true
+	default:
+		c.Why = "The file of this workflow changed since you opened it, and does not read now. This is how it was."
+	}
+	return c
+}
+
 // editor renders v, whole or, for the workspace's own request, the editor alone.
 func (s *server) editor(w http.ResponseWriter, r *http.Request, status int, v editorView) {
 	v.Draft = draftOf(v.Def)
-	if e, _ := s.readEnv(r); e.Config != nil {
+	e, _ := s.readEnv(r)
+	if v.Opened != "" {
+		v.Change = changeOf(e.Home, v.Def.Name, v.Opened)
+	}
+	if e.Config != nil {
 		for _, n := range slices.Sorted(maps.Keys(e.Config.Profiles)) {
 			p := e.Config.Profiles[n]
 			v.Profiles = append(v.Profiles, choice{Value: n, Label: strings.Join(strings.Fields(n+": "+p.Harness+" "+p.Model+" "+p.Effort), " ") + " · " + p.Use})

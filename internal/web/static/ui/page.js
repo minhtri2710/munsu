@@ -2,7 +2,7 @@
 // and swaps the answers in; this module loads the page, gives the tab its own ids, opens links as
 // tabs, follows journals and keeps the workflow editor's draft.
 import { html, admitted, request, useChannel, useState, useEffect, useLayoutEffect, useMemo, useRef } from "./lib.js";
-import { Outcome, Btn } from "./kit.js";
+import { Outcome, Btn, toast } from "./kit.js";
 import { Graph } from "./graph.js";
 
 const { htmx } = window;
@@ -108,6 +108,21 @@ class Content {
     }
   }
 
+  // follows loads the workflow in the editor again when its file changed, as change says, unless
+  // that would lose what is typed or an action on its way. Where he was in it stays.
+  follows(change) {
+    const form = this.part("editor");
+    if (!change.querySelector("[data-loads]") || form.hasAttribute("data-dirty") || form.elements.newvar.value || form.querySelector("fieldset").disabled) return false;
+    const at = document.activeElement, id = this.box.contains(at) && at.id, old = this.box.querySelector("[data-diagram]"), place = old && [old.scrollLeft, old.scrollTop];
+    this.load(this.path).then(() => {
+      const now = this.box.querySelector("[data-diagram]");
+      if (now && place) [now.scrollLeft, now.scrollTop] = place;
+      if (id && document.activeElement === document.body) this.box.querySelector("#" + CSS.escape(id))?.focus({ preventScroll: true });
+      if (this.part("editor")) toast("The workflow's file changed, and shows as it is now.");
+    });
+    return true;
+  }
+
   jump(id) {
     const to = id && this.box.querySelector("#" + CSS.escape(id));
     if (!to) return;
@@ -161,6 +176,15 @@ class Content {
       d.shouldSwap = false;
       this.renew();
       return;
+    }
+    if (target.matches("[data-change]")) {
+      if (this.follows(body)) {
+        d.shouldSwap = false;
+        return;
+      }
+      // The notice stands at the top, which may be out of sight of the step he edits.
+      const told = body.querySelector("[data-changed]");
+      if (told && !target.querySelector("[data-changed]")) toast(told.firstChild.data.trim());
     }
     // A parser drops the first newline of these, and htmx parses this text again.
     for (const el of body.querySelectorAll("textarea, pre")) if (el.textContent[0] === "\n") el.prepend("\n");
