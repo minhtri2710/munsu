@@ -4,5 +4,7 @@ command: [fakelead]
 session_new: [--session-id, "{session}"]
 session_resume: [--session-id, "{session}"]
 session_store: pi
+model: [--model, "{model}"]
+efforts: [low, high]
 prompt_arg: [--, "{prompt}"]
 live: {args: [--mode, rpc, --session-id, "{session}"], format: pi-rpc}

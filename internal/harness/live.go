@@ -220,10 +220,10 @@ func EndLive(id proc.Ident, wait time.Duration) error {
 }
 
 // ResumeArgv is the harness's own command that takes session back up in a terminal, run in the
-// dir the session ran in.
-func (a *Adapter) ResumeArgv(session string) ([]string, error) {
-	x := &expander{a: a, s: Spawn{Session: session}}
-	return x.all(slices.Concat(a.Command, a.SessionResume)), x.err
+// dir the session ran in, on model unless that is "".
+func (a *Adapter) ResumeArgv(session, model string) ([]string, error) {
+	x := &expander{a: a, s: Spawn{Session: session, Model: model}}
+	return x.all(slices.Concat(a.Command, a.SessionResume, x.role("model", model, a.Model))), x.err
 }
 
 // Lives reports whether the adapter can hold a conversation with no pane.
@@ -330,6 +330,15 @@ func (l *LiveSession) Send(ctx context.Context, text string, steer bool) error {
 	defer l.release()
 	_, err := l.call(ctx, l.pi.prompt(text, steer))
 	return err
+}
+
+// Model is the model the agent runs now, as its harness names it in full.
+func (l *LiveSession) Model(ctx context.Context) (string, error) {
+	data, err := l.call(ctx, l.pi.state())
+	if err != nil {
+		return "", err
+	}
+	return l.pi.model(data), nil
 }
 
 // Stop ends the turn and returns the messages that waited in the queue, which the agent then

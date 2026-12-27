@@ -38,6 +38,17 @@ If a headless turn hangs, inspect `munsu ls <id> --spend` and let the watcher en
 
 `defaults.run_rings` (5 unless set) is how many rings in a row for one formula run its lead may leave unread before munsu rings no more for it; its mail is still written. `0` rings never, and a negative value is refused. See [what the lead is told](flows.md#what-the-lead-is-told).
 
+## Model of the lead chat
+
+`defaults.chat_model` is the model the agent of every [chat of the workbench](workbench.md#lead-chat) starts with; tasks and their seats do not read it:
+
+```yaml
+defaults:
+  chat_model: anthropic/claude-opus-5-5
+```
+
+Unset, the harness picks one itself, which for pi can be another provider when the one it would take looks logged out. The value has the form of a role's `model`; for pi write `provider/model` in full, as `pi --list-models` shows them, with an effort such as `:high` after it if you want one. munsu checks what the agent took before it sends it anything: a loose name, an unknown model or a provider with no login is refused with the next step, and munsu never goes on with another model. A change needs no restart of `munsu serve`: a chat takes it up with your next message once its agent is idle.
+
 ## Schedules
 
 The [workbench](workbench.md#schedules) can add, pause, resume, run and remove schedules.

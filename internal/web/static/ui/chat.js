@@ -45,7 +45,7 @@ const doing = (st) => st.dialogs.length ? "Waiting for your answer" : st.doing ?
 // agent's questions among it, and going whether work it started goes on.
 function Status({ st, needs, going }) {
   const waits = st.steer.length + st.queued.length, mine = needs > 0 && (!st.busy || st.dialogs.length > 0), tone = mine ? "warn" : st.busy ? "run" : st.err || st.turn === "failed" || st.turn === "cut" ? "bad" : "quiet";
-  const rows = [["Project", st.project], ["Works in", st.dir], ["Harness", st.harness], ["Process", st.on ? "runs" : "starts with your next message"], ["Runs now", st.tools.join("\n")], ["Waiting messages", waits ? String(waits) : ""]];
+  const rows = [["Project", st.project], ["Works in", st.dir], ["Harness", st.harness], ["Model", st.model || "chosen by " + st.harness], ["Process", st.on ? "runs" : "starts with your next message"], ["Runs now", st.tools.join("\n")], ["Waiting messages", waits ? String(waits) : ""]];
   return html`<details class="doing"><summary><${Icon} name="chev" /><span class=${"led " + tone + (st.busy ? " live" : "")}></span><span role="status">${mine && !(needs === 1 && st.dialogs.length) ? (needs === 1 ? "1 thing waits on you" : needs + " things wait on you") : going && !st.busy && st.turn === "done" && !st.err ? "Done for now, its work goes on" : doing(st)}</span></summary>
     <dl class="kv">${rows.filter(([, v]) => v).map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl></details>`;
 }

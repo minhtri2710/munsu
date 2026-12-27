@@ -58,7 +58,7 @@ func newChatRig(t *testing.T) *chatRig {
 	noErr(t, os.WriteFile(home.Harnesses("fakelead.yaml"), yml, 0o600))
 	load := func() (task.Env, error) {
 		return task.Env{Home: home, Sys: task.OS(), Host: func(string) (pane.Host, error) { return &fakeHost{}, nil }, Environ: []string{"HOME=" + root, "PATH=" + bin + ":/usr/bin:/bin"},
-			Config: &config.Config{Defaults: config.Defaults{Worktree: "git-worktree", Layout: "isolated"}, Projects: map[string]config.Project{"app": {Path: repo}}}}, nil
+			Config: &config.Config{Defaults: config.Defaults{Worktree: "git-worktree", Layout: "isolated", ChatModel: "p/m"}, Projects: map[string]config.Project{"app": {Path: repo}}}}, nil
 	}
 	quiet := log.New(io.Discard, "", 0)
 	chats := chat.New(home, load, quiet)
@@ -193,6 +193,7 @@ func TestChats(t *testing.T) {
 	send("run echo " + key + "; sleep 1")
 	until(`"live"`, "bash echo [redacted]")
 	until("done: [redacted]", `"items"`)
+	until(`"live"`, `"model":"p/m","on":true`)
 	send("ask select")
 	until(`"live"`, `"kind":"select"`, "Block")
 	open(follow, channel{Key: "l", Kind: "chats"})

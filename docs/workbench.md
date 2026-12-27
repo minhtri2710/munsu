@@ -266,7 +266,10 @@ own ids or a count, so that a file or branch name cannot speak to your agent. A 
 under what you wrote, to change or to send; munsu sends nothing itself, and looks at the checkout
 without writing to it.
 
-The line on top says what the agent does now, and opens to the project, the directory and the
+The agent starts with the model that [`defaults.chat_model`](configuration.md#model-of-the-lead-chat)
+names, or with the one pi picks when it is unset. The page has no choice of model.
+
+The line on top says what the agent does now, and opens to the project, the directory, the model and the
 running tools. While it works, **Queue** sends a message for after the turn, **Steer** one for its next
 step, and **Stop** ends the turn and puts the messages that waited back in the box. A question of the
 agent shows in the chat and is answered there; one that nobody answers is dismissed after 24 hours,
@@ -277,7 +280,7 @@ or sooner when the agent says so. A crash, a limit or a missing login shows with
 - An agent that did nothing for 30 minutes is ended; your next message starts it again in the same
   conversation. When serve ends, its agents end with it, and a turn cut that way says so.
 - **Close and go on in a terminal** ends the agent and gives the command that takes the conversation
-  on there. **Open it here again** is refused while a terminal may still hold it.
+  on there, with the same model. **Open it here again** is refused while a terminal may still hold it.
 - pi leaves out a project's own settings and extensions until you trust the project in a terminal; the chat says when it does.
 - The conversation is read and redacted as a seat's is, below. A reply that is being written shows
   up to its last whole word.

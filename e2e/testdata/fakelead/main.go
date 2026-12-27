@@ -9,6 +9,9 @@
 //	crash      dies in the middle of the turn
 //	untrusted  says the project is not trusted
 //
+// As pi does, it dies of a --model whose provider it does not know, "none", refuses each message for one
+// it has no login for, "out", and takes a name with no provider as one of "p".
+//
 // munsu's wake line runs munsu inbox. Anything else is said back. HOME/fakelead.log gets each start
 // and each message taken up. With FAKELEAD_DEAF it ignores the end of its stdin and SIGTERM.
 package main
@@ -225,7 +228,20 @@ func main() {
 		a.n = strings.Count(string(b), "\n") - 1
 		a.parent = fmt.Sprintf("%08x", a.n)
 	}
-	a.log(fmt.Sprintf("start pid %d", os.Getpid()))
+	provider, model := "p", "own"
+	start := fmt.Sprintf("start pid %d", os.Getpid())
+	if i := slices.Index(os.Args, "--model"); i > 0 {
+		start += " --model " + os.Args[i+1]
+		model, _, _ = strings.Cut(os.Args[i+1], ":")
+		if before, after, ok := strings.Cut(model, "/"); ok {
+			provider, model = before, after
+		}
+	}
+	a.log(start)
+	if provider == "none" {
+		fmt.Fprintln(os.Stderr, "Model not found")
+		os.Exit(1)
+	}
 	if os.Getenv("FAKELEAD_DEAF") != "" {
 		signal.Ignore(syscall.SIGTERM)
 		defer time.Sleep(time.Minute)
@@ -238,8 +254,14 @@ func main() {
 			os.Exit(4)
 		}
 		var data any
+		if c.Type == "prompt" && provider == "out" {
+			say(m{"type": "response", "id": c.ID, "success": false, "error": "No API key found for out. Use /login"})
+			continue
+		}
 		a.mu.Lock()
 		switch c.Type {
+		case "get_state":
+			data = m{"model": m{"provider": provider, "id": model}}
 		case "prompt":
 			switch {
 			case !a.busy:

@@ -241,7 +241,7 @@ export async function setup({ lead = false } = {}) {
     for (const d of ["layouts", "harnesses", "secrets"]) fs.mkdirSync(path.join(mh, d), { recursive: true, mode: 0o700 });
     fs.writeFileSync(
       path.join(mh, "config.yaml"),
-      `defaults: {host: tmux, worktree: git-worktree, layout: webloop}
+      `defaults: {host: tmux, worktree: git-worktree, layout: webloop${lead ? ", chat_model: fake/lead" : ""}}
 labels: {lead: general}
 projects:
   app:

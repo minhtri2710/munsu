@@ -114,11 +114,12 @@ type configPrompt struct {
 }
 
 type configDefaults struct {
-	Host     setting[string]       `json:"host"`
-	Worktree setting[string]       `json:"worktree"`
-	Layout   setting[string]       `json:"layout"`
-	RunRings setting[int]          `json:"run_rings"`
-	Roles    map[string]configRole `json:"roles"`
+	Host      setting[string]       `json:"host"`
+	Worktree  setting[string]       `json:"worktree"`
+	Layout    setting[string]       `json:"layout"`
+	RunRings  setting[int]          `json:"run_rings"`
+	ChatModel setting[string]       `json:"chat_model"`
+	Roles     map[string]configRole `json:"roles"`
 }
 
 type configProject struct {
@@ -182,11 +183,12 @@ func (a *app) effectiveConfig(path string) configDoc {
 	d := configDoc{
 		Path: path,
 		Defaults: configDefaults{
-			Host:     pick(c.Defaults.Host, ""),
-			Worktree: pick(c.Defaults.Worktree, c.Worktree("")),
-			Layout:   pick(c.Defaults.Layout, config.DefaultLayout),
-			RunRings: setting[int]{c.RunRings(), sourceOf(c.Defaults.RunRings != nil)},
-			Roles:    configRoles(c.Defaults.Roles),
+			Host:      pick(c.Defaults.Host, ""),
+			Worktree:  pick(c.Defaults.Worktree, c.Worktree("")),
+			Layout:    pick(c.Defaults.Layout, config.DefaultLayout),
+			RunRings:  setting[int]{c.RunRings(), sourceOf(c.Defaults.RunRings != nil)},
+			ChatModel: pick(c.Defaults.ChatModel, ""),
+			Roles:     configRoles(c.Defaults.Roles),
 		},
 		Labels:          copyMap(c.Labels),
 		Machines:        copyMap(c.Machines),
@@ -245,6 +247,9 @@ func (a *app) configView(d configDoc) string {
 	df := d.Defaults
 	defs := [][3]string{row("host", df.Host), row("worktree", df.Worktree), row("layout", df.Layout),
 		{"run rings", fmt.Sprint(df.RunRings.Value) + " (left unread)", src(df.RunRings.Source == sourceSet)}}
+	if df.ChatModel.Source == sourceSet {
+		defs = append(defs, row("chat model", df.ChatModel))
+	}
 	defs = append(defs, roles(df.Roles)...)
 	var top [][3]string
 	for _, k := range slices.Sorted(maps.Keys(d.Labels)) {

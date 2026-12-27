@@ -106,6 +106,9 @@ type Defaults struct {
 	// RunRings is how many rings in a row for one formula run its lead may leave unread before munsu
 	// rings no more for it: nil for DefaultRunRings, 0 for no ring at all.
 	RunRings *int `yaml:"run_rings,omitempty"`
+	// ChatModel is the model the agent of every chat of the workbench starts with, "" for the one its
+	// harness picks.
+	ChatModel string `yaml:"chat_model,omitempty"`
 }
 
 const DefaultRunRings = 5
@@ -291,6 +294,9 @@ func Parse(h store.Home, data []byte) (*Config, error) {
 	}
 	if n := c.RunRings(); n < 0 {
 		return nil, badConfig{fmt.Errorf("%s: defaults.run_rings %d is below 0; set how many unread rings munsu stops at, 0 for no ring, or remove it for %d", h.Config(), n, DefaultRunRings), true}
+	}
+	if m := c.Defaults.ChatModel; m != "" && !tokenRE().MatchString(m) {
+		return nil, badConfig{fmt.Errorf("%s: defaults.chat_model %q must match %s; name a model as its harness does, or remove it for the harness's own choice", h.Config(), m, tokenRE()), true}
 	}
 	if err := validateRequiredChecks(h.Config(), "defaults.required_checks", c.Defaults.RequiredChecks); err != nil {
 		return nil, err

@@ -2,14 +2,17 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -19,6 +22,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -62,6 +66,8 @@ type rig struct {
 	m           *Manager
 	stop        func()
 	logs        *syncLog
+	// model is config.yaml's defaults.chat_model.
+	model atomic.Value
 }
 
 type syncLog struct {
@@ -94,7 +100,8 @@ func newRig(t *testing.T, env ...string) *rig {
 }
 
 func (r *rig) load() (task.Env, error) {
-	return task.Env{Home: r.home, Sys: task.OS(), Environ: r.env, Config: &config.Config{Projects: map[string]config.Project{"app": {Path: r.repo}}}}, nil
+	model, _ := r.model.Load().(string)
+	return task.Env{Home: r.home, Sys: task.OS(), Environ: r.env, Config: &config.Config{Defaults: config.Defaults{ChatModel: model}, Projects: map[string]config.Project{"app": {Path: r.repo}}}}, nil
 }
 
 // serve runs the chats as a munsu serve does; r.stop ends it.
@@ -431,6 +438,72 @@ func TestClose(t *testing.T) {
 	noErr(t, r.m.Reopen(r.id))
 	r.send("back")
 	r.turn(task.TurnDone)
+}
+
+// TestModel: every start of a chat's agent has the model defaults.chat_model names then, and one it
+// cannot run is refused before it gets a message.
+func TestModel(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	n := 0
+	// started sends a message, which starts the agent with args, or finds it running with "same".
+	started := func(when, args string) {
+		t.Helper()
+		if args != "same" {
+			n++
+		}
+		r.send(when)
+		r.until(when, func() bool {
+			c, err := task.LoadChat(r.home, r.id)
+			return err == nil && c.Turn.State == task.TurnDone && c.Turn.Said == when
+		})
+		starts := regexp.MustCompile("start pid [0-9]+(.*)\n").FindAllStringSubmatch(r.said(), -1)
+		if len(starts) != n || args != "same" && starts[n-1][1] != args {
+			t.Fatalf("%s: starts %q, want %d, the last with %q", when, starts, n, args)
+		}
+	}
+	started("unset", "")
+	r.model.Store("p/m")
+	started("changed", " --model p/m")
+	started("a second message", "same")
+	if st, _, _ := r.m.State(r.id); st.Model != "p/m" {
+		t.Fatalf("state %+v", st)
+	}
+	r.send("crash")
+	r.until("its end", func() bool { st, _, _ := r.m.State(r.id); return st.Err != nil && !st.On })
+	started("restarted", " --model p/m")
+	line, err := r.m.Close(r.id)
+	if noErr(t, err); !strings.HasSuffix(line, " --session-id "+r.id+" --model p/m") {
+		t.Fatalf("resume line %q", line)
+	}
+	noErr(t, r.m.Reopen(r.id))
+	started("reopened", " --model p/m")
+
+	for model, why := range map[string]string{"m": "would run p/m", "p/m:fast": "would run p/m", "none/m": "Model not found", "out/m": "No API key found"} {
+		r.model.Store(model)
+		var ref *refusal.Refusal
+		if err := r.m.Send(t.Context(), r.id, "lost", false); !errors.As(err, &ref) || !strings.Contains(ref.Why, why) || !strings.Contains(ref.Why, model) || !strings.Contains(ref.Step, "defaults.chat_model") {
+			t.Errorf("%s: %v, want a refusal of %q", model, err, why)
+		}
+		n++
+	}
+	r.model.Store("p/m:high")
+	started("with an effort", " --model p/m:high")
+
+	yml, err := os.ReadFile(r.home.Harnesses("fakelead.yaml"))
+	noErr(t, err)
+	noErr(t, os.WriteFile(r.home.Harnesses("fakelead.yaml"), regexp.MustCompile("(?m)^model: .*\n").ReplaceAll(yml, nil), 0o600))
+	line, err = r.m.Close(r.id)
+	if noErr(t, err); strings.Contains(line, "--model") {
+		t.Fatalf("a harness that takes no model: %q", line)
+	}
+	noErr(t, r.m.Reopen(r.id))
+	if err := r.m.Send(t.Context(), r.id, "lost", false); err == nil || !strings.Contains(err.Error(), "takes no model") {
+		t.Fatalf("a harness that takes no model: %v", err)
+	}
+	if strings.Contains(r.said(), "took lost") {
+		t.Fatalf("a refused message was taken:\n%s", r.said())
+	}
 }
 
 // TestCallerChat: a munsu run by the chat's agent is the chat's, and one that only carries its

@@ -36,6 +36,14 @@ func (*piLive) cleared(data json.RawMessage) []string {
 	return append(q.Steering, q.FollowUp...)
 }
 
+func (*piLive) state() map[string]any { return map[string]any{"type": "get_state"} }
+
+func (*piLive) model(data json.RawMessage) string {
+	var s struct{ Model struct{ Provider, ID string } }
+	_ = json.Unmarshal(data, &s)
+	return s.Model.Provider + "/" + s.Model.ID
+}
+
 func (*piLive) answer(d Dialog, a DialogAnswer) map[string]any {
 	m := map[string]any{"type": "extension_ui_response", "id": d.ID}
 	switch {

@@ -48,6 +48,8 @@ const (
 type State struct {
 	// On is a process that runs, and Busy a turn it is in.
 	On, Busy bool
+	// Model is what defaults.chat_model named when the process started, "" for its harness's choice.
+	Model string
 	// Text is the reply being written since the last whole one, Tools the calls that run.
 	Text     string
 	Thinking bool
@@ -307,9 +309,9 @@ func (m *Manager) pass() {
 func (m *Manager) wake(a *agent, mail *task.ChatMail) {
 	ctx, cancel := context.WithTimeout(context.Background(), wakeWait)
 	defer cancel()
-	s, err := m.start(a)
+	s, err := m.start(ctx, a)
 	if err == nil {
-		err = s.Send(ctx, task.ChatWake, false)
+		err = a.give(ctx, s, task.ChatWake, false)
 	}
 	if err == nil {
 		return
@@ -364,7 +366,8 @@ func (m *Manager) Send(ctx context.Context, id, text string, steer bool) error {
 	if err != nil {
 		return err
 	}
-	s, err := m.start(a)
+	m.renew(a)
+	s, err := m.start(ctx, a)
 	if err != nil {
 		a.mu.Lock()
 		a.st.Err = err
@@ -391,13 +394,46 @@ func (m *Manager) Send(ctx context.Context, id, text string, steer bool) error {
 			c.Queue = nil
 		}
 	})
-	if err := s.Send(ctx, text, steer); err != nil {
+	if err := a.give(ctx, s, text, steer); err != nil {
 		return err
 	}
 	a.mu.Lock()
 	a.held = ""
 	a.mu.Unlock()
 	return nil
+}
+
+// renew ends a's process when it does nothing and defaults.chat_model changed since it started, so that
+// the next message goes to the model named now.
+func (m *Manager) renew(a *agent) {
+	e, err := m.load()
+	if err != nil {
+		return // a start tells it
+	}
+	a.op.Lock()
+	defer a.op.Unlock()
+	a.mu.Lock()
+	old := a.wake == nil && !a.st.Busy && len(a.st.Dialogs) == 0 && a.st.Model != e.Config.Defaults.ChatModel
+	a.mu.Unlock()
+	if old {
+		a.end()
+	}
+}
+
+// give sends s, a's process, a message. A provider the agent has no login for shows only here.
+func (a *agent) give(ctx context.Context, s *harness.LiveSession, text string, steer bool) error {
+	err := s.Send(ctx, text, steer)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if f, ok := errors.AsType[harness.RunFailed](err); ok && a.st.Model != "" && (f.Class() == harness.FailedLogin || f.Class() == harness.FailedModel) {
+		return noModel(a.st.Model, err)
+	}
+	return err
+}
+
+func noModel(model string, err error) error {
+	return &refusal.Refusal{Why: "the agent took no message with the model " + model + " that defaults.chat_model names: " + err.Error(),
+		Step: "log it in to that provider in a terminal, or set defaults.chat_model in config.yaml to a model it has, then send your message again", Cause: err}
 }
 
 func title(text string) string {
@@ -483,13 +519,21 @@ func (m *Manager) Close(id string) (string, error) {
 	return m.ResumeLine(c)
 }
 
-// ResumeLine is the shell line that takes c's session on in a terminal.
+// ResumeLine is the shell line that takes c's session on in a terminal, with the model a chat starts with.
 func (m *Manager) ResumeLine(c task.Chat) (string, error) {
 	ad, err := harness.Load(c.Harness, m.home.Harnesses())
 	if err != nil {
 		return "", err
 	}
-	argv, err := ad.ResumeArgv(c.ID)
+	e, err := m.load()
+	if err != nil {
+		return "", err
+	}
+	model := e.Config.Defaults.ChatModel
+	if !ad.Takes("model") {
+		model = ""
+	}
+	argv, err := ad.ResumeArgv(c.ID, model)
 	if err != nil {
 		return "", err
 	}
@@ -541,7 +585,7 @@ func (a *agent) change() {
 }
 
 // start is a's process, started on the chat's session when none runs.
-func (m *Manager) start(a *agent) (*harness.LiveSession, error) {
+func (m *Manager) start(ctx context.Context, a *agent) (*harness.LiveSession, error) {
 	a.op.Lock()
 	defer a.op.Unlock()
 	a.mu.Lock()
@@ -573,6 +617,10 @@ func (m *Manager) start(a *agent) (*harness.LiveSession, error) {
 	if err != nil {
 		return nil, err
 	}
+	model := e.Config.Defaults.ChatModel
+	if model != "" && !ad.Takes("model") {
+		return nil, refuse("harness "+c.Harness+" takes no model, and defaults.chat_model names "+model, "remove defaults.chat_model from config.yaml, or start a chat with another harness")
+	}
 	if fi, err := os.Stat(c.Dir); err != nil || !fi.IsDir() {
 		return nil, refuse("the chat's project dir "+c.Dir+" is gone", "put it back, or start a new chat")
 	}
@@ -581,12 +629,15 @@ func (m *Manager) start(a *agent) (*harness.LiveSession, error) {
 	}
 	r = &run{}
 	a.mu.Lock()
-	a.st = State{On: true}
+	a.st = State{On: true, Model: model}
 	a.change()
 	a.mu.Unlock()
-	r.s, err = ad.StartLive(harness.LiveRun{Session: c.ID, Cwd: c.Dir, CfgDir: m.home.Chats(c.ID, "cfg"), Env: e.Environ, Chat: c.ID, HangupWait: hangup,
+	r.s, err = ad.StartLive(harness.LiveRun{Session: c.ID, Cwd: c.Dir, CfgDir: m.home.Chats(c.ID, "cfg"), Model: model, Env: e.Environ, Chat: c.ID, HangupWait: hangup,
 		On:      func(ev harness.LiveEvent) { m.on(a, r, e, c, ev) },
 		OnIdent: func(id proc.Ident) error { return store.WriteYAML(task.ChatIdent(m.home, c.ID), id) }})
+	if err == nil && model != "" {
+		err = a.pinned(ctx, r.s, ad, model)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err == nil && r.gone {
@@ -599,6 +650,31 @@ func (m *Manager) start(a *agent) (*harness.LiveSession, error) {
 	}
 	a.run = r
 	return r.s, nil
+}
+
+// pinned ends s, a's process just started, unless it runs model: a harness may match a name loosely, or
+// give it to another provider.
+func (a *agent) pinned(ctx context.Context, s *harness.LiveSession, ad *harness.Adapter, model string) error {
+	got, err := s.Model(ctx)
+	if errors.Is(err, harness.ErrLiveEnded) {
+		<-s.Done()
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return noModel(model, cmp.Or(a.st.Err, err))
+	}
+	if err != nil {
+		s.Close()
+		return noModel(model, err)
+	}
+	name, effort := model, ""
+	if i := strings.LastIndexByte(model, ':'); i >= 0 {
+		name, effort = model[:i], model[i+1:]
+	}
+	if strings.EqualFold(got, model) || strings.EqualFold(got, name) && slices.Contains(ad.Efforts, effort) {
+		return nil
+	}
+	s.Close()
+	return refuse("defaults.chat_model names "+model+", and the agent would run "+got, "set defaults.chat_model in config.yaml to "+got+" if you want that one, else to the full name of another model, then send your message again")
 }
 
 // on takes one event of a's process r. It writes the record before it tells anyone.

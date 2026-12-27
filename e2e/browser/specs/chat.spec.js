@@ -53,6 +53,7 @@ test("the first message starts the chat, and the last chat opens again", async (
   await expect(doing(page)).toContainText("Done, waiting for you");
   await doing(page).click();
   await expect(tab(page).locator(".doing dl")).toContainText("docs");
+  await expect(tab(page).locator(".doing dl")).toContainText("fake/lead");
   await checkView(page, info, "chat");
   const at = page.url();
 

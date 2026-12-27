@@ -17,6 +17,10 @@
       "value": 5,
       "source": "default"
     },
+    "chat_model": {
+      "value": "",
+      "source": "unset"
+    },
     "roles": {
       "reviewer": {
         "harness": [

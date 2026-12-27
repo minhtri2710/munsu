@@ -47,6 +47,8 @@ type chatView struct {
 // chatLive is what the page shows beside the conversation: what its process does now.
 type chatLive struct {
 	chatView
+	// Model is what its process runs, or starts with, by defaults.chat_model; "" for its harness's choice.
+	Model    string                 `json:"model"`
 	On       bool                   `json:"on"`
 	Busy     bool                   `json:"busy"`
 	Text     string                 `json:"text"`
@@ -104,9 +106,14 @@ func noticeOf(err error) *notice {
 }
 
 func (s *server) liveOf(c task.Chat, st chat.State, err error, page task.ConversationPage) chatLive {
-	v := chatLive{chatView: viewOf(c, st), On: st.On, Busy: st.Busy, Text: task.Writing(st.Text), Thinking: st.Thinking, Tools: []string{}, Taken: c.Turn.Taken(page),
+	v := chatLive{chatView: viewOf(c, st), Model: st.Model, On: st.On, Busy: st.Busy, Text: task.Writing(st.Text), Thinking: st.Thinking, Tools: []string{}, Taken: c.Turn.Taken(page),
 		Dialogs: []chatDialog{}, Steer: redacted(st.Steer), Queued: redacted(st.Queued), Left: []string{}, Doing: task.Redacted(st.Doing), Notes: []line{},
 		Untrusted: task.Redacted(st.Untrusted), Err: noticeOf(cmp.Or(err, st.Err))}
+	if !st.On {
+		if e, err := s.cfg.Load(); err == nil {
+			v.Model = e.Config.Defaults.ChatModel
+		}
+	}
 	for _, t := range st.Tools {
 		v.Tools = append(v.Tools, task.ToolLine(t.Name, t.Input))
 	}
@@ -300,7 +307,7 @@ func (s *server) chatFail(w http.ResponseWriter, r *http.Request, err error) {
 	var rf *refusal.Refusal
 	switch {
 	case errors.As(err, &rf):
-		writeJSON(w, http.StatusConflict, notice{rf.Why, rf.Step})
+		writeJSON(w, http.StatusConflict, noticeOf(err)) // it may hold what the agent said
 	case errors.Is(err, context.DeadlineExceeded):
 		writeJSON(w, http.StatusGatewayTimeout, notice{"the agent has not answered in time, and may still take this up", "watch the chat before you send it again"})
 	default:
