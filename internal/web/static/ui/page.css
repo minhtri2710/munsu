@@ -21,7 +21,7 @@
   }
   .task-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
   .task-id { font: 500 13.5px/20px var(--mono); color: var(--strong); overflow-wrap: anywhere; }
-  .task-meta { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--text-2); }
+  .task-meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 12.5px; color: var(--text-2); }
   .task-meta div { display: flex; gap: 5px; min-width: 0; }
   .task-meta dt { color: var(--text-3); }
   .task-meta dd { margin: 0; overflow-wrap: anywhere; }
@@ -140,8 +140,9 @@
   .board-filters label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--text-2); min-width: 0; }
   .board-filters select, .board-filters input { font: 14px/20px var(--sans); color: var(--text); width: 100%; min-height: 36px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line-2); background-color: var(--field); }
   .board-filters .form-actions { justify-content: flex-start; align-items: center; }
+  .board-filters .form-actions button { min-height: 36px; }
   @media (pointer: coarse), (max-width: 759px) {
-    .board-filters select, .board-filters input { min-height: 44px; }
+    .board-filters select, .board-filters input, .board-filters .form-actions button { min-height: 44px; }
   }
   .pager { justify-content: space-between; }
   .decision { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; min-width: 0; overflow-wrap: anywhere; }
