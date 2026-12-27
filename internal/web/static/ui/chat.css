@@ -51,10 +51,15 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
   .work-view.open .work-list { flex: 1; align-content: start; max-height: none; min-height: 0; }
 }
 .goal { font-size: 15px; font-weight: 500; color: var(--strong); white-space: pre-wrap; }
-.card .plan-steps { display: grid; gap: 2px; margin: 0; padding-left: 20px; white-space: normal; }
-.plan-steps summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 28px; padding: 2px 6px; border-radius: 8px; cursor: pointer; list-style: none; }
-.plan-steps details > p { padding: 0 6px; }
-.plan-steps li::marker { font-size: 13px; }
+/* A step's number is drawn in its summary's row, where the list's own marker would sit below the
+   name; role=list keeps the list a list. What a step opens to starts under its name. */
+.card .plan-steps { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; white-space: normal; counter-reset: step; }
+.plan-steps li { counter-increment: step; }
+.plan-steps summary { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 0; border-radius: 8px; cursor: pointer; list-style: none; }
+.plan-steps summary::before { content: counter(step) "."; flex: none; width: 18px; }
+.plan-steps summary > svg { flex: none; }
+.plan-steps summary > * { min-width: 0; overflow-wrap: anywhere; }
+.plan-steps details > :not(summary) { margin-left: 46px; }
 .meta-line { overflow-wrap: anywhere; font-size: 12px; }
 .card .files-changed { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; white-space: normal; }
 .files-changed li { display: flex; justify-content: space-between; gap: 10px; }

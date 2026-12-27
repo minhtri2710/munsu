@@ -30,7 +30,7 @@ export function PlanCard({ chat, plan, closed }) {
   return html`<section class=${"card plan-card" + (open_ ? " warn-edge" : "")} aria-label=${"Plan " + plan.name}>
     <div class="card-head"><${Icon} name="flow" /><b>Plan</b><${Chip} tone=${tone}>${words}<//><span class="muted">${plan.project} · ${plural(plan.steps.length, "step")}</span></div>
     <p class="goal">${plan.goal}</p>
-    <ol class="plan-steps">${plan.steps.map((s) => html`<li key=${s.id}><details><summary><${Icon} name="chev" /><b>${s.id}</b><span class="muted">${s.needs.length ? "after " + s.needs.join(", ") : "starts at once"}${s.layout && " · " + s.layout}</span></summary>
+    <ol class="plan-steps" role="list">${plan.steps.map((s) => html`<li key=${s.id}><details><summary><${Icon} name="chev" /><b>${s.id}</b><span class="muted">${s.needs.length ? "after " + s.needs.join(", ") : "starts at once"}${s.layout && " · " + s.layout}</span></summary>
       <p class="muted">${[s.kind, s.profile && "profile " + s.profile].filter(Boolean).join(" · ")}</p>${s.brief && html`<pre class="wrap" tabindex="0">${s.brief}</pre>`}</details></li>`)}</ol>
     <p class="muted meta-line">${plan.name} · digest <code title=${plan.digest}>${plan.digest.slice(0, 12)}</code></p>
     ${plan.why && html`<p>You said: ${plan.why}</p>`}
