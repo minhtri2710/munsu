@@ -264,6 +264,7 @@ func main() {
 			os.Exit(4)
 		}
 		var data any
+		start := false
 		if c.Type == "prompt" && provider == "out" {
 			say(m{"type": "response", "id": c.ID, "success": false, "error": "No API key found for out. Use /login"})
 			continue
@@ -275,8 +276,7 @@ func main() {
 		case "prompt":
 			switch {
 			case !a.busy:
-				a.busy, a.stop = true, make(chan struct{})
-				go a.turn(c.Message)
+				a.busy, a.stop, start = true, make(chan struct{}), true
 			case c.StreamingBehavior == "steer":
 				a.steer = append(a.steer, c.Message)
 				a.queue()
@@ -312,7 +312,12 @@ func main() {
 			a.answer <- v
 			continue
 		}
-		a.mu.Unlock()
+		// A prompt is accepted before anything of its turn happens: a new turn starts after the response,
+		// and a running one takes a queued message under the lock.
 		say(m{"type": "response", "id": c.ID, "success": true, "data": data})
+		a.mu.Unlock()
+		if start {
+			go a.turn(c.Message)
+		}
 	}
 }
