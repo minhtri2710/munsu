@@ -89,7 +89,7 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The canvas stands where the work does. Made larger it leaves the chat a column, or on a narrow pane
    takes its place until it is made smaller. */
 .canvas-view { display: flex; flex: 0 0 50%; flex-direction: column; min-width: 0; min-height: 0; margin: 0 8px; border-bottom: 1px solid var(--line); }
-.canvas-view.large { flex: 1; }
+.canvas-view.large { flex: 1; border-bottom: 0; }
 .canvas-view.large ~ .chat-main { display: none; }
 .canvas-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 4px; padding: 4px 0; }
 .canvas-head .chooser { flex: 0 1 auto; width: auto; min-width: 0; }
@@ -104,7 +104,7 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .canvas-view .item > span { min-width: 0; overflow-wrap: anywhere; }
 .canvas-view .item > .i { flex: none; }
 /* The chooser has the name, and the chat the project. What says nothing gives its room to the diagram. */
-.canvas-view .page :is([data-title], [data-facts], .form:has(> [data-title]), .panel:has(> [data-none]), [data-about]:not(:has(.note:not([hidden]), input:not([type=hidden])))) { display: none; }
+.canvas-view .page :is([data-title], [data-facts], [data-goal], .form:has(> [data-title]), .panel:has(> [data-none]), [data-about]:not(:has(.note:not([hidden]), input:not([type=hidden])))) { display: none; }
 .canvas-btn { gap: 5px; }
 .canvas-btn[aria-expanded=true] { background: var(--sel); color: var(--strong); }
 @container (max-width: 560px) {

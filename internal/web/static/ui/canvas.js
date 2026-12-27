@@ -88,6 +88,7 @@ export function Canvas({ work, project, visible, kept, keep, onDirty, mention })
   };
   return html`<aside class=${"canvas-view" + (kept.large ? " large" : "")} aria-label="Canvas of this chat" hidden=${!kept.shown}>
     <div class="canvas-head"><button type="button" class="nav chooser" aria-haspopup="menu" aria-label=${"Choose what the canvas shows, now " + (what || "nothing")} title=${what} onClick=${choose}><${Icon} name="flow" /><b class="name">${what || "Choose a workflow"}</b><${Icon} name="down" /></button><span class="spacer"></span>
+      ${own?.[2] === "edit" && !gone && html`<${Btn} kind="sm" aria-label=${"Run " + name} onClick=${() => go("/workflows/new/" + own[3])}>Run<//>`}
       ${says && !gone && html`<${IconBtn} icon="chat" label="Mention it in the chat" onClick=${() => mention(says)} />`}
       <${IconBtn} icon="grow" label=${kept.large ? "Make the canvas smaller" : "Make the canvas larger"} aria-pressed=${String(!!kept.large)} onClick=${() => keep({ large: !kept.large })} /></div>
     ${!path ? html`<${Offer} title="Nothing on the canvas yet" text=${names?.ok && !names.data.length ? "There is no workflow yet. A workflow is a set of steps you save and run again." : "Choose a workflow. A plan your agent proposes shows here by itself."} runs=${[]} got=${names} choose=${go} />`

@@ -78,6 +78,11 @@ test("a workflow is chosen, changed, saved and run beside the chat", async ({ pa
   await fits(page);
   await checkView(page, info, "canvas-workflow");
 
+  // One that needs no change is run as it is.
+  await canvas(page).getByRole("button", { name: "Run " + name, exact: true }).click();
+  await expect(canvas(page).getByRole("button", { name: "Run workflow" })).toBeVisible();
+  await choose(page, name);
+
   await needsCheck(page);
   await expect(canvas(page).locator("[data-unsaved]")).toBeVisible();
   await save(page);
