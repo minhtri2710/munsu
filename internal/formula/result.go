@@ -48,6 +48,9 @@ func ApproveRun(ctx context.Context, e task.Env, id, sha string) (*Run, error) {
 			return task.RunHead{Branch: r.Branch, Sha: r.Head}.Moved(e, r.Project, tip, "approve it again")
 		}
 		r.Approved = &Approval{sha, time.Now().UTC().Truncate(time.Second)}
+		// Told before it is recorded: after a kill between the two the run still awaits, and approving it
+		// again writes that same message.
+		r.tellApproved(e, sha)
 		return r.write(e)
 	})
 	if err != nil {

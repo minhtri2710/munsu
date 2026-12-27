@@ -281,7 +281,7 @@ func (s *server) runsOf(e task.Env, cards []card, runs []formula.Listed, runsErr
 		v := workflowOf(l.Run, "")
 		awaiting += v.awaiting()
 		if v.Result && !v.Approved {
-			results = append(results, resultNeed{v.ID, fmt.Sprintf("%.40s (%.6s)", oneLine(v.Formula), v.ID), "/workflows/" + v.ID + "#result", resultWaits, chatOf(l.Run.Lead)})
+			results = append(results, resultNeed{v.ID, fmt.Sprintf("%.40s (%.6s)", oneLine(v.Formula), v.ID), "/workflows/" + v.ID + "#result", resultWaits, task.ChatOf(l.Run.Lead)})
 		}
 		for _, d := range v.Decisions {
 			decide[d.UUID] = decideNeed(d)

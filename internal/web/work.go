@@ -91,14 +91,6 @@ func emptyWork() chatWork {
 	return chatWork{Plans: []planCard{}, Results: []resultCard{}, Runs: []chatRun{}}
 }
 
-func chatOf(lead string) string {
-	var a pane.Addr
-	if a.UnmarshalText([]byte(lead)) != nil {
-		return ""
-	}
-	return a.Chat()
-}
-
 // readWork is the work of c by the board v. Of the runs, those of its plans are all there, and any other
 // while it is among the newest the board has.
 func (s *server) readWork(e task.Env, v boardView, c task.Chat) chatWork {
@@ -131,7 +123,7 @@ func (s *server) readWork(e task.Env, v boardView, c task.Chat) chatWork {
 	}
 	told := map[string]bool{}
 	for _, l := range runs {
-		if l.Err != nil || chatOf(l.Run.Lead) != c.ID {
+		if l.Err != nil || task.ChatOf(l.Run.Lead) != c.ID {
 			continue
 		}
 		r := chatRunOf(l.Run, goals[l.ID])
@@ -295,7 +287,7 @@ func (s *server) chatResult(w http.ResponseWriter, r *http.Request) {
 	e, _ := s.readEnv(r)
 	id := r.PathValue("run")
 	run, err := formula.ReadRun(e, id)
-	if err != nil || chatOf(run.Lead) != r.PathValue("id") {
+	if err != nil || task.ChatOf(run.Lead) != r.PathValue("id") {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			s.cfg.Log.Printf("web: read formula run %s: %v", task.Redacted(id), err)
 		}

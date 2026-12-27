@@ -78,6 +78,15 @@ type ChatSeen struct {
 	At    time.Time `yaml:",omitempty"`
 }
 
+// ChatOf is the id of the chat that lead, an address as records keep it, names, "" for any other lead.
+func ChatOf(lead string) string {
+	var a pane.Addr
+	if a.UnmarshalText([]byte(lead)) != nil {
+		return ""
+	}
+	return a.Chat()
+}
+
 func NewChat(e Env, project, harness string) (Chat, error) {
 	p, ok := e.Config.Projects[project]
 	if !ok {

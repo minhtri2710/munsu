@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -93,6 +94,51 @@ func TestApproveRun(t *testing.T) {
 	r := m.run()
 	if r.Head = other; r.State() != StateAwaiting {
 		t.Fatalf("a run whose head is past the approved one is %s", r.State())
+	}
+}
+
+// TestApproveTold: of an approval the agent of the chat that leads the run is told, unless it is its own,
+// and no lead in a terminal, as that of a closed chat is.
+func TestApproveTold(t *testing.T) {
+	t.Parallel()
+	m := newMerge(t, nil, "  - {id: a, brief: a}\n")
+	m.deliver("a", "a.txt", "a\n")
+	made := func(closed time.Time) string {
+		t.Helper()
+		c, err := task.NewChat(m.e, "p", "fake")
+		noErr(t, err)
+		c.Closed = closed
+		noErr(t, task.SaveChat(m.e.Home, c))
+		return c.ID
+	}
+	open, closed := made(time.Time{}), made(time.Now())
+	in, _ := task.RunInbox(m.e.Home, m.id)
+	for _, tc := range []struct {
+		name, lead, by string
+		told           int
+	}{
+		{"a terminal", "lead:%1", "", 0},
+		{"its chat", "chat:" + open, open, 0},
+		{"a closed chat", "chat:" + closed, "", 0},
+		{"another chat", "chat:" + open, closed, 1},
+		{"the Human", "chat:" + open, "", 1},
+	} {
+		noErr(t, locked(m.e, m.id, func(r *Run) error {
+			noErr(t, r.read(m.e))
+			r.Lead, r.Approved = tc.lead, nil
+			return r.write(m.e)
+		}))
+		was, err := os.ReadDir(in)
+		noErr(t, err)
+		e := m.e
+		e.Chat = tc.by
+		noErr(t, m.approve(e, m.tip()))
+		noErr(t, m.approve(e, m.tip()))
+		now, err := os.ReadDir(in)
+		noErr(t, err)
+		if n := len(now) - len(was); n != tc.told || m.run().State() != StateDone {
+			t.Errorf("approved by %s: %d messages, want %d; run %s", tc.name, n, tc.told, m.run().State())
+		}
 	}
 }
 

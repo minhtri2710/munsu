@@ -218,6 +218,9 @@ test("a plan is approved in the chat, its work shows beside it, and its result i
   await expect(result).toContainText("merge --no-ff", { timeout: 15_000 });
   await expect(result.getByRole("button", { name: "Approve result" })).toHaveCount(0);
   await expect(work).toHaveCount(0);
+  // The agent hears of it with nothing typed.
+  await expect(log(page).locator(".msg:not(.you)").filter({ hasText: /its result \w{40} is approved/ })).toHaveCount(1);
+  await expect(doing(page)).toContainText("Done, waiting for you");
   await checkView(page, info, "chat-result-approved");
   // The cards stay where they arose.
   await say(page, "what now");

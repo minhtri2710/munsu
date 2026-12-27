@@ -284,7 +284,8 @@ munsu's own records, never from what the agent says:
   changed since is refused, and the new version shows; the same answer twice is sent once.
 - **A result** of a run that awaits your approval: the branch, the commit, the files that changed, what
   to know before a merge, and **Approve result**, which is `munsu formula accept`. munsu never merges it
-  into your branch; once approved, the card has the command.
+  into your branch; once approved, the card has the command, and the agent gets a mail that says so,
+  wherever you approved.
 - **Work**, beside the conversation or above it where the window is narrow, has the chat's unfinished
   runs and live tasks: the state of each step, and the agents, which open their own conversation. It
   folds, and is not there while there is nothing to show.

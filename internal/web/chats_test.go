@@ -201,6 +201,50 @@ func TestChats(t *testing.T) {
 	nextEvent(t, in, `"event":"refused"`, "paired devices no longer")
 }
 
+func (r *chatRig) repository() {
+	r.Helper()
+	git(r.T, r.repo, "init", "-q", "-b", "main")
+	noErr(r, os.WriteFile(filepath.Join(r.repo, "a"), []byte("a\n"), 0o600))
+	git(r.T, r.repo, "add", ".")
+	git(r.T, r.repo, "commit", "-q", "-m", "init")
+}
+
+// result makes the run of d, a plan of chat id, whose work is file and waits for its approval, and
+// gives its head.
+func (r *chatRig) result(id string, d formula.Definition, file string) string {
+	r.Helper()
+	run := d.Plan.ID
+	base, branch := git(r.T, r.repo, "rev-parse", "main"), "munsu/run-"+run
+	git(r.T, r.repo, "switch", "-q", "-c", branch)
+	noErr(r, os.WriteFile(filepath.Join(r.repo, file), []byte("b\n"), 0o600))
+	git(r.T, r.repo, "add", ".")
+	git(r.T, r.repo, "commit", "-q", "-m", "work")
+	head := git(r.T, r.repo, "rev-parse", "HEAD")
+	git(r.T, r.repo, "switch", "-q", "main")
+	noErr(r, os.MkdirAll(r.home.FormulaRuns(run), 0o700))
+	noErr(r, store.WriteYAML(r.home.FormulaRuns(run, "run.yaml"), formula.Run{ID: run, Formula: d.Name, Project: "app", Digest: d.Digest, Lead: "chat:" + id, Branch: branch, BaseBranch: "main", Base: base, Head: head,
+		Told: formula.Told{N: 1, Result: time.Now().UTC(), Marks: []string{"the run is awaiting your approval of " + head}},
+		Steps: []formula.RunStep{{Step: formula.Step{ID: "a", Brief: "x"}, Attempts: []formula.Attempt{{N: 1, Task: "a.1", UUID: "u1", Queued: true}},
+			Dropped: &formula.Dropped{UUID: "u1", Sha: strings.Repeat("c", 40), Gate: "rv", Outcome: formula.OutcomeFail}}}}))
+	return head
+}
+
+// accept approves the result sha of run as its card does, and gives the answer.
+func (r *chatRig) accept(run, sha string) string {
+	r.Helper()
+	code, body := r.ask(r.srv, "POST", "/workflows/accept/"+run, "sha="+sha, map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"})
+	if code != 200 {
+		r.Fatalf("accept: %d %s", code, body)
+	}
+	return body
+}
+
+// said is what the chats' agents logged.
+func (r *chatRig) said() string {
+	b, _ := os.ReadFile(filepath.Join(filepath.Dir(r.home.Root), "fakelead.log"))
+	return string(b)
+}
+
 // TestChatWork: a chat shows the plans its agent wrote and the results of its runs, redacted. One yes
 // or no goes to the agent, for exactly the plan shown, and nothing is asked of him twice.
 func TestChatWork(t *testing.T) {
@@ -229,10 +273,6 @@ func TestChatWork(t *testing.T) {
 	if strings.Contains(ev.data, key) {
 		t.Fatalf("the cards hold the key: %s", ev.data)
 	}
-	said := func() string {
-		b, _ := os.ReadFile(filepath.Join(filepath.Dir(r.home.Root), "fakelead.log"))
-		return string(b)
-	}
 	answer := func(digest, rest string) string { return `{"digest":"` + digest + `",` + rest + `}` }
 	for _, c := range []struct {
 		name, body string
@@ -254,36 +294,21 @@ func TestChatWork(t *testing.T) {
 			t.Fatalf("%s: %d %s, want %d holding %q", c.name, code, body, c.code, c.want)
 		}
 		took := func() int {
-			return strings.Count(said(), "took I approve plan") + strings.Count(said(), "took I decline plan")
+			return strings.Count(r.said(), "took I approve plan") + strings.Count(r.said(), "took I decline plan")
 		}
 		testwait.Until(t, 10*time.Second, 10*time.Millisecond, func() bool { return took() >= c.took }, "%s: the agent heard %d answers", c.name, c.took)
 		if n := took(); n != c.took {
 			t.Fatalf("%s: the agent heard %d answers, want %d", c.name, n, c.took)
 		}
 	}
-	if s := said(); !strings.Contains(s, "munsu formula run "+now.Name+" --project app --digest "+now.Digest) || !strings.Contains(s, "Why: not now") {
+	if s := r.said(); !strings.Contains(s, "munsu formula run "+now.Name+" --project app --digest "+now.Digest) || !strings.Contains(s, "Why: not now") {
 		t.Fatalf("the agent heard: %s", s)
 	}
 	nextEvent(t, in, `"work"`, `"state":"approved"`, `"state":"declined"`, `"why":"not now"`)
 
-	git(t, r.repo, "init", "-q", "-b", "main")
-	noErr(t, os.WriteFile(filepath.Join(r.repo, "a"), []byte("a\n"), 0o600))
-	git(t, r.repo, "add", ".")
-	git(t, r.repo, "commit", "-q", "-m", "init")
+	r.repository()
 	base, run := git(t, r.repo, "rev-parse", "HEAD"), now.Plan.ID
-	branch := "munsu/run-" + run
-	git(t, r.repo, "switch", "-q", "-c", branch)
-	noErr(t, os.WriteFile(filepath.Join(r.repo, key), []byte("b\n"), 0o600))
-	git(t, r.repo, "add", ".")
-	git(t, r.repo, "commit", "-q", "-m", "work")
-	head := git(t, r.repo, "rev-parse", "HEAD")
-	git(t, r.repo, "switch", "-q", "main")
-	rec := formula.Run{ID: run, Formula: now.Name, Project: "app", Digest: now.Digest, Lead: "chat:" + id, Branch: branch, BaseBranch: "main", Base: base, Head: head,
-		Told: formula.Told{N: 1, Result: time.Now().UTC(), Marks: []string{"the run is awaiting your approval of " + head}},
-		Steps: []formula.RunStep{{Step: formula.Step{ID: "a", Brief: "x"}, Attempts: []formula.Attempt{{N: 1, Task: "a.1", UUID: "u1", Queued: true}},
-			Dropped: &formula.Dropped{UUID: "u1", Sha: strings.Repeat("c", 40), Gate: "rv", Outcome: formula.OutcomeFail}}}}
-	noErr(t, os.MkdirAll(r.home.FormulaRuns(run), 0o700))
-	noErr(t, store.WriteYAML(r.home.FormulaRuns(run, "run.yaml"), rec))
+	head := r.result(id, now, key)
 	nextEvent(t, in, `"work"`, `"state":"run"`, `"sha":"`+head+`"`, `"approved":false`, `"needs":1`)
 	for _, c := range []struct {
 		name, path string
@@ -299,15 +324,78 @@ func TestChatWork(t *testing.T) {
 			t.Errorf("%s: %d %s, want %d holding %q", c.name, code, body, c.code, c.want)
 		}
 	}
-	accept := map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"}
-	if code, body := r.ask(r.srv, "POST", "/workflows/accept/"+run, "sha="+head, accept); code != 200 {
-		t.Fatalf("accept: %d %s", code, body)
-	}
+	r.accept(run, head)
 	nextEvent(t, in, `"work"`, `"approved":true`, `"needs":0`)
 	if _, body := r.ask(r.srv, "GET", at+"/results/"+run, "", nil); !strings.Contains(body, "merge --no-ff "+head) {
 		t.Errorf("no merge command: %s", body)
 	}
 	if tip := git(t, r.repo, "rev-parse", "main"); tip != base {
 		t.Fatalf("munsu moved main to %s", tip)
+	}
+}
+
+// TestResultTold: the agent of a chat is told once that the result of its run was approved, though it
+// did not run or was in a turn, and the approval stands when it cannot be told.
+func TestResultTold(t *testing.T) {
+	r := newChatRig(t)
+	r.repository()
+	id := r.chat()
+	e, err := r.load()
+	noErr(t, err)
+	e.Chat = id
+	awaiting := func(name string) (run, head string) {
+		t.Helper()
+		d, err := plan.Write(e, plan.Request{ID: task.NewUUID(), Project: "app", Goal: name, Text: []byte("steps: [{id: a, brief: x}]\n")})
+		noErr(t, err)
+		return d.Plan.ID, r.result(id, d, name)
+	}
+	wakes := func() int { return strings.Count(r.said(), "took "+task.ChatWake) }
+	woken := func(n int) {
+		t.Helper()
+		testwait.Until(t, 30*time.Second, 20*time.Millisecond, func() bool { return wakes() >= n }, "no wake %d", n)
+	}
+	told := func(run, head string) {
+		t.Helper()
+		ms, err := task.Inbox(e, "", "", false, false)
+		if noErr(t, err); len(ms) != 1 || ms[0].Task != run || !strings.Contains(ms[0].Text, "its result "+head+" is approved") || strings.Contains(ms[0].Text, "git ") {
+			t.Fatalf("the agent reads %+v", ms)
+		}
+	}
+
+	first, head := awaiting("first")
+	if body := r.accept(first, head); strings.Contains(body, "warnings") {
+		t.Fatalf("accept: %s", body)
+	}
+	woken(1)
+	told(first, head)
+
+	noErr(t, r.chats.Send(t.Context(), id, "hold", false))
+	busy := func() bool { st, _, err := r.chats.State(id); return err == nil && st.Busy && len(st.Tools) > 0 }
+	testwait.Until(t, 10*time.Second, 10*time.Millisecond, busy, "no turn")
+	second, head2 := awaiting("second")
+	r.accept(second, head2)
+	r.accept(second, head2)
+	r.accept(first, head)
+	time.Sleep(5 * time.Second) // two looks of the chats' owner at the mail
+	if n := wakes(); n != 1 || !busy() {
+		t.Fatalf("%d wakes in the turn", n)
+	}
+	_, err = r.chats.Stop(t.Context(), id)
+	noErr(t, err)
+	woken(2)
+	told(second, head2)
+	r.accept(second, head2)
+
+	third, head3 := awaiting("third")
+	noErr(t, os.WriteFile(r.home.FormulaRuns(third, "inbox"), nil, 0o600))
+	if body := r.accept(third, head3); !strings.Contains(body, "Result approved") || !strings.Contains(body, "was not told") {
+		t.Fatalf("accept with no way to tell: %s", body)
+	}
+	if run, err := formula.ReadRun(e, third); err != nil || run.State() != formula.StateDone {
+		t.Fatalf("run %+v, %v", run, err)
+	}
+	time.Sleep(5 * time.Second)
+	if n := wakes(); n != 2 {
+		t.Fatalf("%d wakes, want 2", n)
 	}
 }

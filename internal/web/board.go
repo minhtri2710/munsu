@@ -476,7 +476,7 @@ func queuedCard(k task.QueueItem) card {
 // record of this run says that sha is; a record that cannot be read never counts as either.
 func liveCard(e task.Env, t snapshot.Task) card {
 	c := card{ID: t.ID, UUID: t.UUID, Project: t.Project, Layout: t.Layout, Lane: laneRunning, Tone: "quiet", run: &t}
-	if c.Chat = chatOf(t.Lead); c.Chat != "" {
+	if c.Chat = task.ChatOf(t.Lead); c.Chat != "" {
 		ch, err := task.LoadChat(e.Home, c.Chat)
 		c.chatReads = err == nil && ch.Closed.IsZero()
 	}
