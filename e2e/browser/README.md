@@ -60,7 +60,8 @@ the test, except the one 401, 404 or 409 a spec names just before the step that 
   steers and stops, reloads in a turn, answers each kind of question, restarts serve in a turn, crashes
   the agent, and closes a chat to a terminal and opens it again. Markup in what the agent says stays
   text. It follows the board of the chat's work from a plan to its result and through a failure, answers
-  a question there while another window does, and measures that its tracks, marks and states line up.
+  a question while another window does, from the board beside the chat or through its row above it, and
+  measures that its tracks, marks and states line up.
 - `specs/tabs.spec.js` opens two pages of one kind as tabs: every form acts on the task of its own tab
   and answers there, a refresh keeps the typed text, caret and focus, hidden and closed tabs ask for
   nothing, and a principal that ended is seen though the element that asked is gone.

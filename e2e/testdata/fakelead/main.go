@@ -4,7 +4,7 @@
 //	run CMD    runs CMD in sh as a tool call and replies with its output
 //	hold       works until it is steered or stopped
 //	slow       streams its reply a word at a time, a second long
-//	ask KIND   asks with a dialog of that kind and replies with the answer
+//	ask KIND…  asks with a dialog of each kind, all open at once, and replies with each answer
 //	fail       ends as a provider's error
 //	crash      dies in the middle of the turn
 //	untrusted  says the project is not trusted
@@ -191,11 +191,21 @@ func (a *agent) do(msg string) {
 		}
 		a.message(m{"role": "assistant", "content": text("word0 to word9"), "stopReason": "stop"})
 	case "ask":
-		say(m{"type": "extension_ui_request", "id": "d" + a.parent, "method": arg, "title": "Sure?", "options": []string{"Allow", "Block"}, "message": "really", "prefill": "draft"})
-		select {
-		case v := <-a.answer:
-			a.reply("answered " + v)
-		case <-a.stop:
+		kinds, asked := strings.Fields(arg), a.parent
+		for i, kind := range kinds {
+			id, title := "d"+asked, "Sure?"
+			if i > 0 {
+				id, title = fmt.Sprintf("%s.%d", id, i+1), fmt.Sprintf("%s %d", title, i+1)
+			}
+			say(m{"type": "extension_ui_request", "id": id, "method": kind, "title": title, "options": []string{"Allow", "Block"}, "message": "really", "prefill": "draft"})
+		}
+		for range kinds {
+			select {
+			case v := <-a.answer:
+				a.reply("answered " + v)
+			case <-a.stop:
+				return
+			}
 		}
 	case "fail":
 		a.message(m{"role": "assistant", "content": text(""), "stopReason": "error", "errorMessage": "429 rate limit"})

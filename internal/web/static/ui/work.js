@@ -43,7 +43,7 @@ export function PlanCard({ chat, plan, closed }) {
 // Answer is the message munsu sent the agent for his yes or no to plan. It opens to what was sent.
 export const Answer = ({ plan, waiting }) => html`<details class=${"msg you answer" + (waiting ? " waiting" : "")}><summary><${Icon} name="chev" /><span>You ${plan.yes ? "approved" : "declined"} ${plan.name}${plan.why && ": " + plan.why}</span></summary><pre class="wrap" tabindex="0">${plan.said}</pre></details>`;
 
-// Ask is a question d of the agent, in the conversation and on the board alike. give sends an answer to
+// Ask is a question d of the agent, in the conversation and on a board beside it. give sends an answer to
 // it, and busy is while one goes.
 export function Ask({ d, give, busy }) {
   const [text, set] = useState(d.kind === "editor" ? d.text : ""), answer = (ans) => give(d.id, ans);

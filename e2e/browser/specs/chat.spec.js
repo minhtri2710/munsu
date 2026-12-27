@@ -502,7 +502,11 @@ test("what waits on you is on the board too, and is answered once", async ({ pag
   const other = await context.newPage(), ask = (at) => at.getByRole("group", { name: "The agent asks: Sure?" });
   await other.goto(page.url());
   await expect(ask(log(other))).toBeVisible();
-  await expect(ask(needs)).toBeVisible();
+  // A board beside the chat has the question itself; one above it has a row for it, so it shows once.
+  const row = needs.getByRole("button", { name: /^Sure\?/ });
+  await expect(ask(phone ? log(page) : needs)).toBeVisible();
+  await expect(ask(tab(page))).toHaveCount(phone ? 1 : 2);
+  await expect(row).toHaveCount(phone ? 1 : 0);
   await expect(doing(page)).toContainText("3 things wait on you");
   await expect(work.getByRole("button", { name: /^Work/ })).toContainText("3 need you");
   await expect.poll(counted).toBe(before + 1);
@@ -514,9 +518,10 @@ test("what waits on you is on the board too, and is answered once", async ({ pag
   const crossed = other.waitForRequest("**/ui/chats/*/answer");
   await ask(log(other)).getByRole("button", { name: "Block" }).click();
   await crossed;
-  await ask(needs).getByRole("button", { name: "Allow" }).click();
+  await ask(phone ? log(page) : needs).getByRole("button", { name: "Allow" }).click();
   await expect(log(page)).toContainText("answered Allow");
   await expect(ask(tab(page))).toHaveCount(0);
+  await expect(row).toHaveCount(0);
   await expect(ask(tab(other))).toHaveCount(0);
   release();
   await expect(tab(other)).toContainText("answered already, here or in another window");
@@ -526,12 +531,31 @@ test("what waits on you is on the board too, and is answered once", async ({ pag
   await other.close();
   await expect(doing(page)).toContainText("2 things wait on you");
 
+  // Above the chat, as in a narrow window too, each row leads to its own question, however far up he is.
+  await say(page, "ask confirm select");
+  const size = page.viewportSize(), exact = (n) => tab(page).getByRole("group", { name: "The agent asks: " + n, exact: true });
+  if (!phone) {
+    await page.setViewportSize({ width: 1000, height: size.height });
+    await work.getByRole("button", { name: /^Work/ }).click();
+  }
+  for (const [title, first, button] of [[/^Sure\? 2/, "Sure? 2", "Allow"], [/^Sure\?(?! 2)/, "Sure?", "Yes"]]) {
+    await log(page).evaluate((e) => { e.scrollTop = 0; });
+    await needs.getByRole("button", { name: title }).click();
+    await expect(exact(first)).toHaveCount(1);
+    await expect(exact(first).getByRole("button", { name: button })).toBeFocused();
+    await expect(exact(first).getByRole("button", { name: button })).toBeInViewport({ ratio: 1 });
+  }
+  await checkView(page, info, "board-asks-rows");
+  if (!phone) await page.setViewportSize(size);
+
   // Answered in the chat it leaves the board.
-  await say(page, "ask confirm");
-  await expect(ask(needs)).toBeVisible();
-  await ask(log(page)).getByRole("button", { name: "Yes" }).click();
+  await log(page).getByRole("button", { name: "Yes" }).click();
   await expect(log(page)).toContainText("answered true");
-  await expect(ask(work)).toHaveCount(0);
+  await expect(exact("Sure?")).toHaveCount(0);
+  await expect(exact("Sure? 2")).toHaveCount(phone ? 1 : 2);
+  await expect(needs.getByRole("button", { name: /^Sure\?/ })).toHaveCount(phone ? 1 : 0);
+  await exact("Sure? 2").last().getByRole("button", { name: "Block" }).click();
+  await expect(exact("Sure? 2")).toHaveCount(0);
   await expect(needs.getByRole("button")).toHaveCount(2);
 
   // A plan and a result have their answer on their card, where the board leads.

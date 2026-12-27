@@ -303,8 +303,9 @@ munsu's own records, never from what the agent says:
   that finished one after another fold to one row, and a failure stays in sight with its reason. Under a
   step are its agents, which open their own conversation, and what each last reported with
   `munsu status`. A step whose agent ended with nothing handed in **needs you**. What waits on you
-  stands on top: a question is answered there as in the chat, the first answer counts, and a plan or a
-  result leads to its card. The board folds, and is not there while there is nothing to show.
+  stands on top: a plan or a result leads to its card. A question of the agent is answered on a board
+  beside the conversation as in the chat, and the first answer counts; a board above the conversation
+  leads to the question in the chat. The board folds, and is not there while there is nothing to show.
 
 A chat with something that waits on you says **needs you** in the list, and counts in the window's
 title. The mail of its tasks does not: the agent is woken for that. **Show it**, on the line at the top

@@ -58,7 +58,7 @@ function Now({ st, back, yours, give, busy }) {
     ${st.untrusted && html`<div class="refusal"><p><b>This project's own agent settings are left out</b></p><p>${st.harness} does not trust ${st.project} yet.</p><p><b>Next step: </b>start ${st.harness} once in the project in a terminal and trust it there.</p></div>`}
     ${st.taken && (st.taken.type === "munsu" ? html`<p class="muted mark-line">${st.taken.text}</p>` : yours(st.taken) || html`<div class="msg you"><${Markdown} text=${st.taken.text} /></div>`)}
     ${st.text && html`<div class="msg writing"><${Markdown} text=${st.text} /></div>`}
-    ${st.dialogs.map((d) => html`<${Ask} key=${d.id} d=${d} give=${give} busy=${busy} />`)}
+    ${st.dialogs.map((d) => html`<div key=${d.id} data-at=${"ask " + d.id}><${Ask} d=${d} give=${give} busy=${busy} /></div>`)}
     ${failed && html`<div class="refusal" role="alert"><p><b>${st.turn === "cut" ? "The turn was cut off" : "The turn failed"}</b></p><p>${st.err?.why || st.why}</p><p><b>Next step: </b>${st.turn === "cut" ? "send a message, and the agent goes on in the same conversation" : "send your message again, or check the agent's login and model in a terminal"}</p></div>`}
     ${!st.busy && st.turn === "stopped" && html`<p class="muted mark-line">You stopped this turn.</p>`}
     ${st.err && !failed && html`<div class="refusal" role="alert"><p><b>The agent does not run</b></p><p>${st.err.why}</p><p><b>Next step: </b>${st.err.step}</p></div>`}

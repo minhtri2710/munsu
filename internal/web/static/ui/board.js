@@ -111,13 +111,15 @@ function Run({ run: r, live, show }) {
           : html`<${Step} step=${s} task=${task} told=${told} />`}</li>`; })}</ol></section>`;
 }
 
-// Needs is what waits on the Human first: the questions of the agent, answered here as in the chat, and
-// the plans and results, whose cards have what his yes is for. The rest that waits says so in its place.
+// Needs is what waits on the Human first: the questions of the agent, and the plans and results, whose
+// cards have what his yes is for. A question is both a card, answered here as in the chat, and a row
+// that leads to it there: the stylesheet shows the one that fits the layout. The rest that waits says so
+// in its place.
 function Needs({ work, asks, give, busy, show }) {
-  const go = (id, icon, what, name) => html`<button type="button" class="nav" key=${id} onClick=${() => show(id)} title=${name}><${Icon} name=${icon} /><b class="name">${name}</b><span class="muted">${what}</span></button>`;
+  const go = (id, icon, what, name, kind = "") => html`<button type="button" class=${"nav " + kind} key=${id} onClick=${() => show(id)} title=${name}><${Icon} name=${icon} /><b class="name">${name}</b><span class="muted">${what}</span></button>`;
   const plans = (work?.plans || []).filter((p) => p.state === "waiting"), results = (work?.results || []).filter((r) => !r.approved);
   return (asks.length > 0 || plans.length > 0 || results.length > 0) && html`<section class="work-needs" aria-label="Needs you"><p class="side-label">Needs you</p>
-    ${asks.map((d) => html`<${Ask} key=${d.id} d=${d} give=${give} busy=${busy} />`)}
+    ${asks.map((d) => [html`<${Ask} key=${d.id} d=${d} give=${give} busy=${busy} />`, go("ask " + d.id, "alert", "answer the question", d.title || "The agent asks you", "ask-row")])}
     ${plans.map((p) => go("plan " + p.digest, "flow", "approve the plan", p.goal))}
     ${results.map((r) => go("result " + r.run, "branch", "approve the result", r.name))}</section>`;
 }

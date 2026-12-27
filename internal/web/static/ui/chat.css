@@ -48,6 +48,8 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .work-needs { display: grid; gap: 4px; }
 .work-needs .card { margin: 0 2px; }
 .work-needs .side-label { padding: 0 10px; }
+/* Stacked above the conversation a question stands once, in the chat, and its row here leads there. */
+.work-needs > .card { display: none; }
 .work-run ol { margin: 0; padding: 0 0 0 11px; list-style: none; }
 /* Rows touch, as each draws its own part of the tracks. */
 .work-run li { position: relative; padding-bottom: 4px; }
@@ -80,6 +82,8 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
   .work-view { margin: 0; padding: 6px 8px; border-bottom: 0; }
   .work-view.open { flex: none; width: clamp(290px, 34cqi, 380px); border-left: 1px solid var(--line); }
   .work-view.open .work-list { flex: 1; max-height: none; min-height: 0; }
+  .work-needs > .card { display: grid; }
+  .work-needs > .ask-row { display: none; }
 }
 /* Led to from the board or the line at the top, an answer stands clear of the edge. */
 .log .card-actions .btn { scroll-margin: 12px; }
