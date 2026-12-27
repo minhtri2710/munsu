@@ -307,6 +307,27 @@ munsu's own records, never from what the agent says:
   beside the conversation as in the chat, and the first answer counts; a board above the conversation
   leads to the question in the chat. The board folds, and is not there while there is nothing to show.
 
+**Canvas**, at the top of a chat, stands where Work does and draws one thing whole: which steps there are
+and what waits on what. Work says how far things are and what waits on you; the canvas is where you see
+all of it and change it. Press **Canvas** again for Work.
+
+- The name on top chooses what it shows: a [workflow](#workflows), a plan or an unfinished run of this chat, or a
+  new workflow. Until you choose, it follows the plan or run the agent proposed or started last. Your
+  choice stays for that chat in this browser, also when the agent starts something else.
+- A workflow is edited there as in [the editor](#editing), and nothing is written before you save.
+  **Run** opens its form with the chat's project filled in. A run keeps the steps it started with, so a
+  later edit is for the next one.
+- A plan is only read there. To change it, ask the agent: its new version is another plan and needs your
+  approval again. You approve it on its card, as before.
+- A run shows the state of each step. Pressing a step leads to its agent, or to why it failed.
+- An edit you did not save stays while you fold the canvas or open another chat, and munsu asks before it is lost.
+- The speech bubble puts the id of what is shown in the message box, under what you wrote, to go on with; it sends nothing.
+- The arrows make the canvas larger. On a phone it then takes the place of the conversation.
+
+Your agent changes a workflow by editing its file, as no command writes one. The canvas shows the new
+version within some seconds. With an edit of yours not saved it says that the file changed and keeps the
+edit, whose save is refused; choose the workflow again to read the file as it is.
+
 A chat with something that waits on you says **needs you** in the list, and counts in the window's
 title. The mail of its tasks does not: the agent is woken for that. **Show it**, on the line at the top
 of the chat, goes to the first card that waits.
