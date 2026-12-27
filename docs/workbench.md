@@ -258,6 +258,14 @@ no terminal, and it calls the `munsu` CLI to start and follow tasks and plans. W
 same records as what an agent in a terminal starts, so both see all of it; the two conversations stay
 apart. Only a harness whose adapter has a [`live`](configuration.md) section can hold a chat, which is pi for now.
 
+A new chat offers at most three first messages for what is **unfinished** in the project you choose, the
+most pressing first: a plan or a result that waits for your approval, a run that failed in the last
+seven days, a task that needs someone, uncommitted changes in the project's checkout, and local branches
+with commits its base does not have. What another open chat started is left out. Each names only munsu's
+own ids or a count, so that a file or branch name cannot speak to your agent. A click puts it in the box
+under what you wrote, to change or to send; munsu sends nothing itself, and looks at the checkout
+without writing to it.
+
 The line on top says what the agent does now, and opens to the project, the directory and the
 running tools. While it works, **Queue** sends a message for after the turn, **Steer** one for its next
 step, and **Stop** ends the turn and puts the messages that waited back in the box. A question of the
@@ -286,9 +294,14 @@ munsu's own records, never from what the agent says:
   to know before a merge, and **Approve result**, which is `munsu formula accept`. munsu never merges it
   into your branch; once approved, the card has the command, and the agent gets a mail that says so,
   wherever you approved.
-- **Work**, beside the conversation or above it where the window is narrow, has the chat's unfinished
-  runs and live tasks: the state of each step, and the agents, which open their own conversation. It
-  folds, and is not there while there is nothing to show.
+- **Work**, a board beside the conversation, or above it where the window is narrow, has the plans that
+  wait, the unfinished runs and the live tasks of the chat. Each is read from top to bottom: what is
+  finished, **Now**, and what is **to come**, with a line from each step to those that wait on it. Steps
+  that finished one after another fold to one row, and a failure stays in sight with its reason. Under a
+  step are its agents, which open their own conversation, and what each last reported with
+  `munsu status`. A step whose agent ended with nothing handed in **needs you**. What waits on you
+  stands on top: a question is answered there as in the chat, the first answer counts, and a plan or a
+  result leads to its card. The board folds, and is not there while there is nothing to show.
 
 A chat with something that waits on you says **needs you** in the list, and counts in the window's
 title. The mail of its tasks does not: the agent is woken for that. **Show it**, on the line at the top
