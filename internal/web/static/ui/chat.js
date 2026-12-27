@@ -7,7 +7,8 @@ import { Talk } from "./conversation.js";
 import { readDraft, writeDraft } from "./drafts.js";
 import { Markdown } from "./markdown.js";
 import { NoProject } from "./shell-dialogs.js";
-import { Answer, WorkView, PlanCard, ResultCard, cardsOf } from "./work.js";
+import { Board } from "./board.js";
+import { Answer, PlanCard, ResultCard, cardsOf } from "./work.js";
 import { NEW_CHAT, change, chatURL, is, open, toHub, ws } from "./shell-state.js";
 
 const urlOf = (id, verb) => "/ui/chats/" + encodeURIComponent(id) + "/" + verb;
@@ -139,9 +140,9 @@ export function Chat({ id, visible }) {
   };
   const toTerminal = (line) => openDialog("Go on in a terminal", () => html`<p>The chat is closed here, and its agent has ended. Run this to go on with the same conversation:</p><pre class="wrap copy" tabindex="0">${line}</pre>
     <div class="actions"><${Btn} kind="primary" data-autofocus onClick=${() => navigator.clipboard.writeText(line).then(() => toast("Copied."), () => toast("The browser did not allow the copy; select the line instead."))}>Copy<//></div>`);
-  // toCard brings the first card that waits into view, which may have arisen long ago.
+  // toCard brings the card id, or the first that waits, into view, which may have arisen long ago, with its answer when it is longer than the view.
   const view = useRef(null), waits = work?.plans?.some((p) => p.state === "waiting") || work?.results?.some((r) => !r.approved);
-  const toCard = () => { const card = view.current.querySelector(".log .card.warn-edge"); card?.scrollIntoView({ block: "center" }); card?.querySelector("button")?.focus({ preventScroll: true }); };
+  const toCard = (id) => { const card = view.current.querySelector(id ? '.log [data-at="' + CSS.escape(id) + '"] .card' : ".log .card.warn-edge"); const yes = card?.querySelector("button"); card?.scrollIntoView({ block: "center" }); yes?.scrollIntoView({ block: "nearest" }); yes?.focus({ preventScroll: true }); };
   // yours draws a message that is, word for word, what munsu sent for an answer it recorded. One that
   // came before the answer is his own, and what waits has no time yet.
   const yours = (item, waiting) => {
@@ -153,9 +154,9 @@ export function Chat({ id, visible }) {
     { label: "New chat", run: () => open(NEW_CHAT) },
     st.closed ? { label: "Open it here again", run: () => post("reopen") } : { label: "Close and go on in a terminal", run: away }]);
   return html`<div class="view chat-view" ref=${view}>
-    <div class="chat-head">${st && html`<${Status} st=${st} needs=${work?.needs || 0} going=${going} /><div class="head-side">${waits && !st.closed && html`<${Btn} kind="sm" onClick=${toCard}>Show it<//>`}<${Chip}>${st.project}<//>
+    <div class="chat-head">${st && html`<${Status} st=${st} needs=${work?.needs || 0} going=${going} /><div class="head-side">${waits && !st.closed && html`<${Btn} kind="sm" onClick=${() => toCard()}>Show it<//>`}<${Chip}>${st.project}<//>
       <${IconBtn} icon="more" label="Chat actions" aria-haspopup="menu" onClick=${menu} /></div>`}</div>
-    <div class="chat-mid">${st && html`<${WorkView} chat=${id} work=${work} />`}<div class="chat-main">
+    <div class="chat-mid">${st && html`<${Board} chat=${id} work=${work} show=${toCard} />`}<div class="chat-main">
     <${Talk} id=${"chat " + id} visible=${visible} label="Chat with your lead agent" name="Agent" live=${!!st?.busy} own=${(i) => i.type === "user"} yours=${yours}
       params=${{ kind: "chat", task: id }} on=${{ live }} over=${() => { setSt(null); setWork(null); }} earlier=${(at) => urlOf(id, "conversation") + "?" + new URLSearchParams({ before: at })}
       cards=${cardsOf(st && work)} draw=${(c) => c.plan ? html`<${PlanCard} chat=${id} plan=${c.plan} closed=${st?.closed} />` : c.result ? html`<${ResultCard} chat=${id} result=${c.result} />` : html`<p class="muted mark-line">${c.text}</p>`} empty=${st && !st.taken && !st.busy && html`<${Empty} title="Nothing said yet"><p>Say what you want done. The agent starts with your first message.</p><//>`}>

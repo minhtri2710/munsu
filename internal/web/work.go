@@ -1,13 +1,16 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
 	"reflect"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/formula"
@@ -75,22 +78,36 @@ type resultMore struct {
 	After string             `json:"after"`
 }
 
+// chatRun is a run as the board of its chat draws it, or a plan that has none yet, whose digest Plan is.
 type chatRun struct {
-	ID    string    `json:"id"`
-	Name  string    `json:"name"`
-	State string    `json:"state"`
-	Tone  string    `json:"tone"`
-	Steps []runStep `json:"steps"`
-	// Needs is what of the run itself waits on the Human.
-	Needs []string `json:"needs"`
+	ID    string      `json:"id"`
+	Plan  string      `json:"plan,omitempty"`
+	Name  string      `json:"name"`
+	State string      `json:"state"`
+	Tone  string      `json:"tone"`
+	Steps []boardStep `json:"steps"`
 }
 
-// runStep is a step with its task, whose agents the tree has.
-type runStep struct {
+// The parts of the board, from top to bottom.
+const (
+	partDone = "done"
+	partNow  = "now"
+	partNext = "next"
+)
+
+// boardStep is a step in its place on the board. The agents of its task are in the tree.
+type boardStep struct {
 	ID    string `json:"id"`
+	Kind  string `json:"kind"`
+	Part  string `json:"part"`
 	State string `json:"state"`
 	Tone  string `json:"tone"`
 	Task  string `json:"task"`
+	// Needs is the steps it waits on, the one it judges and the one it branches on, and After says so.
+	Needs []string `json:"needs"`
+	After string   `json:"after"`
+	// Lines is why it stands where it does and what munsu does about it.
+	Lines []line `json:"lines"`
 }
 
 func emptyWork() chatWork {
@@ -112,6 +129,11 @@ func (s *server) readWork(e task.Env, v boardView, c task.Chat) chatWork {
 		}
 		card := planOf(p, st)
 		w.Plans = append(w.Plans, card)
+		if st == plan.Waiting || st == plan.Approved {
+			w.Runs = append(w.Runs, chatRun{ID: p.Plan.Plan.ID, Plan: p.Digest, Name: card.Goal, State: st, Steps: placed(p.Plan.Steps, func(int) boardStep {
+				return boardStep{Part: partNext, State: notStarted}
+			})})
+		}
 		switch st {
 		case plan.Waiting:
 			w.Needs++
@@ -132,8 +154,8 @@ func (s *server) readWork(e task.Env, v boardView, c task.Chat) chatWork {
 		if l.Err != nil || task.ChatOf(l.Run.Lead) != c.ID {
 			continue
 		}
-		r := chatRunOf(l.Run, goals[l.ID])
-		if w.Runs = append(w.Runs, r); len(r.Needs) > 0 {
+		r, waits := chatRunOf(l.Run, goals[l.ID])
+		if w.Runs = append(w.Runs, r); waits {
 			w.Needs++
 			for _, st := range r.Steps {
 				told[st.Task] = true
@@ -173,23 +195,121 @@ func planOf(p plan.Proposal, state string) planCard {
 	return c
 }
 
-// chatRunOf is run as its chat shows it, by goal, that of the plan it came from, or its formula.
-func chatRunOf(run *formula.Run, goal string) chatRun {
+// chatRunOf is run as the board shows it, by goal, that of the plan it came from, or its formula, and
+// whether something of it waits on the Human.
+func chatRunOf(run *formula.Run, goal string) (r chatRun, waits bool) {
 	v := workflowOf(run, "")
-	r := chatRun{ID: v.ID, Name: goal, State: v.State, Tone: v.Tone, Steps: []runStep{}, Needs: []string{}}
+	r = chatRun{ID: v.ID, Name: goal, State: v.State, Tone: v.Tone}
 	if goal == "" {
 		r.Name = oneLine(v.Formula)
 	}
-	for _, st := range v.Steps {
-		r.Steps = append(r.Steps, runStep{ID: st.ID, State: st.Shown, Tone: st.Tone, Task: st.Task})
+	defs, at := make([]formula.Step, len(run.Steps)), map[string]string{}
+	for i, s := range run.Steps {
+		defs[i], at[s.ID] = s.Step, partOf(s)
 	}
-	for _, n := range v.Needs {
-		r.Needs = append(r.Needs, n.Step+": "+n.Text)
+	r.Steps = placed(defs, func(i int) boardStep {
+		s, sv := run.Steps[i], v.Steps[i]
+		b := boardStep{Part: at[s.ID], State: sv.Shown, Tone: sv.Tone, Task: sv.Task}
+		switch {
+		case s.State == formula.StatePending:
+			b.State = "queued"
+		case b.Part == partNext && s.State != formula.StateBlocked:
+			b.State, b.Tone = notStarted, "quiet"
+		case sv.Outcome != "":
+			b.State = sv.Outcome
+		}
+		// A verdict is of one hand-in, and the step it judges may still give another.
+		if o := at[s.Of]; b.Part == partDone && o != "" {
+			b.Part = o
+		}
+		say := func(text string, warn bool) {
+			if text = shaRE.ReplaceAllString(oneLine(text), "$1"); text != "" {
+				b.Lines = append(b.Lines, line{Text: text, Warn: warn})
+			}
+		}
+		if i := slices.IndexFunc(v.Decisions, func(d decisionForm) bool { return d.Step == s.ID }); i >= 0 {
+			say(decideNeed(v.Decisions[i]), true)
+		} else if s.State != formula.StateRunning || b.Part == partNow {
+			say(sv.Why, sv.Warn)
+		}
+		if s.State == formula.StateRunning && sv.Merge != "" && sv.MergeSha == "" {
+			say("its hand-in: "+sv.Merge, false)
+		}
+		if sv.Repair != "" {
+			say("repair: "+sv.Repair, false)
+		}
+		return b
+	})
+	return r, len(v.Needs)+len(v.Decisions) > 0
+}
+
+const notStarted = "not started"
+
+// shaRE finds a commit's id and its start, which is enough of it to read.
+var shaRE = regexp.MustCompile(`\b([0-9a-f]{7})[0-9a-f]{33}\b`)
+
+// partOf is where s stands by its state alone. A gate reads as running before there is a hand-in to
+// judge, and a dropped step whose task did not stop still waits on the Human.
+func partOf(s formula.RunStep) string {
+	switch s.State {
+	case formula.StateDone, formula.StateFailed, formula.StateSkipped:
+		return partDone
+	case formula.StateDropped:
+		if s.Dropped == nil || s.Dropped.Error == "" {
+			return partDone
+		}
+		return partNow
+	case formula.StateHeld:
+		return partNow
+	case formula.StateRunning:
+		if s.Of == "" || s.Sha != "" {
+			return partNow
+		}
 	}
-	for _, d := range v.Decisions {
-		r.Needs = append(r.Needs, decideNeed(d))
+	return partNext
+}
+
+// placed puts steps, each as at gives it, in the order the board shows them: by their part, then each
+// after what it waits on.
+func placed(steps []formula.Step, at func(int) boardStep) []boardStep {
+	g := formula.Layout(steps)
+	out, layer := make([]boardStep, len(steps)), map[string]int{}
+	for i, s := range steps {
+		b := at(i)
+		b.ID, b.Kind, b.After, b.Needs = s.ID, kindName(s), afterOf(s), []string{}
+		if b.Lines == nil {
+			b.Lines = []line{}
+		}
+		out[i], layer[s.ID] = b, g.Boxes[i].Layer
 	}
-	return r
+	for _, e := range g.Edges {
+		out[e.To].Needs = append(out[e.To].Needs, steps[e.From].ID)
+	}
+	parts := []string{partDone, partNow, partNext}
+	slices.SortStableFunc(out, func(a, b boardStep) int {
+		return cmp.Or(cmp.Compare(slices.Index(parts, a.Part), slices.Index(parts, b.Part)), cmp.Compare(layer[a.ID], layer[b.ID]))
+	})
+	return out
+}
+
+// afterOf says in words what s waits on.
+func afterOf(s formula.Step) string {
+	var says []string
+	if s.Of != "" {
+		says = append(says, "judges "+s.Of)
+	}
+	needs := slices.DeleteFunc(slices.Clone(s.Needs), func(id string) bool { return s.When != nil && s.When.Step == id })
+	if len(needs) > 0 {
+		after := "after "
+		if s.Join == formula.JoinAny {
+			after = "after any of "
+		}
+		says = append(says, after+strings.Join(needs, ", "))
+	}
+	if s.When != nil {
+		says = append(says, "if "+s.When.Step+" ends "+string(s.When.Outcome))
+	}
+	return strings.Join(says, ", ")
 }
 
 // workOf is the work of c, no older than the tree a stream sends.

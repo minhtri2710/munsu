@@ -69,11 +69,17 @@ const STATE = {
 };
 export const toneOf = (state) => (STATE[state] || STATE.unknown)[0];
 
+// Badge is the shape of a state alone.
+export function Badge({ state }) {
+  const s = STATE[state] ? state : "unknown", [tone, d] = STATE[s];
+  return html`<span class=${"badge " + tone + " " + s}><svg viewBox="0 0 16 16"><path d=${d} /></svg></span>`;
+}
+
 export function Mark({ kind, state, size }) {
-  const k = KIND[kind] ? kind : "other", s = STATE[state] ? state : "unknown", [tone, d] = STATE[s];
+  const k = KIND[kind] ? kind : "other";
   return html`<span class=${"mark " + k + (size ? " " + size : "")} aria-hidden="true">
     <svg viewBox="0 0 16 16" class="i"><path d=${KIND[k]} /></svg>
-    <span class=${"badge " + tone + " " + s}><svg viewBox="0 0 16 16"><path d=${d} /></svg></span>
+    <${Badge} state=${state} />
   </span>`;
 }
 

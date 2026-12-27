@@ -5,7 +5,7 @@ import { store, handinURL } from "./lib.js";
 import { ask, onLostFocus } from "./kit.js";
 import * as L from "./layout.js";
 
-export const media = { phone: "(max-width: 759px)", split: "(min-width: 900px)", dock: "(min-width: 1100px)" };
+export const media = { phone: "(max-width: 759px)", split: "(min-width: 900px)", dock: "(min-width: 1100px)", touch: "(max-width: 759px), (pointer: coarse)" };
 export const is = (name) => matchMedia(media[name]).matches;
 
 // roomFor is whether n columns of panes, none under 280px, fit beside the tree and the docked

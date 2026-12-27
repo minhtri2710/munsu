@@ -309,6 +309,95 @@ test("a plan is approved in the chat, its work shows beside it, and its result i
   await expect(tab(page)).toContainText(info.project.name + ".txt");
 });
 
+// aligned checks a board as it is drawn: no row runs over it, each step stands on the first line of its
+// row, each joins the tracks of what it waits on, and rows touch, so that a track has no gap.
+async function aligned(work) {
+  const faults = await work.evaluate((aside) => {
+    const out = [], list = aside.querySelector(".work-list"), mid = (r) => r.top + r.height / 2;
+    // lineOf is the middle of the first line of e.
+    const lineOf = (e) => { const r = document.createRange(); r.selectNodeContents(e); return mid(r.getClientRects()[0]); };
+    if (list.scrollWidth > list.clientWidth) out.push("the board scrolls sideways");
+    const edge = aside.getBoundingClientRect().right;
+    for (const e of list.querySelectorAll("*")) if (e.getBoundingClientRect().right > edge + 1) out.push(e.className + " runs over the board");
+    for (const ol of list.querySelectorAll("ol")) {
+      const rows = [...ol.children];
+      rows.forEach((li, i) => {
+        const r = li.getBoundingClientRect(), svg = li.querySelector("svg").getBoundingClientRect(), badge = li.querySelector(".at .badge"), name = li.querySelector(".work-step > b, .fold > span");
+        if (i && Math.abs(rows[i - 1].getBoundingClientRect().bottom - r.top) > 1) out.push("a gap over row " + i);
+        if (Math.abs(svg.height - r.height) > 1) out.push("tracks shorter than row " + i);
+        if (badge && Math.abs(mid(badge.getBoundingClientRect()) - lineOf(name)) > 1) out.push(name.textContent + " is off its mark");
+        if (name && name.getBoundingClientRect().left < svg.right) out.push(name.textContent + " is over the tracks");
+        // What leaves a row at its foot is what enters the next at its head.
+        const xs = (at, end) => [...new Set([...at.querySelectorAll(".tracks > svg > *")].flatMap((l) => {
+          if (l.tagName === "line") return end === "foot" ? (l.getAttribute("y2") === "100%" ? [+l.getAttribute("x1")] : []) : (l.getAttribute("y1") === "0" ? [+l.getAttribute("x1")] : []);
+          return end === "head" ? [parseFloat(l.getAttribute("d").slice(1))] : [];
+        }))].sort((a, b) => a - b).join();
+        if (i && xs(rows[i - 1], "foot") !== xs(li, "head")) out.push("tracks break over row " + i + ": " + xs(rows[i - 1], "foot") + " | " + xs(li, "head"));
+      });
+      const ends = [...ol.querySelectorAll(".side > .chip, .side > .state")].map((e) => e.getBoundingClientRect().right);
+      if (Math.max(...ends) - Math.min(...ends) > 1) out.push("states end apart: " + ends);
+    }
+    return out;
+  });
+  expect(faults).toEqual([]);
+}
+
+test("the board beside a chat follows its work from the plan to the end", async ({ page }, info) => {
+  const name = info.project.name, phone = name === "phone", steps = path.join(rig.root, "board-" + name + ".yaml");
+  const gate = (id) => path.join(rig.root, "go-" + name + "-" + id), go = (id) => fs.writeFileSync(gate(id), "");
+  const step = (id, needs, says = "") => `  - {id: ${id}, needs: [${needs}], layout: planned, brief: "soldier: ${says}until test -e ${gate(id)}; do sleep 0.1; done; echo ${id} > ${id}-${name}.txt && git add -A && git commit -qm ${id} && munsu done -m ${id}"}\n`;
+  const wide = [1, 2, 3, 4, 5, 6].map((n) => "a-rather-long-name-of-parallel-step-" + n);
+  const said = "reads every one of the pages that name the old address, " + "and then some more ".repeat(4);
+  fs.writeFileSync(steps, "steps:\n" + step("one", "") + step("two", "one") + wide.map((id, i) => step(id, "two", i ? "" : "munsu status -m '" + said + "' --percent 40; ")).join("") + step("join", wide.join(", ")));
+  await begin(page, "run munsu plan --project app -m 'A board with a goal that is far too long for one line of it' --file " + steps);
+  const work = tab(page).getByRole("complementary", { name: "Work of this chat" }), at = (id) => work.locator(`[data-step="${id}"]`);
+  await expect(work).toBeVisible({ timeout: 15_000 });
+  if (phone) await work.getByRole("button", { name: /^Work/ }).click();
+  const order = () => work.locator("ol > li").evaluateAll((rows) => rows.map((r) => r.dataset.step || r.innerText.trim().replace(/\s+/g, " ")));
+  await expect.poll(order).toEqual(["Now waits for your approval", "To come", "one", "two", ...wide, "join"]);
+  await expect(at("two")).toContainText(/not started.*after one/s);
+  await aligned(work);
+  await checkView(page, info, "board-plan");
+  // The plan's row leads to its card, which alone has the answer.
+  await work.getByRole("button", { name: /^A board with a goal/ }).click();
+  const approve = tab(page).getByRole("button", { name: "Approve", exact: true });
+  await expect(approve).toBeInViewport({ ratio: 1 });
+  await approve.click();
+  await expect.poll(order).toContain("Now approved, your agent starts it");
+  const yes = log(page).locator(".msg.you.answer");
+  await expect(yes).toHaveCount(1);
+  await say(page, "run " + /munsu formula run .* --digest \w+/.exec(await yes.locator("pre").textContent())[0]);
+
+  await expect.poll(order).toEqual(["Now", "one", "To come", "two", ...wide, "join"]);
+  await expect(at("one")).toContainText("running");
+  go("one");
+  await expect(at("two")).toHaveAttribute("data-part", "now", { timeout: 60_000 });
+  expect(await order()).toEqual(["one", "Now", "two", "To come", ...wide, "join"]);
+  go("two");
+  await expect(work.locator('[data-part="now"]')).toHaveCount(6, { timeout: 60_000 });
+  // What finished folds to one row, and opens.
+  expect(await order()).toEqual(["2 steps finished", "Now", ...wide, "To come", "join"]);
+  await expect(at(wide[0]).locator(".said")).toContainText("reads every one of the pages");
+  // What it reported is under its name, not beside it.
+  expect(await at(wide[0]).locator(".said").evaluate((e) => e.getBoundingClientRect().top - e.previousElementSibling.getBoundingClientRect().bottom)).toBeGreaterThanOrEqual(-1);
+  await aligned(work);
+  await checkView(page, info, "board-wide");
+  const fold = work.getByRole("button", { name: "2 steps finished" });
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await fold.focus();
+  await page.keyboard.press("Enter");
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  expect(await order()).toEqual(["2 steps finished", "one", "two", "Now", ...wide, "To come", "join"]);
+  await aligned(work);
+  await checkView(page, info, "board-open");
+  wide.forEach(go);
+  await expect(at("join")).toHaveAttribute("data-part", "now", { timeout: 90_000 });
+  await expect(work.getByRole("button", { name: "8 steps finished" })).toBeVisible();
+  go("join");
+  await expect.poll(order, { timeout: 60_000 }).toContain("Now the result waits for your approval");
+  await aligned(work);
+});
+
 test("a plan is declined with a reason", async ({ page }, info) => {
   const steps = path.join(rig.root, "no-" + info.project.name + ".yaml");
   fs.writeFileSync(steps, "steps: [{id: a, layout: planned, brief: x}]\n");

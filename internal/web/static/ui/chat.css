@@ -32,25 +32,43 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
    over it where it is not. */
 .chat-mid { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .chat-main { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
-.work-view { flex: none; margin: 0 8px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
-.work-view .nav { min-width: 0; }
+.work-view { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 44px; margin: 0 8px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.work-view .nav { min-width: 0; font-size: 12.5px; }
 .work-view .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
-.work-view .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.work-head { width: 100%; }
-.work-list { display: grid; gap: 10px; max-height: 38cqh; overflow: auto; padding: 4px 0 10px; }
-.work-run { display: grid; gap: 4px; min-width: 0; }
-.work-run ul { display: grid; gap: 4px; margin: 0; padding: 0 0 0 10px; list-style: none; border-left: 1px solid var(--line-2); }
-.work-run li { min-width: 0; }
-.work-run p { padding: 0 10px; overflow-wrap: anywhere; }
-.work-step, .work-agent { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 28px; }
+.work-view .nav > .muted, .agent-says > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-view .chip { flex: none; }
+.work-head { flex: none; }
+.work-list { display: grid; align-content: start; gap: 14px; max-height: 50cqh; overflow: auto; padding: 4px 0 10px; }
+.work-run { min-width: 0; }
+.work-run ol { margin: 0; padding: 0 0 0 10px; list-style: none; }
+/* Rows touch, as each draws its own part of the tracks. */
+.work-run li { position: relative; padding-bottom: 4px; }
+.work-run p { overflow-wrap: anywhere; line-height: 17px; font-size: 12px; }
+.work-run > p { margin: 0 10px; }
+.clamp { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.tracks { position: absolute; inset: 0 auto 0 0; }
+.tracks > svg { display: block; overflow: visible; fill: none; stroke: var(--text-3); stroke-width: 1.5; }
+.tracks .at { position: absolute; }
+.tracks .badge { right: auto; bottom: auto; transform: translate(-50%, -50%); }
+.now-line > p { display: flex; align-items: center; gap: 6px; min-height: 30px; }
+.now-line b { color: var(--strong); }
+.now-line > p::after { content: ""; flex: 1; min-width: 12px; border-top: 1px solid var(--line-2); }
+.work-step, .work-agent { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 30px; }
 .work-step > .nav, .work-agent > .nav { flex: 1; }
+/* A name goes on as many lines as it needs, and its first is the line of its mark and its state. */
+.work-run li > .work-step { align-items: flex-start; }
+.work-run li > .work-step > b { flex: 1; min-width: 0; padding: calc(var(--mid) - 9px) 0; line-height: 18px; overflow-wrap: anywhere; }
+.side { display: flex; flex: none; align-items: center; gap: 6px; height: calc(var(--mid) * 2); }
+.work-run li .nav { min-height: 30px; margin-left: -8px; padding: 0 8px; }
+.agent-says { display: grid; flex: 1; min-width: 0; line-height: 17px; }
+.agent-says .muted { font-weight: 400; }
 /* A step with no actions keeps their room, so the states of a run's steps end on one line. */
-.work-run ul:has(.work-step > .ib) .work-step > .chip:last-child { margin-right: 34px; }
+.side:not(:has(> .ib)) { padding-right: 34px; }
 @container (min-width: 860px) {
   .chat-mid { flex-direction: row-reverse; }
-  .work-view.open { display: flex; flex-direction: column; width: 290px; min-height: 0; margin: 0; padding: 6px 8px; border-bottom: 0; border-left: 1px solid var(--line); }
-  .work-view:not(.open) { width: auto; margin: 0; padding: 6px 8px; border-bottom: 0; }
-  .work-view.open .work-list { flex: 1; align-content: start; max-height: none; min-height: 0; }
+  .work-view { margin: 0; padding: 6px 8px; border-bottom: 0; }
+  .work-view.open { flex: none; width: clamp(290px, 34cqi, 380px); border-left: 1px solid var(--line); }
+  .work-view.open .work-list { flex: 1; max-height: none; min-height: 0; }
 }
 .goal { font-size: 15px; font-weight: 500; color: var(--strong); white-space: pre-wrap; }
 /* A step's number is drawn in its summary's row, where the list's own marker would sit below the
@@ -68,6 +86,6 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .files-changed code { min-width: 0; overflow-wrap: anywhere; }
 .files-changed span { flex: none; }
 @media (max-width: 759px), (pointer: coarse) {
-  .plan-steps summary, .work-view .nav { min-height: 44px; }
-  .work-run ul:has(.work-step > .ib) .work-step > .chip:last-child { margin-right: 50px; }
+  .plan-steps summary, .work-view .nav, .work-run li .nav { min-height: 44px; }
+  .side:not(:has(> .ib)) { padding-right: 50px; }
 }

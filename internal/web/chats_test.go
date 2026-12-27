@@ -21,6 +21,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/plan"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/testwait"
 )
 
@@ -273,6 +274,10 @@ func TestChatWork(t *testing.T) {
 	if strings.Contains(ev.data, key) {
 		t.Fatalf("the cards hold the key: %s", ev.data)
 	}
+	// The board has the plan that waits with none of its steps started, and not the one it replaced.
+	if want := `"runs":[{"id":"` + now.Plan.ID + `","plan":"` + now.Digest + `","name":"ship it","state":"waiting","tone":"","steps":[{"id":"a","kind":"task","part":"next","state":"not started"`; !strings.Contains(ev.data, want) || strings.Contains(ev.data, `"plan":"`+old.Digest) {
+		t.Fatalf("the board: %s, want %s", ev.data, want)
+	}
 	answer := func(digest, rest string) string { return `{"digest":"` + digest + `",` + rest + `}` }
 	for _, c := range []struct {
 		name, body string
@@ -331,6 +336,19 @@ func TestChatWork(t *testing.T) {
 	}
 	if tip := git(t, r.repo, "rev-parse", "main"); tip != base {
 		t.Fatalf("munsu moved main to %s", tip)
+	}
+
+	// A task of no run is the chat's too, with what its agent reported.
+	d := taskdir.Dir(r.home.Tasks("side"))
+	noErr(t, os.MkdirAll(string(d.Seat("soldier-1")), 0o700))
+	noErr(t, os.WriteFile(d.TaskYAML(), []byte("id: side\nuuid: u7\nproject: app\nlead: chat:"+id+"\n"), 0o600))
+	noErr(t, os.WriteFile(d.LayoutYAML(), []byte("name: solo\nroles:\n  soldier: {count: 1, access: write, hand_in: true, headless: true}\n"), 0o600))
+	noErr(t, store.WriteYAML(d.Seat("soldier-1").SeatYAML(), taskdir.Seat{Role: "soldier", Harness: "fake", Gen: 1}))
+	e.Task, e.Seat = "side", "soldier-1"
+	noErr(t, os.MkdirAll(filepath.Dir(d.Seat("soldier-1").Status()), 0o700))
+	noErr(t, task.Status(e, "reads "+key, nil))
+	if _, body := r.ask(r.srv, "GET", "/ui/tree", "", nil); !strings.Contains(body, `"chat":"`+id+`"`) || !strings.Contains(body, `"said":"reads [redacted]"`) {
+		t.Errorf("the tree: %s", body)
 	}
 }
 

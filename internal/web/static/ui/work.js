@@ -1,13 +1,11 @@
 // What the agent of a chat proposed and started, drawn from munsu's records alone, never from what the
-// agent says: a card for each plan and result where it arose, and the runs and tasks beside the chat.
-import { html, api, seatURL, useEffect, useMedia, useState } from "./lib.js";
-import { Btn, Chip, Icon, IconBtn, Mark, Outcome, openMenu, toneOf } from "./kit.js";
-import { seatItems, taskItems, taskState } from "./shell-dialogs.js";
-import { media, nameOf, open, taskURL, ws } from "./shell-state.js";
+// agent says: a card for each plan and result, where it arose. board.js draws the work itself.
+import { html, api, useEffect, useState } from "./lib.js";
+import { Btn, Chip, Icon, Outcome } from "./kit.js";
+import { open } from "./shell-state.js";
 
 const enc = encodeURIComponent;
 const PLAN = { waiting: ["warn", "waits for your approval"], approved: ["ok", "approved"], declined: ["quiet", "declined"], replaced: ["quiet", "replaced"], removed: ["quiet", "removed"], run: ["run", "has its run"] };
-const TONE = { live: "ok", bad: "bad", warn: "warn", notice: "run" };
 const plural = (n, what) => n + " " + what + (n === 1 ? "" : "s");
 
 // cardsOf is the plans and results of work as entries of the conversation, by their time.
@@ -79,30 +77,4 @@ export function ResultCard({ chat, result }) {
     <div class="card-actions">${waits && html`<${Btn} kind="primary sm" busy=${busy} onClick=${approve}>Approve result<//>`}
       <${Btn} kind="sm" onClick=${() => open("/workflows/changes/" + enc(result.run))}>See the diff<//><${Btn} kind="ghost sm" onClick=${() => open("/workflows/" + enc(result.run))}>Open the run<//></div>
   </section>`;
-}
-
-const Agents = ({ run }) => run.seats.map((s) => html`<div class="work-agent" key=${s.name}><button type="button" class="nav" onClick=${() => open(seatURL(run.id, s.name))} aria-label=${"Talk to " + s.name + " of " + nameOf(run) + ", " + s.label}>
-    <${Mark} kind=${s.harness} state=${s.state} /><span class="name">${s.name}</span><span class="muted">${s.label}</span></button>
-    <${IconBtn} icon="more" label=${"Actions of " + s.name + " of " + nameOf(run)} aria-haspopup="menu" onClick=${(e) => openMenu(e.currentTarget, s.name, seatItems(run, s))} /></div>`);
-
-const Acts = ({ run }) => html`<${IconBtn} icon="more" label=${"Actions of " + nameOf(run)} aria-haspopup="menu" onClick=${(e) => openMenu(e.currentTarget, nameOf(run), taskItems(run))} />`;
-
-// WorkView is the runs that are not over and the live tasks of chat, with their agents. It folds, and
-// is not there while the agent has started nothing.
-export function WorkView({ chat, work }) {
-  const wide = useMedia(media.dock), [chosen, choose] = useState(null);
-  const live = (ws.tree?.runs || []).filter((r) => r.chat === chat), runs = (work?.runs || []).filter((r) => r.state !== "done");
-  const ofRun = new Set((work?.runs || []).flatMap((r) => r.steps.map((s) => s.task))), alone = live.filter((r) => !ofRun.has(r.id));
-  if (!runs.length && !alone.length && !work?.note) return null;
-  const going = runs.some((r) => r.state !== "failed") || alone.length > 0, needs = work?.needs || 0;
-  const shown = chosen ?? (wide && going);
-  return html`<aside class=${"work-view" + (shown ? " open" : "")} aria-label="Work of this chat">
-    <button type="button" class="nav work-head" aria-expanded=${String(shown)} onClick=${() => choose(!shown)}><${Icon} name=${shown ? "down" : "chev"} /><b>Work</b><span class="muted">${[runs.length && plural(runs.length, "run"), alone.length && plural(alone.length, "task")].filter(Boolean).join(", ")}</span>${needs > 0 && html`<${Chip} tone="warn">${needs + (needs === 1 ? " needs you" : " need you")}<//>`}</button>
-    ${shown && html`<div class="work-list">${work?.note && html`<p class="warn">${work.note}</p>`}
-      ${runs.map((r) => html`<section class="work-run" key=${r.id} aria-label=${"Run " + r.name}><button type="button" class="nav" onClick=${() => open("/workflows/" + enc(r.id))} title=${r.name}><b class="name">${r.name}</b><${Chip} tone=${TONE[r.tone] || "quiet"}>${r.state}<//></button>
-        ${r.needs.map((n) => html`<p class="warn">${n}</p>`)}
-        <ul>${r.steps.map((s) => { const t = s.task && live.find((x) => x.id === s.task && x.live); return html`<li key=${s.id}><div class="work-step"><span class="name">${s.id}</span><${Chip} tone=${TONE[s.tone] || "quiet"}>${s.state}<//>${t && html`<${Acts} run=${t} />`}</div>${t && html`${t.needs.filter((n) => !r.needs.includes(n)).map((n) => html`<p class="warn">${n}</p>`)}<${Agents} run=${t} />`}</li>`; })}</ul></section>`)}
-      ${alone.map((r) => html`<section class="work-run" key=${r.id} aria-label=${"Task " + nameOf(r)}><div class="work-step"><button type="button" class="nav" onClick=${() => open(taskURL(r.id))}><${Mark} kind="task" state=${taskState(r)} /><b class="name">${nameOf(r)}</b><span class="muted">${r.queued ? "queued" : r.title}</span></button><${Acts} run=${r} /></div>
-        ${r.needs.map((n) => html`<p class="warn">${n}</p>`)}<${Agents} run=${r} /></section>`)}</div>`}
-  </aside>`;
 }

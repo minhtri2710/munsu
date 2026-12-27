@@ -101,15 +101,17 @@ type treeRun struct {
 }
 
 type treeSeat struct {
-	Name      string `json:"name"`
-	Role      string `json:"role"`
-	Harness   string `json:"harness"`
-	Headless  bool   `json:"headless"`
-	Gen       int    `json:"gen"`
-	Model     string `json:"model"`
-	Effort    string `json:"effort"`
-	State     string `json:"state"`
-	Label     string `json:"label"`
+	Name     string `json:"name"`
+	Role     string `json:"role"`
+	Harness  string `json:"harness"`
+	Headless bool   `json:"headless"`
+	Gen      int    `json:"gen"`
+	Model    string `json:"model"`
+	Effort   string `json:"effort"`
+	State    string `json:"state"`
+	Label    string `json:"label"`
+	// Said is what the seat last reported of its work (munsu status), redacted, "" for nothing.
+	Said      string `json:"said"`
 	Attention string `json:"attention"`
 	Hold      bool   `json:"hold"`
 	Held      int    `json:"held"`
@@ -553,6 +555,10 @@ func treeSeatOf(t snapshot.Task, sv snapshot.Seat, reports func(harness string) 
 		out.Headless, out.Model, out.Effort = ro.Headless, ro.Model, ro.Effort
 	}
 	out.State, out.Label = turnState(sv, out.Headless, reports)
+	out.Said = oneLine(task.Redacted(sv.Status))
+	if sv.Percent != nil {
+		out.Said = strings.TrimPrefix(out.Said+" · "+strconv.Itoa(*sv.Percent)+"%", " · ")
+	}
 	if v, dismissed := verdictOf(t, sv.Name); v != "" && out.State != seatWaiting && out.State != seatRunning {
 		out.Label = "verdict: " + string(v)
 		switch {
