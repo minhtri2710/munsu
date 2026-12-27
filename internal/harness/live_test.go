@@ -307,6 +307,27 @@ func TestLive(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a dialog ends before the agent gets its answer", func(t *testing.T) {
+		var r *liveRig
+		r = startLive(t, "1", func(run *LiveRun) {
+			on := run.On
+			// The answer cannot go out once the dialog's end is told, unless it already has.
+			run.On = func(e LiveEvent) {
+				if e.Kind == LiveDialogEnd {
+					r.l.stdin.Close()
+				}
+				on(e)
+			}
+		})
+		r.send("ask select", false)
+		r.until(LiveDialog)
+		if err := r.l.Answer("d1", DialogAnswer{Value: "Allow"}); !errors.Is(err, ErrLiveEnded) {
+			t.Fatalf("the answer was out before the dialog ended: %v", err)
+		}
+		if log, _ := r.until(LiveExit); !inOrder(log, "dialog_end d1…turn_end…exit") || strings.Contains(log, "value") {
+			t.Fatalf("events:\n%s", log)
+		}
+	})
 	t.Run("a dialog no one answers is cancelled", func(t *testing.T) {
 		r := startLive(t, "1", func(run *LiveRun) { run.DialogWait = 50 * time.Millisecond })
 		r.send("ask select", false)

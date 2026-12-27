@@ -370,9 +370,9 @@ func (l *LiveSession) Answer(id string, a DialogAnswer) error {
 	d.timer.Stop()
 	delete(l.dialogs, id)
 	l.mu.Unlock()
-	err := l.write(l.pi.answer(d.Dialog, a))
+	// The end is told first: a fast agent may end its turn as soon as it has the answer.
 	l.emit(LiveEvent{Kind: LiveDialogEnd, ID: id})
-	return err
+	return l.write(l.pi.answer(d.Dialog, a))
 }
 
 // Close ends the agent and all of its process group: it closes stdin and sends SIGTERM, which
