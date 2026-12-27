@@ -383,16 +383,16 @@ func TestConfigEditRoles(t *testing.T) {
 	r := newRig(t, false)
 	layoutHome(t, r, "labels: {lead: general}\n")
 	os.Remove(r.h.Layouts("mine.yaml"))
-	// The role form follows, accessible huh: role 4 = reviewer after none, advisor and captain;
+	// The role form follows, accessible huh: role 3 = reviewer after none and advisor;
 	// harness 4 = pi, 1 = claude, 0 ends; model empty; effort 4 = high after default, low and
-	// medium. Then 5 = clear role reviewer, listed after it.
+	// medium. Then 4 = clear role reviewer, listed after it.
 	settings := settingsIn(layoutNames(t, r.h), false, pane.Tmux, worktree.Direct, "solo")
 	for _, c := range []struct {
 		in   string
 		want map[string]config.Role
 	}{
-		{settings + "4\n4\n1\n0\n\n4\n", map[string]config.Role{"reviewer": {Harness: config.Names{"claude", "pi"}, Effort: "high"}}},
-		{settings + "5\n", nil},
+		{settings + "3\n4\n1\n0\n\n4\n", map[string]config.Role{"reviewer": {Harness: config.Names{"claude", "pi"}, Effort: "high"}}},
+		{settings + "4\n", nil},
 	} {
 		r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(c.in)), true, true
 		if code := r.run("config", "edit"); code != 0 {

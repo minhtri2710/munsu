@@ -48,7 +48,7 @@ func TestConfigRefusals(t *testing.T) {
 			`no project \"web\" in config.yaml; list them with munsu config show`, "", ""},
 		{"form for a known project", project, settingsIn(builtins, true, pane.Tmux, "", ""), "", nil, []string{"--project", "app"}, "", "host: tmux", ""},
 		{"form clears a project's host", "projects: {app: {path: /src/app, host: tmux}}\n", settingsIn(builtins, true, "", "", ""), "", nil, []string{"--project", "app"}, "", "projects: {app: {path: /src/app}}", ""},
-		{"form keeps a project's hand-written empty host", "projects: {app: {path: /src/app, host: \"\"}}\n", settingsIn(builtins, true, "", "", "fleet"), "", nil, []string{"--project", "app"}, "", `projects: {app: {path: /src/app, host: "", layout: fleet}}`, ""},
+		{"form keeps a project's hand-written empty host", "projects: {app: {path: /src/app, host: \"\"}}\n", settingsIn(builtins, true, "", "", "squad"), "", nil, []string{"--project", "app"}, "", `projects: {app: {path: /src/app, host: "", layout: squad}}`, ""},
 		{"editor for an unknown project", project, "", project + "max_tasks: 3\n", nil, []string{"--editor", "--project", "web"},
 			`no project \"web\" in config.yaml; list them with munsu config show`, "", ""},
 		{"editor for a known project", project, "", project + "max_tasks: 3\n", nil, []string{"--editor", "--project", "app"}, "", "max_tasks: 3", ""},
@@ -624,7 +624,7 @@ func TestConfigRoleKeyWarns(t *testing.T) {
 	r := newRig(t, false)
 	write(t, r.h.Harnesses("bare.yaml"), []byte("name: bare\nversion_cmd: [echo, \"1.0\"]\ncommand: [bare]\nisolate: {argv: [--isolate]}\nprompt_arg: [\"{prompt}\"]\n"))
 	t.Setenv("VISUAL", "")
-	const edit = "defaults: {roles: {captain: {harness: bare, effort: high}}}\n"
+	const edit = "defaults: {roles: {scout: {harness: bare, effort: high}}}\n"
 	fakeEditor(t, edit, "", r.h.Config())
 	r.a.in = strings.NewReader("")
 	if code := r.run("config", "edit", "--editor"); code != 0 {
@@ -642,7 +642,7 @@ func TestConfigRoleKeyWarns(t *testing.T) {
 	}
 	var c struct{ Errors, Warnings []string }
 	noErr(t, json.Unmarshal(r.out.Bytes(), &c))
-	if w := strings.Join(c.Warnings, "\n"); len(c.Errors) != 0 || !strings.Contains(w, "role captain") || !strings.Contains(w, "harness bare") || !strings.Contains(w, `effort "high"`) || !strings.Contains(w, "defaults.roles.captain") {
+	if w := strings.Join(c.Warnings, "\n"); len(c.Errors) != 0 || !strings.Contains(w, "role scout") || !strings.Contains(w, "harness bare") || !strings.Contains(w, `effort "high"`) || !strings.Contains(w, "defaults.roles.scout") {
 		t.Errorf("errors %q, warnings %q", c.Errors, c.Warnings)
 	}
 	r.out.Reset()

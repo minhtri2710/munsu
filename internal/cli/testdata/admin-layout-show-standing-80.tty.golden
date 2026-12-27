@@ -1,10 +1,10 @@
- munsu  layout fleet   [built-in] · standing, runs until munsu stop             
+ munsu  layout standing   [user] · standing, runs until munsu stop              
 
  Roles
 ╭────────────────────────────────────────────────────────────────╮
 │ ROLE     HARNESS  N  ACCESS  PROMPT      REPORTS TO  CAN START │
 ├────────────────────────────────────────────────────────────────┤
-│ captain  lead     1  none    captain.md  lead        ✓ yes     │
+│ captain  lead     1  none    soldier.md  lead        ✓ yes     │
 ╰────────────────────────────────────────────────────────────────╯
 ╭─ More role keys ─────────────────────────────────────────────────────────────╮
 │ captain  can manage review, restart, stop                                    │

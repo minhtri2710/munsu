@@ -30,7 +30,7 @@ func TestAdminGolden(t *testing.T) {
 		{"admin-layout-show-mine-80.tty.golden", []string{"layout", "show", "mine"}, 0, false, 80, nil},
 		{"admin-layout-show-mine-120.tty.golden", []string{"layout", "show", "mine"}, 0, false, 120, nil},
 		{"admin-layout-show-deep-80.tty.golden", []string{"layout", "show", "deep"}, 0, false, 80, nil},
-		{"admin-layout-show-fleet-80.tty.golden", []string{"layout", "show", "fleet"}, 0, false, 80, nil},
+		{"admin-layout-show-standing-80.tty.golden", []string{"layout", "show", "standing"}, 0, false, 80, nil},
 		{"admin-layout-show-council-80.tty.golden", []string{"layout", "show", "council"}, 0, false, 80, nil},
 		{"admin-layout-show-errors-80.tty.golden", []string{"layout", "show", "errors"}, 0, false, 80, nil},
 		{"admin-layout-list-80.tty.golden", []string{"layout", "list"}, 0, false, 80, nil},
@@ -79,6 +79,10 @@ func TestAdminGolden(t *testing.T) {
 			write(t, r.h.Layouts("broken.yaml"), []byte("roles: [\n"))
 			if strings.Contains(c.name, "-deep-") {
 				write(t, r.h.Layouts("deep.yaml"), []byte("name: deep\nroles:\n  w: {count: 1, access: write, hand_in: true, prompt: soldier.md}\n  r: {count: 1, access: read, prompt: reviewer.md}\nlimits: {max_depth: 2}\n"))
+			}
+			if strings.Contains(c.name, "-standing-") {
+				write(t, r.h.Layouts("standing.yaml"), []byte("name: standing\nstanding: true\nroles:\n  captain: {count: 1, access: none, prompt: soldier.md, reports_to: lead, can_start: true, can_manage: [review, restart, stop]}\n"+
+					"children: {layouts: [solo, council-review, squad, scout], max: 4, depth: 1}\n"))
 			}
 			if strings.Contains(c.name, "-errors-") {
 				write(t, r.h.Layouts("errors.yaml"), []byte("name: errors\nroles:\n  w: {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md, reports_to: x}\n  x: {harness: nosuch, count: 1, access: write, prompt: soldier.md, reports_to: w}\n"))

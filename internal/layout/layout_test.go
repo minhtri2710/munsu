@@ -279,11 +279,6 @@ func TestBuiltins(t *testing.T) {
 			return slices.Equal(l.Seats(), []string{"sergeant-1", "soldier-1"}) && l.Slots() == 5 && l.Limits == (Limits{MaxSeats: 8, MaxDepth: 1}) &&
 				l.Roles["sergeant"].HandIn && l.Roles["soldier"].Worktree == ""
 		},
-		"fleet": func(l *Layout) bool {
-			c, ch := l.Roles["captain"], l.Children
-			return l.Standing && len(l.Roles) == 1 && c.Access == AccessNone && c.CanStart && c.ReportsTo == "lead" && slices.Equal(c.CanManage, []Verb{"review", "restart", "stop"}) &&
-				ch != nil && slices.Equal(ch.Layouts, []string{"solo", "council-review", "squad", "scout"}) && ch.Max == 4 && ch.Depth == 1
-		},
 		"council": council(3),
 		"scout":   council(1),
 		"advisor": council(1),

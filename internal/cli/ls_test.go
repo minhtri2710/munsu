@@ -92,11 +92,7 @@ func TestLsDone(t *testing.T) {
 			r.watcher(t)
 			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 			dir := r.h.Tasks("t1")
-			lay := "solo"
-			if tc.child {
-				lay = "fleet"
-			}
-			taskDir(t, dir, "t1", lay, tc.rounds)
+			taskDir(t, dir, "t1", "solo", tc.rounds)
 			noErr(t, os.MkdirAll(string(taskdir.Dir(dir).Seat("lead")), 0o700))
 			for name, s := range tc.seats {
 				seatYAML(t, dir, name, s, name == tc.unknown)
@@ -112,6 +108,9 @@ func TestLsDone(t *testing.T) {
 				}
 			}
 			if tc.child {
+				standing, err := layout.Parse([]byte("name: standing\nstanding: true\nroles:\n  captain: {count: 1, access: none, prompt: soldier.md, reports_to: lead, can_start: true}\nchildren: {layouts: [solo], max: 4, depth: 1}\n"))
+				noErr(t, err)
+				write(t, taskdir.Dir(dir).LayoutYAML(), standing)
 				t2 := taskdir.Dir(r.h.Tasks("t2"))
 				write(t, t2.TaskYAML(), task.Task{ID: "t2", UUID: "u-t2", Project: "app", Host: "tmux", BaseBranch: "main", Parent: "t1/captain-1", Plugins: []string{}})
 				write(t, t2.LayoutYAML(), mustLayout(t, "solo"))

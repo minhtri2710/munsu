@@ -7,7 +7,7 @@ description: Lead a team of coding agents with munsu, a CLI that runs Claude, pi
 
 munsu runs a task as a team of seats: each seat is a coding-agent harness, in its own pane unless its role is `headless: true`, which runs the harness once per run with no pane; a headless hand-in writer, in its own clone or git-worktree tree, hands in only with `munsu done`, reads mail only when `munsu restart` starts its next run, and its end with no hand-in comes to your inbox. Writers change the code and hand in; readers review the hand-in and vote. You are the lead: the agent that ran `munsu start`, in a pane or a chat (`MUNSU_CHAT` is set). You start the task, answer the seats, and integrate the work that passed review. Core munsu never pushes; the opt-in `github-delivery` plugin pushes the reviewed commit and opens a PR for you to review and merge.
 
-This is the short guide. `munsu skill <topic>` prints one topic in full: `setup`, `start`, `watch`, `steer`, `review`, `integrate`, `stop`, `rules`, `seats`, `plan`, `fleet`, `plugins` or `commands`; `munsu skill --full` prints every topic. `munsu skill --install` installs it. `munsu <command> --help` gives a command's flags and examples. Read a topic when a step needs it, not up front.
+This is the short guide. `munsu skill <topic>` prints one topic in full: `setup`, `start`, `watch`, `steer`, `review`, `integrate`, `stop`, `rules`, `seats`, `plan`, `plugins` or `commands`; `munsu skill --full` prints every topic. `munsu skill --install` installs it. `munsu <command> --help` gives a command's flags and examples. Read a topic when a step needs it, not up front.
 
 ## Loop
 
@@ -29,7 +29,7 @@ This is the short guide. `munsu skill <topic>` prints one topic in full: `setup`
 - `held`: a seat sent more than 10 messages a minute; read them where the notice says, then `munsu release <id>/<seat>`. `undelivered` and `refused` name their step.
 - A council's notice: weigh the evidence, not the votes; state the decision, the dissent and what would reopen it. Reading the notice stops the council.
 - A goal of several parts: a plan the Human approves, `munsu skill plan`.
-- Many tasks or child tasks: `munsu skill fleet`. Plugin commands: `munsu skill plugins`.
+- Plugin commands: `munsu skill plugins`.
 
 ## Safety
 
@@ -176,6 +176,12 @@ project, and a brief for a taken id is refused. `prompts` entries in `config.yam
 tasks started afterwards, since a task keeps its copy, and `munsu config edit` accepts one only
 when its file is already in `~/.munsu/prompts/`.
 
+Three top-level keys of `config.yaml`, shown by `munsu config show`, bound how much runs at once. `max_tasks` (default 16) counts live tasks, including those not yet stopped: when full, your new tasks queue, and a seat's child start is refused. `max_run_tasks` is for a plan's run (`munsu skill plan`).
+`max_load`, unset by default, is the 1-minute load average per CPU above which immediate new starts and spawns refuse as `host_busy`; queued starts wait for room.
+`--after <id>` (repeatable) waits for existing prerequisites to stop without discarding their work. A queued start returns immediately; `munsu queue` says why it waits. After a failed one, fix the reason and run a bare `munsu start <id>`: it queues the same brief and run again.
+
+No built-in layout starts child tasks. One you write can: with `standing: true`, roles of access `none`, one with `can_start: true`, and a `children:` key, that role's seat starts tasks of its own. A child start names one of the parent's `children.layouts` with `--layout`, as in `munsu start <child> --layout solo --brief FILE` in that seat. A child defaults to its parent's project; a different `--project` must be in `children.projects`. `munsu ls` shows the whole tree (`--json`: a parent's live child ids under `children`, each child's parent seat under `parent`). When a child with a hand-in seat passes, the PASS also reaches you, naming the branch, its sha and the primary to push it from.
+
 ## Watch
 
 `munsu ls` shows each task's seats, rounds, status lines and unacked mail, `queued` mail a `send` left that a stopped watcher has not routed yet, and one line naming each stopped record that holds unacked lead mail, of any age and even when its id is live again, with its stop time and the `munsu inbox <id> --uuid U` that reads and acks it; the line stays until that mail is acked or `munsu gc` removes the record, and reading the files acks nothing (`stopped_mail` in `--json`: `task`, `at`, `uuid`, `path`, `unacked`).
@@ -297,6 +303,7 @@ commits retires once the hand-in seat merges its branch, which in a git-worktree
 `--discard` drops only this task's unmerged work and its writers' uncommitted changes. A live
 child's unmerged work or uncommitted changes refuse the whole stop until you run
 `munsu stop <child> --discard`, then the parent's stop again.
+Stopping a task with live children needs `--children stop` or `--children reparent`, and so does retiring a seat with live children (`munsu stop <id> --seat <seat> --children reparent`). Reparent hands them to the root task's lead, so their mail reaches your inbox.
 Stop names each branch it deleted, the sha it pointed at and the `git branch` that restores
 it; `--json` lists them under `deleted`, each with that command as `restore`, and the children a `--children stop` stopped under
 `stopped_children`. A clone task's stop first fetches each seat's branch, and every other branch only its clone holds, into the primary (the latter kept, under `kept`, with its clone name as `from`); `--discard` also names, under `detached`, commits on a tree's HEAD that no branch holds, with a `restore`. A primary ref that clashes with a branch it would fetch, such as `x/y` against `x`, refuses a clone stop after the unmerged check and before any kill; with `--discard` the check is skipped, the stop warns that the clone's commits on that branch are lost with the clone, and its dry run warns the same and lists no `deleted` or `kept` entry for it.
@@ -393,12 +400,12 @@ A seat's brief names its commands; knowing them tells you what it can and cannot
 - `munsu inbox` reads and acks the seat's own inbox, and `munsu ls` shows the tasks.
 - `munsu hold` and `munsu release` refuse in a seat. `munsu start`, `spawn`, `review`, `restart` and
   `stop` become requests that the watcher refuses unless the role holds the grant (`can_start`,
-  `can_spawn`, `can_manage`); the answer or the refusal lands in the seat's inbox, and a refused
+  `can_spawn`, `can_manage`); the answer or the refusal lands in the seat's inbox, you get a notice only of a spawn or start that failed, not of one that worked or of a managed stop (read those in `munsu ls`), and a refused
   seat asks the seat it reports to. `can_spawn` lists the roles a seat may add in its own
   task, such as `can_spawn: [soldier]`, never `true`. `limits.max_depth`, 1 when the layout leaves it out or sets 0, caps the chain: a seat you or the layout's
   seats spawn is at depth 1, and it spawns only under a `max_depth` of 2 or more;
   `limits.max_seats` counts every layout seat, readers included before their round opens, and each live spawned seat, and is checked before `max_depth`;
-  `can_manage` is a captain's power over its child tasks, in a standing layout only, whose
+  `can_manage` is a seat's power over its child tasks, in a standing layout only, whose
   roles are all `access: none`; its `review` runs only after STALLED or a new hand-in commit, and never on a sha a round failed.
   A seat's `stop` request carries no `--discard` or `--children`, which are yours: a child with
   unmerged work, uncommitted changes or live children of its own needs your `munsu stop`. No
@@ -427,7 +434,7 @@ Before you split:
 - A step is an outcome with a check of its own. A part that cannot be checked without another belongs in that part's step. A goal that does not split is one step; do not invent more.
 - Steps with no path of `needs` between them run side by side, so they must change separate files. What several steps build on, such as an interface or a format, is an earlier step they need.
 - A brief gives the outcome, the bounds, what is uncertain and the check that proves it. It marks the choices that are only today's design, and gives no guessed cause and no ready answer. It cannot hold what an earlier step will find: munsu adds to a step's brief, when it starts, what the steps it needs handed in.
-- The steps' seats do the plan's work. Do no step yourself and give none to your harness's own subagents: only work that goes through munsu has its own tree, its review and its place in the run's branch, and counts against the Human's limits.
+- The steps' seats do the plan's work. Do no step yourself and give none to your harness's own subagents: only work that goes through munsu has its own tree, its review and its place in the run's branch, and counts against the Human's limits. `max_run_tasks` (default 8, a top-level key of `config.yaml`) counts the live tasks of one run: a step over it waits in the queue until one of them ends, also one that waits on you.
 
 The loop:
 1. Write the steps to a file as `steps: [{id, needs, brief, layout, profile}]` and nothing else, then `munsu plan --project P -m GOAL --file F` (`-` reads stdin). Name the layout `isolated` unless the Human wants another: it gives the writer a git worktree in any project, and a refusal lists the layouts that fit. `profile` is optional and names one of `config.yaml`'s profiles (`munsu config show`), which sets the writer's harness and model. A refusal names the step, the field and what to change; fix the file and run it again. Each call writes a new plan: if you did not see its answer, look for the plan in `munsu formula list` before you propose it again.
@@ -441,24 +448,6 @@ To change a workflow the Human keeps, a formula with no `plan` block, when he as
 2. Read the file again right before you write it: he may be editing the same workflow in the browser, whose save is refused once the file changed, while nothing refuses yours.
 3. Run `munsu formula show <name>` again. It refuses what would not run; put that right at once. Then tell him what changed. A run under way keeps its steps, and you start one only when he says so.
 Never edit a plan's file this way: revise it with `munsu plan --name <plan> --digest D`, which asks for his yes again.
-
-## Fleet
-
-For one goal of several parts, propose a plan (`munsu skill plan`): munsu starts its steps in order, merges each one that passed and asks the Human once at the end.
-To delegate instead, start a standing `fleet` task: its captain starts and leads children on `solo`, `council-review`, `squad` or `scout` and reports with `munsu send lead`.
-A child start must name one of the parent's `children.layouts` (`munsu layout show fleet`) with `--layout`, as in `munsu start <child> --layout solo --brief FILE` in the captain's seat.
-You talk to the captain, and `munsu ls` shows the whole tree (`--json`: a parent's live child ids under `children`, each child's parent seat under `parent`). Stopping a task with live children needs `--children stop` or `--children reparent`,
-and so does retiring a seat with live children (`munsu stop <id> --seat <seat> --children reparent`).
-Reparent hands them to the root task's lead, so their mail reaches your inbox. Only a role with `can_start` (the `fleet` captain) can start children from a seat.
-A child defaults to its parent's project. A different `--project` must be in the parent's `children.projects`; list other projects there in a copy of the layout.
-When a child with a hand-in seat passes, the PASS also reaches you, naming the branch, its sha
-and the primary to push it from. `max_tasks` (default 16) counts live tasks, including those not yet stopped. When full, your new tasks queue; a captain's start is refused. `max_run_tasks` (default 8) counts those of one formula run: a step over it waits in the queue until one of them ends, also one that waits on you.
-Use `--after <id>` (repeatable) to wait for existing prerequisites to stop without discarding their work. A queued start returns immediately; use `munsu queue` to see why it waits. After a failed one, fix the reason and run a bare `munsu start <id>`: it queues the same brief and run again.
-`max_load`, unset by default, is the 1-minute load average per CPU above which immediate new starts and spawns refuse as `host_busy`; queued starts wait for room.
-All three are top-level keys of `config.yaml`, shown by `munsu config show`.
-A seat's `start`, `spawn`, `review`, `restart` and `stop` are requests; the result reaches its inbox.
-You get no notice of a spawn, start or managed stop it asked for, only of one that failed to start; read them in `munsu ls`.
-The `fleet` captain runs your harness. To pin one, use `munsu layout new mine --from fleet`, set `harness:` on `captain` in a copy of its YAML, apply it with `munsu layout edit mine --file PATH`, and start with `--layout mine`.
 
 ## Plugins
 

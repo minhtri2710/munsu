@@ -250,7 +250,6 @@ A layout names a task's roles, how many seats each has, and whether they write, 
 | `council` | Three read-only advisors answer the brief; no hand-in. |
 | `advisor` | One read-only advisor; no hand-in. |
 | `scout` | One read-only scout; no hand-in. |
-| `fleet` | A standing captain who starts and manages up to four child tasks for the lead. |
 
 Pick one with `munsu start --layout`, a project's `layout`, or the home default, in that order; with none set, `writer`.
 

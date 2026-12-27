@@ -179,19 +179,19 @@ func TestInitProjectFlags(t *testing.T) {
 		note  string
 		check func(t *testing.T, c *config.Config, repo string)
 	}{
-		{"project flags record a new project", true, "", "", []string{"--project", "web", "--host", "tmux", "--worktree", "git-worktree", "--layout", "fleet"}, "",
+		{"project flags record a new project", true, "", "", []string{"--project", "web", "--host", "tmux", "--worktree", "git-worktree", "--layout", "squad"}, "",
 			func(t *testing.T, c *config.Config, repo string) {
-				if got := c.Projects["web"]; got.Path != repo || got.Host != "tmux" || got.Worktree != "git-worktree" || got.Layout != "fleet" {
+				if got := c.Projects["web"]; got.Path != repo || got.Host != "tmux" || got.Worktree != "git-worktree" || got.Layout != "squad" {
 					t.Errorf("project web %+v", got)
 				}
 				if d := c.Defaults; d.Worktree != "direct" || d.Layout != config.DefaultLayout {
 					t.Errorf("defaults %+v", d)
 				}
 			}},
-		{"project flags change a recorded project and keep its path", true, "", "", []string{"--project", "app", "--layout", "fleet"},
+		{"project flags change a recorded project and keep its path", true, "", "", []string{"--project", "app", "--layout", "squad"},
 			"project app keeps its recorded path /src/app, not this repository $repo; to move it, edit its path with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor",
 			func(t *testing.T, c *config.Config, _ string) {
-				if got := c.Projects["app"]; got.Layout != "fleet" || got.Path != "/src/app" || len(c.Projects) != 1 {
+				if got := c.Projects["app"]; got.Layout != "squad" || got.Path != "/src/app" || len(c.Projects) != 1 {
 					t.Errorf("projects %+v", c.Projects)
 				}
 				if c.Defaults.Layout != config.DefaultLayout {
@@ -204,15 +204,15 @@ func TestInitProjectFlags(t *testing.T) {
 					t.Errorf("project web %+v", c.Projects["web"])
 				}
 			}},
-		{"project flags in the project's own repository print no path note", true, "web", "", []string{"--project", "web", "--layout", "fleet"}, "",
+		{"project flags in the project's own repository print no path note", true, "web", "", []string{"--project", "web", "--layout", "squad"}, "",
 			func(t *testing.T, c *config.Config, repo string) {
-				if got := c.Projects["web"]; got.Layout != "fleet" || got.Path != repo {
+				if got := c.Projects["web"]; got.Layout != "squad" || got.Path != repo {
 					t.Errorf("project web %+v", got)
 				}
 			}},
-		{"flags without a project write the defaults", true, "web", "", []string{"--layout", "fleet"}, "",
+		{"flags without a project write the defaults", true, "web", "", []string{"--layout", "squad"}, "",
 			func(t *testing.T, c *config.Config, _ string) {
-				if c.Defaults.Layout != "fleet" || c.Projects["web"].Layout != "" {
+				if c.Defaults.Layout != "squad" || c.Projects["web"].Layout != "" {
 					t.Errorf("defaults %+v projects %+v", c.Defaults, c.Projects)
 				}
 			}},
@@ -279,12 +279,12 @@ func TestInitProjectNeverAsks(t *testing.T) {
 	r := newRig(t, true)
 	r.cwd(t, true)
 	r.a.prompt = true
-	if code := r.run("init", "--project", "web", "--layout", "fleet"); code != 0 {
+	if code := r.run("init", "--project", "web", "--layout", "squad"); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
 	got, err := config.Load(r.h)
 	noErr(t, err)
-	if got.Projects["web"].Layout != "fleet" || got.Defaults.Layout != config.DefaultLayout {
+	if got.Projects["web"].Layout != "squad" || got.Defaults.Layout != config.DefaultLayout {
 		t.Errorf("projects %+v defaults %+v", got.Projects, got.Defaults)
 	}
 }

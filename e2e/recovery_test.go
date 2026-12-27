@@ -202,6 +202,7 @@ roles:
             can_start: true, can_manage: [review, restart, stop]}
 children: {layouts: [solo], max: 4, depth: 1}
 `)
+		r.write(munsuOf(r.home).Layouts("captain.md"), "You start the child task your brief names.\n")
 		r.write(r.path("kid.md"), strings.Join([]string{
 			"soldier: printf 'one\\n' > part1.txt",
 			`soldier: until [ -e "$FAKE_DIR/release" ]; do sleep 0.2; done`,

@@ -1,26 +1,21 @@
- munsu  layout list   11 layouts                                                
+ munsu  layout list   10 layouts                                                
 
 ╭──────────────────────────────────────────────────────────────────────────────╮
-│ NAME            SOURCE            WRITERS    HARNESSES      ROLES            │
+│ NAME            SOURCE            WRITERS    HARNESSES     ROLES             │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ advisor         built-in          0          lead           advisor          │
+│ advisor         built-in          0          lead          advisor           │
 │ broken          user              ✕ invalid                                  │
-│ council         built-in          0          lead           advisor          │
-│ council-review  user, shadows     1          lead           reviewer,        │
-│                 built-in                                    soldier          │
-│ fleet           built-in          0          lead           captain          │
-│ isolated        built-in          1          lead           reviewer,        │
-│                                                             soldier          │
-│ mine            user              1          claude, omp,   r, w             │
+│ council         built-in          0          lead          advisor           │
+│ council-review  user, shadows     1          lead          reviewer, soldier │
+│                 built-in                                                     │
+│ isolated        built-in          1          lead          reviewer, soldier │
+│ mine            user              1          claude, omp,  r, w              │
 │                                              pi                              │
-│ scout           built-in          0          lead           scout            │
-│ solo            built-in          1          lead           reviewer,        │
-│                                                             soldier          │
-│ squad           built-in          2          lead           reviewer,        │
-│                                                             sergeant,        │
-│                                                             soldier          │
-│ writer          built-in          1          lead           reviewer,        │
-│                                                             soldier          │
+│ scout           built-in          0          lead          scout             │
+│ solo            built-in          1          lead          reviewer, soldier │
+│ squad           built-in          2          lead          reviewer,         │
+│                                                            sergeant, soldier │
+│ writer          built-in          1          lead          reviewer, soldier │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Notes ──────────────────────────────────────────────────────────────────────╮
 │ ! ~/.munsu/layouts/broken.yaml: yaml: line 1: did not find expected node     │

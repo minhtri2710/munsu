@@ -128,12 +128,12 @@ func TestUpdate(t *testing.T) {
 		{"flow style and comments stay, only changed keys move", "# mine\ndefaults: {host: tmux}\nplugins:\n  enabled: [a]\nprojects:\n  app: {path: /src/app, plugin_keys: {f: {scout: off}}}\n",
 			func(c *Config) error {
 				p := c.Projects["app"]
-				c.Defaults.Layout, p.Layout = "solo", "fleet"
+				c.Defaults.Layout, p.Layout = "solo", "squad"
 				c.Plugins.Enabled = append(c.Plugins.Enabled, "b")
 				delete(p.PluginKeys["f"], "scout")
 				c.Projects["app"] = p
 				return nil
-			}, nil, "# mine\ndefaults: {host: tmux, layout: solo}\nplugins:\n  enabled: [a, b]\nprojects:\n  app: {path: /src/app, plugin_keys: {f: {}}, layout: fleet}\n"},
+			}, nil, "# mine\ndefaults: {host: tmux, layout: solo}\nplugins:\n  enabled: [a, b]\nprojects:\n  app: {path: /src/app, plugin_keys: {f: {}}, layout: squad}\n"},
 		{"a block sequence keeps its indent", "prompts:\n  - file: a.md\n    roles: [x]\nmax_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return nil }, nil,
 			"prompts:\n  - file: a.md\n    roles: [x]\nmax_tasks: 3\n"},
 		{"an anchored block mapping keeps its indent", "labels: &l\n  lead: general\nmax_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return nil }, nil,
@@ -162,8 +162,8 @@ func TestUpdate(t *testing.T) {
 			strings.Replace(merged, "<<: *base\nmax_tasks: 2", "max_load: 1\nmax_tasks: 3", 1)},
 		{"a key only a merge key gives is written over it", merged, func(c *Config) error { c.MaxLoad = 2; return nil }, nil, merged + "max_load: 2\n"},
 		{"anchors, aliases and merge keys off the changed path stay", "defaults: &dd {host: &h tmux, worktree: *h}\nprojects:\n  app: {path: /src/app, plugin_keys: {f: &ro {scout: off}}}\n  web: {<<: *dd, path: /src/web, plugin_keys: {f: *ro}}\n",
-			func(c *Config) error { p := c.Projects["app"]; p.Layout = "fleet"; c.Projects["app"] = p; return nil }, nil,
-			"defaults: &dd {host: &h tmux, worktree: *h}\nprojects:\n  app: {path: /src/app, plugin_keys: {f: &ro {scout: off}}, layout: fleet}\n  web: {<<: *dd, path: /src/web, plugin_keys: {f: *ro}}\n"},
+			func(c *Config) error { p := c.Projects["app"]; p.Layout = "squad"; c.Projects["app"] = p; return nil }, nil,
+			"defaults: &dd {host: &h tmux, worktree: *h}\nprojects:\n  app: {path: /src/app, plugin_keys: {f: &ro {scout: off}}, layout: squad}\n  web: {<<: *dd, path: /src/web, plugin_keys: {f: *ro}}\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := store.Home{Root: t.TempDir()}
