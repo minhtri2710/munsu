@@ -348,7 +348,8 @@ test("a plan is approved in the chat, its work shows beside it, and its result i
 });
 
 // aligned checks a board as it is drawn: no row runs over it, each step stands on the first line of its
-// row, each joins the tracks of what it waits on, and rows touch, so that a track has no gap.
+// row, each joins the tracks of what it waits on, rows touch, so that a track has no gap, and a mark is
+// set off in the colour it stands on.
 async function aligned(work) {
   const faults = await work.evaluate((aside) => {
     const out = [], list = aside.querySelector(".work-list"), mid = (r) => r.top + r.height / 2;
@@ -357,6 +358,10 @@ async function aligned(work) {
     if (list.scrollWidth > list.clientWidth) out.push("the board scrolls sideways");
     const edge = aside.getBoundingClientRect().right;
     for (const e of list.querySelectorAll("*")) if (e.getBoundingClientRect().right > edge + 1) out.push(e.className + " runs over the board");
+    // A tab's body lies over its pane, not in it, so the colour under the board is found by place.
+    const at = list.getBoundingClientRect(), ground = document.elementsFromPoint(at.left + 1, at.top + 1).filter((e) => !aside.contains(e))
+      .map((e) => getComputedStyle(e).backgroundColor).find((c) => c !== "rgba(0, 0, 0, 0)");
+    for (const b of list.querySelectorAll(".badge")) if (!getComputedStyle(b).boxShadow.startsWith(ground)) out.push("a mark's ring is not the colour under it");
     for (const ol of list.querySelectorAll("ol")) {
       const rows = [...ol.children];
       rows.forEach((li, i) => {
