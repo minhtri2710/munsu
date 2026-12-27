@@ -107,7 +107,7 @@ test("a workflow run awaits the lead, who approves it", async ({ page, rig, allo
   await page.emulateMedia({ colorScheme: "light" });
   const { task } = status().steps[2];
   for (const [link, path] of [["Conversation of soldier-1", task + "/seats/soldier-1/chat"], ["Terminal of soldier-1", task + "/seats/soldier-1/terminal"]]) {
-    await page.locator("[data-step]").getByRole("link", { name: link }).last().click();
+    await live.getByRole("link", { name: link }).click();
     await expect(page).toHaveURL((u) => u.pathname === "/tasks/" + path);
     await page.goBack();
     await expect(page).toHaveURL(rig.base + "/workflows/" + run.id);
