@@ -116,7 +116,7 @@ func workflowSig(v workflowView) string {
 templ runResult(v workflowView) {
 	<section id="result" class="panel" aria-labelledby="result-h">
 		<h2 id="result-h">Result</h2>
-		<p>
+		<p class="prose">
 			<span class="mono" title={ v.Sha }>{ short(v.Sha) }</span>
 			if v.Approved {
 				is approved.

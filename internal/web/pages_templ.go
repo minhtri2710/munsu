@@ -1231,7 +1231,7 @@ func reviewsPage(v boardView) templ.Component {
 			}
 			if len(rows) == 0 {
 				if v.Filters.On() && all > 0 {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 96, "<p class=\"muted filters-none\">No run matches these filters. <a class=\"link\" href=\"/reviews\">Clear them</a></p>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 96, "<p class=\"muted filters-none prose\">No run matches these filters. <a class=\"link\" href=\"/reviews\">Clear them</a></p>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -1682,7 +1682,7 @@ func agentsPage(v boardView) templ.Component {
 			}
 			if len(rows) == 0 {
 				if v.Filters.On() && all > 0 {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 137, "<p class=\"muted filters-none\">No seat matches these filters. <a class=\"link\" href=\"/agents\">Clear them</a></p>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 137, "<p class=\"muted filters-none prose\">No seat matches these filters. <a class=\"link\" href=\"/agents\">Clear them</a></p>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}

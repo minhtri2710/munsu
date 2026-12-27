@@ -211,6 +211,9 @@ dialog.palette .dlg-head { display: none; }
   button, input, select, summary, .btn, .btn.sm, .nav, #menu button, .pal li[role=option], .seg button { min-height: 44px; }
   .ib { width: 44px; height: 44px; }
   button.linkish, a.link { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; }
+  /* A link in a sentence keeps its 44px and gives back what it would add to its line. */
+  .prose { padding-block: 4px; }
+  .prose > a.link, .prose > button.linkish { margin-block: -12px; vertical-align: baseline; }
   .form label.check-row { min-height: 44px; }
   .form input, .form select { min-height: 44px; }
   .pick select { min-height: 44px; font-size: 16px; }

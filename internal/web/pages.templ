@@ -206,7 +206,7 @@ templ reviewsPage(v boardView) {
 			@shownOf(len(rows), all, "Runs with a hand-in")
 			if len(rows) == 0 {
 				if v.Filters.On() && all > 0 {
-					<p class="muted filters-none">No run matches these filters. <a class="link" href="/reviews">Clear them</a></p>
+					<p class="muted filters-none prose">No run matches these filters. <a class="link" href="/reviews">Clear them</a></p>
 				} else {
 					<div class="empty">
 						<p class="empty-title">Nothing to review</p>
@@ -262,7 +262,7 @@ templ agentsPage(v boardView) {
 			@shownOf(len(rows), all, "Seats of live runs")
 			if len(rows) == 0 {
 				if v.Filters.On() && all > 0 {
-					<p class="muted filters-none">No seat matches these filters. <a class="link" href="/agents">Clear them</a></p>
+					<p class="muted filters-none prose">No seat matches these filters. <a class="link" href="/agents">Clear them</a></p>
 				} else {
 					<div class="empty">
 						<p class="empty-title">No live seat</p>

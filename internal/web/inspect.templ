@@ -41,13 +41,13 @@ templ seatState(v seatView) {
 				<div><dt>run</dt><dd class="mono">{ v.UUID }</dd></div>
 			</dl>
 			if f := v.Forked; f != nil {
-				<p class="note" data-forked={ f.Conversation }>Forked from <a class="link" href={ templ.SafeURL(pinned(seatPath(f.Task, f.Seat), f.UUID)) }>{ f.Task }/{ f.Seat }</a> generation { strconv.Itoa(f.Gen) } at <span class="mono">{ f.Tip }</span>; conversation { f.Conversation }.</p>
+				<p class="note prose" data-forked={ f.Conversation }>Forked from <a class="link" href={ templ.SafeURL(pinned(seatPath(f.Task, f.Seat), f.UUID)) }>{ f.Task }/{ f.Seat }</a> generation { strconv.Itoa(f.Gen) } at <span class="mono">{ f.Tip }</span>; conversation { f.Conversation }.</p>
 			}
 			for _, rw := range v.Rewinds {
 				<p class="note" data-rewound={ rw.Conversation }>Rewound { sessionAt(rw.At) } to turn <span class="mono">{ rw.Point }</span>; conversation { rw.Conversation }. It left conversation <span class="mono">{ rw.From }</span>.</p>
 			}
 			if v.Typing {
-				<p class="note">The workbench holds it while the lead types in <a class="link" href={ templ.SafeURL(v.path("/terminal")) }>its terminal</a>; the hold comes off when the typing stops.</p>
+				<p class="note prose">The workbench holds it while the lead types in <a class="link" href={ templ.SafeURL(v.path("/terminal")) }>its terminal</a>; the hold comes off when the typing stops.</p>
 			}
 			if v.Held > 0 {
 				<p class="note">{ task.Count(v.Held, "message") } held by the mail cap.</p>

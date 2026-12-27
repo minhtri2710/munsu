@@ -623,7 +623,7 @@ func runResult(v workflowView) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 55, "<section id=\"result\" class=\"panel\" aria-labelledby=\"result-h\"><h2 id=\"result-h\">Result</h2><p><span class=\"mono\" title=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 55, "<section id=\"result\" class=\"panel\" aria-labelledby=\"result-h\"><h2 id=\"result-h\">Result</h2><p class=\"prose\"><span class=\"mono\" title=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
