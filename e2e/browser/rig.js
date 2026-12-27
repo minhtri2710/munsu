@@ -294,7 +294,7 @@ ${lead ? `  docs: {path: ${docs}}\n` : ""}`,
 }
 
 // teardown ends what the rig in stateFile started: its process groups (TERM, then KILL after 10s),
-// the tmux server on its home's socket, then its root. A group is signalled only while its leader
+// the tmux server on its home's socket and the headless seats, then its root. A group is signalled only while its leader
 // is still the process the rig spawned in this root's session of record.
 export async function teardown(stateFile) {
   let state;
@@ -329,6 +329,16 @@ export async function teardown(stateFile) {
       rig.tmux("kill-server");
     } catch (e) {
       if (!/no server running|error connecting|No such file/.test(String(e.stderr))) errors.push(`tmux kill-server: ${e.stderr || e.message}`);
+    }
+  }
+  // A headless seat leads a process group of its own, which outlives the watcher that started it.
+  for (const line of sh("ps", ["-axo", "pid=,pgid=,command="]).split("\n")) {
+    const [, pid, group, command] = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line) || [];
+    if (pid !== group || !command?.includes(state.bin + "/fake")) continue;
+    try {
+      process.kill(-group, "SIGTERM");
+    } catch (e) {
+      if (e.code !== "ESRCH") errors.push(`TERM a headless seat: ${e.message}`);
     }
   }
   const keep = process.env.MUNSU_E2E_KEEP === "1";
