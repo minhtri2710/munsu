@@ -147,7 +147,7 @@ dialog::backdrop { background: #0008; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .form label.check-row { display: flex; align-items: center; gap: 8px; min-height: 34px; }
 .form .check-row input { width: 18px; min-height: 18px; }
-.list { display: grid; gap: 4px; }
+.list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 dialog.palette { margin-top: 12vh; width: min(600px, calc(100vw - 24px)); }
 dialog.palette .dlg-body { padding: 8px; }
 dialog.palette .dlg-head { display: none; }
