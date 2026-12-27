@@ -87,7 +87,7 @@ func newServer(c Config) (*server, http.Handler, error) {
 	if l := c.LAN; l != nil && (l.Devices == nil || l.Pairing == nil || l.URL == "") {
 		return nil, nil, errors.New("web: LAN needs Devices, Pairing and URL")
 	}
-	s := &server{cfg: c, terms: newTerms(), searches: make(chan struct{}, searchSlots), poll: cmp.Or(c.TermPoll, termPoll), idle: cmp.Or(c.TermIdle, termIdle),
+	s := &server{cfg: c, tree: treeCache{moved: make(chan struct{})}, terms: newTerms(), searches: make(chan struct{}, searchSlots), poll: cmp.Or(c.TermPoll, termPoll), idle: cmp.Or(c.TermIdle, termIdle),
 		hub: hub{conns: map[string]*conn{}}, channels: map[string]opener{}}
 	s.channels["terminal"] = s.openTerminal
 	s.channels["conversation"] = s.openConversation

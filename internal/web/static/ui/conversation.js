@@ -42,8 +42,8 @@ function Steps({ items, folds, waiting }) {
     <div>${items.map((i) => html`<${Step} key=${i.id} item=${i} folds=${folds} waiting=${waiting} />`)}</div><//>`;
 }
 
-function Said({ item, name, folds }) {
-  if (item.type === "user") return html`<div class="msg you"><span class="sr">You: </span><${Markdown} text=${item.text} /><${Cut} on=${item.cut} /></div>`;
+function Said({ item, name, folds, yours }) {
+  if (item.type === "user") return yours?.(item) || html`<div class="msg you"><span class="sr">You: </span><${Markdown} text=${item.text} /><${Cut} on=${item.cut} /></div>`;
   if (item.type === "assistant") return html`<div class="msg"><span class="sr">${name}: </span><${Markdown} text=${item.text} /><${Cut} on=${item.cut} /></div>`;
   if (item.type === "munsu") return html`<p class="muted mark-line">${item.text}</p>`;
   if (item.type === "interrupted") return html`<p class="muted mark-line">The turn was interrupted.</p>`;
@@ -126,10 +126,10 @@ function resume(held, now) {
 
 // Talk is a conversation as serve sends it: params is its channel and on what else that sends, id
 // names it to come back to, earlier the address of the page before a cursor, own whether an item is
-// the Human's own, draw a munsu card, name who answers, more the buttons beside a refusal and empty
+// the Human's own, yours what else to draw for a message of his, draw a munsu card, name who answers, more the buttons beside a refusal and empty
 // what shows while nothing was said. over is told why it stopped, or null once it is dropped. The
 // children come after its last entry. cards are more cards, which another channel sends, by their time.
-export function Talk({ id: key, params, on, visible, label, name, live, earlier: before, own, draw, more, empty, over: ended, cards: more_ = [], children }) {
+export function Talk({ id: key, params, on, visible, label, name, live, earlier: before, own, yours, draw, more, empty, over: ended, cards: more_ = [], children }) {
   const [page, setPage] = useState(null);
   const [over, setOver] = useState(null);
   const [again, setAgain] = useState(0);
@@ -258,7 +258,7 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
       ${rows(page.items, cards).map((r) => {
         const id = r.steps ? r.steps[0].id : r.card ? r.card.id : r.item.id;
         return html`<div class="entry" key=${id} data-at=${id}>${r.steps ? html`<${Steps} items=${r.steps} folds=${place.folds} waiting=${live && r.steps.at(-1) === page.items.at(-1)} />`
-          : r.card ? draw(r.card) : html`<${Said} item=${r.item} name=${name} folds=${place.folds} />`}</div>`;
+          : r.card ? draw(r.card) : html`<${Said} item=${r.item} name=${name} folds=${place.folds} yours=${yours} />`}</div>`;
       })}
       ${children}
       ${state === "waiting" && html`<p class="muted" role="status">The connection is lost; this may be out of date.</p>`}

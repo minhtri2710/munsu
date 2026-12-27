@@ -304,7 +304,7 @@ func TestChatWork(t *testing.T) {
 	if s := r.said(); !strings.Contains(s, "munsu formula run "+now.Name+" --project app --digest "+now.Digest) || !strings.Contains(s, "Why: not now") {
 		t.Fatalf("the agent heard: %s", s)
 	}
-	nextEvent(t, in, `"work"`, `"state":"approved"`, `"state":"declined"`, `"why":"not now"`)
+	nextEvent(t, in, `"work"`, `"said":"I approve plan `+now.Name, `"state":"approved"`, `"state":"declined"`, `"why":"not now"`)
 
 	r.repository()
 	base, run := git(t, r.repo, "rev-parse", "HEAD"), now.Plan.ID

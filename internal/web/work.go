@@ -40,6 +40,11 @@ type planCard struct {
 	State string `json:"state"`
 	Why   string `json:"why"`
 	Run   string `json:"run"`
+	// Said is the message munsu sent the agent for his yes or no, as the conversation shows it, and
+	// Decided the time from which that message can stand there.
+	Said    string    `json:"said,omitempty"`
+	Decided time.Time `json:"decided,omitzero"`
+	Yes     bool      `json:"yes"`
 }
 
 type planStep struct {
@@ -154,6 +159,9 @@ func planOf(p plan.Proposal, state string) planCard {
 	if state == plan.Ran {
 		c.Run = p.Plan.Plan.ID
 	}
+	if !p.Decided.IsZero() {
+		c.Said, c.Decided, c.Yes = task.Redacted(answerOf(p)), p.Decided, p.Yes
+	}
 	for _, s := range p.Plan.Steps {
 		needs := slices.Clone(s.Needs)
 		if s.Of != "" && !slices.Contains(needs, s.Of) {
@@ -200,10 +208,12 @@ func (s *server) workOf(c task.Chat) chatWork {
 	return w
 }
 
-// treeMoved has the next look at the tree read it again.
+// treeMoved has the next look at the tree read it again, and each chat's work looked at now.
 func (s *server) treeMoved() {
 	s.tree.mu.Lock()
 	s.tree.at = time.Time{}
+	close(s.tree.moved)
+	s.tree.moved = make(chan struct{})
 	s.tree.mu.Unlock()
 }
 
@@ -220,6 +230,9 @@ func (s *server) openWork(_ context.Context, p who, c channel) (feed, *notice) {
 				send("end", *noticeOf(err))
 				return
 			}
+			s.tree.mu.Lock()
+			moved := s.tree.moved
+			s.tree.mu.Unlock()
 			if w := s.workOf(ch); shown == nil || !reflect.DeepEqual(w, *shown) {
 				if !send("work", w) {
 					return
@@ -229,10 +242,23 @@ func (s *server) openWork(_ context.Context, p who, c channel) (feed, *notice) {
 			select {
 			case <-ctx.Done():
 				return
+			case <-moved:
 			case <-tick.C:
 			}
 		}
 	})
+}
+
+// answerOf is the message that tells the agent of the Human's yes or no to p.
+func answerOf(p plan.Proposal) string {
+	if p.Yes {
+		return fmt.Sprintf("I approve plan %s at digest %s. Run exactly that one:\nmunsu formula run %[1]s --project %[3]s --digest %[2]s", p.Plan.Name, p.Digest, task.ShellArg(p.Plan.Plan.Project))
+	}
+	text := fmt.Sprintf("I decline plan %s at digest %s. Do not run it.", p.Plan.Name, p.Digest)
+	if p.Why != "" {
+		text += "\nWhy: " + p.Why
+	}
+	return text
 }
 
 // decidePlan takes the Human's yes or no to exactly the plan at digest and sends it to the agent of
@@ -266,19 +292,12 @@ func (s *server) decidePlan(ctx context.Context, id, digest string, yes bool, wh
 	case st != plan.Waiting:
 		return &refusal.Refusal{Why: name + " is no longer the plan you were shown", Step: "read the plan as it is now, which this chat shows, and decide on that one"}
 	}
-	text := fmt.Sprintf("I approve plan %s at digest %s. Run exactly that one:\nmunsu formula run %[1]s --project %[3]s --digest %[2]s", name, digest, task.ShellArg(p.Plan.Plan.Project))
-	if !yes {
-		text = fmt.Sprintf("I decline plan %s at digest %s. Do not run it.", name, digest)
-		if why != "" {
-			text += "\nWhy: " + why
-		}
-	}
+	p.Decided, p.Yes, p.Why = time.Now().UTC(), yes, why
 	// Sent before it is recorded: a serve that dies between leaves the card open, never an answer the
 	// agent did not get.
-	if err := s.cfg.Chats.Send(ctx, id, text, false); err != nil {
+	if err := s.cfg.Chats.Send(ctx, id, answerOf(p), false); err != nil {
 		return err
 	}
-	p.Decided, p.Yes, p.Why = time.Now().UTC(), yes, why
 	return plan.Record(s.cfg.Home, id, p)
 }
 

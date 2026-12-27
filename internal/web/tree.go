@@ -143,6 +143,8 @@ type treeCache struct {
 	board boardView
 	work  map[string]chatWork
 	mail  mailLines
+	// moved is closed at the next treeMoved.
+	moved chan struct{}
 }
 
 // mailLines is the newest unacked message to the lead of each live run, by the run's uuid, so a

@@ -190,7 +190,19 @@ test("a plan is approved in the chat, its work shows beside it, and its result i
   await expect(log(page).locator(".msg.you").filter({ hasText: "I approve plan" })).toHaveCount(1);
   await expect(log(page)).toContainText("you said I approve plan");
 
-  const run = /munsu formula run .* --digest \w+/.exec(await log(page).locator(".msg.you").filter({ hasText: "I approve plan" }).innerText())[0];
+  // His yes reads as a line, and opens to what the agent got.
+  const yes = log(page).locator(".msg.you").filter({ hasText: "I approve plan" });
+  await expect(yes).toHaveText(new RegExp("^You approved " + name));
+  await expect(yes.locator("pre")).toBeHidden();
+  await checkView(page, info, "chat-plan-answered");
+  await yes.locator("summary").click();
+  const sent = await yes.locator("pre").innerText(), run = /munsu formula run .* --digest \w+/.exec(sent)[0];
+  expect(fs.readFileSync(path.join(rig.home, "fakelead.log"), "utf8")).toContain("took " + sent + "\n");
+  // Nothing he writes himself reads so, however alike it is.
+  await say(page, sent + "\nand more");
+  await expect(log(page).locator(".msg.you").last()).toContainText("and more");
+  await expect(log(page).locator(".msg.you").last().locator("summary")).toHaveCount(0);
+  await expect(log(page)).toContainText("and more", { timeout: 15_000 });
   await say(page, "run " + run + " --json");
   const work = tab(page).getByRole("complementary", { name: "Work of this chat" });
   await expect(work).toBeVisible({ timeout: 15_000 });
@@ -237,13 +249,21 @@ test("a plan is declined with a reason", async ({ page }, info) => {
   fs.writeFileSync(steps, "steps: [{id: a, layout: planned, brief: x}]\n");
   await begin(page, "run munsu plan --project app -m 'Rewrite it' --file " + steps);
   const card = tab(page).getByRole("region", { name: /^Plan plan-/ });
+  // The very words of a no, said before he gives it, stay his own message.
+  const words = "I decline plan " + /plan-\w+/.exec(await card.getAttribute("aria-label"))[0] + " at digest " + await card.locator("code").getAttribute("title") + ". Do not run it.\nWhy: too big";
+  await say(page, words);
+  await expect(log(page)).toContainText("you said I decline plan");
   await card.getByRole("button", { name: "Decline…" }).click();
   await card.getByRole("textbox", { name: "Why not" }).fill("too big");
   await checkView(page, info, "chat-plan-decline");
   await card.getByRole("button", { name: "Decline the plan" }).click();
   await expect(card.locator(".card-head")).toContainText("declined");
   await expect(card).toContainText("You said: too big");
-  await expect(log(page)).toContainText("Why: too big");
+  const no = log(page).locator(".msg.you.answer");
+  await expect(no.locator("summary")).toContainText(/You declined plan-\w+: too big/);
+  await no.locator("summary").click();
+  await expect(no.locator("pre")).toHaveText(words);
+  await expect(log(page).locator(".msg.you:not(.answer)").filter({ hasText: "I decline plan" })).toHaveCount(1);
   await expect(card.getByRole("button")).toHaveCount(0);
 });
 

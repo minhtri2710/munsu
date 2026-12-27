@@ -42,6 +42,9 @@ export function PlanCard({ chat, plan, closed }) {
   </section>`;
 }
 
+// Answer is the message munsu sent the agent for his yes or no to plan. It opens to what was sent.
+export const Answer = ({ plan, waiting }) => html`<details class=${"msg you answer" + (waiting ? " waiting" : "")}><summary><${Icon} name="chev" /><span>You ${plan.yes ? "approved" : "declined"} ${plan.name}${plan.why && ": " + plan.why}</span></summary><pre class="wrap" tabindex="0">${plan.said}</pre></details>`;
+
 const SHOWN = 8;
 
 // ResultCard is the result of a run. munsu approves it and never merges it: the card has the command.

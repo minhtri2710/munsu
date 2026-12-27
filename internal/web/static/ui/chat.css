@@ -10,6 +10,8 @@
 @keyframes breathe { 50% { opacity: .35; } }
 .waits { display: grid; gap: 6px; justify-items: end; }
 .msg.you.waiting { opacity: .7; border-style: dashed; }
+.answer > summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; list-style: none; }
+.answer > summary > span { min-width: 0; }
 .new-chat > .column { min-height: 100%; justify-content: center; }
 .new-chat .composer.column { max-width: none; padding: 0; }
 .new-chat .item > span.grow { overflow: hidden; text-overflow: ellipsis; }
@@ -23,6 +25,7 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chats .nav > .muted { flex: none; }
 @media (max-width: 759px), (pointer: coarse) {
   .doing > summary, .chats .nav { min-height: 44px; }
+  .answer > summary { align-items: center; min-height: 44px; }
   .chat-head > .chip { margin-top: 12px; }
   .pick select { min-height: 44px; font-size: 16px; }
 }

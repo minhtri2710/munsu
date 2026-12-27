@@ -7,7 +7,7 @@ import { Talk } from "./conversation.js";
 import { readDraft, writeDraft } from "./drafts.js";
 import { Markdown } from "./markdown.js";
 import { NoProject } from "./shell-dialogs.js";
-import { WorkView, PlanCard, ResultCard, cardsOf } from "./work.js";
+import { Answer, WorkView, PlanCard, ResultCard, cardsOf } from "./work.js";
 import { NEW_CHAT, change, chatURL, is, open, toHub, ws } from "./shell-state.js";
 
 const urlOf = (id, verb) => "/ui/chats/" + encodeURIComponent(id) + "/" + verb;
@@ -75,22 +75,22 @@ function Status({ st, needs, going }) {
     <dl class="kv">${rows.filter(([, v]) => v).map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl></details>`;
 }
 
-const Waits = ({ title, list, children }) => list.length > 0 && html`<div class="waits" role="group" aria-label=${title}><p class="muted">${title}</p>${list.map((t) => html`<div class="msg you waiting"><${Markdown} text=${t} /></div>`)}${children}</div>`;
+const Waits = ({ title, list, yours, children }) => list.length > 0 && html`<div class="waits" role="group" aria-label=${title}><p class="muted">${title}</p>${list.map((t) => yours({ type: "user", text: t }, true) || html`<div class="msg you waiting"><${Markdown} text=${t} /></div>`)}${children}</div>`;
 
-function Now({ st, back }) {
+function Now({ st, back, yours }) {
   const failed = !st.busy && (st.turn === "failed" || st.turn === "cut");
   return html`
     ${st.untrusted && html`<div class="refusal"><p><b>This project's own agent settings are left out</b></p><p>${st.harness} does not trust ${st.project} yet.</p><p><b>Next step: </b>start ${st.harness} once in the project in a terminal and trust it there.</p></div>`}
-    ${st.taken && (st.taken.type === "munsu" ? html`<p class="muted mark-line">${st.taken.text}</p>` : html`<div class="msg you"><${Markdown} text=${st.taken.text} /></div>`)}
+    ${st.taken && (st.taken.type === "munsu" ? html`<p class="muted mark-line">${st.taken.text}</p>` : yours(st.taken) || html`<div class="msg you"><${Markdown} text=${st.taken.text} /></div>`)}
     ${st.text && html`<div class="msg writing"><${Markdown} text=${st.text} /></div>`}
     ${st.dialogs.map((d) => html`<${Ask} key=${d.id} id=${st.id} d=${d} />`)}
     ${failed && html`<div class="refusal" role="alert"><p><b>${st.turn === "cut" ? "The turn was cut off" : "The turn failed"}</b></p><p>${st.err?.why || st.why}</p><p><b>Next step: </b>${st.turn === "cut" ? "send a message, and the agent goes on in the same conversation" : "send your message again, or check the agent's login and model in a terminal"}</p></div>`}
     ${!st.busy && st.turn === "stopped" && html`<p class="muted mark-line">You stopped this turn.</p>`}
     ${st.err && !failed && html`<div class="refusal" role="alert"><p><b>The agent does not run</b></p><p>${st.err.why}</p><p><b>Next step: </b>${st.err.step}</p></div>`}
     ${st.notes.map((n) => html`<p class=${"mark-line " + (n.warn ? "warn" : "muted")}>${n.text}</p>`)}
-    <${Waits} title="Goes in at the agent's next step" list=${st.steer} />
-    <${Waits} title="Waits for this turn to end" list=${st.queued} />
-    <${Waits} title="Never reached the agent" list=${st.left}><div class="card-actions"><${Btn} kind="sm" onClick=${() => back(st.left)}>Put back in the box<//></div><//>`;
+    <${Waits} title="Goes in at the agent's next step" list=${st.steer} yours=${yours} />
+    <${Waits} title="Waits for this turn to end" list=${st.queued} yours=${yours} />
+    <${Waits} title="Never reached the agent" list=${st.left} yours=${yours}><div class="card-actions"><${Btn} kind="sm" onClick=${() => back(st.left)}>Put back in the box<//></div><//>`;
 }
 
 // Chat is one chat: { id, visible }.
@@ -142,6 +142,12 @@ export function Chat({ id, visible }) {
   // toCard brings the first card that waits into view, which may have arisen long ago.
   const view = useRef(null), waits = work?.plans?.some((p) => p.state === "waiting") || work?.results?.some((r) => !r.approved);
   const toCard = () => { const card = view.current.querySelector(".log .card.warn-edge"); card?.scrollIntoView({ block: "center" }); card?.querySelector("button")?.focus({ preventScroll: true }); };
+  // yours draws a message that is, word for word, what munsu sent for an answer it recorded. One that
+  // came before the answer is his own, and what waits has no time yet.
+  const yours = (item, waiting) => {
+    const plan = item.type === "user" && work?.plans.find((p) => p.said === item.text && !(Date.parse(item.at) < Date.parse(p.decided)));
+    return plan && html`<${Answer} plan=${plan} waiting=${waiting} />`;
+  };
   const going = work?.runs?.some((r) => r.state === "running") || ws.tree?.runs?.some((r) => r.chat === id && r.live);
   const menu = (e) => openMenu(e.currentTarget, "Chat actions", [
     { label: "New chat", run: () => open(NEW_CHAT) },
@@ -150,10 +156,10 @@ export function Chat({ id, visible }) {
     <div class="chat-head">${st && html`<${Status} st=${st} needs=${work?.needs || 0} going=${going} />${waits && !st.closed && html`<${Btn} kind="sm" onClick=${toCard}>Show it<//>`}<${Chip}>${st.project}<//>
       <${IconBtn} icon="more" label="Chat actions" aria-haspopup="menu" onClick=${menu} />`}</div>
     <div class="chat-mid">${st && html`<${WorkView} chat=${id} work=${work} />`}<div class="chat-main">
-    <${Talk} id=${"chat " + id} visible=${visible} label="Chat with your lead agent" name="Agent" live=${!!st?.busy} own=${(i) => i.type === "user"}
+    <${Talk} id=${"chat " + id} visible=${visible} label="Chat with your lead agent" name="Agent" live=${!!st?.busy} own=${(i) => i.type === "user"} yours=${yours}
       params=${{ kind: "chat", task: id }} on=${{ live }} over=${() => { setSt(null); setWork(null); }} earlier=${(at) => urlOf(id, "conversation") + "?" + new URLSearchParams({ before: at })}
       cards=${cardsOf(st && work)} draw=${(c) => c.plan ? html`<${PlanCard} chat=${id} plan=${c.plan} closed=${st?.closed} />` : c.result ? html`<${ResultCard} chat=${id} result=${c.result} />` : html`<p class="muted mark-line">${c.text}</p>`} empty=${st && !st.taken && !st.busy && html`<${Empty} title="Nothing said yet"><p>Say what you want done. The agent starts with your first message.</p><//>`}>
-      ${st && html`<${Now} st=${st} back=${back} />`}<//>
+      ${st && html`<${Now} st=${st} back=${back} yours=${yours} />`}<//>
     <div class="composer-wrap">
       ${st?.closed ? html`<div class="column"><div class="blocked"><p>This chat is closed. Its conversation goes on in a terminal with:</p><pre class="wrap" tabindex="0">${st.resume}</pre>
           <div class="card-actions"><${Btn} kind="sm" busy=${busy} onClick=${() => post("reopen")}>Open it here again<//></div></div></div>`
