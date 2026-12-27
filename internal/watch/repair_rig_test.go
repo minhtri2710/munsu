@@ -127,8 +127,8 @@ func (r repairRig) hand(name, sha, result string) {
 	}
 }
 
-// records are what a run leaves a lead, its ids, commits and temp paths blanked: run.yaml, the
-// writer's hand-in answers and the kinds of the lead's notices.
+// records are what a run leaves a lead, its ids, commits and the time it was made blanked: run.yaml,
+// the writer's hand-in answers and the kinds of the lead's notices.
 func (r repairRig) records() string {
 	text := r.read(r.e.Home.FormulaRuns(r.run, "run.yaml")) + "answers " + strings.Join(r.handins(r.task, "soldier-1"), ",") + "\nnotices "
 	var kinds []string
@@ -138,7 +138,8 @@ func (r repairRig) records() string {
 	}
 	slices.Sort(kinds)
 	text += strings.Join(kinds, ",") + "\n"
-	for _, blank := range [][2]string{{`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}`, "UUID"}, {`[0-9a-f]{64}`, "DIGEST"}, {`[0-9a-f]{40}`, "SHA"}, {`[0-9a-f]{32}`, "RUN"}} {
+	for _, blank := range [][2]string{{`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}`, "UUID"}, {`[0-9a-f]{64}`, "DIGEST"}, {`[0-9a-f]{40}`, "SHA"}, {`[0-9a-f]{32}`, "RUN"},
+		{`(?m)^at: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$`, "at: TIME"}} {
 		text = regexp.MustCompile(blank[0]).ReplaceAllString(text, blank[1])
 	}
 	return text

@@ -125,11 +125,12 @@ func (r repairRig) heldFail() {
 	})
 }
 
-// unrepaired is what the run with no repair key left at the base this slice was built on.
+// unrepaired is what the run with no repair key leaves: nothing of a repair.
 const unrepaired = `id: UUID
 formula: rp
 project: p
 digest: DIGEST
+at: TIME
 asked: DIGEST
 lead: lead:%1
 branch: munsu/run-UUID
@@ -463,7 +464,7 @@ func TestRepair(t *testing.T) {
 			}
 		}
 	})
-	// What the same run left before repair existed.
+	// The whole record, so a repair key that leaks into it shows.
 	row("repair unset leaves the run, answers and notices as before", func(t *testing.T) {
 		r := newRepair(t, "", sameEach, nil)
 		testwait.Until(t, time.Minute, 20*time.Millisecond, func() bool {
