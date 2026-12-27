@@ -127,6 +127,7 @@ func newServer(c Config) (*server, http.Handler, error) {
 	data("/ui/runs/{id}", s.runJSON)
 	data("/ui/events", s.events)
 	private.HandleFunc("POST /ui/events/{conn}", s.setChannels)
+	data("/ui/chats/openers", s.chatted(s.openers))
 	data("/ui/chats/{id}/conversation", s.chatted(s.chatConversation))
 	data("/ui/chats/{id}/results/{run}", s.chatted(s.chatResult))
 	private.HandleFunc("POST /ui/chats", s.chatted(s.newChat))

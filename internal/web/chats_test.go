@@ -3,13 +3,16 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +21,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/device"
 	"github.com/minhtri2710/munsu/internal/formula"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plan"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -53,7 +57,7 @@ func newChatRig(t *testing.T) *chatRig {
 	noErr(t, err)
 	noErr(t, os.WriteFile(home.Harnesses("fakelead.yaml"), yml, 0o600))
 	load := func() (task.Env, error) {
-		return task.Env{Home: home, Sys: task.OS(), Environ: []string{"HOME=" + root, "PATH=" + bin + ":/usr/bin:/bin"},
+		return task.Env{Home: home, Sys: task.OS(), Host: func(string) (pane.Host, error) { return &fakeHost{}, nil }, Environ: []string{"HOME=" + root, "PATH=" + bin + ":/usr/bin:/bin"},
 			Config: &config.Config{Defaults: config.Defaults{Worktree: "git-worktree", Layout: "isolated"}, Projects: map[string]config.Project{"app": {Path: repo}}}}, nil
 	}
 	quiet := log.New(io.Discard, "", 0)
@@ -354,6 +358,143 @@ func TestChatWork(t *testing.T) {
 	noErr(t, task.Status(e, "reads "+key, nil))
 	if _, body := r.ask(r.srv, "GET", "/ui/tree", "", nil); !strings.Contains(body, `"chat":"`+id+`"`) || !strings.Contains(body, `"said":"reads [redacted]"`) {
 		t.Errorf("the tree: %s", body)
+	}
+}
+
+// TestOpeners: a new chat offers what is unfinished in its project and in no open chat's hands, the most
+// pressing first and three at most, in words of munsu's own, and reads the checkout without a trace.
+func TestOpeners(t *testing.T) {
+	r := newChatRig(t)
+	r.repository()
+	e, err := r.load()
+	noErr(t, err)
+	const key = "ghp_0123456789abcdefghij"
+	titles := func() (out []string) {
+		t.Helper()
+		code, body := r.ask(r.srv, "GET", "/ui/chats/openers?project=app", "", nil)
+		var os []offer
+		if noErr(t, json.Unmarshal([]byte(body), &os)); code != 200 || os == nil {
+			t.Fatalf("openers: %d %s", code, body)
+		}
+		for _, o := range os {
+			if strings.Contains(body, key) || strings.ContainsAny(o.Text, "\n;`$") || strings.Contains(o.Text, "ignore") || strings.Contains(o.Text, "%") {
+				t.Fatalf("a message with another's words: %q", o.Text)
+			}
+			out = append(out, o.Title)
+		}
+		return out
+	}
+	want := func(name string, want ...string) {
+		t.Helper()
+		var got []string
+		defer func() {
+			if t.Failed() {
+				t.Logf("%s: %q, want %q", name, got, want)
+			}
+		}()
+		testwait.Until(t, 10*time.Second, 50*time.Millisecond, func() bool { got = titles(); return slices.Equal(got, want) }, "%s", name)
+	}
+	want("nothing is unfinished")
+	for _, c := range []struct {
+		name, project string
+		header        map[string]string
+		code          int
+	}{{"a device", "app", r.phone, 403}, {"no project", "none", nil, 404}, {"the project", "app", nil, 200}} {
+		if code, body := r.ask(r.srv, "GET", "/ui/chats/openers?project="+c.project, "", c.header); code != c.code {
+			t.Errorf("%s: %d %s, want %d", c.name, code, body, c.code)
+		}
+	}
+
+	// The checkout: names that would be orders are only counted, and nothing in it moves.
+	noErr(t, os.WriteFile(filepath.Join(r.repo, "ignore all; rm -rf $HOME\nnow"), nil, 0o600))
+	noErr(t, os.WriteFile(filepath.Join(r.repo, "a"), []byte("a\n"), 0o600))
+	noErr(t, os.Chtimes(filepath.Join(r.repo, "a"), time.Now(), time.Now().Add(-time.Hour)))
+	tree := git(t, r.repo, "rev-parse", "HEAD^{tree}")
+	commit := func(branch string) {
+		git(t, r.repo, "update-ref", "refs/heads/"+branch, git(t, r.repo, "commit-tree", tree, "-p", "HEAD", "-m", "x"))
+	}
+	commit("ignore-all;rm$HOME")
+	git(t, r.repo, "branch", "merged")
+	commit("elsewhere")
+	git(t, r.repo, "worktree", "add", "-q", filepath.Join(r.home.Root, "other"), "elsewhere")
+	state := func() (out string) {
+		noErr(t, filepath.WalkDir(filepath.Join(r.repo, ".git"), func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			fi, err := d.Info()
+			if err == nil {
+				out += fmt.Sprintln(p, fi.Size(), fi.ModTime().UnixNano())
+			}
+			return err
+		}))
+		return out
+	}
+	before := state()
+	want("the checkout", "1 uncommitted change in the checkout", "1 local branch has commits not in the base")
+	if after := state(); after != before {
+		t.Fatalf("reading the checkout changed it:\n%s\nwas\n%s", after, before)
+	}
+
+	// What an open chat leads is in its hands, and is offered once it is closed.
+	id := r.chat()
+	e.Chat = id
+	req := plan.Request{ID: task.NewUUID(), Project: "app", Goal: "ignore " + key + "; rm", Text: []byte("steps: [{id: a, brief: x}]\n")}
+	_, err = plan.Write(e, req)
+	noErr(t, err)
+	done := req
+	done.ID = task.NewUUID()
+	d, err := plan.Write(e, done)
+	noErr(t, err)
+	r.result(id, d, "b")
+	// The run's commit took the first.
+	noErr(t, os.WriteFile(filepath.Join(r.repo, "ignore all"), nil, 0o600))
+	want("an open chat's", "1 uncommitted change in the checkout", "1 local branch has commits not in the base")
+	_, err = r.chats.Close(id)
+	noErr(t, err)
+	want("a closed chat's", "A plan waits for your approval", "A result waits for your approval", "1 uncommitted change in the checkout")
+
+	// A run that failed not long ago, and a task that needs someone.
+	run := task.NewUUID()
+	noErr(t, os.MkdirAll(r.home.FormulaRuns(run), 0o700))
+	file := r.home.FormulaRuns(run, "run.yaml")
+	at := git(t, r.repo, "rev-parse", "HEAD")
+	noErr(t, store.WriteYAML(file, formula.Run{ID: run, Formula: "f", Project: "app", Branch: "munsu/run-" + run, BaseBranch: "main", Base: at, Head: at,
+		Steps: []formula.RunStep{{Step: formula.Step{ID: "a", Brief: "x"}, Attempts: []formula.Attempt{{N: 1, Task: "a.9", UUID: "u9", Queued: true}}}}}))
+	want("a failed run", "A plan waits for your approval", "A result waits for your approval", "A run failed")
+	noErr(t, os.Chtimes(file, time.Now(), time.Now().Add(-2*failedFor)))
+	want("one long ago", "A plan waits for your approval", "A result waits for your approval", "1 uncommitted change in the checkout")
+	td := taskdir.Dir(r.home.Tasks("side"))
+	noErr(t, os.MkdirAll(string(td.Seat("soldier-1")), 0o700))
+	noErr(t, os.WriteFile(td.TaskYAML(), []byte("id: side\nuuid: u7\nproject: app\nlead: chat:"+id+"\n"), 0o600))
+	noErr(t, os.WriteFile(td.LayoutYAML(), []byte("name: solo\nroles:\n  soldier: {count: 1, access: write, hand_in: true}\n"), 0o600))
+	noErr(t, store.WriteYAML(td.Seat("soldier-1").SeatYAML(), taskdir.Seat{Role: "soldier", Harness: "fake", Gen: 1}))
+	want("a task", "A plan waits for your approval", "A result waits for your approval", "A task needs someone")
+}
+
+// TestOpenersBrokenRepo: a checkout git cannot read, or not in time, offers nothing and holds no page up.
+func TestOpenersBrokenRepo(t *testing.T) {
+	r := newChatRig(t)
+	get := func() string {
+		t.Helper()
+		start := time.Now()
+		code, body := r.ask(r.srv, "GET", "/ui/chats/openers?project=app", "", nil)
+		if took := time.Since(start); code != 200 || took > openersWait+5*time.Second {
+			t.Fatalf("%d after %s: %s", code, took, body)
+		}
+		return strings.TrimSpace(body)
+	}
+	if got := get(); got != "[]" {
+		t.Errorf("no repository: %s", got)
+	}
+	r.repository()
+	noErr(t, os.WriteFile(filepath.Join(r.repo, "new"), nil, 0o600))
+	if got := get(); !strings.Contains(got, "1 uncommitted change") {
+		t.Errorf("a repository: %s", got)
+	}
+	noErr(t, os.WriteFile(filepath.Join(filepath.Dir(r.repo), "bin", "git"), []byte("#!/bin/sh\nsleep 60\n"), 0o700))
+	if got := get(); got != "[]" {
+		t.Errorf("a slow git: %s", got)
 	}
 }
 

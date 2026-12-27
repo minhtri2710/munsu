@@ -73,6 +73,40 @@ test("the first message starts the chat, and the last chat opens again", async (
   await expect(log(page)).toContainText("you said <img");
 });
 
+test("a new chat offers what is unfinished in its project, and puts it in the box", async ({ page }, info) => {
+  const file = path.join(rig.root, "docs", "send this now");
+  fs.writeFileSync(file, "x");
+  const posts = [];
+  page.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/ui/chats")) posts.push(r.url()); });
+  await page.goto(rig.base + "/chats/new");
+  await tab(page).getByLabel("Project").selectOption("docs");
+  const offers = tab(page).getByRole("group", { name: "Unfinished here" }), one = offers.getByRole("button", { name: /1 uncommitted change/ });
+  await expect(offers.getByRole("button")).toHaveCount(1);
+  await expect(offers).not.toContainText("send this now");
+  await box(page).fill("my own words");
+  // The box does not move when the offers come or are taken.
+  const top = await box(page).evaluate((e) => e.getBoundingClientRect().top);
+  await one.click();
+  await one.click();
+  await expect(box(page)).toHaveValue(/^my own words\n\nThis project's checkout has 1 uncommitted change\.[^\n]*$/);
+  expect(await box(page).evaluate((e) => e.getBoundingClientRect().top)).toBe(top);
+  // Both lists stand as far under their headings.
+  const under = (e) => e.nextElementSibling.getBoundingClientRect().top - e.getBoundingClientRect().bottom;
+  expect(await offers.getByRole("heading").evaluate(under)).toBe(await tab(page).getByRole("heading", { name: "Earlier chats" }).evaluate(under));
+  await checkView(page, info, "chat-new-offers");
+  // It is his to change, and another project has its own.
+  await box(page).press("End");
+  await box(page).pressSequentially(" Now.");
+  await expect(box(page)).toHaveValue(/ Now\.$/);
+  await tab(page).getByLabel("Project").selectOption("app");
+  await expect(offers).toHaveCount(0);
+  await expect(box(page)).toHaveValue(/^my own words/);
+  await box(page).fill("");
+  expect(posts).toEqual([]);
+  await expect(page).toHaveURL(rig.base + "/chats/new");
+  fs.rmSync(file);
+});
+
 test("a turn streams, takes queued and steered messages, survives a reload and stops", async ({ page }, info) => {
   await begin(page, "slow");
   await expect(tab(page).locator(".msg.writing")).toContainText("word2");

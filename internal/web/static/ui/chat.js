@@ -158,11 +158,23 @@ export function Chat({ id, visible }) {
     </div></div></div></div>`;
 }
 
+// Openers offers first messages for what is unfinished in project. One is put in the box, never sent.
+function Openers({ project, put }) {
+  const [list, setList] = useState([]);
+  useEffect(() => {
+    const stop = new AbortController();
+    api("/ui/chats/openers?" + new URLSearchParams({ project }), { signal: stop.signal }).then((res) => { if (!stop.signal.aborted && res.ok) setList(res.data); });
+    return () => stop.abort();
+  }, []);
+  return list.length > 0 && html`<div class="openers" role="group" aria-labelledby="openers"><h2 id="openers">Unfinished here</h2>${list.map((o) => html`<button type="button" class="item" key=${o.title} onClick=${() => put(o.text)}>
+    <span class="grow"><b>${o.title}</b>${o.about && html`<span class="muted">${o.about}</span>`}</span><span class="muted">Put in the box</span></button>`)}</div>`;
+}
+
 // NewChat is the first screen: where to work, and the first message.
 export function NewChat({ go }) {
   const list = ws.chats, projects = ws.tree?.projects || [], harnesses = list?.harnesses || [], had = store.get("chat", {});
   const [text, set] = useState(() => readDraft(principal, "new", "chat")), [project, setProject] = useState(had.project), [harness, setHarness] = useState(had.harness);
-  const [busy, setBusy] = useState(false), [said, say] = useState(null);
+  const [busy, setBusy] = useState(false), [said, say] = useState(null), page = useRef(null);
   if (!ws.tree || !list) return html`<div class="body"><div class="column"><p class="muted" role="status">Loading…</p></div></div>`;
   if (list.refused) return html`<${Empty} title=${list.refused.why}><p>${list.refused.step}</p><div class="actions"><${Btn} kind="sm" onClick=${() => is("phone") ? toHub() : open("/tasks")}>Open the tasks<//></div><//>`;
   if (ws.tree.error) return html`<${Empty} title=${ws.tree.error}><p>munsu doctor names what is wrong.</p><//>`;
@@ -170,6 +182,11 @@ export function NewChat({ go }) {
   if (!harnesses.length) return html`<${Empty} title="No harness here can hold a chat"><p>See the harnesses munsu knows with <code>munsu check</code>.</p><//>`;
   const at = projects.includes(project) ? project : projects[0], by = harnesses.includes(harness) ? harness : harnesses[0];
   const type = (v) => { set(v); writeDraft(principal, "new", "chat", v); };
+  // What he wrote stays above it, and the same one is not put twice.
+  const put = (o) => {
+    if (!text.includes(o)) type(text.trim() ? text.trimEnd() + "\n\n" + o : o);
+    if (!is("touch")) page.current.querySelector("textarea").focus();
+  };
   const send = async () => {
     if (busy || !text.trim()) return;
     setBusy(true);
@@ -189,7 +206,7 @@ export function NewChat({ go }) {
     go(chatURL(id));
   };
   const recent = list.chats.slice(0, 20);
-  return html`<div class="body new-chat"><div class="column">
+  return html`<div class="body new-chat" ref=${page}><div class="column">
     <h2 class="big">What should your lead agent do?</h2>
     <p class="muted">It is your own agent, as you run it in a terminal, with all your rights on this machine. It starts tasks and plans for you, and they show here and in the terminal alike.</p>
     <${Box} label="First message to your lead agent" placeholder="Describe the work, or ask what is going on…" text=${text} set=${type} send=${send} busy=${busy} focus>
@@ -197,6 +214,7 @@ export function NewChat({ go }) {
       ${harnesses.length > 1 && html`<label class="pick"><span class="sr">Harness</span><select value=${by} onChange=${(e) => setHarness(e.target.value)}>${harnesses.map((h) => html`<option value=${h}>${h}</option>`)}</select></label>`}
       <span class="spacer"></span>${busy && html`<span class="muted" role="status">Starting the agent…</span>`}<//>
     <${Outcome} data=${said} />
+    <${Openers} key=${at} project=${at} put=${put} />
     ${recent.length > 0 && html`<h2>Earlier chats</h2><div class="list">${recent.map((c) => html`<button type="button" class="item" key=${c.id} onClick=${() => open(chatURL(c.id))}><${Mark} kind=${c.harness} state=${markOf(c)} />
       <span class="grow"><b>${chatName(c)}</b></span><${Chip}>${c.project}<//><span class="muted">${saysOf(c)}</span></button>`)}</div>`}
   </div></div>`;

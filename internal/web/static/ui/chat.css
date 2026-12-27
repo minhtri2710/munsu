@@ -13,7 +13,12 @@
 .msg.you.waiting { opacity: .7; border-style: dashed; }
 .answer > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; }
 .answer > summary > span { min-width: 0; }
-.new-chat > .column { min-height: 100%; justify-content: center; }
+/* The box stands where it is, whatever comes under it later. */
+.new-chat > .column { padding-top: min(12vh, 110px); }
+.openers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.openers h2 { margin-bottom: 10px; }
+.openers .grow > * { display: block; overflow: hidden; text-overflow: ellipsis; }
+.openers .item > .muted { flex: none; }
 .new-chat .composer.column { max-width: none; padding: 0; }
 .new-chat .item > span.grow { overflow: hidden; text-overflow: ellipsis; }
 pre.copy { padding: 10px 12px; border-radius: 12px; background: var(--canvas); border: 1px solid var(--line); }
