@@ -61,8 +61,9 @@ test("the first message starts the chat, and the last chat opens again", async (
   await page.goto(rig.base + "/");
   await expect(log(page)).toContainText("you said second chat");
   await page.goto(rig.base + "/chats/new");
-  const wide = await tab(page).locator(".new-chat .item").evaluateAll((rows) => rows.map((e) => e.getBoundingClientRect().right - innerWidth));
-  expect(wide.length).toBeGreaterThan(1);
+  const earlier = tab(page).locator(".new-chat .item");
+  await expect(earlier).toHaveCount(2);
+  const wide = await earlier.evaluateAll((rows) => rows.map((e) => e.getBoundingClientRect().right - innerWidth));
   expect(Math.max(...wide), "an earlier chat runs off the screen").toBeLessThanOrEqual(0);
   await page.goto(rig.base + "/");
   await expect(log(page)).toContainText("you said second chat");
