@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -31,6 +32,8 @@ type Run struct {
 	Project string `yaml:"project" json:"project"`
 	// Digest is of the definition the run was made from, which a replay of its ID must name.
 	Digest string `yaml:"digest" json:"digest"`
+	// At is when it was made.
+	At time.Time `yaml:"at,omitempty" json:"-"`
 	// Asked is of the project, harness and variables a formula was run with, "" for a plan, which
 	// is one run whoever asks. A replay must name the same.
 	Asked string `yaml:"asked,omitempty" json:"-"`
@@ -237,7 +240,7 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 	if p, ok := e.Config.Projects[opts.Project]; !ok || p.Path == "" {
 		return nil, fmt.Errorf("no project %q in config.yaml; pass --project with a project munsu init recorded", opts.Project)
 	}
-	r := &Run{ID: id, Formula: name, Project: opts.Project, Digest: d.Digest}
+	r := &Run{ID: id, Formula: name, Project: opts.Project, Digest: d.Digest, At: time.Now().UTC()}
 	if d.Plan == nil {
 		r.Asked = asked
 	}

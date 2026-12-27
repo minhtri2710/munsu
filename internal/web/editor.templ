@@ -28,7 +28,7 @@ templ editorForm(v editorView) {
 					@outcomeBlock(*v.Result)
 				}
 			</div>
-			<section class="panel">
+			<section class="panel" data-about>
 				<div class="form">
 					if v.Opened == "" {
 						<label class="wide">
@@ -37,7 +37,7 @@ templ editorForm(v editorView) {
 						</label>
 					} else {
 						<input type="hidden" name="formula" value={ v.Def.Name }/>
-						<p class="wide"><span class="task-id">{ v.Def.Name }</span></p>
+						<p class="wide" data-title><span class="task-id">{ v.Def.Name }</span></p>
 					}
 				</div>
 				if v.NameError != "" {

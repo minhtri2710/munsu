@@ -195,7 +195,7 @@ templ workflowState(v workflowView) {
 	<section id="workflow-state" class="board" hx-get={ "/workflows/" + v.ID } hx-trigger="every 5s" hx-swap="outerHTML" data-sig={ workflowSig(v) }>
 		<div class="panel">
 			<div class="task-main">
-				<span class="task-id">{ cmpOr(v.Formula, v.ID) }</span>
+				<span class="task-id" data-title>{ cmpOr(v.Formula, v.ID) }</span>
 				<span class={ "pill", "pill-" + v.Tone } data-run-state={ v.State }>
 					if v.awaiting() > 0 {
 						awaiting you
@@ -214,11 +214,15 @@ templ workflowState(v workflowView) {
 					</span>
 				}
 			</div>
-			<dl class="task-meta">
-				<div><dt>run</dt><dd class="mono">{ v.ID }</dd></div>
+			<dl class="task-meta" data-facts>
+				if v.Goal == "" {
+					<div><dt>run</dt><dd class="mono">{ v.ID }</dd></div>
+				}
 				<div><dt>project</dt><dd>{ v.Project }</dd></div>
 				<div><dt>steps</dt><dd>{ strconv.Itoa(len(v.Steps)) }</dd></div>
-				<div><dt>branch</dt><dd class="mono">{ v.Branch }</dd></div>
+				if v.Branch != "" {
+					<div><dt>branch</dt><dd class="mono">{ v.Branch }</dd></div>
+				}
 				if v.Head != "" {
 					<div><dt>at</dt><dd class="mono" title={ v.Head } data-head>{ short(v.Head) }</dd></div>
 				}
@@ -226,13 +230,17 @@ templ workflowState(v workflowView) {
 			if v.Note != "" {
 				<p class="note warn">{ v.Note }</p>
 			}
+			if v.Goal != "" {
+				<p class="msg-text" data-goal>{ v.Goal }</p>
+				<p class="note" data-plan>To change this plan, ask the agent. Its new version needs your approval again.</p>
+			}
 			for _, n := range v.Needs {
 				<p class="note warn" data-need={ n.Step }><strong>{ n.Step }</strong> <a class="link" href={ templ.SafeURL(n.Href) }>{ n.Text }</a></p>
 			}
 		</div>
 		if v.Result {
 			@runResult(v)
-		} else {
+		} else if v.Goal == "" {
 			<section class="panel" aria-labelledby="decide-h">
 				<h2 id="decide-h">Awaiting your decision <span class="muted">{ strconv.Itoa(len(v.Decisions)) }</span></h2>
 				if len(v.Decisions) == 0 {
@@ -315,6 +323,12 @@ templ workflowState(v workflowView) {
 								<div><dt>run branch</dt><dd data-merge>{ s.Merge } <span class="mono" title={ s.MergeSha }>{ short(s.MergeSha) }</span></dd></div>
 							}
 						</dl>
+						if s.Brief != "" {
+							<details class="brief">
+								<summary>Brief of { s.ID }</summary>
+								<pre class="msg-text" tabindex="0">{ s.Brief }</pre>
+							</details>
+						}
 						if s.Dropped != "" {
 							<p class="note" data-dropped>{ s.Dropped }</p>
 						}

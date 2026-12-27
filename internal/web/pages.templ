@@ -791,8 +791,11 @@ templ errorPage(title, msg string) {
 	}
 }
 
+// notFound titles the page of what is not there, by which the canvas of a chat tells it.
+const notFound = "Not found"
+
 templ notFoundPage() {
-	@shell("Not found") {
+	@shell(notFound) {
 		<div class="empty">
 			<p class="empty-title">Nothing here</p>
 			<p><a class="link" href="/tasks">Back to tasks</a></p>

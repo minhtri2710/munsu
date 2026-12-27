@@ -32,6 +32,7 @@ const ICONS = {
   clip: 'M11.5 6.5 7 11a1.8 1.8 0 0 1-2.600-2.600l5-5a2.800 2.800 0 0 1 4 4l-5.200 5.200a4 4 0 0 1-5.600-5.600L7 2.600',
   send: 'M8 13V3M4 7l4-4 4 4',
   stop: 'M5 5h6v6H5z',
+  grow: 'M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9',
   branch: 'M5 2.5v11M5 10c4 0 6-1.5 6-4.5M11 2.5v3',
 };
 
@@ -129,7 +130,7 @@ export function toast(text) {
 }
 
 // openMenu opens a menu at el. An item is { label, run, why, checked, count }, why disabling it and
-// saying so, or null for a rule. at, a pointer event, opens it there instead.
+// saying so, { head } for a title over those that follow, or null for a rule. at, a pointer event, opens it there instead.
 export function openMenu(el, label, items, at) {
   over.menu = { el, label, items, at: at && { x: at.clientX, y: at.clientY } };
   over.draw();
@@ -194,7 +195,7 @@ function Menu({ menu }) {
     e.stopPropagation();
   };
   return html`<div id="menu" role="menu" popover="manual" aria-label=${menu.label} ref=${ref} onKeyDown=${keys}>
-    ${menu.items.map((it) => it ? html`<button type="button" role=${it.checked === undefined ? "menuitem" : "menuitemradio"} aria-checked=${it.checked === undefined ? null : String(it.checked)} tabindex="-1" disabled=${!!it.why}
+    ${menu.items.map((it) => it?.head ? html`<p class="side-label" role="presentation">${it.head}</p>` : it ? html`<button type="button" role=${it.checked === undefined ? "menuitem" : "menuitemradio"} aria-checked=${it.checked === undefined ? null : String(it.checked)} tabindex="-1" disabled=${!!it.why}
       onClick=${() => { close(); it.run(); }}><span>${it.label}</span>${it.why ? html`<small>${it.why}</small>` : it.checked ? html`<${Icon} name="check" />` : it.count ? html`<span class="count">${it.count}</span>` : null}</button>` : html`<hr />`)}
   </div>`;
 }

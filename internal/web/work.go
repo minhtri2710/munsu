@@ -86,6 +86,8 @@ type chatRun struct {
 	State string      `json:"state"`
 	Tone  string      `json:"tone"`
 	Steps []boardStep `json:"steps"`
+	// At is when it was proposed or, a run, started.
+	At time.Time `json:"at"`
 }
 
 // The parts of the board, from top to bottom.
@@ -130,7 +132,7 @@ func (s *server) readWork(e task.Env, v boardView, c task.Chat) chatWork {
 		card := planOf(p, st)
 		w.Plans = append(w.Plans, card)
 		if st == plan.Waiting || st == plan.Approved {
-			w.Runs = append(w.Runs, chatRun{ID: p.Plan.Plan.ID, Plan: p.Digest, Name: card.Goal, State: st, Steps: placed(p.Plan.Steps, func(int) boardStep {
+			w.Runs = append(w.Runs, chatRun{ID: p.Plan.Plan.ID, Plan: p.Digest, At: p.At, Name: card.Goal, State: st, Steps: placed(p.Plan.Steps, func(int) boardStep {
 				return boardStep{Part: partNext, State: notStarted}
 			})})
 		}
@@ -199,7 +201,7 @@ func planOf(p plan.Proposal, state string) planCard {
 // whether something of it waits on the Human.
 func chatRunOf(run *formula.Run, goal string) (r chatRun, waits bool) {
 	v := workflowOf(run, "")
-	r = chatRun{ID: v.ID, Name: goal, State: v.State, Tone: v.Tone}
+	r = chatRun{ID: v.ID, At: run.At, Name: goal, State: v.State, Tone: v.Tone}
 	if goal == "" {
 		r.Name = oneLine(v.Formula)
 	}

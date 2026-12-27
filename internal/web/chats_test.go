@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -288,6 +289,10 @@ func TestChatWork(t *testing.T) {
 	if want := `"runs":[{"id":"` + now.Plan.ID + `","plan":"` + now.Digest + `","name":"ship it","state":"waiting","tone":"","steps":[{"id":"a","kind":"task","part":"next","state":"not started"`; !strings.Contains(ev.data, want) || strings.Contains(ev.data, `"plan":"`+old.Digest) {
 		t.Fatalf("the board: %s, want %s", ev.data, want)
 	}
+	// The canvas shows it where its run will be, with nothing on the page that changes it.
+	if code, body := r.ask(r.srv, "GET", "/workflows/"+now.Plan.ID, "", nil); code != 200 || !strings.Contains(body, `data-box="b"`) || !strings.Contains(body, "not started") || !strings.Contains(body, "ship it") || strings.Contains(body, "<form") {
+		t.Fatalf("the plan's page: %d %s", code, body)
+	}
 	answer := func(digest, rest string) string { return `{"digest":"` + digest + `",` + rest + `}` }
 	for _, c := range []struct {
 		name, body string
@@ -346,6 +351,32 @@ func TestChatWork(t *testing.T) {
 	}
 	if tip := git(t, r.repo, "rev-parse", "main"); tip != base {
 		t.Fatalf("munsu moved main to %s", tip)
+	}
+
+	// An edit in the browser's editor makes another plan of an approved one: the yes was for the old.
+	later := write("ship later", "", "")
+	yes := answer(later.Digest, `"yes":true`)
+	if code, body := r.ask(r.srv, "POST", at+"/plan", yes, nil); code != 200 {
+		t.Fatalf("a yes: %d %s", code, body)
+	}
+	nextEvent(t, in, `"work"`, `"name":"ship later","state":"approved"`)
+	later.Steps[0].Brief = "something else"
+	_, err = formula.Save(r.home, later, later.Digest, false)
+	noErr(t, err)
+	if ev := nextEvent(t, in, `"work"`, `"digest":"`+later.Digest+`"`, `"state":"replaced"`); strings.Contains(ev.data, `"state":"approved"`) {
+		t.Fatalf("an edited plan is still approved: %s", ev.data)
+	}
+	if _, err := formula.Instantiate(e, later.Name, nil, formula.RunOptions{StartOpts: task.StartOpts{Project: "app"}, Digest: later.Digest}); !errors.Is(err, formula.ErrChanged) {
+		t.Fatalf("the approved digest runs an edited plan: %v", err)
+	}
+	// Plans are no workflows to choose.
+	if code, body := r.ask(r.srv, "GET", "/ui/workflows", "", nil); code != 200 || strings.TrimSpace(body) != "[]" {
+		t.Fatalf("the workflows: %d %s", code, body)
+	}
+	_, err = formula.Save(r.home, formula.Definition{Name: "notes", Steps: []formula.Step{{ID: "a", Brief: "x"}}}, "", false)
+	noErr(t, err)
+	if _, body := r.ask(r.srv, "GET", "/ui/workflows", "", nil); strings.TrimSpace(body) != `["notes"]` {
+		t.Fatalf("the workflows: %s", body)
 	}
 
 	// A task of no run is the chat's too, with what its agent reported.

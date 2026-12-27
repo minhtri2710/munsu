@@ -84,10 +84,11 @@ function Queued({ run }) {
 // Tab is one tab's body. It stays as long as the tab does, hidden while another is active.
 function Tab({ tab, style, visible, focused, on, phone }) {
   const x = L.parse(tab.path), { run, error } = useRun(x.task || "", x.uuid || "");
+  const onDirty = (d) => { if (d) ws.dirty.add(tab.id); else ws.dirty.delete(tab.id); };
   const page = () => html`<${Page} path=${tab.path} was=${tab.was} visible=${visible} beat=${ws.tree} run=${x.task && !x.uuid && liveRun(x.task)?.uuid || ""} open=${open} go=${(p) => go(tab, p)} moved=${(p) => moved(tab, p)}
-    onTitle=${(t) => { if (tab.title !== t) change(() => { tab.title = t; }); }} onDirty=${(d) => { if (d) ws.dirty.add(tab.id); else ws.dirty.delete(tab.id); }} />`;
+    onTitle=${(t) => { if (tab.title !== t) change(() => { tab.title = t; }); }} onDirty=${onDirty} />`;
   const body = () => {
-    if (x.kind === "chat" && x.page !== NEW_CHAT) return html`<${Chat} key=${x.chat} id=${x.chat} visible=${visible} />`;
+    if (x.kind === "chat" && x.page !== NEW_CHAT) return html`<${Chat} key=${x.chat} id=${x.chat} visible=${visible} onDirty=${onDirty} />`;
     if (x.kind === "chat" || x.page === "/") return html`<${NewChat} go=${(p) => go(tab, p)} />`;
     if (x.kind === "page") return x.page === "/settings" ? html`<${Settings} />` : page();
     if (x.kind === "task") return run?.queued ? html`<${Queued} run=${run} />` : page();

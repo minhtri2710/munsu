@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"slices"
@@ -192,7 +193,7 @@ func write(e task.Env, r Request) (formula.Definition, error) {
 		if !formula.ValidRunID(r.ID) || len(r.ID) < 8 {
 			return none, fmt.Errorf("plan write has id %q, which is no run ID", r.ID)
 		}
-		d.Name = "plan-" + strings.ToLower(strings.ReplaceAll(r.ID, "-", ""))[:8]
+		d.Name = nameOf(r.ID)
 		if err := room(e, r.Project, d.Name); err != nil {
 			return none, err
 		}
@@ -217,6 +218,26 @@ func write(e task.Env, r Request) (formula.Definition, error) {
 	}
 	d.Digest = digest
 	return d, nil
+}
+
+// nameOf is the name of a new plan whose run is id.
+func nameOf(id string) string {
+	return "plan-" + strings.ToLower(strings.ReplaceAll(id, "-", ""))[:8]
+}
+
+// Of is the plan whose only run is id, as its file holds it now, and fs.ErrNotExist when there is none.
+func Of(h store.Home, id string) (formula.Definition, error) {
+	if !formula.ValidRunID(id) || len(id) < 8 {
+		return formula.Definition{}, fs.ErrNotExist
+	}
+	if _, err := os.Lstat(h.Formulas(nameOf(id) + ".yaml")); err != nil {
+		return formula.Definition{}, err
+	}
+	d, err := formula.Load(h, nameOf(id))
+	if err == nil && (d.Plan == nil || d.Plan.ID != id) {
+		err = fs.ErrNotExist
+	}
+	return d, err
 }
 
 func same(a, b formula.Definition) bool {

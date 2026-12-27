@@ -82,7 +82,7 @@ func (s *server) editWorkflow(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	d, invalid, err := formula.Open(e.Home, name)
 	if err != nil {
-		s.render(w, r, http.StatusNotFound, errorPage(editorTitle, "This workflow cannot be edited here; fix the file in a text editor. "+err.Error()))
+		s.render(w, r, http.StatusNotFound, errorPage(unopened(e.Home, name, editorTitle), "This workflow cannot be edited here; fix the file in a text editor. "+err.Error()))
 		return
 	}
 	// Text that is not UTF-8, which !!binary can hold, would not survive the page.

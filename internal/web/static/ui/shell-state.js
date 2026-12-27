@@ -204,7 +204,7 @@ export function toHub() {
   change();
 }
 
-const leaving = () => ask({ title: "Leave unsaved changes?", text: "The workflow you are editing has changes that are not saved. They are lost when its tab goes.", ok: "Leave them", danger: true });
+export const leaving = () => ask({ title: "Leave unsaved changes?", text: "The workflow you are editing has changes that are not saved. They are lost when you leave it.", ok: "Leave them", danger: true });
 
 // go changes the address of one tab; moved says that its content changed it already.
 export async function go(tab, path) {

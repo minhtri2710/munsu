@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,8 +17,10 @@ import (
 	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/plan"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
@@ -38,8 +41,10 @@ type workflowRow struct {
 
 type workflowView struct {
 	ID, Formula, Project, State, Tone, Note string
-	Steps                                   []stepView
-	Decisions                               []decisionForm
+	// Goal is that of a plan with no run yet, whose steps v then has.
+	Goal      string
+	Steps     []stepView
+	Decisions []decisionForm
 	// Branch and Head are of what munsu merged of the run, and Failed the steps that fail it.
 	Branch, Head string
 	Failed       []string
@@ -65,6 +70,7 @@ type stepView struct {
 	ID, Kind, State, Outcome, Tone string
 	// Shown is State in words: an approval step with a decision open awaits you.
 	Shown              string
+	Brief              string // of a plan's step
 	Needs, When, Of    string
 	Task, TaskHref     string
 	Attempt, Revision  string
@@ -140,27 +146,9 @@ func (s *server) workflows(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := workflowsView{Total: total}
-	names, err := formula.List(e.Home)
-	if err != nil {
+	if v.Formulas, v.Plans, err = formulasOf(e); err != nil {
 		s.render(w, r, 500, errorPage("Workflows", "The formulas could not be listed."))
 		return
-	}
-	for _, name := range names {
-		row := formulaRow{Name: name}
-		d, invalid, err := formula.Open(e.Home, name)
-		row.Edit = err == nil
-		if err := cmp.Or(err, invalid); err != nil {
-			row.Err = err.Error()
-		}
-		if d.Plan != nil {
-			row.Goal = task.Quote(oneLine(d.Plan.Goal))
-			if errors.Is(d.Ran(e.Home), formula.ErrPlanRan) {
-				row.Run = d.Plan.ID
-			}
-			v.Plans = append(v.Plans, row)
-			continue
-		}
-		v.Formulas = append(v.Formulas, row)
 	}
 	for _, l := range runs {
 		row := workflowRow{ID: l.ID}
@@ -181,7 +169,49 @@ func (s *server) workflows(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, workflowsPage(v))
 }
 
-// workflow is one run: its step graph and states, and the decisions it awaits.
+// formulasOf is the home's formulas, and its plans apart.
+func formulasOf(e task.Env) (formulas, plans []formulaRow, err error) {
+	names, err := formula.List(e.Home)
+	for _, name := range names {
+		row := formulaRow{Name: name}
+		d, invalid, err := formula.Open(e.Home, name)
+		row.Edit = err == nil
+		if err := cmp.Or(err, invalid); err != nil {
+			row.Err = err.Error()
+		}
+		if d.Plan != nil {
+			row.Goal = task.Quote(oneLine(d.Plan.Goal))
+			if errors.Is(d.Ran(e.Home), formula.ErrPlanRan) {
+				row.Run = d.Plan.ID
+			}
+			plans = append(plans, row)
+			continue
+		}
+		formulas = append(formulas, row)
+	}
+	return formulas, plans, err
+}
+
+// workflowNames is GET /ui/workflows: the names of the workflows the editor opens.
+func (s *server) workflowNames(w http.ResponseWriter, r *http.Request) {
+	e, _ := s.readEnv(r)
+	formulas, _, err := formulasOf(e)
+	if err != nil {
+		s.cfg.Log.Printf("web: list formulas: %v", err)
+		writeJSON(w, http.StatusInternalServerError, notice{"the workflows could not be listed", "see the munsu serve logs"})
+		return
+	}
+	names := []string{}
+	for _, f := range formulas {
+		if f.Edit {
+			names = append(names, f.Name)
+		}
+	}
+	writeJSON(w, http.StatusOK, names)
+}
+
+// workflow is one run: its step graph and states, and the decisions it awaits. A plan with no run yet
+// has the address its run will have.
 func (s *server) workflow(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !formula.ValidRunID(id) {
@@ -189,7 +219,21 @@ func (s *server) workflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e, note := s.readEnv(r)
+	show := func(v workflowView) {
+		if r.Header.Get("HX-Request") != "" {
+			s.render(w, r, http.StatusOK, workflowState(v))
+			return
+		}
+		s.render(w, r, http.StatusOK, workflowPage(v))
+	}
 	run, err := formula.ReadRun(e, id)
+	if errors.Is(err, fs.ErrNotExist) {
+		var d formula.Definition
+		if d, err = plan.Of(e.Home, id); err == nil {
+			show(planView(d))
+			return
+		}
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		s.render(w, r, http.StatusNotFound, notFoundPage())
 		return
@@ -211,12 +255,27 @@ func (s *server) workflow(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Merge, v.After = m.Command, task.Quote(m.After)
 	}
-	v.draw(run)
-	if r.Header.Get("HX-Request") != "" {
-		s.render(w, r, http.StatusOK, workflowState(v))
-		return
+	defs := make([]formula.Step, len(run.Steps))
+	for i, s := range run.Steps {
+		defs[i] = s.Step
 	}
-	s.render(w, r, http.StatusOK, workflowPage(v))
+	v.draw(defs)
+	show(v)
+}
+
+// planView is plan d as the page of its run shows it before there is one.
+func planView(d formula.Definition) workflowView {
+	run := formula.Run{ID: d.Plan.ID, Formula: d.Name, Project: d.Plan.Project}
+	for _, s := range d.Steps {
+		run.Steps = append(run.Steps, formula.RunStep{Step: s, State: formula.StateWaiting})
+	}
+	v := workflowOf(&run, "")
+	v.Goal, v.State, v.Tone = task.Quote(d.Plan.Goal), notStarted, "quiet"
+	for i := range v.Steps {
+		v.Steps[i].Shown, v.Steps[i].Brief = notStarted, task.Quote(d.Steps[i].Brief)
+	}
+	v.draw(d.Steps)
+	return v
 }
 
 // runChanges is what a run's branch changes, and of the file path names its diff at the sha that
@@ -458,12 +517,8 @@ func took(d time.Duration) string {
 	}
 }
 
-// draw lays out the diagram of run, whose steps v shows.
-func (v *workflowView) draw(run *formula.Run) {
-	defs := make([]formula.Step, len(run.Steps))
-	for i, s := range run.Steps {
-		defs[i] = s.Step
-	}
+// draw lays out the diagram of defs, whose steps v shows.
+func (v *workflowView) draw(defs []formula.Step) {
 	v.Diagram = diagramOf(defs, func(i int) (string, string) {
 		s := v.Steps[i]
 		return strings.TrimSpace(s.Shown + " " + s.Outcome), s.Tone
@@ -629,7 +684,7 @@ func (s *server) newWorkflow(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := formula.Load(e.Home, r.PathValue("name"))
 	if err != nil {
-		s.render(w, r, 404, errorPage("Run workflow", err.Error()))
+		s.render(w, r, 404, errorPage(unopened(e.Home, r.PathValue("name"), "Run workflow"), err.Error()))
 		return
 	}
 	id := task.NewUUID()
@@ -639,8 +694,16 @@ func (s *server) newWorkflow(w http.ResponseWriter, r *http.Request) {
 	s.workflowForm(w, r, e, d, id, 200, nil)
 }
 
+// unopened is the title of the page for formula name that did not open: title, or that it is not there.
+func unopened(h store.Home, name, title string) string {
+	if _, err := os.Lstat(h.Formulas(name + ".yaml")); errors.Is(err, fs.ErrNotExist) {
+		return notFound
+	}
+	return title
+}
+
 func (s *server) workflowForm(w http.ResponseWriter, r *http.Request, e task.Env, d formula.Definition, id string, status int, problem *outcome) {
-	v := workflowForm{Definition: d, ID: id, Projects: slices.Sorted(maps.Keys(e.Config.Projects)), Project: field(r, "project"), Harness: field(r, "harness"), Error: problem}
+	v := workflowForm{Definition: d, ID: id, Projects: slices.Sorted(maps.Keys(e.Config.Projects)), Project: cmp.Or(field(r, "project"), r.URL.Query().Get("project")), Harness: field(r, "harness"), Error: problem}
 	if d.Plan != nil {
 		v.Projects = []string{d.Plan.Project} // it runs in no other
 	}

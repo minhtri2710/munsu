@@ -1,0 +1,271 @@
+// The canvas beside a chat: the Human's own workflow, which he changes, saves and runs there, and the
+// plans and runs of the chat, which it follows until he chooses. It has a rig of its own, as the chat's
+// spec has.
+import fs from "node:fs";
+import path from "node:path";
+import { test, expect, checkView } from "../fixtures.js";
+import { setup } from "../rig.js";
+import { tab } from "../workspace.js";
+
+let rig, teardown;
+test.beforeAll(async () => { ({ rig, teardown } = await setup({ lead: true })); });
+test.afterAll(async () => { await teardown?.(); });
+
+const log = (page) => tab(page).locator(".log");
+const canvas = (page) => tab(page).getByRole("complementary", { name: "Canvas of this chat" });
+const chooser = (page) => canvas(page).getByRole("button", { name: /^Choose what the canvas shows/ });
+const node = (page, id) => canvas(page).locator('[data-box="' + id + '"]');
+const field = (page, id) => canvas(page).locator("[id$=__" + id + "]");
+const leave = (page) => page.getByRole("dialog", { name: "Leave unsaved changes?" });
+const formula = (name) => path.join(rig.munsuHome, "formulas", name + ".yaml");
+
+async function say(page, text) {
+  await tab(page).getByRole("textbox", { name: /essage to your lead agent$/ }).fill(text);
+  await tab(page).getByRole("button", { name: "Send", exact: true }).click();
+}
+
+async function begin(page, text, project = "app") {
+  await page.goto(rig.base + "/chats/new");
+  await tab(page).getByLabel("Harness").selectOption("fakelead");
+  await tab(page).getByLabel("Project").selectOption(project);
+  await say(page, text);
+  await expect(page).toHaveURL(/\/chats\/(?!new)[\w-]+$/);
+}
+
+const toggle = (page) => tab(page).getByRole("button", { name: "Canvas", exact: true }).click();
+async function choose(page, name) {
+  await chooser(page).click();
+  await page.getByRole("menu", { name: "Show on the canvas" }).getByRole("menuitemradio", { name }).click();
+}
+
+// written is a workflow of two tasks, each of which ends once its gate file is there.
+function written(name) {
+  const step = (id, more = "") => "  - {id: " + id + ", layout: planned" + more + ', brief: "soldier: until test -e ' + path.join(rig.root, "go-" + name + "-" + id) + "; do sleep 0.1; done; echo x > " + name + "-" + id + ".txt && git add -A && git commit -qm x && munsu done -m x\"}\n";
+  fs.mkdirSync(path.dirname(formula(name)), { recursive: true });
+  fs.writeFileSync(formula(name), "name: " + name + "\nsteps:\n" + step("build") + step("check") + step("ship", ", needs: [build]"), { mode: 0o600 });
+}
+const go = (name, id) => fs.writeFileSync(path.join(rig.root, "go-" + name + "-" + id), "");
+
+// needs adds the need of the step on screen on check, the way the form does it.
+async function needsCheck(page) {
+  await node(page, "ship").click();
+  await expect(canvas(page).locator('[data-editing="ship"]')).toBeVisible();
+  await canvas(page).getByRole("checkbox", { name: /^check/ }).check();
+}
+async function save(page) {
+  await field(page, "preview").click();
+  await expect(canvas(page).locator(".yaml")).toBeVisible();
+  await field(page, "save").click();
+}
+
+// fits checks that the chat beside the canvas can still be used: its box is on screen and wide enough.
+async function fits(page) {
+  const [box, view] = await Promise.all([tab(page).locator(".composer .box").boundingBox(), page.viewportSize()]);
+  expect(box.width).toBeGreaterThanOrEqual(300);
+  expect(box.x + box.width).toBeLessThanOrEqual(view.width);
+  expect(box.y + box.height).toBeLessThanOrEqual(view.height);
+}
+
+test("a workflow is chosen, changed, saved and run beside the chat", async ({ page }, info) => {
+  const name = "release-" + info.project.name;
+  written(name);
+  await begin(page, "hello", "docs");
+  await toggle(page);
+  await expect(canvas(page)).toContainText("Nothing on the canvas yet");
+  await canvas(page).getByRole("button", { name, exact: true }).click();
+  await expect(canvas(page).locator("[data-box]")).toHaveCount(3);
+  await expect(chooser(page)).toHaveText(name);
+  await fits(page);
+  await checkView(page, info, "canvas-workflow");
+
+  await needsCheck(page);
+  await expect(canvas(page).locator("[data-unsaved]")).toBeVisible();
+  await save(page);
+  await expect(canvas(page)).toContainText("Saved " + name);
+  expect(fs.readFileSync(formula(name), "utf8")).toMatch(/needs:\s*(\[build, check\]|- build\s*- check)/);
+
+  // The run form is here too, for the chat's project, and so is the run.
+  await canvas(page).getByRole("link", { name: "Run " + name }).click();
+  await expect(canvas(page).getByLabel("Project")).toHaveValue("docs");
+  await canvas(page).getByLabel("Project").selectOption("app");
+  await canvas(page).getByRole("button", { name: "Run workflow" }).click();
+  await canvas(page).locator("[id$=__outcome] a").first().click();
+  await expect(node(page, "build")).toContainText("running", { timeout: 60_000 });
+  await expect(page).toHaveURL(/\/chats\/[\w-]+$/);
+
+  // A change of the workflow is for its next run: this one keeps its steps. His choice outlives a reload.
+  const run = rig.json("formula", "status").runs.find((r) => r.formula === name).id;
+  await choose(page, name);
+  await node(page, "check").click();
+  await expect(canvas(page).locator('[data-editing="check"]')).toBeVisible();
+  await field(page, "step-id").fill("inspect");
+  await save(page);
+  await expect(canvas(page)).toContainText("Saved " + name);
+  expect(rig.json("formula", "status", run).steps.map((s) => s.id)).toEqual(["build", "check", "ship"]);
+  await page.reload();
+  await expect(node(page, "inspect")).toBeVisible();
+
+  // The same workflow is in a tab at once, each with its own draft.
+  await node(page, "ship").click();
+  await field(page, "step-brief").fill("only on the canvas");
+  await page.evaluate(() => { history.pushState({}, "", "/workflows/edit/none"); });
+  await page.evaluate((to) => { history.replaceState({}, "", to); dispatchEvent(new PopStateEvent("popstate", { state: {} })); }, "/workflows/edit/" + name);
+  await expect(tab(page).locator('[data-box="ship"]')).toBeVisible();
+  await tab(page).locator('[data-box="ship"]').click();
+  await expect(tab(page).locator("[id$=__step-brief]")).not.toHaveValue("only on the canvas");
+  await page.goBack();
+  await expect(field(page, "step-brief")).toHaveValue("only on the canvas");
+  for (const id of ["build", "check", "ship"]) go(name, id);
+});
+
+test("the canvas follows the chat's plan and its run until another is chosen", async ({ page }, info) => {
+  const name = info.project.name, own = "notes-" + name, gate = path.join(rig.root, "follow-" + name);
+  written(own);
+  const plan = (n, goal, brief) => {
+    const file = path.join(rig.root, n + "-" + name + ".yaml");
+    fs.writeFileSync(file, 'steps:\n  - {id: draft, layout: planned, brief: "' + brief + '"}\n  - {id: publish, needs: [draft], layout: planned, brief: "soldier: exit 1"}\n');
+    return "run munsu plan --project app -m '" + goal + "' --file " + file;
+  };
+  await begin(page, "hello");
+  await toggle(page);
+  await expect(canvas(page)).toContainText("Nothing on the canvas yet");
+  await say(page, plan("one", "Publish the notes", "soldier: until test -e " + gate + "; do sleep 0.1; done; exit 1"));
+  await expect(chooser(page)).toHaveText("Publish the notes", { timeout: 15_000 });
+  await expect(node(page, "publish")).toContainText("not started");
+  // A plan is approved as it stands: nothing here changes it.
+  await expect(canvas(page)).toContainText("To change this plan, ask the agent");
+  await expect(canvas(page).locator("form")).toHaveCount(0);
+  await fits(page);
+  await checkView(page, info, "canvas-plan");
+
+  await tab(page).getByRole("button", { name: "Approve", exact: true }).click();
+  const yes = log(page).locator(".msg.you.answer");
+  await expect(yes).toHaveCount(1);
+  const run = /munsu formula run plan-(\w+) .* --digest \w+/.exec(await yes.locator("pre").textContent());
+  await say(page, "run " + run[0]);
+  await expect(node(page, "draft")).toContainText("running", { timeout: 60_000 });
+  // A step leads to its agent.
+  await node(page, "draft").click();
+  const row = canvas(page).locator('[data-step="draft"]');
+  await expect(row).toBeFocused();
+  await row.getByRole("link", { name: "Conversation of soldier-1" }).click();
+  await expect(page).toHaveURL(/\/tasks\/.*\/seats\/soldier-1/);
+  await page.goBack();
+
+  // His own choice stays when a newer plan comes, and following goes on when he asks for it.
+  await choose(page, own);
+  await expect(node(page, "ship")).toBeVisible();
+  await say(page, plan("two", "Tidy the notes", "soldier: exit 1"));
+  await expect(tab(page).locator(".plan-card")).toHaveCount(2, { timeout: 15_000 });
+  await chooser(page).click();
+  await expect(page.getByRole("menuitemradio", { name: /^Tidy the notes, a plan that waits/ })).toBeVisible();
+  await checkView(page, info, "canvas-chooser");
+  await page.keyboard.press("Escape");
+  await expect(chooser(page)).toHaveText(own);
+  await choose(page, /^Follow the newest/);
+  await expect(chooser(page)).toHaveText("Tidy the notes");
+
+  // A failed step says why.
+  await choose(page, /^Publish the notes, running/);
+  fs.writeFileSync(gate, "");
+  await expect(canvas(page).locator('[data-step="draft"]')).toContainText("exited", { timeout: 60_000 });
+  rig.munsu("stop", rig.json("ls").tasks.find((t) => t.id.startsWith(run[1])).id, "--discard");
+  await expect(node(page, "draft")).toContainText("failed", { timeout: 30_000 });
+  await node(page, "draft").click();
+  await expect(canvas(page).locator('[data-step="draft"] .note.warn')).not.toHaveText("");
+  await checkView(page, info, "canvas-failed");
+});
+
+test("an edit on the canvas is not lost unasked", async ({ page }, info) => {
+  const phone = info.project.name === "phone", name = "guide-" + info.project.name, typed = "Do not lose me.", steps = path.join(rig.root, "auto-" + name + ".yaml");
+  fs.writeFileSync(steps, 'steps:\n  - {id: only, layout: planned, brief: "soldier: exit 1"}\n');
+  written(name);
+  await begin(page, "hello");
+  await toggle(page);
+  await choose(page, name);
+  await node(page, "ship").click();
+  await expect(canvas(page).locator('[data-editing="ship"]')).toBeVisible();
+  await field(page, "step-brief").fill(typed);
+  const kept = () => expect(field(page, "step-brief")).toHaveValue(typed);
+
+  // A plan the agent proposes, and the refresh that brings it.
+  await say(page, "run munsu plan --project app -m 'Something newer' --file " + steps);
+  await expect(tab(page).locator(".plan-card")).toHaveCount(1, { timeout: 15_000 });
+  await kept();
+  // Folding the canvas, and the work in its place.
+  await toggle(page);
+  await expect(canvas(page)).toHaveCount(0);
+  await expect(tab(page).getByRole("complementary", { name: "Work of this chat" })).toBeVisible();
+  await toggle(page);
+  await kept();
+  // Its size.
+  await canvas(page).getByRole("button", { name: "Make the canvas larger" }).click();
+  await kept();
+  await checkView(page, info, "canvas-large");
+  if (phone) {
+    // There it takes the place of the chat, until what waits in the chat is asked for.
+    await expect(tab(page).locator(".composer")).toBeHidden();
+    await tab(page).getByRole("button", { name: "Show it" }).click();
+    await expect(tab(page).getByRole("button", { name: "Approve", exact: true })).toBeInViewport({ ratio: 1 });
+  } else {
+    await fits(page);
+    await canvas(page).getByRole("button", { name: "Make the canvas smaller" }).click();
+  }
+  await kept();
+  await fits(page);
+  // Another chat and back.
+  const at = page.url();
+  if (phone) await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("button", { name: "New chat", exact: true }).first().click();
+  await expect(page).toHaveURL(/chats\/new$/);
+  await page.goBack();
+  if (phone) await page.goBack();
+  await expect(page).toHaveURL(at);
+  await kept();
+  // The connection lost and found again.
+  await page.context().setOffline(true);
+  await page.evaluate(() => dispatchEvent(new Event("offline")));
+  await page.context().setOffline(false);
+  await expect(tab(page).locator(".doing")).toBeVisible();
+  await kept();
+  // Another choice asks first.
+  await choose(page, /^Something newer/);
+  await leave(page).getByRole("button", { name: "Cancel" }).click();
+  await kept();
+  await expect(chooser(page)).toHaveText(name);
+  // So does leaving the page.
+  const asked = page.waitForEvent("dialog");
+  await page.close({ runBeforeUnload: true });
+  await (await asked).dismiss();
+  await kept();
+  await choose(page, "New workflow");
+  await leave(page).getByRole("button", { name: "Leave them" }).click();
+  await expect(chooser(page)).toHaveText("New workflow");
+  expect(fs.readFileSync(formula(name), "utf8")).not.toContain(typed);
+});
+
+test("a chosen workflow that is gone says so, and with none there is one to make", async ({ page, allowed }, info) => {
+  const name = "old-" + info.project.name, other = "kept-" + info.project.name;
+  written(name);
+  written(other);
+  await begin(page, "hello");
+  await toggle(page);
+  await choose(page, name);
+  await expect(node(page, "ship")).toBeVisible();
+  fs.rmSync(formula(name));
+  allowed.push(/status of 404/);
+  await page.reload();
+  await expect(canvas(page)).toContainText(name + " is no longer there");
+  await canvas(page).getByRole("button", { name: other, exact: true }).click();
+  await expect(node(page, "ship")).toBeVisible();
+  await expect(canvas(page)).not.toContainText("no longer there");
+
+  await page.route("**/ui/workflows", (route) => route.fulfill({ json: [] }));
+  await begin(page, "hello again");
+  await toggle(page);
+  await expect(canvas(page)).toContainText("There is no workflow yet");
+  await checkView(page, info, "canvas-none");
+  await canvas(page).getByRole("button", { name: "New workflow" }).click();
+  await field(page, "wf-name").fill("first-" + info.project.name);
+  await expect(canvas(page).locator("[data-box]")).toHaveCount(1);
+});

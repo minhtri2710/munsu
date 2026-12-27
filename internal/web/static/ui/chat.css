@@ -86,6 +86,39 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
   .work-needs > .card { display: grid; }
   .work-needs > .ask-row { display: none; }
 }
+/* The canvas stands where the work does. Made larger it leaves the chat a column, or on a narrow pane
+   takes its place until it is made smaller. */
+.canvas-view { display: flex; flex: 0 0 50%; flex-direction: column; min-width: 0; min-height: 0; margin: 0 8px; border-bottom: 1px solid var(--line); }
+.canvas-view.large { flex: 1; }
+.canvas-view.large ~ .chat-main { display: none; }
+.canvas-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 4px; padding: 4px 0; }
+.canvas-head .chooser { flex: 0 1 auto; width: auto; min-width: 0; }
+.canvas-head .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-page { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+/* The canvas scrolls down as one, and its diagram sideways. */
+.canvas-view .body { container-type: inline-size; }
+.canvas-view .page { padding: 4px 4px 16px; }
+.canvas-view .diagram { max-height: none; }
+.canvas-view .outcome-slot:not(:has(*)) + * { margin-top: 0; }
+.canvas-view .list { width: min(100%, 440px); margin: 6px 0; }
+.canvas-view .item > span { min-width: 0; overflow-wrap: anywhere; }
+.canvas-view .item > .i { flex: none; }
+/* The chooser has the name, and the chat the project. What says nothing gives its room to the diagram. */
+.canvas-view .page :is([data-title], [data-facts], .form:has(> [data-title]), .panel:has(> [data-none]), [data-about]:not(:has(.note:not([hidden]), input:not([type=hidden])))) { display: none; }
+.canvas-btn { gap: 5px; }
+.canvas-btn[aria-expanded=true] { background: var(--sel); color: var(--strong); }
+@container (max-width: 560px) {
+  .canvas-btn span { display: none; }
+  .canvas-btn:not([aria-expanded=true]) { background: transparent; }
+  .canvas-btn { border-color: transparent; box-shadow: none; }
+  .chat-head { gap: 2px; padding-inline: 4px; }
+  .head-side { gap: 5px; }
+}
+@container (min-width: 860px) {
+  .canvas-view { flex: none; width: 54%; margin: 0; padding: 2px 8px; border-bottom: 0; border-left: 1px solid var(--line); }
+  .canvas-view.large { flex: none; width: calc(100% - 360px); }
+  .canvas-view.large ~ .chat-main { display: flex; }
+}
 /* Led to from the board or the line at the top, an answer stands clear of the edge. */
 .log .card-actions .btn { scroll-margin: 12px; }
 .goal { font-size: 15px; font-weight: 500; color: var(--strong); white-space: pre-wrap; }
@@ -108,6 +141,6 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* On a phone a pane is not painted, so the marks of a board stand on the page. */
 @media (max-width: 759px) { .work-view { --stage: var(--canvas); } }
 @media (max-width: 759px), (pointer: coarse) {
-  .plan-steps summary, .work-view .nav, .work-run li .nav { min-height: 44px; }
+  .plan-steps summary, .work-view .nav, .work-run li .nav, .canvas-head .nav { min-height: 44px; }
   .work-run:has(.side > .ib) .side:not(:has(> .ib)) { padding-right: 50px; }
 }

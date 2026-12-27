@@ -127,7 +127,7 @@ function Needs({ work, asks, give, busy, show }) {
 // Board is the runs of a chat that are not over, its plans that have none yet and its live tasks. It
 // folds, and is not there while the agent has started nothing. needs is how much waits on him, asks the
 // questions of the agent among it, which give answers. show brings a card of the chat into view.
-export function Board({ chat, work, asks, needs, give, busy, show }) {
+export function Board({ chat, work, asks, needs, give, busy, show, hidden }) {
   const wide = useMedia(media.dock), [chosen, choose] = useState(null), went = useRef(false);
   const live = (ws.tree?.runs || []).filter((r) => r.chat === chat), all = work?.runs || [], runs = all.filter((r) => r.state !== "done");
   const ofRun = new Set(all.flatMap((r) => r.steps.map((s) => s.task))), alone = live.filter((r) => !ofRun.has(r.id)), plans = runs.filter((r) => r.plan).length;
@@ -136,7 +136,7 @@ export function Board({ chat, work, asks, needs, give, busy, show }) {
   // An old failure opens no board, and one he sees happen closes none.
   went.current ||= failed < runs.length || alone.length > 0;
   const shown = chosen ?? (wide && went.current);
-  return html`<aside class=${"work-view" + (shown ? " open" : "")} aria-label="Work of this chat">
+  return html`<aside class=${"work-view" + (shown ? " open" : "")} aria-label="Work of this chat" hidden=${hidden}>
     <button type="button" class="nav work-head" aria-expanded=${String(shown)} onClick=${() => choose(!shown)}><${Icon} name=${shown ? "down" : "chev"} /><b>Work</b><span class="muted">${[[plans, "plan"], [runs.length - plans, "run"], [alone.length, "task"]].filter(([n]) => n).map(([n, what]) => plural(n, what)).join(", ")}</span>${needs > 0 && html`<${Chip} tone="warn">${needs + (needs === 1 ? " needs you" : " need you")}<//>`}${!shown && failed > 0 && html`<${Chip} tone="bad">${failed} failed<//>`}</button>
     ${shown && html`<div class="work-list">${needs > 0 && html`<${Needs} work=${work} asks=${asks} give=${give} busy=${busy} show=${show} />`}${work?.note && html`<p class="warn">${work.note}</p>`}
       ${runs.map((r) => html`<${Run} key=${r.id} run=${r} live=${live} show=${show} />`)}

@@ -182,7 +182,7 @@
   .dg-box.dg-live .dg-sub { color: var(--ok); }
   .dg-box.dg-stopped { border-style: dashed; border-color: var(--text-3); }
   [id$=editor-fields] { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
-  [id$=editor-fields] > .outcome-slot:empty { display: none; }
+  [id$=editor-fields] > .outcome-slot:not(:has(*)) { display: none; }
   [id$=editor-fields] > .outcome-slot:not(:empty) { margin-top: 0; }
   .needs { border: 1px solid var(--line); border-radius: 8px; margin: 0; padding: 8px 10px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
   .needs legend { padding: 0 4px; font-size: 12.5px; color: var(--text-2); overflow-wrap: anywhere; max-width: 100%; }
