@@ -192,10 +192,15 @@ func TestChats(t *testing.T) {
 	send("ask select")
 	until(`"live"`, `"kind":"select"`, "Block")
 	open(follow, channel{Key: "l", Kind: "chats"})
-	until(`"chats"`, `"asks":true`, "use [redacted] now")
+	until(`"chats"`, `"asks":1`, "use [redacted] now")
 	st, _, _ := chats.State(id)
 	if code, body := ask(r.srv, "POST", at+"/answer", `{"dialog":"`+st.Dialogs[0].ID+`","option":1}`, phone); code != 200 {
 		t.Fatalf("answer: %d %s", code, body)
+	}
+	for id, why := range map[string]string{st.Dialogs[0].ID: "answered already", "d404": "no longer asks that"} {
+		if code, body := ask(r.srv, "POST", at+"/answer", `{"dialog":"`+id+`","option":0}`, phone); code != 409 || !strings.Contains(body, why) {
+			t.Fatalf("a late answer to %s: %d %s", id, code, body)
+		}
 	}
 	until("answered Block", `"items"`)
 	allow(false)

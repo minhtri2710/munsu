@@ -299,7 +299,7 @@ func TestLive(t *testing.T) {
 				}
 			}
 			noErr(t, r.l.Answer("d1", tc.answer))
-			if err := r.l.Answer("d1", tc.answer); !errors.Is(err, ErrNoDialog) {
+			if err := r.l.Answer("d1", tc.answer); !errors.Is(err, ErrNoDialog) || errors.Is(err, ErrAnswered) == tc.answer.Cancel {
 				t.Fatalf("a second answer: %v", err)
 			}
 			if log, _ := r.until(LiveTurnEnd); !inOrder(log, "dialog_end d1") || !strings.Contains(log, tc.sent) {

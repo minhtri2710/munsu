@@ -430,12 +430,19 @@ func (m *Manager) Stop(ctx context.Context, id string) ([]string, error) {
 // Answer is what the Human answers a dialog with.
 type Answer = harness.DialogAnswer
 
+// Answer answers dialog of chat id. The first answer is the one the agent gets.
 func (m *Manager) Answer(id, dialog string, ans Answer) error {
 	s, err := m.running(id)
 	if err != nil {
 		return err
 	}
-	return s.Answer(dialog, ans)
+	switch err = s.Answer(dialog, ans); {
+	case errors.Is(err, harness.ErrAnswered):
+		return refuse("that question was answered already, here or in another window, so this answer was not sent", "read in the chat how the agent went on, and send it a message to change something")
+	case errors.Is(err, harness.ErrNoDialog):
+		return refuse("the agent no longer asks that: it was dismissed or stopped, so this answer was not sent", "send the agent a message if it still needs to know")
+	}
+	return err
 }
 
 func (m *Manager) running(id string) (*harness.LiveSession, error) {

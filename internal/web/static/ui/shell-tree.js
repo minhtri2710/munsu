@@ -27,9 +27,9 @@ function apart() {
   const of = new Set(openChats().map((c) => c.id)), own = (r) => !of.has(r.chat);
   return { runs: waiting().filter(own), results: (ws.tree?.results || []).filter(own) };
 }
-// needing is how much waits on the Human, an open chat's question and what it counts itself among it.
+// needing is how much waits on the Human, an open chat's questions and what it counts itself among it.
 export function needing() {
-  const { runs, results } = apart(), own = openChats().reduce((n, c) => n + c.needs + (c.asks ? 1 : 0), 0);
+  const { runs, results } = apart(), own = openChats().reduce((n, c) => n + c.needs + c.asks, 0);
   return { n: runs.length + results.length + own, what: own || results.length ? "thing" : "task" };
 }
 

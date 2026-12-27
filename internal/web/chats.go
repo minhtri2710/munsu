@@ -38,8 +38,8 @@ type chatView struct {
 	// Turn is how the last turn stands, Why what cut it or made it fail.
 	Turn string `json:"turn"`
 	Why  string `json:"why"`
-	// Asks is whether the agent waits on an answer.
-	Asks bool `json:"asks"`
+	// Asks counts the questions of the agent that wait for an answer.
+	Asks int `json:"asks"`
 	// Needs counts the plans, results and tasks of it that wait on the Human.
 	Needs int `json:"needs"`
 }
@@ -81,7 +81,7 @@ type chatList struct {
 
 func viewOf(c task.Chat, st chat.State) chatView {
 	return chatView{ID: c.ID, Title: task.Redacted(c.Title), Project: c.Project, Harness: c.Harness, Dir: c.Dir, Used: c.Used, Closed: !c.Closed.IsZero(),
-		Turn: c.Turn.State, Why: task.Redacted(c.Turn.Why), Asks: len(st.Dialogs) > 0}
+		Turn: c.Turn.State, Why: task.Redacted(c.Turn.Why), Asks: len(st.Dialogs)}
 }
 
 func redacted(ss []string) []string {

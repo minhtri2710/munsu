@@ -126,8 +126,10 @@ const (
 var (
 	// ErrLiveEnded is a process that is gone.
 	ErrLiveEnded = errors.New("the agent's process has ended")
-	// ErrNoDialog is a dialog that was answered, ran out or never was.
+	// ErrNoDialog is a dialog that was cancelled, ran out or never was, and ErrAnswered one that has its
+	// answer.
 	ErrNoDialog = errors.New("the agent no longer asks that")
+	ErrAnswered = fmt.Errorf("%w: it was answered", ErrNoDialog)
 )
 
 // LiveRun is one start of a live agent.
@@ -167,8 +169,10 @@ type LiveSession struct {
 	seq     int
 	wait    map[string]chan liveAnswer
 	dialogs map[string]*openDialog
-	ended   bool
-	closing bool
+	// answered is the dialogs that got an answer, not a cancel.
+	answered map[string]bool
+	ended    bool
+	closing  bool
 
 	// pi and busy belong to the goroutine that reads the agent, then to the one that saw its end.
 	pi   piLive
@@ -281,7 +285,7 @@ func (a *Adapter) StartLive(r LiveRun) (*LiveSession, error) {
 		return nil, fmt.Errorf("start %s in %s: %w", a.Name, r.Cwd, err)
 	}
 	l := &LiveSession{run: r, stdin: pipes[1], turn: make(chan struct{}, 1), wait: map[string]chan liveAnswer{},
-		dialogs: map[string]*openDialog{}, reaped: make(chan struct{}), done: make(chan struct{})}
+		dialogs: map[string]*openDialog{}, answered: map[string]bool{}, reaped: make(chan struct{}), done: make(chan struct{})}
 	if l.id, err = proc.Probe(pid); err == nil {
 		l.id.Program = a.Command[0]
 		if r.OnIdent != nil {
@@ -360,6 +364,9 @@ func (l *LiveSession) Answer(id string, a DialogAnswer) error {
 	l.mu.Lock()
 	d := l.dialogs[id]
 	switch {
+	case d == nil && l.answered[id]:
+		l.mu.Unlock()
+		return ErrAnswered
 	case d == nil:
 		l.mu.Unlock()
 		return ErrNoDialog
@@ -369,6 +376,7 @@ func (l *LiveSession) Answer(id string, a DialogAnswer) error {
 	}
 	d.timer.Stop()
 	delete(l.dialogs, id)
+	l.answered[id] = !a.Cancel
 	l.mu.Unlock()
 	// The end is told first: a fast agent may end its turn as soon as it has the answer.
 	l.emit(LiveEvent{Kind: LiveDialogEnd, ID: id})

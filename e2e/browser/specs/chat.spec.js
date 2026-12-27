@@ -130,6 +130,10 @@ test("the agent's questions are answered in the chat", async ({ page }, info) =>
   const ask = tab(page).getByRole("group", { name: "The agent asks: Sure?" });
   await expect(doing(page)).toContainText("Waiting for your answer");
   await checkView(page, info, "chat-asks");
+  // With no work there is no board, and the line at the top leads to the question.
+  await expect(tab(page).getByRole("complementary", { name: "Work of this chat" })).toHaveCount(0);
+  await tab(page).getByRole("button", { name: "Show it" }).click();
+  await expect(ask.getByRole("button", { name: "Allow" })).toBeFocused();
   await ask.getByRole("button", { name: "Block" }).click();
   await expect(log(page)).toContainText("answered Block");
   await expect(ask).toHaveCount(0);
@@ -334,8 +338,12 @@ async function aligned(work) {
         }))].sort((a, b) => a - b).join();
         if (i && xs(rows[i - 1], "foot") !== xs(li, "head")) out.push("tracks break over row " + i + ": " + xs(rows[i - 1], "foot") + " | " + xs(li, "head"));
       });
+      // A step's name is under its run's, and a state ends where the run's does or keeps the room of a menu.
+      const above = ol.previousElementSibling, plain = !ol.querySelector(".side > .ib"), names = [...ol.querySelectorAll(".work-step > b")].map((e) => e.getBoundingClientRect().left);
+      if (Math.max(...names) - Math.min(...names) > 1 || !ol.querySelector(".tracks path") && Math.abs(names[0] - above.querySelector(".name").getBoundingClientRect().left) > 1) out.push("names begin apart from their run's: " + names);
       const ends = [...ol.querySelectorAll(".side > .chip, .side > .state")].map((e) => e.getBoundingClientRect().right);
       if (Math.max(...ends) - Math.min(...ends) > 1) out.push("states end apart: " + ends);
+      if (plain && Math.abs(ends[0] - above.querySelector(".chip").getBoundingClientRect().right) > 1) out.push("states end apart from their run's: " + ends[0]);
     }
     return out;
   });
@@ -359,7 +367,7 @@ test("the board beside a chat follows its work from the plan to the end", async 
   await aligned(work);
   await checkView(page, info, "board-plan");
   // The plan's row leads to its card, which alone has the answer.
-  await work.getByRole("button", { name: /^A board with a goal/ }).click();
+  await work.getByRole("region", { name: /^Plan A board/ }).getByRole("button").click();
   const approve = tab(page).getByRole("button", { name: "Approve", exact: true });
   await expect(approve).toBeInViewport({ ratio: 1 });
   await approve.click();
@@ -396,6 +404,78 @@ test("the board beside a chat follows its work from the plan to the end", async 
   go("join");
   await expect.poll(order, { timeout: 60_000 }).toContain("Now the result waits for your approval");
   await aligned(work);
+});
+
+test("what waits on you is on the board too, and is answered once", async ({ page, context }, info) => {
+  const name = info.project.name, phone = name === "phone", file = (n) => path.join(rig.root, "waits-" + n + "-" + name + ".yaml");
+  for (const n of ["first", "second"]) fs.writeFileSync(file(n), "steps:\n  - {id: " + n + ', layout: planned, brief: "soldier: echo ' + n + " > " + n + "-" + name + '.txt && git add -A && git commit -qm x && munsu done -m x"}\n');
+  await begin(page, "run munsu plan --project app -m 'The first of two' --file " + file("first"));
+  const work = tab(page).getByRole("complementary", { name: "Work of this chat" }), needs = work.getByRole("region", { name: "Needs you" });
+  await tab(page).getByRole("button", { name: "Approve", exact: true }).click();
+  const yes = log(page).locator(".msg.you.answer");
+  await expect(yes).toHaveCount(1);
+  await say(page, "run " + /munsu formula run .* --digest \w+/.exec(await yes.locator("pre").textContent())[0]);
+  await expect(tab(page).getByRole("region", { name: "Result of The first of two" })).toBeVisible({ timeout: 120_000 });
+  await say(page, "run munsu plan --project app -m 'The second of two' --file " + file("second"));
+  await expect(doing(page)).toContainText("2 things wait on you", { timeout: 15_000 });
+  // The window's title counts the other chats of the rig as well.
+  const counted = async () => +(/^\((\d+)\)/.exec(await page.title())?.[1] || 0);
+  await expect(work.getByRole("button", { name: /^Work/ })).toContainText("2 need you");
+  let before;
+  await expect.poll(async () => { const was = before; before = await counted(); return was === before && before >= 2; }, { intervals: [2500] }).toBe(true);
+  if (phone) await work.getByRole("button", { name: /^Work/ }).click();
+  await expect(needs.getByRole("button")).toHaveCount(2);
+
+  // Two windows answer at once: the agent gets the first, and the other is told.
+  await say(page, "ask select");
+  const other = await context.newPage(), ask = (at) => at.getByRole("group", { name: "The agent asks: Sure?" });
+  await other.goto(page.url());
+  await expect(ask(log(other))).toBeVisible();
+  await expect(ask(needs)).toBeVisible();
+  await expect(doing(page)).toContainText("3 things wait on you");
+  await expect(work.getByRole("button", { name: /^Work/ })).toContainText("3 need you");
+  await expect.poll(counted).toBe(before + 1);
+  await aligned(work);
+  await checkView(page, info, "board-needs");
+  let release;
+  const late = new Promise((r) => { release = r; });
+  await other.route("**/ui/chats/*/answer", async (route) => { await late; await route.continue(); });
+  const crossed = other.waitForRequest("**/ui/chats/*/answer");
+  await ask(log(other)).getByRole("button", { name: "Block" }).click();
+  await crossed;
+  await ask(needs).getByRole("button", { name: "Allow" }).click();
+  await expect(log(page)).toContainText("answered Allow");
+  await expect(ask(tab(page))).toHaveCount(0);
+  await expect(ask(tab(other))).toHaveCount(0);
+  release();
+  await expect(tab(other)).toContainText("answered already, here or in another window");
+  await expect(log(other)).toContainText("answered Allow");
+  expect((await log(other).innerText()).match(/answered (Allow|Block)/g)).toEqual(["answered Allow"]);
+  await checkView(other, info, "chat-late-answer");
+  await other.close();
+  await expect(doing(page)).toContainText("2 things wait on you");
+
+  // Answered in the chat it leaves the board.
+  await say(page, "ask confirm");
+  await expect(ask(needs)).toBeVisible();
+  await ask(log(page)).getByRole("button", { name: "Yes" }).click();
+  await expect(log(page)).toContainText("answered true");
+  await expect(ask(work)).toHaveCount(0);
+  await expect(needs.getByRole("button")).toHaveCount(2);
+
+  // A plan and a result have their answer on their card, where the board leads.
+  await needs.getByRole("button", { name: /^The first of two/ }).click();
+  await expect(tab(page).getByRole("button", { name: "Approve result" })).toBeInViewport({ ratio: 1 });
+  await needs.getByRole("button", { name: /^The second of two/ }).click();
+  await expect(tab(page).getByRole("button", { name: "Approve", exact: true })).toBeInViewport({ ratio: 1 });
+
+  // A closed chat asks nothing.
+  await tab(page).getByRole("button", { name: "Chat actions" }).click();
+  await page.getByRole("menuitem", { name: "Close and go on in a terminal" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).last().click();
+  await expect(doing(page)).toContainText("Closed");
+  await expect(needs).toHaveCount(0);
+  await expect(work.getByRole("button", { name: /^Work/ })).not.toContainText("need");
 });
 
 test("a plan is declined with a reason", async ({ page }, info) => {

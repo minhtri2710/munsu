@@ -4,6 +4,7 @@
 import { html, seatURL, useMedia, useState } from "./lib.js";
 import { Badge, Chip, Icon, IconBtn, Mark, RUN_TONE, openMenu } from "./kit.js";
 import { seatItems, taskItems, taskState } from "./shell-dialogs.js";
+import { Ask } from "./work.js";
 import { media, nameOf, open, taskURL, ws } from "./shell-state.js";
 
 const plural = (n, what) => n + " " + what + (n === 1 ? "" : "s");
@@ -99,25 +100,37 @@ function Run({ run: r, live, show }) {
     <button type="button" class="nav" onClick=${() => r.plan ? show("plan " + r.plan) : open("/workflows/" + encodeURIComponent(r.id))} title=${r.name}><${Icon} name="flow" /><b class="name">${r.name}</b><${Chip} tone=${RUN_TONE[r.tone] || (r.plan ? "warn" : "quiet")}>${r.plan ? "plan" : r.state}<//></button>
     <ol role="list" aria-label=${"Steps of " + r.name}>${rows.map((row, i) => {
       const s = row.step, task = s?.task && live.find((t) => t.id === s.task && t.live), mid = coarse && (task || row.fold) ? 22 : 15;
-      return html`<li key=${row.line || (row.fold ? "fold " + row.fold[0].id : row.key)} class=${row.line ? "now-line" : ""} data-step=${s?.id} data-part=${s?.part} style=${{ paddingLeft: room + 8 + "px", "--mid": mid + "px" }}>
+      return html`<li key=${row.line || (row.fold ? "fold " + row.fold[0].id : row.key)} class=${row.line ? "now-line" : ""} data-step=${s?.id} data-part=${s?.part} style=${{ paddingLeft: room + 10 + "px", "--mid": mid + "px" }}>
         <${Tracks} row=${tracks[i]} width=${room} pitch=${pitch} mid=${mid} state=${s ? badgeOf(s) : "done"} />
         ${row.line ? html`<p><b>${row.line}</b>${row.says && html`<span class="muted">${row.says}</span>`}</p>`
           : row.fold ? html`<button type="button" class="nav fold" aria-expanded=${String(!!row.open)} onClick=${() => fold(row.fold[0].id)}><${Icon} name=${row.open ? "down" : "chev"} /><span>${plural(row.fold.length, "step")} finished</span></button>`
           : html`<${Step} step=${s} task=${task} told=${told} />`}</li>`; })}</ol></section>`;
 }
 
+// Needs is what waits on the Human first: the questions of the agent, answered here as in the chat, and
+// the plans and results, whose cards have what his yes is for. The rest that waits says so in its place.
+function Needs({ work, asks, give, busy, show }) {
+  const go = (id, icon, what, name) => html`<button type="button" class="nav" key=${id} onClick=${() => show(id)} title=${name}><${Icon} name=${icon} /><b class="name">${name}</b><span class="muted">${what}</span></button>`;
+  const plans = (work?.plans || []).filter((p) => p.state === "waiting"), results = (work?.results || []).filter((r) => !r.approved);
+  return (asks.length > 0 || plans.length > 0 || results.length > 0) && html`<section class="work-needs" aria-label="Needs you"><p class="side-label">Needs you</p>
+    ${asks.map((d) => html`<${Ask} key=${d.id} d=${d} give=${give} busy=${busy} />`)}
+    ${plans.map((p) => go("plan " + p.digest, "flow", "approve the plan", p.goal))}
+    ${results.map((r) => go("result " + r.run, "branch", "approve the result", r.name))}</section>`;
+}
+
 // Board is the runs of a chat that are not over, its plans that have none yet and its live tasks. It
-// folds, and is not there while the agent has started nothing. show brings a card of the chat into view.
-export function Board({ chat, work, show }) {
+// folds, and is not there while the agent has started nothing. needs is how much waits on him, asks the
+// questions of the agent among it, which give answers. show brings a card of the chat into view.
+export function Board({ chat, work, asks, needs, give, busy, show }) {
   const wide = useMedia(media.dock), [chosen, choose] = useState(null);
   const live = (ws.tree?.runs || []).filter((r) => r.chat === chat), all = work?.runs || [], runs = all.filter((r) => r.state !== "done");
   const ofRun = new Set(all.flatMap((r) => r.steps.map((s) => s.task))), alone = live.filter((r) => !ofRun.has(r.id)), plans = runs.filter((r) => r.plan).length;
   if (!runs.length && !alone.length && !work?.note) return null;
-  const going = runs.some((r) => r.state !== "failed") || alone.length > 0, needs = work?.needs || 0;
+  const going = runs.some((r) => r.state !== "failed") || alone.length > 0;
   const shown = chosen ?? (wide && going);
   return html`<aside class=${"work-view" + (shown ? " open" : "")} aria-label="Work of this chat">
     <button type="button" class="nav work-head" aria-expanded=${String(shown)} onClick=${() => choose(!shown)}><${Icon} name=${shown ? "down" : "chev"} /><b>Work</b><span class="muted">${[[plans, "plan"], [runs.length - plans, "run"], [alone.length, "task"]].filter(([n]) => n).map(([n, what]) => plural(n, what)).join(", ")}</span>${needs > 0 && html`<${Chip} tone="warn">${needs + (needs === 1 ? " needs you" : " need you")}<//>`}</button>
-    ${shown && html`<div class="work-list">${work?.note && html`<p class="warn">${work.note}</p>`}
+    ${shown && html`<div class="work-list">${needs > 0 && html`<${Needs} work=${work} asks=${asks} give=${give} busy=${busy} show=${show} />`}${work?.note && html`<p class="warn">${work.note}</p>`}
       ${runs.map((r) => html`<${Run} key=${r.id} run=${r} live=${live} show=${show} />`)}
       ${alone.map((r) => html`<section class="work-run" key=${r.id} aria-label=${"Task " + nameOf(r)}><div class="work-step"><button type="button" class="nav" onClick=${() => open(taskURL(r.id))}><${Mark} kind="task" state=${taskState(r)} /><b class="name">${nameOf(r)}</b><span class="muted">${r.queued ? "queued" : r.title}</span></button><${Acts} run=${r} /></div>
         <${Lines} list=${r.needs.map((text) => ({ text, warn: true }))} /><${Agents} run=${r} /></section>`)}</div>`}
