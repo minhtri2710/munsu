@@ -17,7 +17,8 @@
 .new-chat > .column { padding-top: min(12vh, 110px); }
 .openers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .openers h2 { margin-bottom: 10px; }
-.openers .grow > * { display: block; overflow: hidden; text-overflow: ellipsis; }
+.openers .grow > * { display: block; overflow-wrap: anywhere; }
+.openers .item b { white-space: normal; }
 .openers .item > .muted { flex: none; }
 .new-chat .composer.column { max-width: none; padding: 0; }
 .new-chat .item > span.grow { overflow: hidden; text-overflow: ellipsis; }

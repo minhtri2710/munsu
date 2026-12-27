@@ -82,6 +82,14 @@ test("a new chat offers what is unfinished in its project, and puts it in the bo
   await page.goto(rig.base + "/chats/new");
   await tab(page).getByLabel("Project").selectOption("docs");
   const offers = tab(page).getByRole("group", { name: "Unfinished here" }), one = offers.getByRole("button", { name: /1 uncommitted change/ });
+  // However long its title, it is whole.
+  expect(await one.locator("b").evaluate((b) => {
+    const was = b.textContent;
+    b.textContent = "1 local branch has commits not in the branch the project is on, and more";
+    const whole = b.scrollWidth <= b.clientWidth && b.getBoundingClientRect().right <= b.closest(".item").getBoundingClientRect().right;
+    b.textContent = was;
+    return whole;
+  })).toBe(true);
   await expect(offers.getByRole("button")).toHaveCount(1);
   await expect(offers).not.toContainText("send this now");
   await box(page).fill("my own words");
