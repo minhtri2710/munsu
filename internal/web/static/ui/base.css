@@ -28,6 +28,12 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 body { overscroll-behavior: none; -webkit-text-size-adjust: 100%; background: var(--canvas); color: var(--text); font: 14px/20px var(--sans); -webkit-font-smoothing: antialiased; }
 h1, h2, h3, p, dl, dd, ul, figure { margin: 0; padding: 0; }
 button, input, textarea, select { font: inherit; color: inherit; }
+/* One arrow for every select: the native one sits against the edge and shifts the text off the
+   fields' line. The room for it is important, as each field sets its own padding. */
+select { appearance: none; padding-inline-end: 30px !important; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23808798' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 11px center; }
+select option { background: var(--stage); }
+.pick { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); }
+.pick select { flex: 1; min-width: 0; max-width: 200px; min-height: 28px; padding: 0 11px; border: 1px solid var(--line); border-radius: 99px; background-color: var(--field); color: var(--text); font-size: 12.5px; }
 button { cursor: pointer; border: 0; background: none; padding: 0; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 code, pre, kbd, time { font-family: var(--mono); font-size: 12px; }
@@ -137,8 +143,7 @@ dialog::backdrop { background: #0008; }
 .actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .form { display: grid; gap: 10px; }
 .form label { display: grid; gap: 4px; font-size: 12.5px; color: var(--text-2); }
-.form input, .form select, .form textarea { width: 100%; min-width: 0; min-height: 36px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--field); color: var(--text); font-size: 14px; }
-.form select option { background: var(--stage); }
+.form input, .form select, .form textarea { width: 100%; min-width: 0; min-height: 36px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 14px; background-color: var(--field); color: var(--text); font-size: 14px; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .form label.check-row { display: flex; align-items: center; gap: 8px; min-height: 34px; }
 .form .check-row input { width: 18px; min-height: 18px; }
@@ -208,6 +213,7 @@ dialog.palette .dlg-head { display: none; }
   button.linkish, a.link { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; }
   .form label.check-row { min-height: 44px; }
   .form input, .form select { min-height: 44px; }
+  .pick select { min-height: 44px; font-size: 16px; }
 }
 @media (max-width: 759px) {
   .column { padding: 0 12px; }

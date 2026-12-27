@@ -14,7 +14,7 @@
 .p-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .p-tabs, #panel > .seg { display: flex; }
 .p-tabs button { min-height: 28px; }
-@media (max-width: 759px), (pointer: coarse) { .p-tabs button, .p-card .check summary, .file, .pick select { min-height: 44px; } }
+@media (max-width: 759px), (pointer: coarse) { .p-tabs button, .p-card .check summary, .file { min-height: 44px; } }
 .need { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 14px; background: color-mix(in srgb, var(--warn) 11%, transparent); font-size: 13px; }
 .need .i { color: var(--warn); }
 .sum { display: flex; align-items: baseline; gap: 8px; padding: 2px 6px; font-size: 12px; color: var(--text-3); }
@@ -37,8 +37,6 @@
 .changes { display: contents; }
 .file:disabled { opacity: .6; }
 .p-head > b { min-width: 0; overflow-wrap: anywhere; }
-.pick { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); }
-.pick select { flex: 1; min-width: 0; padding: 4px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); color: var(--text); }
 .need > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .check .cmd { display: block; }
 .check pre { max-height: 240px; margin: 4px 0; padding: 8px 12px; overflow: auto; border-radius: 12px; background: var(--canvas); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }

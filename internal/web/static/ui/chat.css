@@ -15,8 +15,6 @@
 .new-chat > .column { min-height: 100%; justify-content: center; }
 .new-chat .composer.column { max-width: none; padding: 0; }
 .new-chat .item > span.grow { overflow: hidden; text-overflow: ellipsis; }
-.pick select { max-width: 200px; min-height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 99px; background: var(--field); font-size: 12.5px; }
-.pick select option { background: var(--stage); }
 pre.copy { padding: 10px 12px; border-radius: 12px; background: var(--canvas); border: 1px solid var(--line); }
 pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chats { display: grid; gap: 1px; flex: none; }
@@ -27,7 +25,6 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
   .doing > summary, .chats .nav { min-height: 44px; }
   .answer > summary { align-items: center; min-height: 44px; }
   .chat-head > .chip { margin-top: 12px; }
-  .pick select { min-height: 44px; font-size: 16px; }
 }
 
 /* What the chat's agent proposed and started: the work beside the conversation where the pane is wide,
