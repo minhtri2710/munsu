@@ -181,7 +181,7 @@ test("the canvas follows the chat's plan and its run until another is chosen", a
   await checkView(page, info, "canvas-failed");
 });
 
-test("an edit on the canvas is not lost unasked", async ({ page }, info) => {
+test("an edit on the canvas is not lost unasked", async ({ page, allowed }, info) => {
   const phone = info.project.name === "phone", name = "guide-" + info.project.name, typed = "Do not lose me.", steps = path.join(rig.root, "auto-" + name + ".yaml");
   fs.writeFileSync(steps, 'steps:\n  - {id: only, layout: planned, brief: "soldier: exit 1"}\n');
   written(name);
@@ -228,6 +228,7 @@ test("an edit on the canvas is not lost unasked", async ({ page }, info) => {
   await expect(page).toHaveURL(at);
   await kept();
   // The connection lost and found again.
+  allowed.push(/ERR_INTERNET_DISCONNECTED \(http:\S+\/ui\/events\/[A-Z0-9]+\)$/);
   await page.context().setOffline(true);
   await page.evaluate(() => dispatchEvent(new Event("offline")));
   await page.context().setOffline(false);
