@@ -136,6 +136,7 @@ templ runResult(v workflowView) {
 		} else if v.Merge != "" {
 			<p class="muted">To merge it, run:</p>
 			<pre class="scroll" tabindex="0" aria-label="Merge command" data-merge-command>{ v.Merge }</pre>
+			<p class="muted">{ v.After }</p>
 		}
 	</section>
 }

@@ -260,9 +260,13 @@ test("a plan is approved in the chat, its work shows beside it, and its result i
   await tab(page).getByRole("button", { name: "Show it" }).click();
   await expect(result.getByRole("button", { name: "Approve result" })).toBeInViewport({ ratio: 1 });
   await expect(result.getByRole("button", { name: "Approve result" })).toBeFocused();
+  const dirty = path.join(rig.repo, "dirty.txt");
+  fs.writeFileSync(dirty, "x");
   await result.getByRole("button", { name: "Approve result" }).click();
   await expect(tab(page).getByRole("button", { name: "Show it" })).toHaveCount(0);
-  await expect(result).toContainText("merge --no-ff", { timeout: 15_000 });
+  // What must be known before the merge is above its command, and what is for later below.
+  await expect(result).toContainText(/uncommitted.*merge --no-ff.*once it is merged.*branch -D/, { timeout: 15_000 });
+  fs.rmSync(dirty);
   await expect(result.getByRole("button", { name: "Approve result" })).toHaveCount(0);
   await expect(work).toHaveCount(0);
   // The agent hears of it with nothing typed.

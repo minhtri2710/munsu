@@ -72,6 +72,7 @@ type resultMore struct {
 	Cut   string             `json:"cut"`
 	Notes []string           `json:"notes"`
 	Merge string             `json:"merge"`
+	After string             `json:"after"`
 }
 
 type chatRun struct {
@@ -328,5 +329,6 @@ func (s *server) chatResult(w http.ResponseWriter, r *http.Request) {
 		m.Notes = append(m.Notes, "munsu cannot read the project's repository: "+oneLine(err.Error()))
 	}
 	out.Cut, out.Notes, out.Merge = c.Cut, append(out.Notes, redacted(m.Notes)...), m.Command
+	out.After = task.Redacted(m.After)
 	writeJSON(w, http.StatusOK, out)
 }

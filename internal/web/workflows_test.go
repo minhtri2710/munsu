@@ -643,7 +643,7 @@ func TestRunResult(t *testing.T) {
 	if home := get("/tasks", 200, "<dt>needs you</dt><dd>0</dd>"); strings.Contains(home, "data-need=") {
 		t.Fatalf("an approved result still needs somebody: %s", home)
 	}
-	if body := get(page, 200, "is approved.", "data-merge-command>git -C ", "merge --no-ff "+head); strings.Contains(body, "Approve result") || strings.Contains(body, "data-need") {
+	if body := get(page, 200, "is approved.", "data-merge-command>git -C ", "merge --no-ff "+head, "branch -D munsu/run-"+id); strings.Index(body, "branch -D") < strings.Index(body, "merge --no-ff") || strings.Contains(body, "Approve result") || strings.Contains(body, "data-need") {
 		t.Fatalf("an approved result still awaits: %s", body)
 	}
 	if run, err := formula.ReadRun(task.Env{Home: r.h, Config: c, Sys: task.OS()}, id); err != nil || run.Approved == nil || run.Approved.Sha != head || git(t, repo, "rev-parse", "main") != r.sha {

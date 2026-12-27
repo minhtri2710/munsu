@@ -356,7 +356,7 @@ func mergeText(w io.Writer, r *formula.RunReport) {
 		fmt.Fprintf(w, "approve it with: munsu formula accept %s --sha %s\n", r.ID, r.Head)
 	}
 	if r.Merge.Command != "" {
-		fmt.Fprintln(w, "merge it with:", esc.OneLine(r.Merge.Command))
+		fmt.Fprintf(w, "merge it with: %s\n%s\n", esc.OneLine(r.Merge.Command), esc.OneLine(r.Merge.After))
 	}
 }
 

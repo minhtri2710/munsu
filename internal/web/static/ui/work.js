@@ -74,7 +74,7 @@ export function ResultCard({ chat, result }) {
       <ul class="files-changed">${files.slice(0, SHOWN).map((f) => html`<li key=${f.path}><code>${f.path}</code><span class="muted">${f.binary ? "binary" : "+" + Math.max(f.add, 0) + " −" + Math.max(f.del, 0)}</span></li>`)}${files.length > SHOWN && html`<li class="muted">and ${files.length - SHOWN} more</li>`}</ul>
       ${more.cut && html`<p class="warn">${more.cut}</p>`}
       ${more.notes.map((n) => html`<p class="muted">${n}</p>`)}
-      ${more.merge && html`<p>munsu does not merge it. In a terminal:</p><pre class="wrap" tabindex="0" aria-label="Merge command">${more.merge}</pre>`}`}
+      ${more.merge && html`<p>munsu does not merge it. In a terminal:</p><pre class="wrap" tabindex="0" aria-label="Merge command">${more.merge}</pre><p class="muted">${more.after}</p>`}`}
     <${Outcome} data=${told} take />
     <div class="card-actions">${waits && html`<${Btn} kind="primary sm" busy=${busy} onClick=${approve}>Approve result<//>`}
       <${Btn} kind="sm" onClick=${() => open("/workflows/changes/" + enc(result.run))}>See the diff<//><${Btn} kind="ghost sm" onClick=${() => open("/workflows/" + enc(result.run))}>Open the run<//></div>

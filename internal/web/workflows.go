@@ -47,6 +47,7 @@ type workflowView struct {
 	// has it. Notes are what to know before the merge, and Merge its command.
 	Result, Approved bool
 	Sha, Merge       string
+	After            string // what can go once Merge has run
 	Notes            []string
 	// Needs are the steps that wait on the Human or its lead.
 	Needs   []stepNeed
@@ -208,7 +209,7 @@ func (s *server) workflow(w http.ResponseWriter, r *http.Request) {
 		for _, n := range m.Notes {
 			v.Notes = append(v.Notes, task.Quote(n))
 		}
-		v.Merge = m.Command
+		v.Merge, v.After = m.Command, task.Quote(m.After)
 	}
 	v.draw(run)
 	if r.Header.Get("HX-Request") != "" {

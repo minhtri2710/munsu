@@ -168,6 +168,7 @@ func TestMergeCommand(t *testing.T) {
 	p := m.e.Config.Projects["p"]
 	p.Path = link
 	m.e.Config.Projects["p"] = p
+	gone := "branch -D munsu/run-" + m.id
 	merge := func(command bool, notes ...string) string {
 		t.Helper()
 		got, err := m.run().MergeCommand(t.Context(), m.e)
@@ -175,6 +176,9 @@ func TestMergeCommand(t *testing.T) {
 		all := strings.Join(got.Notes, "\n")
 		if (got.Command != "") != command || len(got.Notes) != len(notes) || slices.ContainsFunc(notes, func(n string) bool { return !strings.Contains(all, n) }) {
 			t.Fatalf("command %q, notes %q, want %v and %q", got.Command, got.Notes, command, notes)
+		}
+		if (got.After != "") != command || command && !strings.Contains(got.After, gone) {
+			t.Fatalf("command %q, after it %q", got.Command, got.After)
 		}
 		return got.Command
 	}
@@ -191,17 +195,16 @@ func TestMergeCommand(t *testing.T) {
 	dropped := "step a is NOT in the result: rv ended fail on " + bad
 	merge(false, dropped)
 	noErr(t, m.approve(m.e, m.tip()))
-	gone := "branch -D munsu/run-" + m.id
-	merge(true, dropped, gone)
+	merge(true, dropped)
 
 	noErr(t, os.WriteFile(filepath.Join(m.repo, "new.txt"), []byte("x"), 0o600))
-	merge(true, dropped, gone, "1 uncommitted")
+	merge(true, dropped, "1 uncommitted")
 	noErr(t, os.Remove(filepath.Join(m.repo, "new.txt")))
 	git(t, m.repo, "checkout", "-q", "--detach")
 	merge(false, dropped, "on no branch")
 	git(t, m.repo, "checkout", "-q", "-b", "token=side123secret")
 	on := "is on token=[redacted], "
-	merge(true, dropped, gone, on)
+	merge(true, dropped, on)
 	main := git(t, m.repo, "rev-parse", "main")
 	git(t, m.repo, "branch", "-q", "-D", "main")
 	merge(false, dropped, on, "main is gone")
@@ -212,7 +215,7 @@ func TestMergeCommand(t *testing.T) {
 	}
 	git(t, m.repo, "commit", "-q", "--allow-empty", "-m", "moved")
 	git(t, m.repo, "branch", "-q", "main")
-	run := merge(true, dropped, gone, on, "main moved from "+main)
+	run := merge(true, dropped, on, "main moved from "+main)
 
 	cmd := exec.Command("/bin/sh", "-c", run)
 	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=h", "GIT_AUTHOR_EMAIL=h@x", "GIT_COMMITTER_NAME=h", "GIT_COMMITTER_EMAIL=h@x", "GIT_EDITOR=true")
