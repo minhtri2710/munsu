@@ -34,10 +34,13 @@ function Step({ item, folds, waiting }) {
     <${Cut} on=${item.cut} /><//>`;
 }
 
-function Steps({ items, folds, waiting }) {
+// Steps is a group of steps. Its head counts those that failed, in red only where the work stopped at
+// it: the group ends with a failure, or an error of the turn follows, which broke says.
+function Steps({ items, folds, waiting, broke }) {
+  const failed = items.filter((i) => i.tool?.failed).length;
   const verbs = [...new Set(items.map((i) => i.tool ? i.tool.name : "thinking"))].join(", ");
   return html`<${Fold} class="work" id=${"steps " + items[0].id} folds=${folds}><summary><${Icon} name="chev" /><span>${items.length === 1 ? "1 step" : items.length + " steps"} · ${verbs}</span>
-    ${items.some((i) => i.tool?.failed) && html`<${Chip} tone="bad">failed<//>`}
+    ${failed > 0 && html`<${Chip} tone=${broke || items.at(-1).tool?.failed ? "bad" : "quiet"}>${failed} failed<//>`}
     ${items.some((i) => i.tool && !i.tool.done) && html`<${Without} waiting=${waiting} />`}</summary>
     <div>${items.map((i) => html`<${Step} key=${i.id} item=${i} folds=${folds} waiting=${waiting} />`)}</div><//>`;
 }
@@ -255,9 +258,9 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
         ? html`<${Empty} title=${page.unavailable.why}><p>${page.unavailable.step}</p>${page.unavailable.terminal && more}<//>`
         : html`<p class="muted redacted">munsu redacts likely credentials here and can miss some.</p>`}
       ${!page.unavailable && !page.items.length && !cards.length && empty}
-      ${rows(page.items, cards).map((r) => {
+      ${rows(page.items, cards).map((r, i, all) => {
         const id = r.steps ? r.steps[0].id : r.card ? r.card.id : r.item.id;
-        return html`<div class="entry" key=${id} data-at=${id}>${r.steps ? html`<${Steps} items=${r.steps} folds=${place.folds} waiting=${live && r.steps.at(-1) === page.items.at(-1)} />`
+        return html`<div class="entry" key=${id} data-at=${id}>${r.steps ? html`<${Steps} items=${r.steps} folds=${place.folds} waiting=${live && r.steps.at(-1) === page.items.at(-1)} broke=${all[i + 1]?.item?.type === "error"} />`
           : r.card ? draw(r.card) : html`<${Said} item=${r.item} name=${name} folds=${place.folds} yours=${yours} />`}</div>`;
       })}
       ${children}

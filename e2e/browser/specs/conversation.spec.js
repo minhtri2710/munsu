@@ -81,6 +81,39 @@ test("a conversation is followed, redacted and drawn as text", async ({ page, ri
   rig.munsu("stop", id, "--discard");
 });
 
+test("the head of a group of steps counts what failed, in red only where the work stopped", async ({ page, rig }, info) => {
+  const id = "failed." + info.project.name;
+  rig.munsu("start", id, "--project", "app", "-m", "Wait.");
+  const file = await sessionFile(rig, id);
+  let n = 0;
+  const entry = (type, content, rest) => fs.appendFileSync(file, line({ type, uuid: "e" + ++n, ...(n > 1 && { parentUuid: "e" + (n - 1) }), timestamp: new Date(Date.UTC(2026, 0, 1, 10, 0, n)).toISOString(), message: { content }, ...rest }));
+  const call = (name, bad) => {
+    entry("assistant", [{ type: "tool_use", id: "t" + n, name, input: { command: name } }]);
+    entry("user", [{ type: "tool_result", tool_use_id: "t" + (n - 1), content: "it says", ...(bad && { is_error: true }) }]);
+  };
+  fs.writeFileSync(file, "");
+  entry("user", "Go.");
+  call("First");
+  call("Second", true);
+  await openHome(page, rig);
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
+  const group = page.getByLabel("Conversation of " + id + "/soldier-1").locator(".work"), chip = group.locator("> summary .chip");
+  await expect(chip).toHaveText("1 failed");
+  await expect(chip).toHaveClass(/\bbad\b/);
+  // The agent goes on: only the call itself failed.
+  call("Third", true);
+  call("Fourth");
+  await expect(chip).toHaveText("2 failed");
+  await expect(chip).not.toHaveClass(/\bbad\b/);
+  await group.locator("> summary").click();
+  await expect(group.locator("details").filter({ hasText: "Second" }).locator(".chip.bad")).toHaveText("failed");
+  await expect(group.locator("details .chip.bad")).toHaveCount(2);
+  await checkView(page, info, "conversation-failed-steps");
+  entry("assistant", [{ type: "text", text: "API Error: 500" }], { isApiErrorMessage: true, error: "server_error" });
+  await expect(chip).toHaveClass(/\bbad\b/);
+  rig.munsu("stop", id, "--discard");
+});
+
 test("a dialog is answered in the terminal, which takes the focus", async ({ page, rig }, info) => {
   const id = "ask." + info.project.name;
   rig.munsu("start", id, "--project", "app", "-m", "need: NEED approve the tool call?");
