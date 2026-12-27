@@ -53,6 +53,8 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .work-run li { position: relative; padding-bottom: 4px; }
 .work-run p { overflow-wrap: anywhere; line-height: 17px; font-size: 12px; }
 .work-run > p { margin: 0 10px; }
+/* What stands under a step, and the Now line, end where the states do. */
+.work-run li > p { margin-right: 10px; }
 .clamp { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .tracks { position: absolute; inset: 0 auto 0 0; }
 .tracks > svg { display: block; overflow: visible; fill: none; stroke: var(--text-3); stroke-width: 1.5; }
@@ -90,6 +92,8 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .plan-steps summary::before { content: counter(step) "."; flex: none; width: 18px; }
 .plan-steps summary > svg { flex: none; }
 .plan-steps summary > * { min-width: 0; overflow-wrap: anywhere; }
+/* What a step waits on can be long, and gives way before its name does. */
+.plan-steps summary > b { flex: none; max-width: 60%; }
 .plan-steps details > :not(summary) { margin-left: 46px; }
 .meta-line { overflow-wrap: anywhere; font-size: 12px; }
 .card .files-changed { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; white-space: normal; }

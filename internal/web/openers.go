@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"os"
@@ -109,6 +110,8 @@ func (s *server) openersOf(ctx context.Context, e task.Env, project string) []of
 		s.cfg.Log.Printf("web: openers: %v", err)
 	}
 	var plans, results, failed, tasks unfinished
+	// goals is what the runs of plans are for, by run.
+	goals := map[string]string{}
 	// An open chat has what it led in hand, and one in a turn may be at work in the checkout itself.
 	held, busy := map[string]bool{}, false
 	for i, c := range chats {
@@ -128,6 +131,7 @@ func (s *server) openersOf(ctx context.Context, e task.Env, project string) []of
 			if p.Plan.Plan.Project != project {
 				continue
 			}
+			goals[p.Plan.Plan.ID] = p.Plan.Plan.Goal
 			if st, err := p.State(s.cfg.Home); err == nil && st == plan.Waiting {
 				plans.add(p.Plan.Name, p.Plan.Plan.Goal)
 			}
@@ -146,10 +150,11 @@ func (s *server) openersOf(ctx context.Context, e task.Env, project string) []of
 		if held[task.ChatOf(l.Run.Lead)] {
 			continue
 		}
+		about := cmp.Or(goals[l.ID], l.Run.Formula)
 		if wf.Result && !wf.Approved {
-			results.add(l.ID, l.Run.Formula)
+			results.add(l.ID, about)
 		} else if fi, err := os.Stat(s.cfg.Home.FormulaRuns(l.ID, "run.yaml")); l.Run.State() == formula.StateFailed && err == nil && time.Since(fi.ModTime()) < failedFor {
-			failed.add(l.ID, l.Run.Formula)
+			failed.add(l.ID, about)
 		}
 	}
 	for _, t := range v.Runs {

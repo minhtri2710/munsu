@@ -369,6 +369,7 @@ func TestOpeners(t *testing.T) {
 	e, err := r.load()
 	noErr(t, err)
 	const key = "ghp_0123456789abcdefghij"
+	about := map[string]string{}
 	titles := func() (out []string) {
 		t.Helper()
 		code, body := r.ask(r.srv, "GET", "/ui/chats/openers?project=app", "", nil)
@@ -379,6 +380,9 @@ func TestOpeners(t *testing.T) {
 		for _, o := range os {
 			if strings.Contains(body, key) || strings.ContainsAny(o.Text, "\n;`$") || strings.Contains(o.Text, "ignore") || strings.Contains(o.Text, "%") {
 				t.Fatalf("a message with another's words: %q", o.Text)
+			}
+			if about[o.Title] = o.About; o.About == "" && strings.HasPrefix(o.Title, "A ") {
+				t.Fatalf("%s: of what?", o.Title)
 			}
 			out = append(out, o.Title)
 		}
@@ -443,7 +447,7 @@ func TestOpeners(t *testing.T) {
 	_, err = plan.Write(e, req)
 	noErr(t, err)
 	done := req
-	done.ID = task.NewUUID()
+	done.ID, done.Goal = task.NewUUID(), "Ship "+key
 	d, err := plan.Write(e, done)
 	noErr(t, err)
 	r.result(id, d, "b")
@@ -453,6 +457,9 @@ func TestOpeners(t *testing.T) {
 	_, err = r.chats.Close(id)
 	noErr(t, err)
 	want("a closed chat's", "A plan waits for your approval", "A result waits for your approval", "1 uncommitted change in the checkout")
+	if got := about["A result waits for your approval"]; got != "Ship [redacted]" {
+		t.Errorf("a result is about %q, want its plan's goal", got)
+	}
 
 	// A run that failed not long ago, and a task that needs someone.
 	run := task.NewUUID()

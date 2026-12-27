@@ -1,7 +1,7 @@
 // The board beside a chat: its runs, the plans that have none yet and its other tasks, drawn from munsu's
 // records. A run reads from top to bottom: what is finished, the Now line, what runs, what is to come.
 // Each step waited on keeps a track of its own down to the last step that waits on it.
-import { html, seatURL, useMedia, useState } from "./lib.js";
+import { html, seatURL, useMedia, useRef, useState } from "./lib.js";
 import { Badge, Chip, Icon, IconBtn, Mark, RUN_TONE, openMenu } from "./kit.js";
 import { seatItems, taskItems, taskState } from "./shell-dialogs.js";
 import { Ask } from "./work.js";
@@ -76,6 +76,10 @@ const Agents = ({ run }) => run.seats.map((s) => html`<div class="work-agent" ke
 
 const Acts = ({ run }) => html`<${IconBtn} icon="more" label=${"Actions of " + nameOf(run)} aria-haspopup="menu" onClick=${(e) => openMenu(e.currentTarget, nameOf(run), taskItems(run))} />`;
 
+// asStands is step with what its live task says of it: a step whose agent ended still reads as running in
+// the run, and waits on him.
+const asStands = (s, task) => s.part === "now" && s.tone !== "bad" && task?.needs.length ? { ...s, state: "needs you", tone: "warn" } : s;
+
 function Step({ step: s, task, told }) {
   const chip = s.part === "now" || s.tone === "bad" || s.tone === "warn";
   return html`<div class="work-step"><b>${s.id}</b><span class="side">${chip ? html`<${Chip} tone=${RUN_TONE[s.tone] || "quiet"}>${s.state}<//>` : html`<span class="muted state">${s.state}</span>`}${task && html`<${Acts} run=${task} />`}</span></div>
@@ -97,9 +101,9 @@ function Run({ run: r, live, show }) {
   const { rows: tracks, width } = tracksOf(rows.map((row) => ({ key: row.key, needs: (row.needs || []).map((n) => at.get(n) || n).filter((n) => n !== row.key) })));
   const pitch = Math.min(PITCH, MOST / width), room = pitch * (width - 1) + PITCH;
   return html`<section class="work-run" aria-label=${(r.plan ? "Plan " : "Run ") + r.name}>
-    <button type="button" class="nav" onClick=${() => r.plan ? show("plan " + r.plan) : open("/workflows/" + encodeURIComponent(r.id))} title=${r.name}><${Icon} name="flow" /><b class="name">${r.name}</b><${Chip} tone=${RUN_TONE[r.tone] || (r.plan ? "warn" : "quiet")}>${r.plan ? "plan" : r.state}<//></button>
+    <button type="button" class="nav" onClick=${() => r.plan ? show("plan " + r.plan) : open("/workflows/" + encodeURIComponent(r.id))} title=${r.name}><${Icon} name="flow" /><b class="name">${r.name}</b><${Chip} tone=${RUN_TONE[r.tone] || (r.plan ? "warn" : "quiet")}>${r.plan ? "plan" : r.state === "awaiting" ? "needs you" : r.state}<//></button>
     <ol role="list" aria-label=${"Steps of " + r.name}>${rows.map((row, i) => {
-      const s = row.step, task = s?.task && live.find((t) => t.id === s.task && t.live), mid = coarse && (task || row.fold) ? 22 : 15;
+      const task = row.step?.task && live.find((t) => t.id === row.step.task && t.live), s = row.step && asStands(row.step, task), mid = coarse && (task || row.fold) ? 22 : 15;
       return html`<li key=${row.line || (row.fold ? "fold " + row.fold[0].id : row.key)} class=${row.line ? "now-line" : ""} data-step=${s?.id} data-part=${s?.part} style=${{ paddingLeft: room + 10 + "px", "--mid": mid + "px" }}>
         <${Tracks} row=${tracks[i]} width=${room} pitch=${pitch} mid=${mid} state=${s ? badgeOf(s) : "done"} />
         ${row.line ? html`<p><b>${row.line}</b>${row.says && html`<span class="muted">${row.says}</span>`}</p>`
@@ -122,14 +126,16 @@ function Needs({ work, asks, give, busy, show }) {
 // folds, and is not there while the agent has started nothing. needs is how much waits on him, asks the
 // questions of the agent among it, which give answers. show brings a card of the chat into view.
 export function Board({ chat, work, asks, needs, give, busy, show }) {
-  const wide = useMedia(media.dock), [chosen, choose] = useState(null);
+  const wide = useMedia(media.dock), [chosen, choose] = useState(null), went = useRef(false);
   const live = (ws.tree?.runs || []).filter((r) => r.chat === chat), all = work?.runs || [], runs = all.filter((r) => r.state !== "done");
   const ofRun = new Set(all.flatMap((r) => r.steps.map((s) => s.task))), alone = live.filter((r) => !ofRun.has(r.id)), plans = runs.filter((r) => r.plan).length;
   if (!runs.length && !alone.length && !work?.note) return null;
-  const going = runs.some((r) => r.state !== "failed") || alone.length > 0;
-  const shown = chosen ?? (wide && going);
+  const failed = runs.filter((r) => r.state === "failed").length;
+  // An old failure opens no board, and one he sees happen closes none.
+  went.current ||= failed < runs.length || alone.length > 0;
+  const shown = chosen ?? (wide && went.current);
   return html`<aside class=${"work-view" + (shown ? " open" : "")} aria-label="Work of this chat">
-    <button type="button" class="nav work-head" aria-expanded=${String(shown)} onClick=${() => choose(!shown)}><${Icon} name=${shown ? "down" : "chev"} /><b>Work</b><span class="muted">${[[plans, "plan"], [runs.length - plans, "run"], [alone.length, "task"]].filter(([n]) => n).map(([n, what]) => plural(n, what)).join(", ")}</span>${needs > 0 && html`<${Chip} tone="warn">${needs + (needs === 1 ? " needs you" : " need you")}<//>`}</button>
+    <button type="button" class="nav work-head" aria-expanded=${String(shown)} onClick=${() => choose(!shown)}><${Icon} name=${shown ? "down" : "chev"} /><b>Work</b><span class="muted">${[[plans, "plan"], [runs.length - plans, "run"], [alone.length, "task"]].filter(([n]) => n).map(([n, what]) => plural(n, what)).join(", ")}</span>${needs > 0 && html`<${Chip} tone="warn">${needs + (needs === 1 ? " needs you" : " need you")}<//>`}${!shown && failed > 0 && html`<${Chip} tone="bad">${failed} failed<//>`}</button>
     ${shown && html`<div class="work-list">${needs > 0 && html`<${Needs} work=${work} asks=${asks} give=${give} busy=${busy} show=${show} />`}${work?.note && html`<p class="warn">${work.note}</p>`}
       ${runs.map((r) => html`<${Run} key=${r.id} run=${r} live=${live} show=${show} />`)}
       ${alone.map((r) => html`<section class="work-run" key=${r.id} aria-label=${"Task " + nameOf(r)}><div class="work-step"><button type="button" class="nav" onClick=${() => open(taskURL(r.id))}><${Mark} kind="task" state=${taskState(r)} /><b class="name">${nameOf(r)}</b><span class="muted">${r.queued ? "queued" : r.title}</span></button><${Acts} run=${r} /></div>

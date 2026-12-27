@@ -376,6 +376,7 @@ async function aligned(work) {
       const above = ol.previousElementSibling, plain = !ol.querySelector(".side > .ib"), names = [...ol.querySelectorAll(".work-step > b")].map((e) => e.getBoundingClientRect().left);
       if (Math.max(...names) - Math.min(...names) > 1 || !ol.querySelector(".tracks path") && Math.abs(names[0] - above.querySelector(".name").getBoundingClientRect().left) > 1) out.push("names begin apart from their run's: " + names);
       const ends = [...ol.querySelectorAll(".side > .chip, .side > .state")].map((e) => e.getBoundingClientRect().right);
+      for (const p of ol.querySelectorAll("li > p:not(.sr)")) if (Math.abs(p.getBoundingClientRect().right - above.querySelector(".chip").getBoundingClientRect().right) > 1) out.push("a line ends apart from the run's state: " + p.textContent);
       if (Math.max(...ends) - Math.min(...ends) > 1) out.push("states end apart: " + ends);
       if (plain && Math.abs(ends[0] - above.querySelector(".chip").getBoundingClientRect().right) > 1) out.push("states end apart from their run's: " + ends[0]);
     }
@@ -400,6 +401,8 @@ test("the board beside a chat follows its work from the plan to the end", async 
   await expect(at("two")).toContainText(/not started.*after one/s);
   await aligned(work);
   await checkView(page, info, "board-plan");
+  // However much a step waits on, its name is whole.
+  expect(await tab(page).locator(".plan-steps summary > b").last().evaluate((e) => e.getClientRects().length + " " + (e.offsetHeight < 30))).toBe("1 true");
   // The plan's row leads to its card, which alone has the answer.
   await work.getByRole("region", { name: /^Plan A board/ }).getByRole("button").click();
   const approve = tab(page).getByRole("button", { name: "Approve", exact: true });
@@ -438,6 +441,34 @@ test("the board beside a chat follows its work from the plan to the end", async 
   go("join");
   await expect.poll(order, { timeout: 60_000 }).toContain("Now the result waits for your approval");
   await aligned(work);
+});
+
+test("a step whose agent ended needs you, and a failed one says what it holds up", async ({ page }, info) => {
+  const name = info.project.name, steps = path.join(rig.root, "fails-" + name + ".yaml");
+  fs.writeFileSync(steps, `steps:\n  - {id: check, layout: planned, brief: "soldier: exit 1"}\n  - {id: ship, needs: [check], layout: planned, brief: "soldier: exit 1"}\n`);
+  await begin(page, "run munsu plan --project app -m 'One that fails' --file " + steps);
+  const work = tab(page).getByRole("complementary", { name: "Work of this chat" }), at = (id) => work.locator(`[data-step="${id}"]`);
+  await tab(page).getByRole("button", { name: "Approve", exact: true }).click();
+  const yes = log(page).locator(".msg.you.answer");
+  await expect(yes).toHaveCount(1);
+  const run = /munsu formula run plan-(\w+) .* --digest \w+/.exec(await yes.locator("pre").textContent());
+  await say(page, "run " + run[0]);
+  if (name === "phone") await work.getByRole("button", { name: /^Work/ }).click();
+  // The run still calls it running; its only agent is gone.
+  await expect(at("check").locator(".side")).toContainText("needs you", { timeout: 60_000 });
+  await expect(at("check")).toContainText("soldier-1 exited");
+  await aligned(work);
+  await checkView(page, info, "board-step-needs");
+  rig.munsu("stop", rig.json("ls").tasks.find((t) => t.id.startsWith(run[1])).id, "--discard");
+  await expect(at("check").locator(".side")).toContainText("failed", { timeout: 30_000 });
+  await expect(at("ship")).toContainText(/blocked.*check failed/s);
+  await expect(work).toContainText("stopped by a failure");
+  await aligned(work);
+  await checkView(page, info, "board-failed");
+  // Later it is folded, and says so.
+  await page.reload();
+  await expect(work.getByRole("button", { name: /^Work/ })).toHaveAttribute("aria-expanded", "false");
+  await expect(work.getByRole("button", { name: /^Work/ })).toContainText("1 failed");
 });
 
 test("what waits on you is on the board too, and is answered once", async ({ page, context }, info) => {
