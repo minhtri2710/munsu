@@ -262,7 +262,7 @@ test("a workflow changed on disk shows as it is now, unless that would lose an e
   await field(page, "step-brief").fill("Mine.");
   const notice = canvas(page).locator("[data-changed]");
   change("id: check", "id: inspect");
-  await expect(page.locator(".toast")).toContainText("changed since you opened it", { timeout: 15_000 });
+  await expect(page.locator("#toast")).toContainText("changed since you opened it", { timeout: 15_000 });
   await expect(notice).toContainText("changed since you opened it");
   await expect(field(page, "step-brief")).toHaveValue("Mine.");
   await expect(node(page, "check")).toBeVisible();
