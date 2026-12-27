@@ -22,6 +22,10 @@ async function say(page, text) {
   await tab(page).getByRole("button", { name: "Send", exact: true }).click();
 }
 
+// left is where an element's own text or content begins.
+const left = (at) => at.evaluate((e) => e.getBoundingClientRect().left + parseFloat(getComputedStyle(e).borderLeftWidth) + parseFloat(getComputedStyle(e).paddingLeft));
+const middle = (at) => at.evaluate((e) => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; });
+
 async function begin(page, text) {
   await page.goto(rig.base + "/chats/new");
   await tab(page).getByLabel("Harness").selectOption("fakelead");
@@ -33,6 +37,10 @@ test("the first message starts the chat, and the last chat opens again", async (
   await page.goto(rig.base + "/");
   await expect(page).toHaveURL(rig.base + "/chats/new");
   await checkView(page, info, "chat-new");
+  // A select's text is on the message's line, and it keeps room for the arrow it draws itself.
+  const pick = tab(page).getByLabel("Project");
+  expect(Math.abs(await left(pick) - await left(box(page)))).toBeLessThanOrEqual(1);
+  expect(await pick.evaluate((e) => [getComputedStyle(e).appearance, getComputedStyle(e).paddingRight])).toEqual(["none", "30px"]);
   await tab(page).getByLabel("Project").selectOption("docs");
   await tab(page).getByLabel("Harness").selectOption("fakelead");
   // What the agent says is text, whatever it looks like.
@@ -50,6 +58,12 @@ test("the first message starts the chat, and the last chat opens again", async (
 
   await begin(page, "second chat");
   await expect(log(page)).toContainText("you said second chat");
+  await page.goto(rig.base + "/");
+  await expect(log(page)).toContainText("you said second chat");
+  await page.goto(rig.base + "/chats/new");
+  const wide = await tab(page).locator(".new-chat .item").evaluateAll((rows) => rows.map((e) => e.getBoundingClientRect().right - innerWidth));
+  expect(wide.length).toBeGreaterThan(1);
+  expect(Math.max(...wide), "an earlier chat runs off the screen").toBeLessThanOrEqual(0);
   await page.goto(rig.base + "/");
   await expect(log(page)).toContainText("you said second chat");
   if (info.project.name === "phone") await page.getByRole("button", { name: "Back", exact: true }).click();
@@ -194,6 +208,17 @@ test("a plan is approved in the chat, its work shows beside it, and its result i
   await expect(doing(page)).toContainText("1 thing waits on you");
   await expect(page).toHaveTitle(/^\(1\) /, { timeout: 15_000 });
   await checkView(page, info, "chat-plan");
+  // The header's items share a centre, and a step's number its name's, from the goal's left edge.
+  const head = tab(page).locator(".chat-head"), name_ = cards.locator(".plan-steps summary b").first();
+  const centres = await Promise.all([doing(page), head.getByRole("button", { name: "Show it" }), head.locator(".chip"), head.getByRole("button", { name: "Chat actions" })].map(middle));
+  expect(Math.max(...centres) - Math.min(...centres), "chat header " + centres).toBeLessThanOrEqual(1);
+  const number = await cards.locator(".plan-steps summary").first().evaluate((s) => {
+    const n = getComputedStyle(s, "::before"), r = s.getBoundingClientRect();
+    return { text: n.content, left: r.left + parseFloat(getComputedStyle(s).paddingLeft) };
+  });
+  expect(number.text).toContain("counter(step)");
+  expect(Math.abs(number.left - await left(cards.locator(".goal")))).toBeLessThanOrEqual(1);
+  expect(await name_.evaluate((b) => b.closest("li").getBoundingClientRect().left - b.closest("ol").getBoundingClientRect().left)).toBe(0);
 
   // The plan changes under the page: a yes to the old one is refused and the new one is shown.
   const [, name] = /plan (plan-\w+)/i.exec(await cards.getAttribute("aria-label"));
