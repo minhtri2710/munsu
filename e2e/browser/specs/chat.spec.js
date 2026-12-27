@@ -14,6 +14,8 @@ test.afterAll(async () => { await teardown?.(); });
 const box = (page) => tab(page).getByRole("textbox", { name: /essage to your lead agent$/ });
 const doing = (page) => tab(page).locator(".doing > summary");
 const log = (page) => tab(page).locator(".log");
+// below is how far the end of the conversation is under its view.
+const below = (page) => log(page).evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight);
 
 async function say(page, text) {
   await box(page).fill(text);
@@ -83,6 +85,29 @@ test("a turn streams, takes queued and steered messages, survives a reload and s
   await expect(log(page)).toContainText("You stopped this turn.");
   await expect(box(page)).toHaveValue("keep me");
   await expect(log(page)).not.toContainText("you said keep me");
+});
+
+test("a reader at the end stays there, and one who scrolled up, however little, is not moved", async ({ page }) => {
+  await begin(page, "run seq 80");
+  await expect(doing(page)).toContainText("Done, waiting for you");
+  await expect.poll(() => below(page)).toBeLessThan(2);
+  await say(page, "run sleep 2; seq 100 180");
+  await expect(doing(page)).toContainText("Running bash");
+  await expect.poll(() => below(page)).toBeLessThan(2);
+  const at = await log(page).evaluate((e) => { e.scrollTop -= 30; return e.scrollTop; });
+  await expect(log(page)).toContainText("180", { timeout: 15_000 });
+  await expect(doing(page)).toContainText("Done, waiting for you");
+  expect(await log(page).evaluate((e) => e.scrollTop)).toBe(at);
+  await log(page).getByRole("button", { name: "Jump to latest" }).click();
+  await expect.poll(() => below(page)).toBeLessThan(2);
+  // What takes room beside the conversation does not hide its end either.
+  await box(page).fill("one\ntwo\nthree\nfour");
+  await expect.poll(() => below(page)).toBeLessThan(2);
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: size.width - 40, height: size.height - 200 });
+  await expect.poll(() => below(page)).toBeLessThan(2);
+  await page.setViewportSize(size);
+  await expect.poll(() => below(page)).toBeLessThan(2);
 });
 
 test("the agent's questions are answered in the chat", async ({ page }, info) => {
@@ -213,9 +238,19 @@ test("a plan is approved in the chat, its work shows beside it, and its result i
   await expect(doing(page)).toContainText("its work goes on");
   await checkView(page, info, "chat-work");
 
+  // The card of the result is there before what it says of the files, which then makes it longer.
+  let read;
+  const held = new Promise((r) => { read = r; });
+  await page.route("**/ui/chats/*/results/*", async (route) => { await held; await route.continue(); }, { times: 1 });
+  await log(page).evaluate((e) => { e.scrollTop = e.scrollHeight; });
   const result = tab(page).getByRole("region", { name: "Result of Ship it all" });
   await expect(result).toBeVisible({ timeout: 120_000 });
+  await expect(result).toContainText("Reading what changed");
+  await expect(log(page)).toContainText("the run is awaiting your approval of");
+  await expect(doing(page)).toContainText("1 thing waits on you");
+  read();
   await expect(result).toContainText("2 files changed");
+  await expect.poll(() => below(page)).toBeLessThan(2);
   await expect(result).toContainText("waits for your approval");
   await expect(result).not.toContainText("merge --no-ff");
   if (phone) await work.getByRole("button", { name: /^Work/ }).click();

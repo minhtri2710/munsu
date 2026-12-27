@@ -141,7 +141,7 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
   const [fresh, setFresh] = useState(false);
   // drawn counts the pages that replaced what was shown, so a late answer of an older one is dropped.
   const drawn = useRef(0);
-  const box = useRef(null), stick = useRef(true), grown = useRef(0);
+  const box = useRef(null), stick = useRef(true), last = useRef({}), grown = useRef(0);
   if (!places.has(key)) places.set(key, { session: "", at: null, folds: new Set() });
   const place = places.get(key);
   // back counts the pages read to get to the place again, null once there.
@@ -212,21 +212,30 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
     back.current = null;
     grown.current = 0;
   }, [page]);
-  // What is below the entries grows too, as a reply being written.
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (el && page && back.current === null && stick.current) el.scrollTop = el.scrollHeight;
-  });
+  // Whatever grows later, a card that read more, a reply being written or a bar beside the view, keeps
+  // a reader who is at the end there.
+  useEffect(() => {
+    const el = box.current, sizes = new ResizeObserver(() => {
+      if (back.current === null && stick.current) el.scrollTop = el.scrollHeight;
+      last.current = { top: el.scrollTop, end: el.scrollHeight - el.clientHeight };
+    });
+    sizes.observe(el);
+    sizes.observe(el.firstElementChild);
+    return () => sizes.disconnect();
+  }, []);
 
   // Where the reader is, by the first entry that reaches into view.
   const note = (e) => {
-    const el = e.currentTarget;
-    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    const el = e.currentTarget, top = el.scrollTop, end = el.scrollHeight - el.clientHeight, below = end - top;
+    // Only his own scroll up leaves the end. Where the sizes changed too, the layout moved him.
+    const up = top < last.current.top && end === last.current.end;
+    last.current = { top, end };
+    stick.current = below < (up ? 2 : 48) || stick.current && !up;
     if (stick.current) setFresh(false);
     if (!page || back.current !== null) return;
-    const top = el.getBoundingClientRect().top;
-    const row = !stick.current && [...el.querySelectorAll("[data-at]")].find((r) => r.getBoundingClientRect().bottom > top);
-    place.at = row ? { id: row.dataset.at, off: row.getBoundingClientRect().top - top } : null;
+    const edge = el.getBoundingClientRect().top;
+    const row = !stick.current && [...el.querySelectorAll("[data-at]")].find((r) => r.getBoundingClientRect().bottom > edge);
+    place.at = row ? { id: row.dataset.at, off: row.getBoundingClientRect().top - edge } : null;
   };
 
   const earlier = async () => {
@@ -265,7 +274,7 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
       })}
       ${children}
       ${state === "waiting" && html`<p class="muted" role="status">The connection is lost; this may be out of date.</p>`}
-      ${fresh && html`<${JumpLatest} onClick=${() => { box.current.scrollTop = box.current.scrollHeight; }} />`}`;
+      ${fresh && html`<${JumpLatest} onClick=${() => { stick.current = true; box.current.scrollTop = box.current.scrollHeight; }} />`}`;
   }
   return html`<div class="body log" ref=${box} tabindex="0" aria-label=${label} onScroll=${note}><div class="column">${body}</div></div>`;
 }
