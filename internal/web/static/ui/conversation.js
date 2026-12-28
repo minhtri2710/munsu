@@ -165,9 +165,9 @@ function resume(held, now) {
 // Talk is a conversation as serve sends it: params is its channel and on what else that sends, id
 // names it to come back to, earlier the address of the page before a cursor, own whether an item is
 // the Human's own, yours what else to draw for a message of his, draw a munsu card, name who answers, more the buttons beside a refusal and empty
-// what shows while nothing was said. turns folds what
-// the agent did in each turn that is over. over is told why it stopped, or null once it is dropped. moves is given { show, sent, end }: show brings the card of an id, or the first that waits, into view, sent is
-// called as he sends a message, and end goes to the end and stays there. The children come after its last entry. cards are more cards, which another channel sends, by their time.
+// what shows while nothing was said. turns folds what the agent did in each turn that is over. over is
+// told why it stopped, or null once it is dropped. moves is given { show, sent, end }: show brings the
+// card of an id, or the first that waits, into view, sent is called as he sends a message, and end goes to the end and stays there. The children come after its last entry. cards are more cards, which another channel sends, by their time.
 export function Talk({ id: key, params, on, visible, label, name, live, earlier: before, own, yours, draw, more, empty, turns, over: ended, moves, cards: more_ = [], children }) {
   const [page, setPage] = useState(null);
   const [over, setOver] = useState(null);
