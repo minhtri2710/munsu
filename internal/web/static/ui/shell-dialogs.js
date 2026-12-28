@@ -166,11 +166,12 @@ export function help() {
   openDialog("Keyboard shortcuts", () => html`<dl class="kv keys-list">${KEYS.map(([k, what]) => html`<div><dt><kbd>${k}</kbd></dt><dd>${what}</dd></div>`)}</dl>`);
 }
 
-// others opens the pages that are neither a chat nor a task, the most used first.
+// others opens the pages that are neither a chat nor a task, the most used first. A phone has its New
+// task here; a desktop has it in the tree.
 export const OTHER = ["/inbox", "/workflows", "/schedules", "/activity", "/cost", "/tasks", "/reviews", "/agents", "/search", "/devices", "/settings"];
 export function others(el) {
   const n = { "/inbox": ws.tree?.inbox, "/workflows": ws.tree?.awaiting };
-  openMenu(el, "Other", OTHER.map((p) => ({ label: PAGES[p][0], count: n[p], run: () => { open(p); arrive(); } })));
+  openMenu(el, "Other", [...(is("phone") ? [{ label: "New task", run: () => newTask() }, null] : []), ...OTHER.map((p) => ({ label: PAGES[p][0], count: n[p], run: () => { open(p); arrive(); } }))]);
 }
 
 // switcher lists the open tabs and the agents of the task on screen, for a phone's title.

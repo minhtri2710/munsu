@@ -68,7 +68,26 @@ test("the first message starts the chat, and the last chat opens again", async (
   expect(Math.max(...wide), "an earlier chat runs off the screen").toBeLessThanOrEqual(0);
   await page.goto(rig.base + "/");
   await expect(log(page)).toContainText("you said second chat");
-  if (info.project.name === "phone") await page.getByRole("button", { name: "Back", exact: true }).click();
+  if (info.project.name === "phone") {
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    // The bar's items are as wide as each other, with their icons on one line and their labels on one.
+    const bar = page.getByRole("navigation", { name: "Sections" }), items = await bar.getByRole("button").evaluateAll((all) => all.map((e) => {
+      const icon = e.querySelector("svg").getBoundingClientRect(), label = e.querySelector("span"), mark = document.createElement("i");
+      mark.style.display = "inline-block";
+      label?.append(mark);
+      const baseline = label && mark.getBoundingClientRect().bottom;
+      mark.remove();
+      return { width: e.getBoundingClientRect().width, icon: icon.top + icon.height / 2, baseline };
+    }));
+    expect(items).toHaveLength(4);
+    for (const what of ["width", "icon", "baseline"]) for (const it of items) expect(Math.abs(it[what] - items[0][what]), what + " of " + JSON.stringify(items)).toBeLessThan(0.5);
+    await checkView(page, info, "bar");
+    await bar.getByRole("button", { name: "New", exact: true }).click();
+    await expect(page).toHaveURL(rig.base + "/chats/new");
+    await expect(box(page)).toBeVisible();
+    await expect(bar.locator("[aria-current=page]")).toHaveText("New");
+    await bar.getByRole("button", { name: /^Tasks/ }).click();
+  }
   await page.getByRole("group", { name: "Chats" }).getByRole("button", { name: /<img/ }).click();
   await expect(page).toHaveURL(at);
   await expect(log(page)).toContainText("you said <img");

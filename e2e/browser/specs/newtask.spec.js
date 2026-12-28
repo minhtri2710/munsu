@@ -3,12 +3,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect, openHome } from "../fixtures.js";
+import { newTask } from "../workspace.js";
 
 test("New task keeps its text and guesses no project", async ({ page, rig, allowed }, info) => {
   const config = path.join(rig.munsuHome, "config.yaml"), one = fs.readFileSync(config, "utf8");
-  const open = () => info.project.name === "phone"
-    ? page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "New task" }).click()
-    : page.getByRole("navigation", { name: "Workbench" }).getByRole("button", { name: "New task", exact: true }).first().click();
+  const open = () => newTask(page, info);
   const dialog = page.getByRole("dialog", { name: "New task" });
   const project = dialog.getByLabel("Project");
   await openHome(page, rig);

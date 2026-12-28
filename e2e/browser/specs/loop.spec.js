@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect, openHome, mark, checkView } from "../fixtures.js";
-import { openPage, openTask, tab, task } from "../workspace.js";
+import { newTask, openPage, openTask, tab, task } from "../workspace.js";
 
 // The brief the fake harness runs: the soldier hands in on its first doorbell, once; the reader
 // fails the round.
@@ -37,8 +37,7 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
 
   // Start from the form; the tree shows the task without a reload, and the task opens.
   const list = await mark(page);
-  // A project with no live task offers its own New task in the tree as well.
-  await page.getByRole("button", { name: "New task" }).first().click();
+  await newTask(page, info);
   const start = page.getByRole("dialog", { name: "New task" });
   await checkView(page, info, "tasks-start-form");
   await start.getByLabel("Task id").fill(id);

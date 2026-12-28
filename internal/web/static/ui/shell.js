@@ -10,7 +10,7 @@ import { Terminal } from "./terminal.js";
 import { Changes, Diff } from "./changes.js";
 import { Page } from "./page.js";
 import { Side, Hub, waiting, needing } from "./shell-tree.js";
-import { OTHER, help, newTask, others, palette, paneItems, seatItems, switcher, taskItems, KEYS } from "./shell-dialogs.js";
+import { OTHER, help, others, palette, paneItems, seatItems, switcher, taskItems, KEYS } from "./shell-dialogs.js";
 import { NEW_CHAT, homeTabs, ws, media, is, unpinTabs, roomFor, columnsQuery, canAddColumn, idOf, nameOf, active, change, closeTabs, firstOf, focus, go, iconOf, liveRun, moved, moveTab, open, select, split, start, taskURL, titleOf, toHub, toTab } from "./shell-state.js";
 import * as L from "./layout.js";
 
@@ -250,9 +250,9 @@ function Panel({ run, dock, phone }) {
 
 function Bar() {
   const at = ws.hub ? "hub" : active().path.split(/[?#]/)[0];
-  const item = (label, icon, run, on, n) => html`<button type="button" aria-current=${on ? "page" : null} onClick=${run}><${Icon} name=${icon} /><span>${label}</span>${n ? html`<span class="count">${n}</span>` : null}</button>`;
-  return html`<nav id="bar" aria-label="Sections">${item("Chat", "chat", () => open("/"), at.startsWith("/chats/"), (ws.chats?.chats || []).filter((c) => !c.closed && (c.asks || c.needs)).length)}${item("Tasks", "tasks", toHub, at === "hub", waiting().length)}
-    <button type="button" class="plus" aria-label="New task" onClick=${() => newTask()}><${Icon} name="plus" /></button><button type="button" aria-haspopup="menu" aria-current=${OTHER.includes(at) ? "page" : null} onClick=${(e) => others(e.currentTarget)}><${Icon} name="more" /><span>Other</span></button></nav>`;
+  const item = (label, icon, run, on, n, popup) => html`<button type="button" aria-haspopup=${popup} aria-current=${on ? "page" : null} onClick=${run}><${Icon} name=${icon} /><span>${label}</span>${n ? html`<span class="count">${n}</span>` : null}</button>`;
+  return html`<nav id="bar" aria-label="Sections">${item("Chat", "chat", () => open("/"), at.startsWith("/chats/") && at !== NEW_CHAT, (ws.chats?.chats || []).filter((c) => !c.closed && (c.asks || c.needs)).length)}${item("Tasks", "tasks", toHub, at === "hub", waiting().length)}
+    ${item("New", "plus", () => open(NEW_CHAT), at === NEW_CHAT)}${item("Other", "more", (e) => others(e.currentTarget), OTHER.includes(at), 0, "menu")}</nav>`;
 }
 
 const typing = (el) => !!el?.closest?.("input, textarea, select, [contenteditable], .term, [data-term-screen]");

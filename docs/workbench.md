@@ -115,8 +115,8 @@ that waits on you and is not on screen.
 **Keys.** `Ctrl K` or `⌘ K` goes to a task, agent, page or action, `/` filters the tree and `?` lists the
 rest. In a seat's terminal the keys are the seat's. The theme follows the system's light or dark setting.
 
-**On a phone** the chats and tasks are one list, with a bar for the chat, the tasks, a new task and
-**Other**, and a tab fills the screen.
+**On a phone** the chats and tasks are one list, with a bar for the chat, the tasks, a new chat and
+**Other**, which has **New task** too, and a tab fills the screen.
 
 **New task** is `munsu start <id> --project P -m BRIEF [--layout L] [--harness H]`: the project is
 chosen from `config.yaml`'s projects. Like the CLI, it refuses with `409` while the home's watcher is

@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect, checkView } from "../fixtures.js";
-import { openPage, tab } from "../workspace.js";
+import { newTask, openPage, tab } from "../workspace.js";
 
 test("a home without a project says what to do next", async ({ page, rig }, info) => {
   const home = fs.mkdtempSync(path.join(rig.root, "empty.")), mh = path.join(home, ".munsu");
@@ -25,7 +25,7 @@ test("a home without a project says what to do next", async ({ page, rig }, info
     await expect(side).toContainText("No project yet");
     await expect(side).toContainText("munsu init");
     await checkView(page, info, "empty-home");
-    await page.getByRole("button", { name: "New task" }).click();
+    await newTask(page, info);
     // With no project there is nothing to fill in; once there is one, the form says first that no
     // watcher runs, which serve would refuse the start for, and still lets it be pressed.
     const dialog = page.getByRole("dialog", { name: "New task" });

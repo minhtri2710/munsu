@@ -14,6 +14,12 @@ export async function openPage(page, info, name) {
   await page.getByRole("menu", { name: "Other" }).getByRole("menuitem", { name: new RegExp("^" + name + "( ?\\d+)?$") }).click();
 }
 
+// newTask opens the New task dialog: from the tree on a desktop, from the Other menu on a phone.
+export async function newTask(page, info) {
+  if (phone(info)) await openPage(page, info, "New task");
+  else await side(page).getByRole("button", { name: "New task", exact: true }).first().click();
+}
+
 // toTasks goes back to a phone's task list when a tab covers it.
 export async function toTasks(page) {
   const back = page.getByRole("button", { name: "Back", exact: true });

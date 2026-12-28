@@ -243,6 +243,6 @@ export function Hub() {
     <p class="p-label">Tasks</p>
     <${Body}><div class="cards">${top.map((r) => html`<${Card} key=${r.id} run=${r} kids=${kids} />`)}
       ${ws.filter === "done" && old.map((r) => html`<article class="t-card" key=${r.uuid + r.at}><button type="button" class="t-main" onClick=${() => open(r.uuid ? taskURL(r.id, r.uuid) : "/tasks")}><${Mark} kind="task" state="stopped" size="lg" /><span class="t-text" title=${idOf(r)}><b>${nameOf(r)}</b><span class="muted">${r.project} · stopped ${r.at.slice(0, 10)}</span></span></button></article>`)}
-      ${!top.length && !(ws.filter === "done" && old.length) && html`<${Empty} title=${ws.filter === "all" ? "No live tasks" : "Nothing here"}><p>${ws.filter === "all" ? "Start one with the + below." : "No task matches this filter."}</p><//>`}</div><//>
+      ${!top.length && !(ws.filter === "done" && old.length) && html`<${Empty} title=${ws.filter === "all" ? "No live tasks" : "Nothing here"}><p>${ws.filter === "all" ? "Ask for one in a chat, or start one under Other." : "No task matches this filter."}</p><//>`}</div><//>
   </nav>`;
 }
