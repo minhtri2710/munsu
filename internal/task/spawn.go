@@ -351,6 +351,9 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 		case proc.Unknown:
 			return unknownSeat(t, name)
 		}
+		if err := e.notLeft(t, host, name); err != nil {
+			return err
+		}
 		// A resumed seat's pane may still be open, its pid running another program.
 		if resume {
 			if err := t.Kill(e, host, name); err != nil {
@@ -1289,11 +1292,7 @@ func (t *Task) closePane(e Env, host pane.Host, name string, id proc.Ident) (boo
 	}
 	switch state {
 	case proc.Dead:
-		if rec, err := t.ident(name); err == nil {
-			if left, _ := e.left(t, host, name, rec); left != "" {
-				e.warn(fmt.Sprintf("seat %s: %s", t.tag(name), left))
-			}
-		}
+		t.warnLeft(e, host, name)
 		if err := host.Kill(t.addr(name), id); !errors.Is(err, pane.ErrMismatch) {
 			return false, err
 		}
@@ -1310,6 +1309,15 @@ func (t *Task) closePane(e Env, host pane.Host, name string, id proc.Ident) (boo
 		t.dir.WriteFile(t.SeatDir(name).Last(), []byte(strings.Join(s.Lines, "\n")+"\n"), 0o600)
 	}
 	return false, host.Kill(t.addr(name), id)
+}
+
+// warnLeft warns of the process seat name left running, which a stop never ends.
+func (t *Task) warnLeft(e Env, host pane.Host, name string) {
+	if id, err := t.ident(name); err == nil {
+		if left, _ := e.left(t, host, name, id); left != nil {
+			e.warn(fmt.Sprintf("seat %s: %s", t.tag(name), left))
+		}
+	}
 }
 
 // proven reads the seat's ident and reports whether it proves, as running program, the program

@@ -134,7 +134,7 @@ func Rewind(ctx context.Context, e Env, id, name, to string, pin Pin, dryRun boo
 	if point.End {
 		return nil, &refusal.Refusal{Why: "seat " + tag + "'s conversation ends at " + to + " already", Step: list + " and pick an earlier one"}
 	}
-	if err := t.restartable(name); err != nil {
+	if err := t.revivable(e, name); err != nil {
 		return nil, err
 	}
 	if err := t.betweenTurns(e, name, s); err != nil {

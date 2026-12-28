@@ -249,7 +249,7 @@ func (t *Task) adoptSession(e Env, a *harness.Adapter, f Found, sid string, ad *
 
 // adoptSeat refuses seat name while it is live: a process or a launch of its generation.
 func (t *Task) adoptSeat(e Env, name string) error {
-	if err := t.restartable(name); err != nil {
+	if err := t.revivable(e, name); err != nil {
 		return err
 	}
 	s, err := t.seat(name)

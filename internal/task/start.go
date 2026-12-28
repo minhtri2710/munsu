@@ -908,6 +908,10 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 			case proc.Unknown:
 				return nil, unknownSeat(t, name)
 			}
+			// Its spawn refuses it, so no generation is admitted for it.
+			if e.notLeft(t, host, name) != nil {
+				continue
+			}
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return nil, refusal.Lead("seat "+t.tag(name)+": ", err, "not respawned")
 		}

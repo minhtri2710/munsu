@@ -82,7 +82,7 @@ func (t *Task) restart(ctx context.Context, e Env, name string, fresh bool, harn
 		}
 		return &refusal.Refusal{Why: fmt.Sprintf("harness %s cannot isolate, which %s needs", harn, needs), Step: fmt.Sprintf("pick an isolate harness from %v", []string(r.Harness))}
 	}
-	if err := t.restartable(name); err != nil {
+	if err := t.revivable(e, name); err != nil {
 		return err
 	}
 	s, err := t.seat(name)

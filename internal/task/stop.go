@@ -484,6 +484,9 @@ func (p *stopping) dry(ctx context.Context, e Env, r *StopResult) error {
 	tg, kept, err := p.teardown(ctx, e, p.t.deliver(e))
 	r.Deleted, r.Kept, r.Dropped, r.Detached = append(r.Deleted, tg...), append(r.Kept, kept...), append(r.Dropped, p.dropped...), append(r.Detached, p.detached...)
 	if err == nil {
+		for _, name := range slices.Sorted(maps.Keys(p.ss)) {
+			p.t.warnLeft(e, p.host, name)
+		}
 		p.noteDirect(e)
 	}
 	if err == nil {

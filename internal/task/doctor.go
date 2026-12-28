@@ -165,7 +165,7 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 			if read[s] = t.SeatAlive(e, host, s, id); read[s] != proc.Dead {
 				continue
 			}
-			if left, _ := e.left(t, host, s, id); left != "" {
+			if left, _ := e.left(t, host, s, id); left != nil {
 				notes = append(notes, fmt.Sprintf("seat %s: %s", t.tag(s), left))
 			}
 			if st.Attention == "" && verr != nil && nerr != nil {

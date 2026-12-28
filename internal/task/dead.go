@@ -292,6 +292,18 @@ func (t *Task) restartable(seat string) error {
 	return nil
 }
 
+// revivable is restartable, and that no old process of seat is left running (notLeft).
+func (t *Task) revivable(e Env, seat string) error {
+	if err := t.restartable(seat); err != nil {
+		return err
+	}
+	host, err := e.PaneHost(t, t.InPane(seat))
+	if err != nil {
+		return err
+	}
+	return e.notLeft(t, host, seat)
+}
+
 // unreadRounds is the step for t while its round file cannot be read, as err says.
 func (t *Task) unreadRounds(err error) string {
 	return fmt.Sprintf("the rounds of task %s cannot be read (%v); fix that, then check it with munsu ls %[1]s", t.ID, err)

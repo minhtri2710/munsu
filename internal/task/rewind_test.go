@@ -246,6 +246,10 @@ sed "/\"uuid\":\"$point\"/q" "$dir/$source.jsonl" > "$dir/$session.jsonl"`)
 				return probe(pid)
 			}
 		}, turn1, ""},
+		{"an old process left running", false, func(t *testing.T, r *rewindRig) {
+			noErr(t, os.Remove(r.tk.SeatDir("soldier-1").Busy()))
+			leftRunning(r.f, 0)
+		}, turn1, "now runs other…kill "},
 		{"no conversation that has run", false, func(t *testing.T, r *rewindRig) { noErr(t, os.Remove(r.store(r.session()))) }, turn1, "no conversation that has run"},
 		{"not a turn's end", false, nil, "aaaaaaa1", "not the end of a finished turn"},
 		{"where the conversation ends", false, nil, turn2, "ends at " + turn2 + " already"},

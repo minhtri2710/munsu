@@ -2157,6 +2157,8 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 		want string
 		// left: a warning names the seat's pid, which no pane holds, to be ended by hand.
 		left bool
+		// refused: it refuses, closing no pane, and its refusal names that pid.
+		refused bool
 	}{
 		{name: "stop", cmd: hupTrap, setup: task("soldier-1"), close: stop, want: "ended"},
 		{name: "restart", cmd: hupTrap, setup: task("soldier-1"), close: restart, want: "ended"},
@@ -2169,11 +2171,11 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 		{name: "restart, the seat's pid runs another program, its pane gone", cmd: hupTrap, setup: execd, close: func(f *fixture) error {
 			f.host.state["t1/soldier-1"], f.host.died["t1/soldier-1"] = proc.Dead, nil
 			return restart(f)
-		}, want: "kept", left: true},
+		}, want: "kept", left: true, refused: true},
 		{name: "resume, the seat's pid runs another program, its pane gone", cmd: hupTrap, setup: execd, close: func(f *fixture) error {
 			f.host.state["t1/soldier-1"], f.host.died["t1/soldier-1"] = proc.Dead, nil
 			return resume(f)
-		}, want: "kept", left: true},
+		}, want: "kept", left: true, refused: true},
 		{name: "supersede", cmd: hupTrap, setup: task("reviewer-1.r1"), close: func(f *fixture) error { _, _, err := Review(context.Background(), f.e, "t1", ""); return err }, want: "ended"},
 		{name: "stop, the seat exits on the hangup", cmd: hupChild, setup: task("soldier-1"), close: stop, want: "ended"},
 		{name: "verify, the seat exits on the hangup", cmd: hupChild, setup: crashed, close: func(f *fixture) error { _, _, err := verifyRun(f.t, f, "git-worktree"); return err }, want: "ended"},
@@ -2264,6 +2266,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				}
 				return ps, nil
 			}
+			f.host.spawned = nil
 			signalled := false
 			// Only the seat's group is signalled; a member is signalled by pid.
 			f.e.Sys.kill = func(p int, sig syscall.Signal) error {
@@ -2275,14 +2278,20 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			f.e.Sys.hangupWait = 200 * time.Millisecond
 			f.host.hup = pid
 			ours()
-			want(t, tc.close(f), "")
-			if !slices.Contains(f.host.killed, tag) {
+			err = tc.close(f)
+			said := f.warns
+			if tc.refused {
+				if err == nil || len(f.host.killed)+len(f.host.spawned) != 0 {
+					t.Fatalf("not refused: %v, killed %v, spawned %v", err, f.host.killed, f.host.spawned)
+				}
+				said = []string{err.Error()}
+			} else if want(t, err, ""); !slices.Contains(f.host.killed, tag) {
 				t.Fatalf("pane %s not closed, killed %v", tag, f.host.killed)
 			}
-			if left := slices.ContainsFunc(f.warns, func(w string) bool {
+			if left := slices.ContainsFunc(said, func(w string) bool {
 				return strings.Contains(w, fmt.Sprintf("pid %d now runs sh", pid)) && strings.Contains(w, fmt.Sprintf("kill %d", pid))
 			}); left != tc.left {
-				t.Fatalf("warning names pid %d %v, want %v: %q", pid, left, tc.left, f.warns)
+				t.Fatalf("warning names pid %d %v, want %v: %q", pid, left, tc.left, said)
 			}
 			if acts && !acted {
 				t.Fatalf("seat %s's member did not act in the hangup wait", tag)
@@ -2316,6 +2325,7 @@ roles:
   worker:  {harness: fake, count: 1, access: write, reports_to: soldier, prompt: soldier.md, worktree: git-worktree}
   reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}
 `
+	left := fmt.Sprintf("seat t1/soldier-1: the seat's pid %d now runs other, not fakeagent, in its tree with its pane gone, outside munsu's sight; munsu never signals it, so end it with kill %[1]d", os.Getpid())
 	const none = "no round of t1 passed, so no round passed the commits on feat since it started ("
 	for _, tc := range []struct {
 		name string
@@ -2382,6 +2392,15 @@ roles:
 			}
 			return StopOpts{Discard: true}
 		}, "main", []string{"--discard drops nothing of t1/soldier-1, whose work is in the primary %s, which a stop keeps"}, nil},
+		{"an old process left running", nil, func(f *fixture) StopOpts {
+			f.host.spawned = nil
+			leftRunning(f, 0)
+			_, err := Stop(context.Background(), f.e, "t1", StopOpts{DryRun: true})
+			if want(f.t, err, ""); !slices.Equal(f.warns, []string{left}) {
+				f.t.Fatalf("dry run warns %q, want %q", f.warns, left)
+			}
+			return StopOpts{}
+		}, "main", []string{left}, nil},
 		{"process with its cwd in the primary", nil, func(f *fixture) StopOpts { f.sleepIn(f.primary); return StopOpts{} }, "main", nil, nil},
 		{"primary on another branch", nil, func(f *fixture) StopOpts {
 			git(f.t, f.primary, "switch", "-q", "-c", "other")

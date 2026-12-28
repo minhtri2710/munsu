@@ -96,6 +96,7 @@ func TestAdopt(t *testing.T) {
 		{"a new seat of a spawned role", AdoptOpts{Role: "worker"}, nil, ""},
 		{"a hand-in role as a new seat", AdoptOpts{Role: "soldier"}, nil, "never spawned"},
 		{"the hand-in seat, ended", AdoptOpts{Seat: "soldier-1"}, dead, ""},
+		{"the hand-in seat, its old process left running", AdoptOpts{Seat: "soldier-1"}, func(f *fixture, _ *humanHost) { f.host.spawned = nil; leftRunning(f, 0) }, "now runs other…kill "},
 		{"the hand-in seat, live", AdoptOpts{Seat: "soldier-1"}, nil, "is live…munsu attach t1/soldier-1"},
 		{"a worker seat, live", AdoptOpts{Seat: "worker-1"}, nil, "is live…munsu stop t1 --seat worker-1"},
 		{"a reader's role", AdoptOpts{Role: "reviewer"}, nil, "reads a round…munsu review t1"},

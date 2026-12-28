@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -46,8 +47,23 @@ func headlessSpent(tokens int64) func(*fixture, *Task) {
 	}
 }
 
+// leftRunning makes t1/soldier-1's process go on as another program until a seat spawns, its pane
+// gone; from is added to its start time, as of a pid another process took.
+func leftRunning(f *fixture, from time.Duration) {
+	f.host.state["t1/soldier-1"], f.host.died["t1/soldier-1"] = proc.Dead, nil
+	probe := f.e.Sys.probe
+	f.e.Sys.probe = func(pid int) (proc.Ident, error) {
+		id, err := probe(pid)
+		if len(f.host.spawned) == 0 {
+			id.Program, id.Start = "other", id.Start.Add(from)
+		}
+		return id, err
+	}
+}
+
 func TestRestartRefusals(t *testing.T) {
 	t.Parallel()
+	pid := strconv.Itoa(os.Getpid())
 	const plain = "name: plain\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nsession_new: [--session, \"{session}\"]\nprompt_arg: [\"{prompt}\"]\n"
 	for _, tc := range []struct {
 		name, seat, harness string
@@ -127,6 +143,13 @@ func TestRestartRefusals(t *testing.T) {
 		{"seat state unknown", "soldier-1", "", func(f *fixture, tk *Task) { f.host.state["t1/soldier-1"] = proc.Unknown },
 			"seat t1/soldier-1: identity unknown; nothing signalled or deleted"},
 		{"seat dead", "soldier-1", "", func(f *fixture, tk *Task) { f.host.state["t1/soldier-1"] = proc.Dead }, ""},
+		{"old process left running, its pane gone", "soldier-1", "", func(f *fixture, _ *Task) { leftRunning(f, 0) },
+			"seat t1/soldier-1 is not started again: the seat's pid " + pid + " now runs other, not fakeagent, in its tree with its pane gone, outside munsu's sight; munsu never signals it; end it with kill " + pid + ", then try again"},
+		{"old process running another program in its open pane", "soldier-1", "", func(f *fixture, _ *Task) { leftRunning(f, 0); delete(f.host.died, "t1/soldier-1") }, ""},
+		{"old process still the agent, its pane gone", "soldier-1", "", func(f *fixture, _ *Task) {
+			f.host.state["t1/soldier-1"], f.host.died["t1/soldier-1"] = proc.Dead, nil
+		}, ""},
+		{"old pid another process's, its pane gone", "soldier-1", "", func(f *fixture, _ *Task) { leftRunning(f, time.Hour) }, ""},
 		{"resume with no session file", "soldier-1", "", withSessionDir("fake", ""), "no session file to resume; start it fresh with munsu restart t1/soldier-1 --fresh"},
 		{"resume with a session file", "soldier-1", "", withSessionDir("fake", "s.jsonl"), ""},
 		{"seat with no session to resume, no session file", "soldier-1", "", func(f *fixture, tk *Task) {
@@ -179,6 +202,15 @@ func TestRestartRefusals(t *testing.T) {
 			}
 			if tc.setup != nil {
 				tc.setup(f, tk)
+			}
+			// A start of the live task holds to the same rule.
+			if strings.HasPrefix(tc.name, "old process left running") {
+				f.host.spawned, f.host.killed = nil, nil
+				got, err := Start(context.Background(), f.e, StartOpts{ID: "t1"})
+				want(t, err, tc.err)
+				if i := slices.IndexFunc(got.Resumed, func(r SeatResume) bool { return r.Seat == tc.seat }); len(f.host.killed)+len(f.host.spawned) != 0 || got.Resumed[i].Outcome != "failed" {
+					t.Fatalf("start killed %v spawned %v, resumed %+v", f.host.killed, f.host.spawned, got.Resumed)
+				}
 			}
 			before, _ := tk.seat(tc.seat)
 			yb, _ := os.ReadFile(tk.SeatDir(tc.seat).SeatYAML())

@@ -517,8 +517,8 @@ func (e Env) RestartStep(t *Task, seat, step string) string {
 	switch {
 	case open && why == taskdir.RunsOther:
 		return step + ", " + RestartCloses
-	case left != "":
-		s := left + ", then " + strings.ToLower(step[:1]) + step[1:]
+	case left != nil:
+		s := left.String() + ", then " + strings.ToLower(step[:1]) + step[1:]
 		if step[:1] != strings.ToLower(step[:1]) {
 			s = strings.ToUpper(s[:1]) + s[1:]
 		}
@@ -527,22 +527,46 @@ func (e Env) RestartStep(t *Task, seat, step string) string {
 	return step
 }
 
+// leftover is a seat's recorded process that runs on as another program with its pane gone: why
+// munsu leaves it, and the step that ends it.
+type leftover struct{ why, step string }
+
+func (l *leftover) String() string { return l.why + ", so " + l.step }
+
+// notLeft refuses to start seat again while its old process is left running, which a second one
+// would share its tree with, and which no kill proves the seat's (proof). An ident it cannot read
+// is refused where the seat is spawned.
+func (e Env) notLeft(t *Task, host pane.Host, seat string) error {
+	id, err := t.ident(seat)
+	if err != nil {
+		return nil
+	}
+	left, _ := e.left(t, host, seat, id)
+	if left == nil {
+		return nil
+	}
+	if _, ends, _ := t.proof(e, host, seat); !ends {
+		return &refusal.Refusal{Why: "seat " + t.tag(seat) + " is not started again: " + left.why, Step: left.step + ", then try again"}
+	}
+	return nil
+}
+
 // left names seat's recorded pid while it keeps its start time as another program, as after an
 // exec, and no pane under the seat's tag holds it: it runs on in the seat's tree, outside
-// munsu's sight, and is never signalled. It is "" otherwise, as for a headless seat, which has
+// munsu's sight, and is never signalled. It is nil otherwise, as for a headless seat, which has
 // no pane and whose run is its process whatever it execs. open is whether the seat's pane holds
 // that pid.
-func (e Env) left(t *Task, host pane.Host, seat string, id proc.Ident) (string, bool) {
+func (e Env) left(t *Task, host pane.Host, seat string, id proc.Ident) (*leftover, bool) {
 	if t.Headless(seat) {
-		return "", false
+		return nil, false
 	}
 	pid, err := host.PanePID(t.addr(seat), id)
 	open := err == nil && pid == id.PID
 	r := proc.Replaced(id, e.Sys.probe)
 	if open || r == "" || err != nil && !errors.Is(err, pane.ErrGone) {
-		return "", open
+		return nil, open
 	}
-	return fmt.Sprintf("the seat's %s, in its tree with its pane gone, outside munsu's sight; munsu never signals it, so end it with kill %d", r, id.PID), false
+	return &leftover{fmt.Sprintf("the seat's %s, in its tree with its pane gone, outside munsu's sight; munsu never signals it", r), fmt.Sprintf("end it with kill %d", id.PID)}, false
 }
 
 // deadWhy is why seat stopped in generation gen: the reason kept, else RunsOther while its pid
