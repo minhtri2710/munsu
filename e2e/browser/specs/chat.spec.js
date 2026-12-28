@@ -292,6 +292,15 @@ test("the agent's questions are answered in the chat", async ({ page }, info) =>
   await ask.getByRole("button", { name: "Block" }).click();
   await expect(log(page)).toContainText("answered Block");
   await expect(ask).toHaveCount(0);
+  // A question tool puts a whole sentence on each button, and a title may hold a path: both wrap
+  // inside the card.
+  await say(page, "ask choice");
+  const merge = ask.getByRole("button", { name: /^1\. Merge/ });
+  await expect(merge).toBeVisible();
+  expect(await ask.evaluate((e) => [...e.querySelectorAll("b, button")].filter((b) => b.getBoundingClientRect().right > e.getBoundingClientRect().right).length)).toBe(0);
+  await checkView(page, info, "chat-asks-choice");
+  await merge.click();
+  await expect(log(page)).toContainText("answered 1. Merge");
   await say(page, "ask confirm");
   await ask.getByRole("button", { name: "Yes" }).click();
   await expect(log(page)).toContainText("answered true");

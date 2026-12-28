@@ -4,7 +4,9 @@
 //	run CMD    runs CMD in sh as a tool call and replies with its output
 //	hold       works until it is steered or stopped
 //	slow       streams its reply a word at a time, a second long
-//	ask KIND…  asks with a dialog of each kind, all open at once, and replies with each answer
+//	ask KIND…  asks with a dialog of each kind, all open at once, and replies with each answer;
+//	           "choice" is a select with a long path in its title and whole sentences as its options,
+//	           as a question tool's are
 //	fail       ends as a provider's error
 //	crash      dies in the middle of the turn
 //	untrusted  says the project is not trusted
@@ -208,7 +210,11 @@ func (a *agent) do(msg string) {
 			if i > 0 {
 				id, title = fmt.Sprintf("%s.%d", id, i+1), fmt.Sprintf("%s %d", title, i+1)
 			}
-			say(m{"type": "extension_ui_request", "id": id, "method": kind, "title": title, "options": []string{"Allow", "Block"}, "message": "really", "prefill": "draft"})
+			method, options := kind, []string{"Allow", "Block"}
+			if kind == "choice" {
+				method, title, options = "select", title+" /var/folders/"+strings.Repeat("longfolder", 30), []string{"1. Merge (Recommended) — bring the finished change into main; nothing is pushed", "2. Keep it — leave the change on its own branch for now"}
+			}
+			say(m{"type": "extension_ui_request", "id": id, "method": method, "title": title, "options": options, "message": "really", "prefill": "draft"})
 		}
 		for range kinds {
 			select {
