@@ -389,6 +389,11 @@ test("the agent draws a diagram, and changes it when asked", async ({ page }, in
   await expect(drawn("otp")).toContainText("new", { timeout: 15_000 });
   await expect(canvas(page).locator(".dg-box.dg-new")).toHaveCount(1);
   await expect(canvas(page).locator(".dg-edge.dg-new")).toHaveCount(2);
+  // A new arrow's head has its line's color.
+  expect(await canvas(page).locator(".dg-edge.dg-new").first().evaluate((line) => {
+    const head = line.ownerSVGElement.querySelector(line.getAttribute("marker-end").slice(4, -1) + " path");
+    return getComputedStyle(head).fill === getComputedStyle(line).stroke;
+  })).toBe(true);
   await expect(show("login-flow")).toHaveCount(1);
   await checkView(page, info, "canvas-diagram-changed");
   await canvas(page).getByRole("button", { name: "Mention it in the chat" }).click();
