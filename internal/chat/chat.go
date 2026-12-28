@@ -703,6 +703,8 @@ func (m *Manager) on(a *agent, r *run, e task.Env, c task.Chat, ev harness.LiveE
 		m.note(a.id, func(c *task.Chat) { c.Turn = task.ChatTurn{State: task.TurnRunning, At: time.Now().UTC()} })
 	case harness.LiveTurnEnd:
 		st.Busy, st.Text, st.Thinking, st.Tools, st.Doing = false, "", false, nil, ""
+		// An ordinary notice is news of the turn; a warning or an error stays to be seen.
+		st.Notes = slices.DeleteFunc(st.Notes, func(n Note) bool { return !n.Failed })
 		a.used = time.Now()
 		m.turnEnded(a, ev)
 		seen := m.seen(e, c)

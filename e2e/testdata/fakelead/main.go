@@ -8,6 +8,9 @@
 //	fail       ends as a provider's error
 //	crash      dies in the middle of the turn
 //	untrusted  says the project is not trusted
+//	notify N   raises an extension's notices, N being "TYPE TEXT;TYPE TEXT"
+//
+// "/notify N" raises them with no turn, as an extension command of pi's does.
 //
 // As pi does, it dies of a --model whose provider it does not know, "none", refuses each message for one
 // it has no login for, "out", and takes a name with no provider as one of "p". While HOME/fakelead.refuse
@@ -153,6 +156,13 @@ func (a *agent) tool(name string, args m, run func() string) {
 	a.message(m{"role": "toolResult", "toolCallId": id, "toolName": name, "isError": false, "content": text(res)})
 }
 
+func notify(notices string) {
+	for n := range strings.SplitSeq(notices, ";") {
+		kind, words, _ := strings.Cut(n, " ")
+		say(m{"type": "extension_ui_request", "id": "n", "method": "notify", "notifyType": kind, "message": words})
+	}
+}
+
 func (a *agent) do(msg string) {
 	verb, arg, _ := strings.Cut(msg, " ")
 	if strings.HasPrefix(msg, ": munsu message waiting") {
@@ -208,6 +218,9 @@ func (a *agent) do(msg string) {
 				return
 			}
 		}
+	case "notify":
+		notify(arg)
+		a.reply("told")
 	case "fail":
 		a.message(m{"role": "assistant", "content": text(""), "stopReason": "error", "errorMessage": "429 rate limit"})
 	case "crash":
@@ -280,7 +293,10 @@ func main() {
 		case "get_state":
 			data = m{"model": m{"provider": provider, "id": model}}
 		case "prompt":
+			notices, command := strings.CutPrefix(c.Message, "/notify ")
 			switch {
+			case command:
+				notify(notices)
 			case !a.busy:
 				a.busy, a.stop, start = true, make(chan struct{}), true
 			case c.StreamingBehavior == "steer":

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -234,6 +235,20 @@ func TestTurns(t *testing.T) {
 	if c := r.turn(task.TurnStopped); len(c.Queue) != 0 {
 		t.Fatalf("queue %q", c.Queue)
 	}
+	// A command's notice shows with no turn going. A turn's end drops it and the other ordinary
+	// ones, and keeps the warnings and errors.
+	notes := func(want ...Note) {
+		t.Helper()
+		st, _, err := r.m.State(r.id)
+		if noErr(t, err); !slices.Equal(st.Notes, want) {
+			t.Fatalf("notes %+v, want %+v", st.Notes, want)
+		}
+	}
+	r.send("/notify info said")
+	notes(Note{Text: "said"})
+	r.send("notify info one;warning two;error three")
+	r.turn(task.TurnDone)
+	notes(Note{"two", true}, Note{"three", true})
 	r.send("fail")
 	if c := r.turn(task.TurnFailed); !strings.Contains(c.Turn.Why, "429") {
 		t.Fatalf("turn %+v", c.Turn)
