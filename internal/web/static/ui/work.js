@@ -11,6 +11,15 @@ const plural = (n, what) => n + " " + what + (n === 1 ? "" : "s");
 // cardsOf is the plans and results of work as entries of the conversation, by their time.
 export const cardsOf = (work) => !work ? [] : [...work.plans.map((plan) => ({ id: "plan " + plan.digest, at: plan.at, plan })), ...work.results.map((result) => ({ id: "result " + result.run, at: result.at, result }))];
 
+// Waves is the steps of a plan by what waits on what: each number is what can start once the ones before
+// are done. How many then run is up to the machine, so it never says that they do.
+function Waves({ waves }) {
+  const step = (s) => html`<details><summary><${Icon} name="chev" /><b>${s.id}</b>${s.after && html`<span class="muted">${s.after}</span>`}</summary>
+    <p class="muted">${[s.kind, s.layout && "layout " + s.layout, s.profile && "profile " + s.profile].filter(Boolean).join(" · ")}</p>${s.brief && html`<pre class="wrap" tabindex="0">${s.brief}</pre>`}</details>`;
+  return html`<ol class="plan-steps" role="list">${waves.map(({ steps, branched }) => html`<li key=${steps[0].id}>${steps.length === 1 ? step(steps[0])
+    : html`<p>${branched ? steps.length + " steps; which of them run depends on a result before" : steps.length + " can run at the same time"}</p><ol role="list">${steps.map((s) => html`<li key=${s.id}>${step(s)}</li>`)}</ol>`}</li>`)}</ol>`;
+}
+
 // PlanCard is one proposal as it was written. An answer names its digest, so it is never taken for
 // another version.
 export function PlanCard({ chat, plan, closed }) {
@@ -25,12 +34,10 @@ export function PlanCard({ chat, plan, closed }) {
     say(res.ok ? { kind: "done", why: yes ? "Your yes went to the agent." : "Your no went to the agent." } : { kind: "refused", ...res.data });
   };
   const open_ = plan.state === "waiting" && !closed && said?.kind !== "done";
+  const steps = html`<${Waves} waves=${plan.waves} /><p class="muted meta-line">${plan.name} · digest <code title=${plan.digest}>${plan.digest.slice(0, 12)}</code></p>`;
   return html`<section class=${"card plan-card" + (open_ ? " warn-edge" : "")} aria-label=${"Plan " + plan.name}>
-    <div class="card-head"><${Icon} name="flow" /><b>Plan</b><${Chip} tone=${tone}>${words}<//><span class="muted">${plan.project} · ${plural(plan.steps.length, "step")}</span></div>
-    <p class="goal">${plan.goal}</p>
-    <ol class="plan-steps" role="list">${plan.steps.map((s) => html`<li key=${s.id}><details><summary><${Icon} name="chev" /><b>${s.id}</b><span class="muted">${s.needs.length ? "after " + s.needs.join(", ") : "starts at once"}${s.layout && " · " + s.layout}</span></summary>
-      <p class="muted">${[s.kind, s.profile && "profile " + s.profile].filter(Boolean).join(" · ")}</p>${s.brief && html`<pre class="wrap" tabindex="0">${s.brief}</pre>`}</details></li>`)}</ol>
-    <p class="muted meta-line">${plan.name} · digest <code title=${plan.digest}>${plan.digest.slice(0, 12)}</code></p>
+    <div class="card-head"><${Icon} name="flow" /><b>Plan</b><${Chip} tone=${tone}>${words}<//><span class="muted">${plan.project} · ${plural(plan.waves.reduce((n, w) => n + w.steps.length, 0), "step")}</span></div>
+    ${plan.state === "waiting" ? html`<p class="goal">${plan.goal}</p>${steps}` : html`<details class="plan-over"><summary><${Icon} name="chev" /><span class="goal clamp">${plan.goal}</span></summary>${steps}</details>`}
     ${plan.why && html`<p>You said: ${plan.why}</p>`}
     <${Outcome} data=${said} take />
     ${open_ && (no ? html`<form class="form one" onSubmit=${(e) => { e.preventDefault(); answer(false); }}><label>Why not (optional)<textarea rows="2" maxlength="4000" value=${why} onInput=${(e) => setWhy(e.target.value)}></textarea></label>

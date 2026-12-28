@@ -1,5 +1,7 @@
 package formula
 
+import "strings"
+
 // Graph is a formula's steps placed for a diagram: a box for each step, in the order of the
 // steps, and the edges between them. Depth is the number of layers and Width the most boxes one
 // holds.
@@ -98,6 +100,51 @@ func Layout(steps []Step) Graph {
 	}
 	g.Depth = len(widths)
 	return g
+}
+
+// Wave is steps, by index and in their order, that wait only on steps of earlier waves, so none of them
+// waits on another. Branched is whether how a gate ends decides which of them run.
+type Wave struct {
+	Steps    []int
+	Branched bool
+}
+
+// Waves groups the steps of a definition that validates by when the earliest of them can start.
+func Waves(steps []Step) []Wave {
+	byID, chosen := make(map[string]Step, len(steps)), map[string]bool{}
+	for _, s := range steps {
+		byID[s.ID] = s
+		if s.When != nil {
+			chosen[s.When.Step] = true
+		}
+	}
+	waits, after := waitsOf(steps, byID), make([]Step, len(steps))
+	for i, s := range steps {
+		after[i].ID = s.ID
+		for _, at := range waits(s.ID) {
+			if strings.HasPrefix(at, merged) {
+				after[i].Needs = append(after[i].Needs, waits(at)...)
+			} else {
+				after[i].Needs = append(after[i].Needs, at)
+			}
+		}
+	}
+	g := Layout(after)
+	out := make([]Wave, g.Depth)
+	for i, b := range g.Boxes {
+		out[b.Layer].Steps = append(out[b.Layer].Steps, i)
+	}
+	// What waits on a branch is of it, as far as this says: a join may still run whatever was chosen.
+	for w := range out {
+		for _, i := range out[w].Steps {
+			for _, id := range after[i].Needs {
+				if chosen[id] {
+					chosen[steps[i].ID], out[w].Branched = true, true
+				}
+			}
+		}
+	}
+	return out
 }
 
 // Chain is the ids from the step from back to the step to, each waiting on the next, nil when from

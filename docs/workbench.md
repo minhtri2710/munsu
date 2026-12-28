@@ -289,7 +289,9 @@ or sooner when the agent says so. A crash, a limit or a missing login shows with
 What the agent proposes and starts shows in the chat as cards, each where it arose. They come from
 munsu's own records, never from what the agent says:
 
-- **A plan** that it wrote with `munsu plan`: the goal, the steps, what each waits for, its layout and brief. **Approve** sends
+- **A plan** that it wrote with `munsu plan`: the goal and the steps in waves. A number is what can start once
+  the numbers before it are done, so steps under one number can run at the same time; how many then do is up to
+  the machine's limits. A step opens to its layout, profile and brief. A plan you answered folds to its goal. **Approve** sends
   your yes to the agent as a message that names exactly that plan and digest; **Decline…** sends your
   no, with a reason if you give one. Each version of a plan has a card of its own. An answer to one that
   changed since is refused, and the new version shows; the same answer twice is sent once.

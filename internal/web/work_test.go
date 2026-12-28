@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/minhtri2710/munsu/internal/formula"
+	"github.com/minhtri2710/munsu/internal/plan"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 )
 
@@ -106,5 +107,22 @@ func TestBoard(t *testing.T) {
 		if got := treeSeatOf(snapshot.Task{}, snapshot.Seat{Status: c.status, Percent: c.percent}, func(string) bool { return false }).Said; got != c.want {
 			t.Errorf("status %q: %q, want %q", c.status, got, c.want)
 		}
+	}
+}
+
+// TestPlanWaves: a plan's card says what a step waits on where its wave alone would mislead.
+func TestPlanWaves(t *testing.T) {
+	d := formula.Definition{Plan: &formula.Plan{}, Steps: []formula.Step{{ID: "a"}, {ID: "b"}, {ID: "both", Needs: []string{"b", "a"}}, {ID: "one", Needs: []string{"a"}},
+		{ID: "any", Needs: []string{"both", "one"}, Join: formula.JoinAny}, {ID: "rv", Kind: formula.KindReview, Of: "both", Needs: []string{"one"}}}}
+	var got []string
+	for _, w := range planOf(plan.Proposal{Plan: d}, plan.Waiting).Waves {
+		row := ""
+		for _, s := range w.Steps {
+			row += s.ID + "(" + s.After + ") "
+		}
+		got = append(got, row)
+	}
+	if want := []string{"a() b() ", "both() one(after a) ", "rv(judges both, after one) ", "any(after any of both, one) "}; !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
 	}
 }

@@ -302,36 +302,7 @@ func validateGraph(steps []Step) error {
 			}
 		}
 	}
-	// A step after a task step, or after a gate it passed, starts once that step is merged, which waits
-	// on all its gates; merged+id stands for that. A gate itself waits for the hand-in alone.
-	const merged = "+"
-	waits := func(at string) (out []string) {
-		if id, ok := strings.CutPrefix(at, merged); ok {
-			out = append(out, id)
-			for _, g := range steps {
-				if g.Of == id {
-					out = append(out, g.ID)
-				}
-			}
-			return out
-		}
-		s := byID[at]
-		for _, id := range s.Needs {
-			n := byID[id]
-			if n.kind() == KindTask {
-				out = append(out, merged+id)
-				continue
-			}
-			out = append(out, id)
-			if s.buildsOn(n, func(id string) Step { return byID[id] }) {
-				out = append(out, merged+n.Of)
-			}
-		}
-		if s.Of != "" {
-			out = append(out, s.Of)
-		}
-		return out
-	}
+	waits := waitsOf(steps, byID)
 	onPath, done := map[string]bool{}, map[string]bool{}
 	var visit func(string) error
 	visit = func(at string) error {
@@ -360,6 +331,42 @@ func validateGraph(steps []Step) error {
 		}
 	}
 	return nil
+}
+
+// merged is before the id of a task step for its merge.
+const merged = "+"
+
+// waitsOf gives what a step of steps, or the merge of one, waits on. A step after a task step, or after a
+// gate it passed, starts once that step is merged, which waits on all its gates; merged+id stands for
+// that. A gate itself waits for the hand-in alone.
+func waitsOf(steps []Step, byID map[string]Step) func(at string) []string {
+	return func(at string) (out []string) {
+		if id, ok := strings.CutPrefix(at, merged); ok {
+			out = append(out, id)
+			for _, g := range steps {
+				if g.Of == id {
+					out = append(out, g.ID)
+				}
+			}
+			return out
+		}
+		s := byID[at]
+		for _, id := range s.Needs {
+			n := byID[id]
+			if n.kind() == KindTask {
+				out = append(out, merged+id)
+				continue
+			}
+			out = append(out, id)
+			if s.buildsOn(n, func(id string) Step { return byID[id] }) {
+				out = append(out, merged+n.Of)
+			}
+		}
+		if s.Of != "" {
+			out = append(out, s.Of)
+		}
+		return out
+	}
 }
 
 // edges are the steps s waits on: its needs, and the task step it gates.

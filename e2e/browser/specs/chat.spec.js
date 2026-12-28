@@ -472,7 +472,13 @@ test("a plan is approved in the chat, its work shows beside it, and its result i
   await expect(cards).toHaveCount(1);
   await expect(cards).toContainText("Ship <b>it</b>");
   await expect(cards).toContainText("waits for your approval");
-  await expect(cards.locator("li").nth(1)).toContainText("after build · planned");
+  // One after another, each number is one step, whose layout and brief are one press away.
+  await expect(cards.locator(".plan-steps > li")).toHaveCount(2);
+  const polish = cards.locator(".plan-steps > li").nth(1);
+  await expect(polish.locator("pre")).toBeHidden();
+  await polish.locator("summary").click();
+  await expect(polish).toContainText(/polish.*layout planned.*echo/s);
+  await polish.locator("summary").click();
   await expect(doing(page)).toContainText("1 thing waits on you");
   await expect(page).toHaveTitle(/^\(1\) /, { timeout: 15_000 });
   await checkView(page, info, "chat-plan");

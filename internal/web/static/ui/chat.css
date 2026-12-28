@@ -124,15 +124,25 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .goal { font-size: 15px; font-weight: 500; color: var(--strong); white-space: pre-wrap; }
 /* A step's number is drawn in its summary's row, where the list's own marker would sit below the
    name; role=list keeps the list a list. What a step opens to starts under its name. */
-.card .plan-steps { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; white-space: normal; counter-reset: step; }
-.plan-steps li { counter-increment: step; }
+.card .plan-steps, .card .plan-steps ol { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; white-space: normal; }
+.card .plan-steps { counter-reset: step; }
+.card .plan-steps ol { margin-left: 26px; }
+.plan-steps > li { counter-increment: step; }
 .plan-steps summary { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 0; border-radius: 8px; cursor: pointer; list-style: none; }
-.plan-steps summary::before { content: counter(step) "."; flex: none; width: 18px; }
+.plan-steps > li > p { display: flex; gap: 8px; padding: 4px 0; color: var(--text-2); }
+:is(.plan-steps > li > p, .plan-steps > li > details > summary)::before { content: counter(step) "."; flex: none; width: 18px; }
 .plan-steps summary > svg { flex: none; }
 .plan-steps summary > * { min-width: 0; overflow-wrap: anywhere; }
 /* What a step waits on can be long, and gives way before its name does. */
-.plan-steps summary > b { flex: none; max-width: 60%; }
+.plan-steps summary > b:not(:last-child) { flex: none; max-width: 60%; }
 .plan-steps details > :not(summary) { margin-left: 46px; }
+.plan-steps ol details > :not(summary) { margin-left: 20px; }
+/* A plan that waits for nothing more of his is its goal, under which the rest is. */
+.plan-over > summary { display: flex; align-items: center; gap: 8px; border-radius: 8px; cursor: pointer; list-style: none; }
+.plan-over > summary > svg { flex: none; }
+.plan-over > summary > .goal { min-width: 0; -webkit-line-clamp: 2; }
+.plan-over[open] > summary > .goal { -webkit-line-clamp: none; }
+.plan-over[open] > summary { margin-bottom: 8px; }
 .meta-line { overflow-wrap: anywhere; font-size: 12px; }
 .card .files-changed { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; white-space: normal; }
 .files-changed li { display: flex; justify-content: space-between; gap: 10px; }
@@ -141,6 +151,6 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* On a phone a pane is not painted, so the marks of a board stand on the page. */
 @media (max-width: 759px) { .work-view { --stage: var(--canvas); } }
 @media (max-width: 759px), (pointer: coarse) {
-  .plan-steps summary, .work-view .nav, .work-run li .nav, .canvas-head .nav { min-height: 44px; }
+  .plan-steps summary, .plan-over > summary, .work-view .nav, .work-run li .nav, .canvas-head .nav { min-height: 44px; }
   .work-run:has(.side > .ib) .side:not(:has(> .ib)) { padding-right: 50px; }
 }

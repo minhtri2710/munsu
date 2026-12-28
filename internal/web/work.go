@@ -38,7 +38,7 @@ type planCard struct {
 	At      time.Time  `json:"at"`
 	Project string     `json:"project"`
 	Goal    string     `json:"goal"`
-	Steps   []planStep `json:"steps"`
+	Waves   []planWave `json:"waves"`
 	// State is a plan.Proposal's, Why the reason of a no and Run the run once it has one.
 	State string `json:"state"`
 	Why   string `json:"why"`
@@ -50,13 +50,20 @@ type planCard struct {
 	Yes     bool      `json:"yes"`
 }
 
+// planWave is a formula.Wave of a plan.
+type planWave struct {
+	Steps    []planStep `json:"steps"`
+	Branched bool       `json:"branched"`
+}
+
 type planStep struct {
-	ID      string   `json:"id"`
-	Kind    string   `json:"kind"`
-	Needs   []string `json:"needs"`
-	Layout  string   `json:"layout"`
-	Profile string   `json:"profile"`
-	Brief   string   `json:"brief"`
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+	// After says what it waits on, "" where that is all of the wave before.
+	After   string `json:"after"`
+	Layout  string `json:"layout"`
+	Profile string `json:"profile"`
+	Brief   string `json:"brief"`
 }
 
 type resultCard struct {
@@ -180,19 +187,25 @@ func (s *server) readWork(e task.Env, v boardView, c task.Chat) chatWork {
 }
 
 func planOf(p plan.Proposal, state string) planCard {
-	c := planCard{Name: p.Plan.Name, Digest: p.Digest, At: p.At, Project: p.Plan.Plan.Project, Goal: task.Redacted(p.Plan.Plan.Goal), Steps: []planStep{}, State: state, Why: task.Redacted(p.Why)}
+	c := planCard{Name: p.Plan.Name, Digest: p.Digest, At: p.At, Project: p.Plan.Plan.Project, Goal: task.Redacted(p.Plan.Plan.Goal), Waves: []planWave{}, State: state, Why: task.Redacted(p.Why)}
 	if state == plan.Ran {
 		c.Run = p.Plan.Plan.ID
 	}
 	if !p.Decided.IsZero() {
 		c.Said, c.Decided, c.Yes = task.Redacted(answerOf(p)), p.Decided, p.Yes
 	}
-	for _, s := range p.Plan.Steps {
-		needs := slices.Clone(s.Needs)
-		if s.Of != "" && !slices.Contains(needs, s.Of) {
-			needs = append(needs, s.Of)
+	var before []string
+	for _, wave := range formula.Waves(p.Plan.Steps) {
+		w, ids := planWave{Branched: wave.Branched}, []string{}
+		for _, i := range wave.Steps {
+			s := p.Plan.Steps[i]
+			st := planStep{ID: s.ID, Kind: kindName(s), After: afterOf(s), Layout: s.Layout, Profile: s.Profile, Brief: task.Redacted(s.Brief)}
+			if s.Of == "" && s.When == nil && s.Join != formula.JoinAny && len(s.Needs) == len(before) && !slices.ContainsFunc(s.Needs, func(id string) bool { return !slices.Contains(before, id) }) {
+				st.After = ""
+			}
+			w.Steps, ids = append(w.Steps, st), append(ids, s.ID)
 		}
-		c.Steps = append(c.Steps, planStep{ID: s.ID, Kind: kindName(s), Needs: append([]string{}, needs...), Layout: s.Layout, Profile: s.Profile, Brief: task.Redacted(s.Brief)})
+		c.Waves, before = append(c.Waves, w), ids
 	}
 	return c
 }
