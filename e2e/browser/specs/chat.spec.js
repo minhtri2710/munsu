@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test, expect, checkView } from "../fixtures.js";
 import { setup } from "../rig.js";
-import { tab } from "../workspace.js";
+import { openPage, tab } from "../workspace.js";
 
 let rig, teardown;
 test.beforeAll(async () => { ({ rig, teardown } = await setup({ lead: true })); });
@@ -166,6 +166,107 @@ test("a reader at the end stays there, and one who scrolled up, however little, 
   await expect.poll(() => below(page)).toBeLessThan(2);
   await page.setViewportSize(size);
   await expect.poll(() => below(page)).toBeLessThan(2);
+});
+
+// grow puts px of room after the end of the conversation, in the same task as a press of Show it when
+// press says so, and returns once the scroll events and the layout of that are over.
+const grow = (page, px, press) => log(page).evaluate(async (e, [px, press]) => {
+  if (press) [...e.closest(".view").querySelectorAll("button")].find((b) => b.textContent === "Show it").click();
+  const room = e.querySelector("[data-room]") || e.firstElementChild.appendChild(document.createElement("div"));
+  room.dataset.room = "";
+  room.style.height = px + "px";
+  for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+}, [px, press]);
+const toEnd = (page) => log(page).evaluate((e) => { e.scrollTop = e.scrollHeight; });
+
+test("a card he asked for stays in view until he goes to the end or writes", async ({ page }, info) => {
+  const answer = (name) => log(page).getByRole("button", { name, exact: true }), done = () => expect(doing(page)).not.toContainText(/Running|Writing|Working|Thinking/);
+  await begin(page, "run seq 80");
+  await expect(log(page)).toContainText("done: 1");
+  await say(page, "ask select");
+  await expect(answer("Allow")).toBeVisible();
+  await expect.poll(() => below(page)).toBeLessThan(2);
+  // It was in view already, so nothing scrolls.
+  await grow(page, 2000, true);
+  await expect(answer("Allow")).toBeInViewport({ ratio: 1 });
+  await grow(page, 0);
+  // From further up it is brought near the end, which is not his going there.
+  await log(page).evaluate((e) => { e.scrollTop = 0; });
+  await grow(page, 0, true);
+  expect(await below(page)).toBeLessThan(48);
+  await grow(page, 2000);
+  await expect(answer("Allow")).toBeInViewport({ ratio: 1 });
+  await toEnd(page);
+  await grow(page, 2000);
+  await grow(page, 3000);
+  expect(await below(page)).toBeLessThan(2);
+  await grow(page, 0);
+  await answer("Block").click();
+  await expect(log(page)).toContainText("answered Block");
+
+  // Far up, with the conversation growing before the scroll to it is told.
+  const file = path.join(rig.root, "stays-" + info.project.name), gate = file + ".go";
+  fs.writeFileSync(file + ".yaml", "steps: [{id: a, layout: planned, brief: x}]\n");
+  await say(page, "run munsu plan --project app -m 'Stay' --file " + file + ".yaml");
+  await expect(answer("Approve")).toBeVisible({ timeout: 15_000 });
+  await say(page, "run seq 200 400");
+  await expect(log(page)).toContainText("done: 200");
+  await done();
+  await expect.poll(() => below(page)).toBeLessThan(2);
+  await grow(page, 2000, true);
+  await expect(answer("Approve")).toBeInViewport({ ratio: 1 });
+  await grow(page, 0);
+
+  // His message from before he asked comes after it, and the next one is followed.
+  await say(page, "run until test -e " + gate + "; do sleep .1; done; seq 500 700");
+  await expect(doing(page)).toContainText("Running bash");
+  await say(page, "sent before");
+  await expect(tab(page).getByRole("group", { name: "Waits for this turn to end" })).toContainText("sent before");
+  await grow(page, 0, true);
+  fs.writeFileSync(gate, "");
+  await expect(log(page)).toContainText("you said sent before");
+  await done();
+  await grow(page, 0);
+  await expect(answer("Approve")).toBeInViewport({ ratio: 1 });
+  await say(page, "sent after");
+  await expect(log(page)).toContainText("you said sent after");
+  await expect.poll(() => below(page)).toBeLessThan(2);
+});
+
+test("a card he asked for ends the way back to an earlier place", async ({ page }, info) => {
+  const file = path.join(rig.root, "back-" + info.project.name + ".yaml"), yes = log(page).getByRole("button", { name: "Approve", exact: true });
+  fs.writeFileSync(file, "steps: [{id: a, layout: planned, brief: x}]\n");
+  await begin(page, "run munsu plan --project app -m 'Back' --file " + file);
+  const chat = page.url();
+  await expect(yes).toBeVisible({ timeout: 15_000 });
+  await expect(doing(page)).toContainText("1 thing waits on you");
+  // More than a page of entries, all older than the plan.
+  const root = path.join(rig.home, ".pi", "agent", "sessions"), session = path.join(root, fs.readdirSync(root, { recursive: true }).filter((f) => f.endsWith(".jsonl")).sort((a, b) => fs.statSync(path.join(root, a)).mtimeMs - fs.statSync(path.join(root, b)).mtimeMs).at(-1));
+  const [head, first, ...rest] = fs.readFileSync(session, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const old = Array.from({ length: 130 }, (_, i) => ({ type: "message", id: "old" + i, parentId: i ? "old" + (i - 1) : null, timestamp: "2026-01-01T10:00:00Z", message: { role: "user", content: [{ type: "text", text: "entry " + i }] } }));
+  fs.writeFileSync(session, [head, ...old, { ...first, parentId: "old129" }, ...rest].map((l) => JSON.stringify(l) + "\n").join(""));
+  const at = log(page).getByText("entry 12", { exact: true });
+  await page.reload();
+  await expect(log(page)).toContainText("entry 129");
+  await log(page).getByRole("button", { name: "Show earlier" }).click();
+  await at.evaluate((e) => e.scrollIntoView({ block: "start" }));
+  await grow(page, 0);
+  await openPage(page, info, "Settings");
+  let answer;
+  const held = new Promise((r) => { answer = r; });
+  await page.route("**/conversation?**", async (route) => { await held; await route.continue(); });
+  const asked = page.waitForRequest("**/conversation?**");
+  await page.goBack();
+  if (info.project.name === "phone") await page.goBack();
+  await expect(page).toHaveURL(chat);
+  await asked;
+  await expect(yes).toBeVisible();
+  await grow(page, 0, true);
+  await expect(yes).toBeInViewport({ ratio: 1 });
+  answer();
+  await expect(at).toHaveCount(1);
+  await grow(page, 2000);
+  await expect(yes).toBeInViewport({ ratio: 1 });
 });
 
 test("the agent's questions are answered in the chat", async ({ page }, info) => {

@@ -130,9 +130,10 @@ function resume(held, now) {
 // Talk is a conversation as serve sends it: params is its channel and on what else that sends, id
 // names it to come back to, earlier the address of the page before a cursor, own whether an item is
 // the Human's own, yours what else to draw for a message of his, draw a munsu card, name who answers, more the buttons beside a refusal and empty
-// what shows while nothing was said. over is told why it stopped, or null once it is dropped. The
-// children come after its last entry. cards are more cards, which another channel sends, by their time.
-export function Talk({ id: key, params, on, visible, label, name, live, earlier: before, own, yours, draw, more, empty, over: ended, cards: more_ = [], children }) {
+// what shows while nothing was said. over is told why it stopped, or null once it is dropped. moves is
+// given { show, sent }: show brings the card of an id, or the first that waits, into view, and sent is
+// called as he sends a message. The children come after its last entry. cards are more cards, which another channel sends, by their time.
+export function Talk({ id: key, params, on, visible, label, name, live, earlier: before, own, yours, draw, more, empty, over: ended, moves, cards: more_ = [], children }) {
   const [page, setPage] = useState(null);
   const [over, setOver] = useState(null);
   const [again, setAgain] = useState(0);
@@ -142,6 +143,8 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
   // drawn counts the pages that replaced what was shown, so a late answer of an older one is dropped.
   const drawn = useRef(0);
   const box = useRef(null), stick = useRef(true), last = useRef({}), grown = useRef(0);
+  // asked is from when he asks for a card until he goes to the end or sends a message.
+  const asked = useRef(false);
   if (!places.has(key)) places.set(key, { session: "", at: null, folds: new Set() });
   const place = places.get(key);
   // back counts the pages read to get to the place again, null once there.
@@ -183,14 +186,17 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
     items: (more) => {
       const has = new Set([...held.current?.items || [], ...held.current?.cards || []].map((x) => x.id));
       const added = [...more.items, ...more.cards].filter((x) => !has.has(x.id));
-      // One's own message is followed to the end.
-      if (added.some(own)) stick.current = true;
+      // One's own message is followed to the end, unless he asked for a card after it.
+      if (added.some(own) && !asked.current) stick.current = true;
       if (added.length && !stick.current) setFresh(true);
       setPage((p) => p && { ...p, items: merge(p.items, more.items), cards: byTime(merge(p.cards, more.cards)) });
     },
     refused: drop,
     end: drop,
   });
+
+  // mark is where the view was last put or seen, so that note tells his move from one made here.
+  const mark = () => { const el = box.current; last.current = { top: el.scrollTop, end: el.scrollHeight - el.clientHeight }; };
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -209,15 +215,17 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
       }
     } else if (grown.current) el.scrollTop += el.scrollHeight - grown.current;
     else if (stick.current) el.scrollTop = el.scrollHeight;
+    else return;
     back.current = null;
     grown.current = 0;
+    mark();
   }, [page]);
   // Whatever grows later, a card that read more, a reply being written or a bar beside the view, keeps
   // a reader who is at the end there.
   useEffect(() => {
     const el = box.current, sizes = new ResizeObserver(() => {
       if (back.current === null && stick.current) el.scrollTop = el.scrollHeight;
-      last.current = { top: el.scrollTop, end: el.scrollHeight - el.clientHeight };
+      mark();
     });
     sizes.observe(el);
     sizes.observe(el.firstElementChild);
@@ -225,18 +233,43 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
   }, []);
 
   // Where the reader is, by the first entry that reaches into view.
-  const note = (e) => {
-    const el = e.currentTarget, top = el.scrollTop, end = el.scrollHeight - el.clientHeight, below = end - top;
-    // Only his own scroll up leaves the end. Where the sizes changed too, the layout moved him.
-    const up = top < last.current.top && end === last.current.end;
-    last.current = { top, end };
-    stick.current = below < (up ? 2 : 48) || stick.current && !up;
-    if (stick.current) setFresh(false);
+  const settle = () => {
     if (!page || back.current !== null) return;
-    const edge = el.getBoundingClientRect().top;
+    const el = box.current, edge = el.getBoundingClientRect().top;
     const row = !stick.current && [...el.querySelectorAll("[data-at]")].find((r) => r.getBoundingClientRect().bottom > edge);
     place.at = row ? { id: row.dataset.at, off: row.getBoundingClientRect().top - edge } : null;
   };
+  const note = () => {
+    const was = last.current;
+    mark();
+    const { top, end } = last.current, below = end - top;
+    // Only his own scroll up leaves the end. Where the sizes changed too, the layout moved him.
+    const up = top < was.top && end === was.end;
+    // Only his own scroll down, nearer to the end, comes back to it.
+    if (stick.current ? up && below >= 2 : top > was.top && below < Math.min(48, was.end - was.top)) stick.current = !stick.current;
+    if (stick.current) {
+      asked.current = false;
+      setFresh(false);
+    }
+    settle();
+  };
+  // show leaves the end before it moves the view: the scroll event comes only later, and none does when
+  // the card is in view already.
+  const show = (id) => {
+    const card = box.current?.querySelector(id ? '[data-at="' + CSS.escape(id) + '"] .card' : ".card.warn-edge");
+    if (!card) return;
+    asked.current = true;
+    stick.current = false;
+    back.current = null;
+    // Its answer too, when it is longer than the view.
+    const yes = card.querySelector("button");
+    card.scrollIntoView({ block: "center" });
+    yes?.scrollIntoView({ block: "nearest" });
+    yes?.focus({ preventScroll: true });
+    mark();
+    settle();
+  };
+  if (moves) moves.current = { show, sent: () => { asked.current = false; } };
 
   const earlier = async () => {
     const of = drawn.current;
@@ -274,7 +307,7 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
       })}
       ${children}
       ${state === "waiting" && html`<p class="muted" role="status">The connection is lost; this may be out of date.</p>`}
-      ${fresh && html`<${JumpLatest} onClick=${() => { stick.current = true; box.current.scrollTop = box.current.scrollHeight; }} />`}`;
+      ${fresh && html`<${JumpLatest} onClick=${() => { stick.current = true; asked.current = false; box.current.scrollTop = box.current.scrollHeight; }} />`}`;
   }
   return html`<div class="body log" ref=${box} tabindex="0" aria-label=${label} onScroll=${note}><div class="column">${body}</div></div>`;
 }

@@ -101,6 +101,7 @@ export function Chat({ id, visible, onDirty }) {
   };
   const send = async () => {
     if (busy || !text.trim()) return;
+    moves.current.sent();
     const sent = text, res = await post("send", { text: sent, steer: !!st?.busy && steer });
     if (!res.ok) return;
     // Steering is for one message.
@@ -128,10 +129,8 @@ export function Chat({ id, visible, onDirty }) {
   };
   const toTerminal = (line) => openDialog("Go on in a terminal", () => html`<p>The chat is closed here, and its agent has ended. Run this to go on with the same conversation:</p><pre class="wrap copy" tabindex="0">${line}</pre>
     <div class="actions"><${Btn} kind="primary" data-autofocus onClick=${() => navigator.clipboard.writeText(line).then(() => toast("Copied."), () => toast("The browser did not allow the copy; select the line instead."))}>Copy<//></div>`);
-  // toCard brings the card id, or the first that waits, into view, which may have arisen long ago, with its answer when it is longer than the view.
-  const view = useRef(null), needs = !st || st.closed ? 0 : (work?.needs || 0) + st.dialogs.length;
+  const view = useRef(null), moves = useRef(null), needs = !st || st.closed ? 0 : (work?.needs || 0) + st.dialogs.length;
   const waits = st?.dialogs.length > 0 || work?.plans?.some((p) => p.state === "waiting") || work?.results?.some((r) => !r.approved);
-  const toCard = (id) => { const card = view.current.querySelector(id ? '.log [data-at="' + CSS.escape(id) + '"] .card' : ".log .card.warn-edge"); const yes = card?.querySelector("button"); card?.scrollIntoView({ block: "center" }); yes?.scrollIntoView({ block: "nearest" }); yes?.focus({ preventScroll: true }); };
   // mention puts text under what he wrote, once, for him to go on with. It sends nothing.
   const mention = (says) => {
     if (!text.includes(says)) type(text.trim() ? text.trimEnd() + "\n\n" + says : says);
@@ -142,12 +141,11 @@ export function Chat({ id, visible, onDirty }) {
       el.setSelectionRange(el.value.length, el.value.length);
     });
   };
-  // toWaiting is that for the first, from under a canvas that took the place of the chat.
+  // toWaiting shows the first that waits, from under a canvas too that took the place of the chat.
   const toWaiting = () => {
-    if (view.current.querySelector(".chat-main").offsetParent) return toCard();
+    if (view.current.querySelector(".chat-main").offsetParent) return moves.current.show();
     keep({ large: false });
-    // The conversation goes to its end once it has its size again, at the end of the next frame.
-    requestAnimationFrame(() => requestAnimationFrame(() => toCard()));
+    requestAnimationFrame(() => moves.current.show());
   };
   // yours draws a message that is, word for word, what munsu sent for an answer it recorded. One that
   // came before the answer is his own, and what waits has no time yet.
@@ -162,9 +160,9 @@ export function Chat({ id, visible, onDirty }) {
   return html`<div class="view chat-view" ref=${view}>
     <div class="chat-head">${st && html`<${Status} st=${st} needs=${needs} going=${going} /><div class="head-side">${waits && !st.closed && html`<${Btn} kind="sm" onClick=${toWaiting}>Show it<//>`}<${Btn} kind="sm canvas-btn" aria-label="Canvas" title="Canvas" aria-expanded=${String(!!canvas.shown)} onClick=${() => keep({ shown: !canvas.shown })}><${Icon} name="flow" /><span>Canvas</span><//><${Chip}>${st.project}<//>
       <${IconBtn} icon="more" label="Chat actions" aria-haspopup="menu" onClick=${menu} /></div>`}</div>
-    <div class="chat-mid">${drawn.current && html`<${Canvas} key="canvas" work=${work} project=${project.current} visible=${visible && !!canvas.shown} kept=${canvas} keep=${keep} onDirty=${onDirty} mention=${st && !st.closed ? mention : null} />`}${st && html`<${Board} chat=${id} work=${work} asks=${st.dialogs} needs=${needs} give=${give} busy=${busy} show=${toCard} hidden=${!!canvas.shown} />`}<div class="chat-main" key="chat">
+    <div class="chat-mid">${drawn.current && html`<${Canvas} key="canvas" work=${work} project=${project.current} visible=${visible && !!canvas.shown} kept=${canvas} keep=${keep} onDirty=${onDirty} mention=${st && !st.closed ? mention : null} />`}${st && html`<${Board} chat=${id} work=${work} asks=${st.dialogs} needs=${needs} give=${give} busy=${busy} show=${(card) => moves.current.show(card)} hidden=${!!canvas.shown} />`}<div class="chat-main" key="chat">
     <${Talk} id=${"chat " + id} visible=${visible} label="Chat with your lead agent" name="Agent" live=${!!st?.busy} own=${(i) => i.type === "user"} yours=${yours}
-      params=${{ kind: "chat", task: id }} on=${{ live }} over=${() => { setNow(null); setWork(null); }} earlier=${(at) => urlOf(id, "conversation") + "?" + new URLSearchParams({ before: at })}
+      moves=${moves} params=${{ kind: "chat", task: id }} on=${{ live }} over=${() => { setNow(null); setWork(null); }} earlier=${(at) => urlOf(id, "conversation") + "?" + new URLSearchParams({ before: at })}
       cards=${cardsOf(st && work)} draw=${(c) => c.plan ? html`<${PlanCard} chat=${id} plan=${c.plan} closed=${st?.closed} />` : c.result ? html`<${ResultCard} chat=${id} result=${c.result} />` : html`<p class="muted mark-line">${c.text}</p>`} empty=${st && !st.taken && !st.busy && html`<${Empty} title="Nothing said yet"><p>Say what you want done. The agent starts with your first message.</p><//>`}>
       ${st && html`<${Now} st=${st} back=${back} yours=${yours} give=${give} busy=${busy} />`}<//>
     <div class="composer-wrap">
