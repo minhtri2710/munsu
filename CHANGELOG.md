@@ -21,6 +21,9 @@ No release has been tagged yet. Breaking changes below are for users of earlier 
   workbench's use of the API token are gone; `/v1/` still asks for it. A request must name serve
   by `localhost` or a loopback address, so a proxy that sends another `Host` is refused. See
   [who gets in](docs/workbench.md#who-gets-in).
+- Two built-in layouts are gone: a project whose config names one must pick another from
+  `munsu layout list`. `munsu harness capabilities` takes only a harness name; `munsu inspect` shows
+  a seat's.
 - Reopen old seat terminals: streams require the task UUID and, for a pane, the seat generation.
 
 ### Changes
