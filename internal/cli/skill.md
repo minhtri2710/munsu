@@ -37,6 +37,7 @@ Set up once: `munsu init` registers the project, `munsu harness verify <name> --
 - `silent`, `stuck`, `failed` or `nudge`: look with `munsu ls <id>/<seat>` before you act.
 - `held` (over 10 messages a minute): read them where the notice says, then `munsu release <id>/<seat>`. Every other notice names its step.
 - A council's notice: weigh the evidence, not the votes; state the decision, the dissent and what would reopen it. Reading the notice stops the council.
+- Ending on a choice that is the Human's, such as merge, go on or delete: put it to him with your question tool if you have one, recommended option first, else in text; his pick is his word. This says how to ask, not when: a plan's yes and a result's approval stay as steps 3 and 7 say.
 
 ## Safety
 
