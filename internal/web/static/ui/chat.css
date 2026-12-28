@@ -43,7 +43,14 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .work-view .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .work-view .nav > .muted, .agent-says > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .work-view .chip { flex: none; }
-.work-head { flex: none; }
+.work-view .work-head { flex: none; flex-wrap: wrap; row-gap: 2px; padding-block: 5px; }
+/* How far a run is, in one line; what is long in it gives way before a number does. */
+.progress { display: flex; gap: 6px; min-width: 0; color: var(--text-2); font-size: 12px; font-weight: 400; line-height: 17px; white-space: nowrap; }
+.progress > * { flex: none; }
+.progress > .name, .progress > .stuck { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.progress > .name { flex-shrink: 3; color: var(--text); }
+.work-head > .progress { flex-basis: 100%; padding-left: 25px; }
+.work-run > .progress { margin: 0 10px 0 35px; }
 .work-list { display: grid; align-content: start; gap: 14px; max-height: 50cqh; overflow: auto; padding: 4px 0 10px; }
 .work-run, .work-needs { min-width: 0; }
 .work-needs { display: grid; gap: 4px; }
@@ -81,6 +88,9 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 @container (min-width: 860px) {
   .chat-mid { flex-direction: row-reverse; }
   .work-view { margin: 0; padding: 6px 8px; border-bottom: 0; }
+  /* Folded it is as narrow as its first line, under which the rest breaks. */
+  .work-head > .progress { flex-wrap: wrap; row-gap: 0; width: 0; min-width: 100%; }
+  .progress > * { max-width: 100%; }
   .work-view.open { flex: none; width: clamp(290px, 34cqi, 380px); border-left: 1px solid var(--line); }
   .work-view.open .work-list { flex: 1; max-height: none; min-height: 0; }
   .work-needs > .card { display: grid; }

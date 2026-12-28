@@ -308,6 +308,8 @@ munsu's own records, never from what the agent says:
   stands on top: a plan or a result leads to its card. A question of the agent is answered on a board
   beside the conversation as in the chat, and the first answer counts; a board above the conversation
   leads to the question in the chat. The board folds, and is not there while there is nothing to show.
+  Each run and waiting plan has one line, folded or not: a failed step or one that needs you by name, then how
+  many steps are done and how many run.
 
 **Canvas**, at the top of a chat, stands where Work does and draws one thing whole: which steps there are
 and what waits on what. Work says how far things are and what waits on you; the canvas is where you see

@@ -76,9 +76,25 @@ const Agents = ({ run }) => run.seats.map((s) => html`<div class="work-agent" ke
 
 const Acts = ({ run }) => html`<${IconBtn} icon="more" label=${"Actions of " + nameOf(run)} aria-haspopup="menu" onClick=${(e) => openMenu(e.currentTarget, nameOf(run), taskItems(run))} />`;
 
+// toldOf is what the steps of run r say themselves, which is not said again of a task.
+const toldOf = (r) => new Set(r.steps.flatMap((s) => s.lines.map((l) => l.text)));
+const taskOf = (s, live) => s.task && live.find((t) => t.id === s.task && t.live);
+
 // asStands is step with what its live task says of it: a step whose agent ended still reads as running in
-// the run, and waits on him.
-const asStands = (s, task) => s.part === "now" && s.tone !== "bad" && task?.needs.length ? { ...s, state: "needs you", tone: "warn" } : s;
+// the run, and waits on him. What another step says already waits there alone.
+const asStands = (s, task, told) => s.part === "now" && s.tone !== "bad" && task?.needs.some((n) => !told.has(n)) ? { ...s, state: "needs you", tone: "warn" } : s;
+
+// Progress is how far run r is, by the states its steps have on the board: what stands still first.
+// Named, it stands apart from the board, and says whose it is and what the Now line would.
+function Progress({ run: r, live, named }) {
+  const told = toldOf(r), steps = r.steps.map((s) => asStands(s, taskOf(s, live), told)), ids = (is) => steps.filter(is).map((s) => s.id);
+  const yours = ids((s) => badgeOf(s) === "waiting"), n = (is) => ids(is).length, state = (...all) => (s) => all.includes(s.state);
+  const stuck = (list, what, tone) => list.length > 0 && html`<span class=${"stuck " + tone}>${list.length} ${what}: ${list[0]}${list.length > 1 && " and " + (list.length - 1) + " more"}</span>`;
+  const says = named && (r.plan || r.state === "awaiting") && still(r);
+  const counts = r.plan ? [plural(steps.length, "step")] : [n((s) => s.part === "done" && !state("skipped", "dropped")(s) && !r.failed.includes(s.id)) + " of " + steps.length + " done",
+    ...[["running", n(state("running"))], ["blocked", n(state("blocked"))], ["skipped", n(state("skipped"))], ["dropped", n((s) => s.part === "done" && s.state === "dropped")]].filter(([, k]) => k).map(([what, k]) => k + " " + what)];
+  return html`<span class="progress">${named && html`<span class="name">${r.name}</span>`}${stuck(r.failed, "failed", "bad")}${stuck(yours, yours.length === 1 ? "needs you" : "need you", "warn")}${says && html`<span class="stuck">${says}</span>`}<span>${counts.join(" · ")}</span></span>`;
+}
 
 function Step({ step: s, task, told }) {
   const chip = s.part === "now" || s.tone === "bad" || s.tone === "warn";
@@ -94,7 +110,7 @@ const still = (r) => r.plan ? (r.state === "waiting" ? "waits for your approval"
 function Run({ run: r, live, show }) {
   const [opened, setOpened] = useState(() => new Set()), coarse = useMedia(media.touch);
   const fold = (id) => setOpened((was) => { const now = new Set(was); if (!now.delete(id)) now.add(id); return now; });
-  const told = new Set(r.steps.flatMap((s) => s.lines.map((l) => l.text))), part = (p) => folded(r.steps.filter((s) => s.part === p), opened);
+  const told = toldOf(r), part = (p) => folded(r.steps.filter((s) => s.part === p), opened);
   const now = part("now"), next = part("next"), rows = [...part("done"), { line: "Now", says: !now.length && still(r) }, ...now, ...(next.length ? [{ line: "To come" }] : []), ...next];
   // A step in a folded row stands where that row does.
   const at = new Map(rows.flatMap((row) => row.fold && !row.open ? row.fold.map((s) => [s.id, row.key]) : []));
@@ -102,8 +118,9 @@ function Run({ run: r, live, show }) {
   const pitch = Math.min(PITCH, MOST / width), room = pitch * (width - 1) + PITCH;
   return html`<section class="work-run" aria-label=${(r.plan ? "Plan " : "Run ") + r.name}>
     <button type="button" class="nav" onClick=${() => r.plan ? show("plan " + r.plan) : open("/workflows/" + encodeURIComponent(r.id))} title=${r.name}><${Icon} name="flow" /><b class="name">${r.name}</b><${Chip} tone=${RUN_TONE[r.tone] || (r.plan ? "warn" : "quiet")}>${r.plan ? "plan" : r.state === "awaiting" ? "needs you" : r.state}<//></button>
+    <${Progress} run=${r} live=${live} />
     <ol role="list" aria-label=${"Steps of " + r.name}>${rows.map((row, i) => {
-      const task = row.step?.task && live.find((t) => t.id === row.step.task && t.live), s = row.step && asStands(row.step, task), mid = coarse && (task || row.fold) ? 22 : 15;
+      const task = row.step && taskOf(row.step, live), s = row.step && asStands(row.step, task, told), mid = coarse && (task || row.fold) ? 22 : 15;
       return html`<li key=${row.line || (row.fold ? "fold " + row.fold[0].id : row.key)} class=${row.line ? "now-line" : ""} data-step=${s?.id} data-part=${s?.part} style=${{ paddingLeft: room + 10 + "px", "--mid": mid + "px" }}>
         <${Tracks} row=${tracks[i]} width=${room} pitch=${pitch} mid=${mid} state=${s ? badgeOf(s) : "done"} />
         ${row.line ? html`<p><b>${row.line}</b>${row.says && html`<span class="muted">${row.says}</span>`}</p>`
@@ -124,6 +141,9 @@ function Needs({ work, asks, give, busy, show }) {
     ${results.map((r) => go("result " + r.run, "branch", "approve the result", r.name))}</section>`;
 }
 
+// LINES is how many runs the folded board has a line for, those that go on first.
+const LINES = 3;
+
 // Board is the runs of a chat that are not over, its plans that have none yet and its live tasks. It
 // folds, and is not there while the agent has started nothing. needs is how much waits on him, asks the
 // questions of the agent among it, which give answers. show brings a card of the chat into view.
@@ -135,9 +155,9 @@ export function Board({ chat, work, asks, needs, give, busy, show, hidden }) {
   const failed = runs.filter((r) => r.state === "failed").length;
   // An old failure opens no board, and one he sees happen closes none.
   went.current ||= failed < runs.length || alone.length > 0;
-  const shown = chosen ?? (wide && went.current);
+  const shown = chosen ?? (wide && went.current), lines = [...runs.filter((r) => r.state !== "failed"), ...runs.filter((r) => r.state === "failed")];
   return html`<aside class=${"work-view" + (shown ? " open" : "")} aria-label="Work of this chat" hidden=${hidden}>
-    <button type="button" class="nav work-head" aria-expanded=${String(shown)} onClick=${() => choose(!shown)}><${Icon} name=${shown ? "down" : "chev"} /><b>Work</b><span class="muted">${[[plans, "plan"], [runs.length - plans, "run"], [alone.length, "task"]].filter(([n]) => n).map(([n, what]) => plural(n, what)).join(", ")}</span>${needs > 0 && html`<${Chip} tone="warn">${needs + (needs === 1 ? " needs you" : " need you")}<//>`}${!shown && failed > 0 && html`<${Chip} tone="bad">${failed} failed<//>`}</button>
+    <button type="button" class="nav work-head" aria-expanded=${String(shown)} onClick=${() => choose(!shown)}><${Icon} name=${shown ? "down" : "chev"} /><b>Work</b><span class="muted">${[[plans, "plan"], [runs.length - plans, "run"], [alone.length, "task"]].filter(([n]) => n).map(([n, what]) => plural(n, what)).join(", ")}</span>${needs > 0 && html`<${Chip} tone="warn">${needs + (needs === 1 ? " needs you" : " need you")}<//>`}${!shown && html`${lines.slice(0, LINES).map((r) => html`<${Progress} key=${r.id} run=${r} live=${live} named />`)}${lines.length > LINES && html`<span class="progress">and ${lines.length - LINES} more</span>`}`}</button>
     ${shown && html`<div class="work-list">${needs > 0 && html`<${Needs} work=${work} asks=${asks} give=${give} busy=${busy} show=${show} />`}${work?.note && html`<p class="warn">${work.note}</p>`}
       ${runs.map((r) => html`<${Run} key=${r.id} run=${r} live=${live} show=${show} />`)}
       ${alone.map((r) => html`<section class="work-run" key=${r.id} aria-label=${"Task " + nameOf(r)}><div class="work-step"><button type="button" class="nav" onClick=${() => open(taskURL(r.id))}><${Mark} kind="task" state=${taskState(r)} /><b class="name">${nameOf(r)}</b><span class="muted">${r.queued ? "queued" : r.title}</span></button><${Acts} run=${r} /></div>

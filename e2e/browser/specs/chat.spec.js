@@ -613,7 +613,7 @@ async function aligned(work) {
         if (i && xs(rows[i - 1], "foot") !== xs(li, "head")) out.push("tracks break over row " + i + ": " + xs(rows[i - 1], "foot") + " | " + xs(li, "head"));
       });
       // A step's name is under its run's, and a state ends where the run's does or keeps the room of a menu.
-      const above = ol.previousElementSibling, plain = !ol.querySelector(".side > .ib"), names = [...ol.querySelectorAll(".work-step > b")].map((e) => e.getBoundingClientRect().left);
+      const above = ol.parentElement.querySelector(".nav"), plain = !ol.querySelector(".side > .ib"), names = [...ol.querySelectorAll(".work-step > b")].map((e) => e.getBoundingClientRect().left);
       if (Math.max(...names) - Math.min(...names) > 1 || !ol.querySelector(".tracks path") && Math.abs(names[0] - above.querySelector(".name").getBoundingClientRect().left) > 1) out.push("names begin apart from their run's: " + names);
       const ends = [...ol.querySelectorAll(".side > .chip, .side > .state")].map((e) => e.getBoundingClientRect().right);
       for (const p of ol.querySelectorAll("li > p:not(.sr)")) if (Math.abs(p.getBoundingClientRect().right - above.querySelector(".chip").getBoundingClientRect().right) > 1) out.push("a line ends apart from the run's state: " + p.textContent);
@@ -635,7 +635,26 @@ test("the board beside a chat follows its work from the plan to the end", async 
   await begin(page, "run munsu plan --project app -m 'A board with a goal that is far too long for one line of it' --file " + steps);
   const work = tab(page).getByRole("complementary", { name: "Work of this chat" }), at = (id) => work.locator(`[data-step="${id}"]`);
   await expect(work).toBeVisible({ timeout: 15_000 });
-  if (phone) await work.getByRole("button", { name: /^Work/ }).click();
+  // The folded board has the run's line, one line however long its words are.
+  const line = work.locator(".progress"), head = work.getByRole("button", { name: /^Work/ }), told = async (text) => {
+    await expect(line).toHaveText(text, { timeout: 60_000 });
+    const box = await line.evaluate((e) => ({ high: e.clientHeight, over: e.getBoundingClientRect().right - e.closest("aside").getBoundingClientRect().right, last: e.lastChild.scrollWidth - e.lastChild.clientWidth }));
+    // Folded beside the chat, it is as narrow as the board's name and breaks.
+    const beside = !phone && await head.getAttribute("aria-expanded") === "false";
+    expect([beside || box.high <= 20, box.over <= 0, box.last <= 0], JSON.stringify(box)).toEqual([true, true, true]);
+  };
+  if (!phone) await head.click();
+  await told(/^A board with a goal.*waits for your approval9 steps$/);
+  expect((await work.boundingBox()).width).toBeLessThan(phone ? 390 : 260);
+  await checkView(page, info, "board-plan-folded");
+  await head.click();
+  await told("9 steps");
+  // The card's waves: what can run at the same time is one number.
+  const waves = tab(page).locator(".plan-steps > li");
+  await expect(waves).toHaveCount(4);
+  await expect(waves.nth(2)).toContainText("6 can run at the same time");
+  await expect(waves.nth(2).locator("li")).toHaveCount(6);
+  await expect(waves.nth(3)).not.toContainText("after");
   const order = () => work.locator("ol > li").evaluateAll((rows) => rows.map((r) => r.dataset.step || r.innerText.trim().replace(/\s+/g, " ")));
   await expect.poll(order).toEqual(["Now waits for your approval", "To come", "one", "two", ...wide, "join"]);
   await expect(at("two")).toContainText(/not started.*after one/s);
@@ -660,6 +679,7 @@ test("the board beside a chat follows its work from the plan to the end", async 
   expect(await order()).toEqual(["one", "Now", "two", "To come", ...wide, "join"]);
   go("two");
   await expect(work.locator('[data-part="now"]')).toHaveCount(6, { timeout: 60_000 });
+  await told("2 of 9 done · 6 running");
   // What finished folds to one row, and opens.
   expect(await order()).toEqual(["2 steps finished", "Now", ...wide, "To come", "join"]);
   await expect(at(wide[0]).locator(".said")).toContainText("reads every one of the pages");
@@ -680,7 +700,11 @@ test("the board beside a chat follows its work from the plan to the end", async 
   await expect(work.getByRole("button", { name: "8 steps finished" })).toBeVisible();
   go("join");
   await expect.poll(order, { timeout: 60_000 }).toContain("Now the result waits for your approval");
+  await told("9 of 9 done");
   await aligned(work);
+  await head.click();
+  await told(/the result waits for your approval9 of 9 done$/);
+  await checkView(page, info, "board-done-folded");
 });
 
 test("a step whose agent ended needs you, and a failed one says what it holds up", async ({ page }, info) => {
@@ -697,6 +721,12 @@ test("a step whose agent ended needs you, and a failed one says what it holds up
   // The run still calls it running; its only agent is gone.
   await expect(at("check").locator(".side")).toContainText("needs you", { timeout: 60_000 });
   await expect(at("check")).toContainText("soldier-1 exited");
+  await expect(work.locator(".progress")).toHaveText("1 needs you: check0 of 2 done");
+  // A plan that has its run is its goal, over the rest.
+  const card = tab(page).locator(".plan-card");
+  await expect(card.locator(".plan-steps")).toBeHidden();
+  await card.locator(".plan-over > summary").click();
+  await expect(card.locator(".plan-steps > li")).toHaveCount(2);
   await aligned(work);
   await checkView(page, info, "board-step-needs");
   rig.munsu("stop", rig.json("ls").tasks.find((t) => t.id.startsWith(run[1])).id, "--discard");
@@ -709,6 +739,8 @@ test("a step whose agent ended needs you, and a failed one says what it holds up
   await page.reload();
   await expect(work.getByRole("button", { name: /^Work/ })).toHaveAttribute("aria-expanded", "false");
   await expect(work.getByRole("button", { name: /^Work/ })).toContainText("1 failed");
+  await expect(work.locator(".progress")).toHaveText("One that fails1 failed: check0 of 2 done · 1 blocked");
+  await checkView(page, info, "board-failed-folded");
 });
 
 test("what waits on you is on the board too, and is answered once", async ({ page, context }, info) => {
