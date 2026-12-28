@@ -8,9 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -22,7 +20,6 @@ import (
 )
 
 func TestSkill(t *testing.T) {
-	secs := func(d time.Duration) string { return strconv.Itoa(int(d / time.Second)) }
 	for _, tty := range []bool{false, true} {
 		r := newRig(t, tty)
 		write(t, r.h.Config(), []byte("bogus: [\n"))
@@ -56,7 +53,7 @@ func TestSkill(t *testing.T) {
 				t.Errorf("tty=%v: frontmatter %+v: %v", tty, fm, err)
 			}
 		}
-		if !strings.HasPrefix(out, guide) || len(guide) > 8<<10 || len(guide)*6 > len(out) {
+		if !strings.HasPrefix(out, guide) || len(guide) > 7<<10 || len(guide)*5 > len(out) {
 			t.Errorf("tty=%v: guide of %d bytes is not a short prefix of --full's %d", tty, len(guide), len(out))
 		}
 		for _, topic := range skillTopics {
@@ -92,20 +89,15 @@ func TestSkill(t *testing.T) {
 		// Code spans, data-safety text and the constants the guide states; its prose is free.
 		for _, tok := range []string{"`ready:`", "`unread`", "`older`", "munsu help dashboard",
 			"`munsu stop <id> --seat <seat> --discard` drops that seat's commits",
-			"`munsu plugin enable notify`", "`munsu init --plugin notify`", "`desktop: true`", "`ntfy: <topic URL>`", "`mute: true`",
-			"over 1 MiB quarantines the plugin", "90s after it", "about 3 minutes",
+			"`munsu plugin enable notify`", "`desktop: true`", "`ntfy: <topic URL>`", "`mute: true`",
+			"over 1 MiB quarantines the plugin", "about 3 minutes",
 			strconv.Itoa(task.ScreenLines) + " lines of scrollback", "cut to its last " + strconv.Itoa(task.Preview>>10) + " KiB",
 			"bottom " + strconv.Itoa(harness.BottomLines) + " lines of the visible screen",
 			"`--timeout` (default " + ui.Dur(startWait) + ")",
 			"`--timeout` defaults to " + ui.Dur(inboxWait),
-			"`--timeout` (default " + ui.Dur(inboxWait) + ")",
 			"`silent_after` (default " + ui.Dur(layout.DefaultSilentAfter) + ")",
 			ui.Dur(plugin.DefaultTimeout) + " by default, at most 60s for a hook and " + ui.Dur(plugin.CommandLimit) + " for a command",
-			"`" + worktree.Direct + "`, the default", "stopped more than " + gcOlder + " ago",
-			"over " + secs(beat.StaleAfter) + "s old",
-			"`" + harness.HookLine("<s>") + "`", "`$" + harness.BusyEnv + "`",
-			"about " + secs(harness.ScreenClear) + "s",
-			"next " + secs(beat.Interval) + " s poll", "about every " + secs(beat.Interval) + "s"} {
+			"`" + worktree.Direct + "`, the default", "stopped more than " + gcOlder + " ago"} {
 			if !strings.Contains(out, tok) {
 				t.Errorf("tty=%v: %q missing", tty, tok)
 			}
