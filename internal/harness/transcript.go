@@ -32,7 +32,7 @@ const (
 
 // Block is one thing of a conversation as its session file holds it: untrusted text, neither
 // stripped nor redacted. Input and Output are a BlockTool's; Done is a tool whose result the
-// file holds.
+// file holds. Final is a BlockAssistant of the answer that ended its turn.
 type Block struct {
 	ID           string
 	At           time.Time
@@ -40,6 +40,7 @@ type Block struct {
 	Name, Output string
 	Input        json.RawMessage
 	Done, Failed bool
+	Final        bool
 }
 
 // TranscriptPage is a page of the current branch of a session file, oldest block first. First and Last
@@ -406,9 +407,9 @@ func (t *Transcript) index(line []byte, at span) error {
 		// A local command's output ends what its entry opened.
 		said := joinText(l.Content)
 		n.final = l.Type == "system" && l.Subtype == "local_command" || l.Type == "user" && strings.HasPrefix(said, "<local-command-stdout>") ||
-			l.Type == "assistant" && (l.APIError || slices.Contains([]string{"end_turn", "stop_sequence", "max_tokens"}, l.StopReason))
+			l.Type == "assistant" && (l.APIError || t.answers(&l))
 	} else {
-		n.final = l.Role == "assistant" && slices.Contains([]string{"stop", "length", "error"}, l.StopReason)
+		n.final = l.Role == "assistant" && (l.StopReason == "error" || t.answers(&l))
 	}
 	t.nodes[l.ID] = n
 	// Another kind of claude entry may link two of these, but none is the branch's end.
@@ -418,12 +419,21 @@ func (t *Transcript) index(line []byte, at span) error {
 	return nil
 }
 
+// answers is whether the assistant's entry l ends its turn with an answer, as its stop reason says.
+func (t *Transcript) answers(l *sessionEntry) bool {
+	if t.claude {
+		return slices.Contains([]string{"end_turn", "stop_sequence", "max_tokens"}, l.StopReason)
+	}
+	return l.StopReason == "stop" || l.StopReason == "length"
+}
+
 // blocks are what entry l shows. result gives a tool call's result line, nil while indexing.
 func (t *Transcript) blocks(l *sessionEntry, result func(call string) *sessionEntry) []Block {
 	id := l.ID
 	var out []Block
 	add := func(b Block) {
 		b.ID, b.At = id+"."+strconv.Itoa(len(out)), l.Timestamp
+		b.Final = b.Type == BlockAssistant && t.answers(l)
 		out = append(out, b)
 	}
 	text := func(kind, s string) {

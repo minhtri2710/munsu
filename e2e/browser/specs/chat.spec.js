@@ -202,6 +202,96 @@ test("a reader at the end stays there, and one who scrolled up, however little, 
   expect(await below(page)).toBeGreaterThan(290);
 });
 
+// before puts entries, each a message, before the first of the chat last written to. The file is another
+// one then, as munsu reads only what one gained.
+const before = (messages) => {
+  const root = path.join(rig.home, ".pi", "agent", "sessions"), session = path.join(root, fs.readdirSync(root, { recursive: true }).filter((f) => f.endsWith(".jsonl")).sort((a, b) => fs.statSync(path.join(root, a)).mtimeMs - fs.statSync(path.join(root, b)).mtimeMs).at(-1));
+  const [head, first, ...rest] = fs.readFileSync(session, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const old = messages.map((message, i) => ({ type: "message", id: "old" + i, parentId: i ? "old" + (i - 1) : null, timestamp: "2026-01-01T10:00:00Z", message }));
+  fs.writeFileSync(session + ".new", [head, ...old, { ...first, parentId: old.at(-1).id }, ...rest].map((l) => JSON.stringify(l) + "\n").join(""));
+  fs.renameSync(session + ".new", session);
+};
+
+test("a turn that is over folds to its reply, and one that runs, failed or was stopped does not", async ({ page }, info) => {
+  const file = path.join(rig.root, "folds-" + info.project.name), gate = file + ".go";
+  fs.writeFileSync(file + ".yaml", "steps: [{id: a, layout: planned, brief: x}]\n");
+  const turns = log(page).locator(".turn"), step = (cmd) => log(page).getByText("Next is " + cmd, { exact: true });
+  await begin(page, "run seq 80");
+  await expect(log(page)).toContainText("done: 1");
+  // A lone group of steps is a line already.
+  await expect(turns).toHaveCount(0);
+  await say(page, "steps munsu plan --project app -m 'Fold' --file " + file + ".yaml;false;true");
+  await expect(log(page)).toContainText("all done", { timeout: 15_000 });
+  await expect(turns).toHaveText(/^\s*Took .+ · 3 steps · 3 messages\s*1 failed$/);
+  await expect(step("false")).toHaveCount(0);
+  // What waits on him is never in it.
+  const yes = log(page).getByRole("button", { name: "Approve", exact: true });
+  await expect(yes).toBeVisible();
+  await checkView(page, info, "chat-folded");
+  await page.reload();
+  await expect(yes).toBeVisible();
+  await expect(turns).toHaveAttribute("aria-expanded", "false");
+  // It opens where it is.
+  await turns.evaluate((e) => e.scrollIntoView({ block: "center" }));
+  await grow(page, 0);
+  const top = () => turns.first().evaluate((e) => Math.round(e.getBoundingClientRect().top)), at = await top();
+  await turns.click();
+  await expect(step("false")).toBeVisible();
+  await grow(page, 0);
+  expect(Math.abs(await top() - at)).toBeLessThanOrEqual(1);
+  await checkView(page, info, "chat-unfolded");
+
+  await say(page, "steps true;until test -e " + gate + "; do sleep .1; done".replaceAll("; ", " \n "));
+  await expect(step("true")).toHaveCount(2);
+  await expect(doing(page)).toContainText("Running bash");
+  await expect(turns).toHaveCount(1);
+  // Nothing moves under a reader who is further up as it ends: it folds once he is at the end again.
+  await expect.poll(() => below(page)).toBeLessThan(2);
+  const read = await log(page).evaluate((e) => { e.scrollTop -= 60; return e.scrollTop; });
+  await grow(page, 0);
+  fs.writeFileSync(gate, "");
+  await expect(log(page).getByText("all done", { exact: true })).toHaveCount(2);
+  await expect(doing(page)).toContainText("waits on you");
+  await grow(page, 0);
+  expect(await log(page).evaluate((e) => e.scrollTop)).toBe(read);
+  await expect(turns).toHaveCount(1);
+  await log(page).getByRole("button", { name: "Jump to latest" }).click();
+  await expect(turns).toHaveCount(2);
+  await expect.poll(() => below(page)).toBeLessThan(2);
+  // The one he opened stays open.
+  await expect(turns.first()).toHaveAttribute("aria-expanded", "true");
+  await expect(step("true")).toHaveCount(1);
+
+  await say(page, "steps date;fail");
+  await expect(log(page)).toContainText("The harness reported an error");
+  await say(page, "steps uname;hold");
+  await expect(doing(page)).toContainText("Running bash make");
+  await tab(page).getByRole("button", { name: "Stop the turn" }).click();
+  await expect(log(page)).toContainText("You stopped this turn.");
+  await page.reload();
+  await expect(turns).toHaveCount(2);
+  await expect(step("date")).toHaveCount(1);
+  await expect(step("uname")).toHaveCount(1);
+  await yes.click();
+  await expect(yes).toHaveCount(0);
+  await expect(doing(page)).toContainText("Done, waiting for you");
+
+  // A turn whose start is on an earlier page says that it counts no more than the rest.
+  const said = (role, text, more = [], stopReason) => ({ role, content: [{ type: "text", text }, ...more], stopReason });
+  before([said("user", "long ago"), ...Array.from({ length: 130 }, (_, i) => said("assistant", "old step " + i, [{ type: "toolCall", id: "o" + i, name: "bash", arguments: { command: "ls" } }], "toolUse")), said("assistant", "old answer", [], "stop")]);
+  await page.reload();
+  await expect(turns.first()).toHaveText(/^\s*at least \d+ steps · \d+ messages/);
+  const answer = log(page).getByText("old answer", { exact: true }), sits = () => answer.evaluate((e) => Math.round(e.getBoundingClientRect().top));
+  await answer.evaluate((e) => e.scrollIntoView({ block: "center" }));
+  await grow(page, 0);
+  const sat = await sits();
+  await log(page).getByRole("button", { name: "Show earlier" }).evaluate((e) => e.click());
+  await expect(turns.first()).toHaveText(/^\s*Took under 1 s · 130 steps · 130 messages/);
+  await expect(log(page)).toContainText("long ago");
+  await expect(log(page)).not.toContainText("old step");
+  expect(Math.abs(await sits() - sat)).toBeLessThanOrEqual(1);
+});
+
 const toEnd = (page) => log(page).evaluate((e) => { e.scrollTop = e.scrollHeight; });
 
 test("a card he asked for stays in view until he goes to the end or writes", async ({ page }, info) => {
@@ -269,10 +359,7 @@ test("a card he asked for ends the way back to an earlier place", async ({ page 
   await expect(yes).toBeVisible({ timeout: 15_000 });
   await expect(doing(page)).toContainText("1 thing waits on you");
   // More than a page of entries, all older than the plan.
-  const root = path.join(rig.home, ".pi", "agent", "sessions"), session = path.join(root, fs.readdirSync(root, { recursive: true }).filter((f) => f.endsWith(".jsonl")).sort((a, b) => fs.statSync(path.join(root, a)).mtimeMs - fs.statSync(path.join(root, b)).mtimeMs).at(-1));
-  const [head, first, ...rest] = fs.readFileSync(session, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-  const old = Array.from({ length: 130 }, (_, i) => ({ type: "message", id: "old" + i, parentId: i ? "old" + (i - 1) : null, timestamp: "2026-01-01T10:00:00Z", message: { role: "user", content: [{ type: "text", text: "entry " + i }] } }));
-  fs.writeFileSync(session, [head, ...old, { ...first, parentId: "old129" }, ...rest].map((l) => JSON.stringify(l) + "\n").join(""));
+  before(Array.from({ length: 130 }, (_, i) => ({ role: "user", content: [{ type: "text", text: "entry " + i }] })));
   const at = log(page).getByText("entry 12", { exact: true });
   await page.reload();
   await expect(log(page)).toContainText("entry 129");

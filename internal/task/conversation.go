@@ -58,6 +58,8 @@ type ConversationItem struct {
 	Text string            `json:"text"`
 	Cut  bool              `json:"cut,omitempty"`
 	Tool *ConversationTool `json:"tool,omitempty"`
+	// Final is the answer that ended its turn.
+	Final bool `json:"final,omitempty"`
 }
 
 // ConversationTool is a tool call and the start of its result.
@@ -558,7 +560,7 @@ func saidByMunsu(text string) string {
 }
 
 func itemOf(b harness.Block) ConversationItem {
-	it := ConversationItem{ID: b.ID, At: b.At.UTC(), Type: b.Type}
+	it := ConversationItem{ID: b.ID, At: b.At.UTC(), Type: b.Type, Final: b.Final}
 	if b.At.IsZero() {
 		it.At = time.Time{}
 	}

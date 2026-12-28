@@ -177,6 +177,14 @@ func TestTranscriptFormats(t *testing.T) {
 		if got := shows(p.Blocks); !slices.Equal(got, tc.want) || p.Unread != tc.unread || state != tc.state {
 			t.Errorf("%s: %q unread %d %s, want %q %d %s", tc.name, got, p.Unread, state, tc.want, tc.unread, tc.state)
 		}
+		// Only the answer that ended the turn is final, never what was said on the way.
+		final := -1
+		if last := len(tc.want) - 1; tc.state == TurnEnded && tc.want[last] == "assistant done" {
+			final = last
+		}
+		if got := slices.IndexFunc(p.Blocks, func(b Block) bool { return b.Final }); got != final {
+			t.Errorf("%s: block %d is final, want %d", tc.name, got, final)
+		}
 	}
 }
 

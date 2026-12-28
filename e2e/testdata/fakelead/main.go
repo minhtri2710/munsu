@@ -2,6 +2,9 @@
 // conversation in pi's session store under HOME, and does what a message says.
 //
 //	run CMD    runs CMD in sh as a tool call and replies with its output
+//	steps CMD;CMD
+//	           says and runs each CMD in turn, then replies "all done"; "fail"
+//	           and "hold" among them do as below, and end it
 //	hold       works until it is steered or stopped
 //	slow       streams its reply a word at a time, a second long
 //	ask KIND…  asks with a dialog of each kind, all open at once, and replies with each answer;
@@ -149,13 +152,30 @@ func (a *agent) turn(msg string) {
 	}
 }
 
-func (a *agent) tool(name string, args m, run func() string) {
+// tool calls a tool, saying says first when it is not empty.
+func (a *agent) tool(says, name string, args m, run func() (string, error)) {
 	id := fmt.Sprintf("call%d", a.n)
-	a.message(m{"role": "assistant", "content": []m{{"type": "toolCall", "id": id, "name": name, "arguments": args}}, "stopReason": "toolUse"})
+	content := []m{{"type": "toolCall", "id": id, "name": name, "arguments": args}}
+	if says != "" {
+		content = append(text(says), content...)
+	}
+	a.message(m{"role": "assistant", "content": content, "stopReason": "toolUse"})
 	say(m{"type": "tool_execution_start", "toolCallId": id, "toolName": name, "args": args})
-	res := run()
-	say(m{"type": "tool_execution_end", "toolCallId": id, "toolName": name, "isError": false, "result": m{"content": text(res)}})
-	a.message(m{"role": "toolResult", "toolCallId": id, "toolName": name, "isError": false, "content": text(res)})
+	res, err := run()
+	say(m{"type": "tool_execution_end", "toolCallId": id, "toolName": name, "isError": err != nil, "result": m{"content": text(res)}})
+	a.message(m{"role": "toolResult", "toolCallId": id, "toolName": name, "isError": err != nil, "content": text(res)})
+}
+
+func (a *agent) sh(says, command string) (res string) {
+	a.tool(says, "bash", m{"command": command}, func() (string, error) {
+		b, err := exec.Command("/bin/sh", "-c", command).CombinedOutput()
+		res = string(b)
+		if err != nil {
+			res += err.Error()
+		}
+		return res, err
+	})
+	return res
 }
 
 func notify(notices string) {
@@ -172,24 +192,25 @@ func (a *agent) do(msg string) {
 	}
 	switch verb {
 	case "run":
-		var res string
-		a.tool("bash", m{"command": arg}, func() string {
-			b, err := exec.Command("/bin/sh", "-c", arg).CombinedOutput()
-			res = string(b)
-			if err != nil {
-				res += err.Error()
-			}
-			return res
-		})
+		res := a.sh("", arg)
 		a.log("ran " + arg + "\n" + res)
 		a.reply("done: " + res)
+	case "steps":
+		for cmd := range strings.SplitSeq(arg, ";") {
+			if cmd == "fail" || cmd == "hold" {
+				a.do(cmd)
+				return
+			}
+			a.sh("Next is "+cmd, cmd)
+		}
+		a.reply("all done")
 	case "hold":
-		a.tool("bash", m{"command": "make"}, func() string {
+		a.tool("", "bash", m{"command": "make"}, func() (string, error) {
 			select {
 			case <-a.stop:
-				return "stopped"
+				return "stopped", nil
 			case <-a.steered:
-				return "steered"
+				return "steered", nil
 			}
 		})
 	case "slow":

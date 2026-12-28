@@ -4,7 +4,12 @@
 .msg.you { align-self: flex-end; max-width: 82%; padding: 9px 16px; border-radius: 22px; background: var(--card); border: 1px solid var(--line); box-shadow: inset 0 1px 0 var(--hi); }
 .msg small { display: block; font-size: 11px; color: var(--text-3); line-height: 18px; }
 .work { font-size: 13px; line-height: 20px; }
-.work > summary { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 12px 0 8px; border-radius: 99px; color: var(--text-2); cursor: pointer; list-style: none; }
+.turn { align-self: flex-start; font: inherit; font-size: 13px; border: 0; background: none; text-align: left; }
+.turn:hover { background: var(--hover); }
+.turn > .i-chev { width: 12px; flex: none; color: var(--text-3); }
+.turn[aria-expanded=true] > .i-chev { transform: rotate(90deg); }
+.entry.did { margin-left: 15px; padding-left: 10px; border-left: 1px solid var(--line-2); }
+.turn, .work > summary { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 12px 0 8px; border-radius: 99px; color: var(--text-2); cursor: pointer; list-style: none; }
 .work > div { margin: 4px 0 0 15px; padding-left: 10px; border-left: 1px solid var(--line-2); }
 .work details summary, .check summary { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 6px; border-radius: 8px; cursor: pointer; list-style: none; color: var(--text-2); }
 summary::-webkit-details-marker { display: none; }
@@ -37,7 +42,7 @@ details pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .mark-line { text-align: center; overflow-wrap: anywhere; }
 .setting .switch:disabled { opacity: .5; }
 @media (max-width: 760px), (pointer: coarse) {
-  .work > summary, .work details summary, .compaction summary { min-height: 44px; }
+  .turn, .work > summary, .work details summary, .compaction summary { min-height: 44px; }
   .msg a, .card a { padding: 14px 0; }
   .setting .switch { width: 52px; height: 44px; }
   .setting .switch::after { top: 11px; }

@@ -284,6 +284,10 @@ or sooner when the agent says so. A crash, a limit or a missing login shows with
 - pi leaves out a project's own settings and extensions until you trust the project in a terminal; the chat says when it does.
 - The conversation is read and redacted as a seat's is, below. A reply that is being written shows
   up to its last whole word.
+- What the agent did in a turn that is over folds into one line above its answer, with how long it took
+  and how many steps, messages and failures it holds; a tap opens it. Your messages, cards, errors and a
+  turn that runs, failed or was stopped never fold. A seat's conversation, where you look for what an
+  agent did, folds no turn.
 - One serve of a home runs the chats. A second one waits until the first ends.
 
 What the agent proposes and starts shows in the chat as cards, each where it arose. They come from

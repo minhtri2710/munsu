@@ -102,6 +102,41 @@ function rows(items, cards) {
   return out;
 }
 
+// turnsOf puts in rows, before what the agent did in each turn that is over, the line that folds it:
+// { turn: { id, did, … } }. A turn goes from one message to the agent to the next, and is over once
+// the last it holds is the answer that ended it, so one that runs, failed, was cut off or was steered
+// away from an answer gets no line. Messages, cards, errors and marks are never among did, and a lone
+// group of steps is a line already.
+function turnsOf(rows, live) {
+  const asks = (r) => r?.item?.type === "user" || r?.item?.type === "munsu";
+  const out = [];
+  for (let at = 0, next; at < rows.length; at = next) {
+    next = at + 1;
+    while (next < rows.length && !asks(rows[next])) next++;
+    const turn = rows.slice(at, next), called = turn.findLastIndex((r) => r.steps?.some((i) => i.tool));
+    const answer = turn.findLast((r, i) => i > called && r.item?.final)?.item;
+    const over = answer && !(live && next === rows.length) && turn.findLast((r) => ["assistant", "error", "interrupted"].includes(r.item?.type)).item === answer;
+    const did = over ? turn.filter((r, i) => r.steps || r.item?.type === "assistant" && !(i > called && r.item.final)) : [];
+    if (did.length > 1 || did[0]?.item) {
+      const steps = did.flatMap((r) => r.steps || []), first = turn.indexOf(did[0]);
+      turn.splice(first, 0, { turn: { id: "turn " + answer.id, did, whole: asks(turn[0]), took: Date.parse(answer.at) - Date.parse(turn[0].item.at),
+        steps: steps.length, said: did.filter((r) => r.item).length, failed: steps.filter((i) => i.tool?.failed).length } });
+    }
+    out.push(...turn);
+  }
+  return out;
+}
+const idOf = (r) => r.turn ? r.turn.id : r.steps ? r.steps[0].id : r.card ? r.card.id : r.item.id;
+
+const count = (n, one) => n + " " + one + (n === 1 ? "" : "s");
+const lasted = (ms) => ms < 1000 ? "under 1 s" : ms < 60e3 ? Math.round(ms / 1000) + " s" : ms < 3600e3 ? Math.round(ms / 60e3) + " min" : Math.floor(ms / 3600e3) + " h " + Math.round(ms % 3600e3 / 60e3) + " min";
+
+// Turn is that line. The start of a turn may be on an earlier page: then its counts are of the rest, and how
+// long it took is not known.
+const Turn = ({ turn, open, onClick }) => html`<button type="button" class="turn" aria-expanded=${String(open)} onClick=${onClick}><${Icon} name="chev" />
+  <span>${[turn.whole && turn.took >= 0 && "Took " + lasted(turn.took), turn.steps > 0 && (turn.whole ? "" : "at least ") + count(turn.steps, "step"), turn.said > 0 && count(turn.said, "message")].filter(Boolean).join(" · ")}</span>
+  ${turn.failed > 0 && html`<${Chip} tone="quiet">${turn.failed} failed<//>`}</button>`;
+
 // merge puts each of more over the one of its id in list, or at the end.
 function merge(list, more) {
   const at = new Map(list.map((x, i) => [x.id, i]));
@@ -130,10 +165,10 @@ function resume(held, now) {
 // Talk is a conversation as serve sends it: params is its channel and on what else that sends, id
 // names it to come back to, earlier the address of the page before a cursor, own whether an item is
 // the Human's own, yours what else to draw for a message of his, draw a munsu card, name who answers, more the buttons beside a refusal and empty
-// what shows while nothing was said. over is told why it stopped, or null once it is dropped. moves is
-// given { show, sent, end }: show brings the card of an id, or the first that waits, into view, sent is
+// what shows while nothing was said. turns folds what
+// the agent did in each turn that is over. over is told why it stopped, or null once it is dropped. moves is given { show, sent, end }: show brings the card of an id, or the first that waits, into view, sent is
 // called as he sends a message, and end goes to the end and stays there. The children come after its last entry. cards are more cards, which another channel sends, by their time.
-export function Talk({ id: key, params, on, visible, label, name, live, earlier: before, own, yours, draw, more, empty, over: ended, moves, cards: more_ = [], children }) {
+export function Talk({ id: key, params, on, visible, label, name, live, earlier: before, own, yours, draw, more, empty, turns, over: ended, moves, cards: more_ = [], children }) {
   const [page, setPage] = useState(null);
   const [over, setOver] = useState(null);
   const [again, setAgain] = useState(0);
@@ -149,10 +184,15 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
   const place = places.get(key);
   // back counts the pages read to get to the place again, null once there.
   const back = useRef(0);
+  // waits is the turns that ended while he was further up: they fold once he is at the end again, so
+  // that nothing moves under him. turned is that he just opened or closed one.
+  const waits = useRef(new Set()), turned = useRef(false), [, redraw] = useState(0);
   const held = useRef(null);
   held.current = page;
+  const wait = (items) => { if (!stick.current) for (const i of items) if (i.final && !held.current.items.some((h) => h.id === i.id)) waits.current.add("turn " + i.id); };
   const drop = (why) => {
     drawn.current++;
+    waits.current.clear();
     back.current = 0;
     setFresh(false);
     // A refusal keeps nothing, not even the place.
@@ -180,6 +220,7 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
       }
       // A page that is drawn anew goes to the place; one joined to what shows leaves the view be.
       if (!held.current) stick.current = !place.at;
+      else wait(p.items);
       setOver(null);
       setPage((was) => resume(was, p));
     },
@@ -189,6 +230,7 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
       // One's own message is followed to the end, unless he asked for a card after it.
       if (added.some(own) && !asked.current) stick.current = true;
       if (added.length && !stick.current) setFresh(true);
+      wait(more.items);
       setPage((p) => p && { ...p, items: merge(p.items, more.items), cards: byTime(merge(p.cards, more.cards)) });
     },
     refused: drop,
@@ -201,6 +243,12 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
   useLayoutEffect(() => {
     const el = box.current;
     if (!el || !page) return;
+    if (turned.current) {
+      turned.current = false;
+      mark();
+      stick.current = last.current.end - last.current.top < 2;
+      return settle();
+    }
     if (back.current !== null && place.at) {
       // Back to the entry that was at the top, reading earlier pages for it when need be.
       const row = [...el.querySelectorAll("[data-at]")].find((r) => r.dataset.at === place.at.id);
@@ -239,6 +287,22 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
     const row = !stick.current && [...el.querySelectorAll("[data-at]")].find((r) => r.getBoundingClientRect().bottom > edge);
     place.at = row ? { id: row.dataset.at, off: row.getBoundingClientRect().top - edge } : null;
   };
+  const atEnd = () => {
+    asked.current = false;
+    setFresh(false);
+    if (waits.current.size) {
+      waits.current.clear();
+      redraw((n) => n + 1);
+    }
+  };
+  // turn opens or closes a turn, whose line stays where it is: the view leaves the end for it.
+  const turn = (id) => {
+    if (!place.folds.delete(id)) place.folds.add(id);
+    turned.current = true;
+    stick.current = false;
+    place.at = null;
+    setPage((p) => ({ ...p }));
+  };
   const note = () => {
     const was = last.current;
     mark();
@@ -247,10 +311,7 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
     const up = top < was.top && end >= was.end;
     // Only his own scroll down, nearer to the end, comes back to it.
     if (stick.current ? up && below >= 2 : top > was.top && below < Math.min(48, was.end - was.top)) stick.current = !stick.current;
-    if (stick.current) {
-      asked.current = false;
-      setFresh(false);
-    }
+    if (stick.current) atEnd();
     settle();
   };
   // show leaves the end before it moves the view: the scroll event comes only later, and none does when
@@ -269,7 +330,7 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
     mark();
     settle();
   };
-  const toEnd = () => { stick.current = true; asked.current = false; box.current.scrollTop = box.current.scrollHeight; };
+  const toEnd = () => { stick.current = true; atEnd(); box.current.scrollTop = box.current.scrollHeight; };
   if (moves) moves.current = { show, sent: () => { asked.current = false; }, end: toEnd };
 
   const earlier = async () => {
@@ -289,7 +350,19 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
 
   // A card older than the first entry shown waits for its page.
   const since = page?.older && Date.parse(page.items.find((i) => i.at)?.at), cards = page ? byTime([...page.cards, ...more_.filter((c) => !(Date.parse(c.at) < since))]) : [];
-  let body;
+  let body, shown = page ? rows(page.items, cards) : [];
+  const opened = new Set();
+  if (turns) {
+    const hidden = new Set();
+    shown = turnsOf(shown, live).filter(({ turn: t }) => {
+      if (!t) return true;
+      if (place.folds.has(t.id)) t.did.forEach((r) => opened.add(r));
+      // The place he comes back to stays too.
+      else if (waits.current.has(t.id) || place.at && t.did.some((r) => idOf(r) === place.at.id)) return waits.current.add(t.id), false;
+      else t.did.forEach((r) => hidden.add(r));
+      return true;
+    }).filter((r) => !hidden.has(r));
+  }
   if (over) {
     body = html`<${Empty} title=${over.why}><p>${over.step}</p><div class="actions"><${Btn} kind="ghost sm" onClick=${() => { setOver(null); setAgain((n) => n + 1); }}>Try again<//>${more}</div><//>`;
   } else if (!page) {
@@ -301,9 +374,10 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
         ? html`<${Empty} title=${page.unavailable.why}><p>${page.unavailable.step}</p>${page.unavailable.terminal && more}<//>`
         : html`<p class="muted redacted">munsu redacts likely credentials here and can miss some.</p>`}
       ${!page.unavailable && !page.items.length && !cards.length && empty}
-      ${rows(page.items, cards).map((r, i, all) => {
-        const id = r.steps ? r.steps[0].id : r.card ? r.card.id : r.item.id;
-        return html`<div class="entry" key=${id} data-at=${id}>${r.steps ? html`<${Steps} items=${r.steps} folds=${place.folds} waiting=${live && r.steps.at(-1) === page.items.at(-1)} broke=${all[i + 1]?.item?.type === "error"} />`
+      ${shown.map((r, i, all) => {
+        const id = idOf(r);
+        if (r.turn) return html`<div class="entry" key=${id} data-at=${id}><${Turn} turn=${r.turn} open=${place.folds.has(id)} onClick=${() => turn(id)} /></div>`;
+        return html`<div class=${opened.has(r) ? "entry did" : "entry"} key=${id} data-at=${id}>${r.steps ? html`<${Steps} items=${r.steps} folds=${place.folds} waiting=${live && r.steps.at(-1) === page.items.at(-1)} broke=${all[i + 1]?.item?.type === "error"} />`
           : r.card ? draw(r.card) : html`<${Said} item=${r.item} name=${name} folds=${place.folds} yours=${yours} />`}</div>`;
       })}
       ${children}
