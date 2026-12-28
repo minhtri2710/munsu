@@ -823,6 +823,24 @@ func TestMergeOldGit(t *testing.T) {
 	}
 }
 
+// TestMergeRepack: a repack that leaves each first clone, the merge's own and the one its checks run
+// in, short of objects with exit 0 keeps no hand-in from its merge.
+func TestMergeRepack(t *testing.T) {
+	t.Parallel()
+	m := newMerge(t, []config.RequiredCheck{{Name: "whole", Command: []string{"cat", "a.txt", "base.txt"}}}, "  - {id: a, brief: a}\n")
+	real, err := exec.LookPath("git")
+	noErr(t, err)
+	bin := t.TempDir()
+	noErr(t, os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nfor a; do src=$dest dest=$a; done\ncase \" $* \" in *' clone '*)\nif mkdir '"+bin+"'/\"${dest##*/}\" 2>/dev/null; then\n"+
+		real+" \"$@\" || exit\nrm -rf \"$dest\"/.git/objects/??\nexec "+real+" -C \"$src\" repack -adkq\nfi;; esac\nexec "+real+" \"$@\"\n"), 0o700))
+	m.e.Environ = append(m.e.Environ, "PATH="+bin+":"+os.Getenv("PATH"))
+	m.deliver("a", "a.txt", "a\n")
+	m.want("a", StateDone)
+	if short, _ := os.ReadDir(bin); len(short) != 3 {
+		t.Fatalf("the script and the clones it cut short: %v, want the merge's and its checks'", short)
+	}
+}
+
 // TestMergeClone: a writer in a clone, which knows neither the run's merges nor their branch, is
 // merged and held as one in a worktree is.
 func TestMergeClone(t *testing.T) {

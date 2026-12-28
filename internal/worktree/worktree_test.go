@@ -547,6 +547,50 @@ func TestCloneOwnsObjects(t *testing.T) {
 	}
 }
 
+// TestCloneRepack: a repack of the primary while git clones it, which fails the clone or leaves it
+// short of objects with exit 0, costs one more clone; the same failure over a primary nothing
+// changed is final, with git's error, at the first. The wanted commit is on no ref.
+func TestCloneRepack(t *testing.T) {
+	const repack, short, fail = "\"$real\" -C \"$src\" repack -adkq\n", "\"$real\" \"$@\" || exit\nrm -rf \"$dest\"/.git/objects/??\n", "mkdir -p \"$dest/.git\"; echo 'fatal: nonsense-token' >&2; exit 128\n"
+	for _, tc := range []struct {
+		name, first string
+		clones      int
+		err         string
+	}{
+		{"the clone fails", repack + fail, 2, ""},
+		{"the clone lacks objects", short + repack + "exit 0\n", 2, ""},
+		{"the clone fails over an unchanged primary", fail, 1, "nonsense-token"},
+	} {
+		prim, _, second := primary(t)
+		sha := git(t, prim, "commit-tree", "-p", second, "-m", "loose", second+"^{tree}")
+		dest := filepath.Join(tempDir(t), "tree")
+		real, err := exec.LookPath("git")
+		noErr(t, err)
+		bin := tempDir(t)
+		script := "#!/bin/sh\nreal='" + real + "'\nfor a; do src=$dest dest=$a; done\ncase \" $* \" in *' clone '*)\necho >> '" + bin + "/clones'\nif mkdir '" + bin + "/first' 2>/dev/null; then\n" + tc.first + "fi;; esac\nexec \"$real\" \"$@\"\n"
+		noErr(t, os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755))
+		p, _ := Core(Clone, Git{Env: append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))}, filepath.Dir(dest))
+		_, err = p.Acquire(context.Background(), Spec{Primary: prim, Dest: dest, Sha: sha, Reader: true})
+		if n, _ := os.ReadFile(filepath.Join(bin, "clones")); len(n) != tc.clones {
+			t.Errorf("%s: %d clones, want %d", tc.name, len(n), tc.clones)
+		}
+		if tc.err != "" {
+			if _, serr := os.Lstat(dest); err == nil || !strings.Contains(err.Error(), tc.err) || !errors.Is(serr, fs.ErrNotExist) {
+				t.Errorf("%s: err %v, dest %v; want %q and no dest", tc.name, err, serr, tc.err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		git(t, dest, "rev-list", "--objects", sha)
+		if b, err := os.ReadFile(filepath.Join(dest, "a.txt")); err != nil || string(b) != "two\n" {
+			t.Errorf("%s: a.txt = %q, %v", tc.name, b, err)
+		}
+	}
+}
+
 func TestAdopt(t *testing.T) {
 	ctx := context.Background()
 	head := func(ref string) func(*testing.T, string, string) {

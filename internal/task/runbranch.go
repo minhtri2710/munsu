@@ -70,18 +70,17 @@ func (b RunBranch) Merge(ctx context.Context, e Env, from, sha string, ref TaskR
 	if err := os.MkdirAll(e.Home.Tmp(), 0o700); err != nil {
 		return nil, err
 	}
-	dir, err := os.MkdirTemp(e.Home.Tmp(), "merge-"+id+"-")
+	tmp, err := os.MkdirTemp(e.Home.Tmp(), "merge-"+id+"-")
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(dir)
+	defer os.RemoveAll(tmp)
 	// The clone has none of the merge drivers the primary's config may name.
-	p := e.Config.Projects[b.Project]
-	dir = filepath.Join(dir, "repo")
-	if _, err := b.git(e).Run(ctx, "clone", "--quiet", "--no-checkout", "--", p.Path, dir); err != nil {
+	dir := filepath.Join(tmp, "repo")
+	if err := b.git(e).Clone(ctx, tmp, dir); err != nil {
 		return nil, err
 	}
-	g := e.Git(dir, p.CacheEnv)
+	g := e.Git(dir, e.Config.Projects[b.Project].CacheEnv)
 	for _, who := range []string{"AUTHOR", "COMMITTER"} {
 		g.Env = append(g.Env, "GIT_"+who+"_NAME=munsu", "GIT_"+who+"_EMAIL=munsu@localhost")
 	}

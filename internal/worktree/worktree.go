@@ -646,14 +646,85 @@ func (w gitWorktree) Release(ctx context.Context, t Tree) error {
 	return err
 }
 
+// cloneLimit is how long after its start Clone may make a clone again, over a repo that keeps
+// changing under it.
+const cloneLimit = time.Minute
+
+// Clone makes dest, a path inside root with nothing at it, a clone of the repo at g.Dir with
+// nothing checked out. It owns every object the repo holds, those no ref reaches too: on one
+// filesystem git hardlinks the object files, which it never rewrites in place, so a gc --prune in
+// the repo drops only its own names; across filesystems git copies them, which an explicit --local
+// would refuse with a cross-device link error. It writes nothing into the repo and adds no ref
+// there.
+//
+// git lists the object files and then links each, while a repack, which any commit can start,
+// moves loose objects into a new pack and deletes them. That fails the clone, or leaves it short of
+// objects with exit 0, and a checkout that lacks a blob exits 0 too. So a clone counts only when the
+// repo's packs were the same before and after it: a loose file goes only once a pack holds its
+// object, and that pack was then there to be linked. A failed clone is made again only if the repo's
+// object files changed meanwhile; any other failure is final.
+func (g Git) Clone(ctx context.Context, root, dest string) error {
+	objects, err := g.Run(ctx, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+	if err != nil {
+		return err
+	}
+	for end := time.Now().Add(cloneLimit); ; {
+		packs, dirs, err := objectFiles(objects)
+		if err != nil {
+			return err
+		}
+		_, err = g.Run(ctx, "clone", "--quiet", "--no-checkout", "--", g.Dir, dest)
+		packsNow, dirsNow, serr := objectFiles(objects)
+		if err == nil && serr == nil && packsNow == packs {
+			return nil
+		}
+		if err == nil && serr == nil {
+			err = fmt.Errorf("git repacked %s while munsu cloned it", g.Dir)
+		}
+		err = errors.Join(err, serr)
+		if rerr := store.RemoveAll(root, dest); rerr != nil {
+			return errors.Join(err, rerr)
+		}
+		if serr != nil || dirsNow == dirs || ctx.Err() != nil || time.Now().After(end) {
+			return err
+		}
+	}
+}
+
+// objectFiles is the state of a repo's objects dir: the names of its packs, by the index git
+// writes last, and its dirs with the time a file was last added to or deleted from each.
+func objectFiles(objects string) (packs, dirs string, err error) {
+	ents, err := os.ReadDir(objects)
+	if err != nil {
+		return "", "", err
+	}
+	var idx, times strings.Builder
+	for _, e := range ents {
+		fi, err := e.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", "", err
+		}
+		fmt.Fprintln(&times, e.Name(), fi.ModTime().UnixNano())
+	}
+	ents, err = os.ReadDir(filepath.Join(objects, "pack"))
+	if err != nil {
+		return "", "", err
+	}
+	for _, e := range ents {
+		if strings.HasSuffix(e.Name(), ".idx") {
+			fmt.Fprintln(&idx, e.Name())
+		}
+	}
+	return idx.String(), times.String(), nil
+}
+
 type clone struct{ core }
 
-// Acquire makes a local clone that owns every object it reads: on one filesystem git hardlinks
-// the primary's object files, which git never rewrites in place, so a gc --prune in the primary
-// drops only its own names and the clone keeps its inodes; across filesystems git copies them,
-// which an explicit --local would refuse with a cross-device link error.
-// The clone writes nothing into the primary's .git and adds no ref there, then checks out before
-// the tree reaches a seat.
+// Acquire makes a clone with Git.Clone, which outlives a repack during it and, owning its objects,
+// any gc after it, then checks out before the tree reaches a seat.
 func (c clone) Acquire(ctx context.Context, s Spec) (Tree, error) {
 	ctx = context.WithoutCancel(ctx)
 	if err := c.redirected(s.Dest); err != nil {
@@ -673,7 +744,7 @@ func (c clone) Acquire(ctx context.Context, s Spec) (Tree, error) {
 			return Tree{}, err
 		}
 	}
-	if _, err := c.in(s.Primary).Run(ctx, "clone", "--no-checkout", "--", s.Primary, s.Dest); err != nil {
+	if err := c.in(s.Primary).Clone(ctx, c.root, s.Dest); err != nil {
 		return Tree{}, err
 	}
 	args := []string{"checkout", "-b", s.Branch, s.Base, "--"}
