@@ -243,8 +243,8 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
     const was = last.current;
     mark();
     const { top, end } = last.current, below = end - top;
-    // Only his own scroll up leaves the end. Where the sizes changed too, the layout moved him.
-    const up = top < was.top && end === was.end;
+    // Only his own scroll up leaves the end. Where the end moved up too, the layout moved him.
+    const up = top < was.top && end >= was.end;
     // Only his own scroll down, nearer to the end, comes back to it.
     if (stick.current ? up && below >= 2 : top > was.top && below < Math.min(48, was.end - was.top)) stick.current = !stick.current;
     if (stick.current) {

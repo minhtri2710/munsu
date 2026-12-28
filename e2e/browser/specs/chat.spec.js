@@ -145,6 +145,17 @@ test("a turn streams, takes queued and steered messages, survives a reload and s
   await expect(log(page)).not.toContainText("you said keep me");
 });
 
+// grow puts px of room after the end of the conversation, in the same task as a press of Show it when
+// show says so or his scroll up by that much, and returns once the scroll events and the layout of that are over.
+const grow = (page, px, { show, up = 0 } = {}) => log(page).evaluate(async (e, [px, show, up]) => {
+  if (show) [...e.closest(".view").querySelectorAll("button")].find((b) => b.textContent === "Show it").click();
+  e.scrollTop -= up;
+  const room = e.querySelector("[data-room]") || e.firstElementChild.appendChild(document.createElement("div"));
+  room.dataset.room = "";
+  room.style.height = px + "px";
+  for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+}, [px, show, up]);
+
 test("a reader at the end stays there, and one who scrolled up, however little, is not moved", async ({ page }) => {
   await begin(page, "run seq 80");
   await expect(doing(page)).toContainText("Done, waiting for you");
@@ -166,17 +177,12 @@ test("a reader at the end stays there, and one who scrolled up, however little, 
   await expect.poll(() => below(page)).toBeLessThan(2);
   await page.setViewportSize(size);
   await expect.poll(() => below(page)).toBeLessThan(2);
+  // He scrolls up just as it grows.
+  await grow(page, 0);
+  await grow(page, 200, { up: 100 });
+  expect(await below(page)).toBeGreaterThan(290);
 });
 
-// grow puts px of room after the end of the conversation, in the same task as a press of Show it when
-// press says so, and returns once the scroll events and the layout of that are over.
-const grow = (page, px, press) => log(page).evaluate(async (e, [px, press]) => {
-  if (press) [...e.closest(".view").querySelectorAll("button")].find((b) => b.textContent === "Show it").click();
-  const room = e.querySelector("[data-room]") || e.firstElementChild.appendChild(document.createElement("div"));
-  room.dataset.room = "";
-  room.style.height = px + "px";
-  for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
-}, [px, press]);
 const toEnd = (page) => log(page).evaluate((e) => { e.scrollTop = e.scrollHeight; });
 
 test("a card he asked for stays in view until he goes to the end or writes", async ({ page }, info) => {
@@ -187,12 +193,12 @@ test("a card he asked for stays in view until he goes to the end or writes", asy
   await expect(answer("Allow")).toBeVisible();
   await expect.poll(() => below(page)).toBeLessThan(2);
   // It was in view already, so nothing scrolls.
-  await grow(page, 2000, true);
+  await grow(page, 2000, { show: true });
   await expect(answer("Allow")).toBeInViewport({ ratio: 1 });
   await grow(page, 0);
   // From further up it is brought near the end, which is not his going there.
   await log(page).evaluate((e) => { e.scrollTop = 0; });
-  await grow(page, 0, true);
+  await grow(page, 0, { show: true });
   expect(await below(page)).toBeLessThan(48);
   await grow(page, 2000);
   await expect(answer("Allow")).toBeInViewport({ ratio: 1 });
@@ -213,7 +219,7 @@ test("a card he asked for stays in view until he goes to the end or writes", asy
   await expect(log(page)).toContainText("done: 200");
   await done();
   await expect.poll(() => below(page)).toBeLessThan(2);
-  await grow(page, 2000, true);
+  await grow(page, 2000, { show: true });
   await expect(answer("Approve")).toBeInViewport({ ratio: 1 });
   await grow(page, 0);
 
@@ -222,7 +228,7 @@ test("a card he asked for stays in view until he goes to the end or writes", asy
   await expect(doing(page)).toContainText("Running bash");
   await say(page, "sent before");
   await expect(tab(page).getByRole("group", { name: "Waits for this turn to end" })).toContainText("sent before");
-  await grow(page, 0, true);
+  await grow(page, 0, { show: true });
   fs.writeFileSync(gate, "");
   await expect(log(page)).toContainText("you said sent before");
   await done();
@@ -261,7 +267,7 @@ test("a card he asked for ends the way back to an earlier place", async ({ page 
   await expect(page).toHaveURL(chat);
   await asked;
   await expect(yes).toBeVisible();
-  await grow(page, 0, true);
+  await grow(page, 0, { show: true });
   await expect(yes).toBeInViewport({ ratio: 1 });
   answer();
   await expect(at).toHaveCount(1);
