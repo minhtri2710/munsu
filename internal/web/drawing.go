@@ -37,7 +37,7 @@ func drawingOf(chat string, d plan.Diagram) drawingView {
 	lines, words := make([][]string, len(d.Boxes)), make([]string, len(d.Boxes))
 	for i, b := range d.Boxes {
 		steps[i].ID, index[b.ID] = b.ID, i
-		words[i] = cmp.Or(oneLine(task.Redacted(b.Text)), b.ID)
+		words[i] = cmp.Or(oneLine(task.Redacted(b.Text)), task.Redacted(b.ID))
 		lines[i] = broken(words[i], drawnCols)
 	}
 	arrows, rows, next := map[[2]int]plan.Arrow{}, make([]int, len(d.Boxes)), make([][]int, len(d.Boxes))
@@ -91,7 +91,7 @@ func drawingOf(chat string, d plan.Diagram) drawingView {
 	}
 	for i := range v.Nodes {
 		n := &v.Nodes[i]
-		n.ID, n.Lines, n.New = d.Boxes[i].ID, lines[i], slices.Contains(d.NewBoxes, d.Boxes[i].ID)
+		n.ID, n.Lines, n.New = task.Redacted(d.Boxes[i].ID), lines[i], slices.Contains(d.NewBoxes, d.Boxes[i].ID)
 		says(words[i], n.New)
 	}
 	// Each text has a line of its own over the box, within its sides, at the arrow it is of.

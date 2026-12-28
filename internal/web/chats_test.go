@@ -304,7 +304,7 @@ func TestChatWork(t *testing.T) {
 	e, err = r.load()
 	noErr(t, err)
 	e.Chat = id
-	drawn, err := plan.Draw(e, "flow", []byte("boxes: [{id: a, text: <img src=x onerror=alert(1)>}, {id: b, text: 'token "+key+"'}]\narrows: [{from: a, to: b, text: <b>go}]\n"))
+	drawn, err := plan.Draw(e, "flow", []byte("boxes: [{id: a, text: <img src=x onerror=alert(1)>}, {id: b, text: 'token "+key+"'}, {id: "+key+"}]\narrows: [{from: a, to: b, text: <b>go}]\n"))
 	noErr(t, err)
 	code, body := r.ask(r.srv, "GET", "/chats/"+id+"/diagrams/flow", "", nil)
 	if code != 200 || !strings.Contains(body, "&lt;img src=x") || !strings.Contains(body, ": &lt;b&gt;go") || strings.Contains(body, "<img") || strings.Contains(body, "<b>") || strings.Contains(body, key) || strings.Contains(body, "<a class=\"dg") {
