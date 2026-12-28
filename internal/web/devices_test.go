@@ -159,6 +159,7 @@ func TestLANDevices(t *testing.T) {
 	}
 
 	// Minting: only this machine; a device, wherever it connects from, or the LAN may not.
+	const noRun = "00000000-0000-4000-8000-000000000000"
 	for _, c := range []struct {
 		name string
 		in   lanReq
@@ -168,6 +169,9 @@ func TestLANDevices(t *testing.T) {
 		{"device mints from loopback", lanReq{method: "POST", path: "/devices/pair", from: loopPeer, cookies: []*http.Cookie{tablet}}, 403},
 		{"cross-origin revoke", lanReq{method: "POST", path: "/devices/" + phoneID + "/revoke", from: lanPeer, header: map[string]string{"Origin": "https://evil.example"}, cookies: []*http.Cookie{tablet}}, 403},
 		{"cross-site mint", lanReq{method: "POST", path: "/devices/pair", from: loopPeer, header: map[string]string{"Sec-Fetch-Site": "cross-site"}}, 403},
+		{"cross-origin merge", lanReq{method: "POST", path: "/workflows/merge/" + noRun, from: lanPeer, header: map[string]string{"Origin": "https://evil.example"}, cookies: []*http.Cookie{tablet}}, 403},
+		{"LAN merges", lanReq{method: "POST", path: "/workflows/merge/" + noRun, from: lanPeer}, 401},
+		{"device merges as it approves, with the commits named", lanReq{method: "POST", path: "/workflows/merge/" + noRun, from: lanPeer, header: map[string]string{"Accept": "application/json"}, cookies: []*http.Cookie{tablet}}, 400},
 		{"LAN mints", lanReq{method: "POST", path: "/devices/pair", from: lanPeer}, 401},
 		{"this machine mints", lanReq{method: "POST", path: "/devices/pair", from: loopPeer}, 200},
 		{"this machine has no sign-in to end", lanReq{method: "POST", path: "/logout", from: loopPeer}, 404},

@@ -142,6 +142,11 @@ export class Rig {
     return JSON.parse(this.munsu(...args, "--json"));
   }
 
+  // git runs git in the app project's checkout.
+  git(...args) {
+    return sh("git", args, { env: this.env, cwd: this.repo }).trim();
+  }
+
   // task is id as munsu ls --json shows it, or undefined once it is not live.
   task(id) {
     return this.json("ls").tasks?.find((t) => t.id === id);

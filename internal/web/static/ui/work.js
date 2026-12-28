@@ -81,29 +81,32 @@ const SHOWN = 8;
 function Proof({ lines, steps }) {
   const say = (l) => html`<span class=${l.warn ? "warn" : ""}>${l.text}</span>`;
   return html`<ul class="proof" role="list" aria-label="Checks and reviews">${lines.map((l) => html`<li class=${l.warn ? "warn" : "ok"}><${Icon} name=${l.warn ? "alert" : "check"} /><span>${l.text}</span></li>`)}</ul>
-    ${steps.length > 0 && html`<details class="proof-steps"><summary><${Icon} name="chev" />By step</summary><dl class="kv">${steps.map((s) => html`<div key=${s.id}><dt>${s.id} <code title=${s.sha}>${s.sha.slice(0, 7)}</code></dt><dd>${say(s.review)}${s.checks.text && html`<br />${say(s.checks)}`}</dd></div>`)}</dl></details>`}`;
+    ${steps.length > 0 && html`<details class="fold"><summary><${Icon} name="chev" />By step</summary><dl class="kv">${steps.map((s) => html`<div key=${s.id}><dt>${s.id} <code title=${s.sha}>${s.sha.slice(0, 7)}</code></dt><dd>${say(s.review)}${s.checks.text && html`<br />${say(s.checks)}`}</dd></div>`)}</dl></details>`}`;
 }
 
-// ResultCard is the result of a run. munsu approves it and never merges it: the card has the command.
+// ResultCard is the result of a run: he approves it, and then merges it here or by the command.
 export function ResultCard({ chat, result }) {
-  const [more, setMore] = useState(null), [busy, setBusy] = useState(false), [said, say] = useState(null);
+  const [more, setMore] = useState(null), [busy, setBusy] = useState(false), [said, say] = useState(null), [yes, setYes] = useState(false), [acts, setActs] = useState(0);
   useEffect(() => {
     const stop = new AbortController();
     api("/ui/chats/" + enc(chat) + "/results/" + enc(result.run), { signal: stop.signal }).then((res) => { if (!stop.signal.aborted) setMore(res.ok ? res.data : { error: res.data }); });
     return () => stop.abort();
-  }, [chat, result.run, result.sha, result.approved]);
-  const approve = async () => {
+  }, [chat, result.run, result.sha, result.approved, acts]);
+  // What he did, or was refused, can have changed what the card offers next.
+  const act = async (what, form) => {
     setBusy(true);
-    const res = await api("/workflows/accept/" + enc(result.run), { form: { sha: result.sha } });
+    const res = await api("/workflows/" + what + "/" + enc(result.run), { form: { sha: result.sha, ...form } });
     setBusy(false);
+    if (what === "accept") setYes(res.data?.kind === "done");
     say(res.data);
+    setActs((n) => n + 1);
   };
-  // The card itself says that it is approved.
+  // The card itself says that it is approved, or merged.
   const told = said?.kind === "done" && !said.warnings?.length ? null : said;
-  const files = more?.files || [], waits = !result.approved && said?.kind !== "done";
+  const files = more?.files || [], waits = !result.approved && !yes, merged = more?.merged;
   const sum = (k) => files.reduce((n, f) => n + Math.max(f[k], 0), 0);
   return html`<section class=${"card result-card " + (waits ? "warn-edge" : "ok-edge")} aria-label=${"Result of " + result.name}>
-    <div class="card-head"><${Icon} name="branch" /><b>Result</b><${Chip} tone=${waits ? "warn" : "ok"}>${waits ? "waits for your approval" : "approved"}<//></div>
+    <div class="card-head"><${Icon} name="branch" /><b>Result</b><${Chip} tone=${waits ? "warn" : "ok"}>${waits ? "waits for your approval" : merged ? "merged" : "approved"}<//></div>
     <p class="goal">${result.name}</p>
     <p class="muted meta-line"><code>${result.branch}</code> at <code title=${result.sha}>${result.sha.slice(0, 12)}</code>, for <code>${result.base}</code></p>
     ${!more ? html`<p class="muted" role="status">Reading what changed…</p>` : more.error ? html`<${Outcome} data=${{ kind: "refused", ...more.error }} />` : html`
@@ -112,9 +115,9 @@ export function ResultCard({ chat, result }) {
       <ul class="files-changed">${files.slice(0, SHOWN).map((f) => html`<li key=${f.path}><code>${f.path}</code><span class="muted">${f.binary ? "binary" : "+" + Math.max(f.add, 0) + " −" + Math.max(f.del, 0)}</span></li>`)}${files.length > SHOWN && html`<li class="muted">and ${files.length - SHOWN} more</li>`}</ul>
       ${more.cut && html`<p class="warn">${more.cut}</p>`}
       ${more.notes.map((n) => html`<p class="muted">${n}</p>`)}
-      ${more.merge && html`<p>munsu does not merge it. In a terminal:</p><pre class="wrap" tabindex="0" aria-label="Merge command">${more.merge}</pre><p class="muted">${more.after}</p>`}`}
+      ${more.merge && html`<details class="fold"><summary><${Icon} name="chev" />Merge it in a terminal instead</summary><pre class="wrap" tabindex="0" aria-label="Merge command">${more.merge}</pre><p class="muted">${more.after}</p></details>`}`}
     <${Outcome} data=${told} take />
-    <div class="card-actions">${waits && html`<${Btn} kind="primary sm" busy=${busy} onClick=${approve}>Approve result<//>`}
+    <div class="card-actions">${waits && html`<${Btn} kind="primary sm" busy=${busy} onClick=${() => act("accept")}>Approve result<//>`}${!waits && more?.merge && html`<${Btn} kind="primary sm" busy=${busy} onClick=${() => act("merge", { base: more.base })}>Merge into ${result.base}<//>`}
       <${Btn} kind="sm" onClick=${() => open("/workflows/changes/" + enc(result.run))}>See the diff<//><${Btn} kind="ghost sm" onClick=${() => open("/workflows/" + enc(result.run))}>Open the run<//></div>
   </section>`;
 }

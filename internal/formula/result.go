@@ -16,7 +16,7 @@ type Approval struct {
 }
 
 // ApproveRun records the final approval of sha, the head of run id, once every step settled well.
-// It moves no ref: the merge into the project's branch is the Human's.
+// It moves no ref: the merge into the project's branch is the Human's, by MergeCommand or MergeRun.
 func ApproveRun(ctx context.Context, e task.Env, id, sha string) (*Run, error) {
 	if err := leadOnly(e, "approves a run's result"); err != nil {
 		return nil, err
@@ -50,8 +50,55 @@ func ApproveRun(ctx context.Context, e task.Env, id, sha string) (*Run, error) {
 		r.Approved = &Approval{sha, time.Now().UTC().Truncate(time.Second)}
 		// Told before it is recorded: after a kill between the two the run still awaits, and approving it
 		// again writes that same message.
-		r.tellApproved(e, sha)
+		r.tellAgent(e, "approval", "its result "+sha+" is approved", "nothing is merged: that stays the Human's to do or to ask for")
 		return r.write(e)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// MergeRun merges sha, the approved result of run id, into its base branch, at base, in the project's
+// checkout, as the Human's button does and no command. Merged already, it does nothing.
+func MergeRun(ctx context.Context, e task.Env, id, sha, base string) (*Run, error) {
+	if err := leadOnly(e, "merges a run's result"); err != nil {
+		return nil, err
+	}
+	var out *Run
+	err := locked(e, id, func(r *Run) error {
+		if err := r.read(e); err != nil {
+			return err
+		}
+		out = r
+		switch st := r.State(); {
+		case sha != r.Head:
+			return r.stale(sha)
+		case st != StateDone || r.Approved == nil:
+			return &refusal.Refusal{Why: fmt.Sprintf("the result of formula run %s is not approved", id), Step: "approve it first"}
+		}
+		if err := r.known(e); err != nil {
+			return err
+		}
+		if p, err := r.branch().Primary(ctx, e, r.BaseBranch, sha); err != nil || p.Held {
+			return err
+		}
+		tip, err := r.branch().Tip(ctx, e)
+		if err != nil {
+			return err
+		}
+		if tip != sha {
+			return task.RunHead{Branch: r.Branch, Sha: sha}.Moved(e, r.Project, tip, "merge it again")
+		}
+		merge, err := r.branch().Land(ctx, e, id, r.BaseBranch, base, sha)
+		if err != nil {
+			return err
+		}
+		r.tellAgent(e, "merge", "its result "+sha+" is merged into "+r.BaseBranch+" as "+merge, "on this machine alone: nothing is pushed")
+		if err := r.write(e); err != nil && e.Warn != nil {
+			e.Warn("it is merged, and munsu could not record that its agent was told: " + err.Error())
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -70,6 +117,9 @@ type MergeCommand struct {
 	Command string   `json:"command,omitempty"`
 	Notes   []string `json:"notes,omitempty"`
 	After   string   `json:"after,omitempty"`
+	// Base is where the base branch is, "" for gone, and Held whether it holds the result.
+	Base string `json:"-"`
+	Held bool   `json:"-"`
 }
 
 // MergeCommand reads how r's result, once every step settled well, goes into its base branch.
@@ -95,6 +145,7 @@ func (r *Run) MergeCommand(ctx context.Context, e task.Env) (m MergeCommand, err
 	if err != nil {
 		return m, err
 	}
+	m.Base, m.Held = p.Base, p.Held
 	git, base, name := "git -C "+task.ShellArg(p.Path), task.ShellArg(r.BaseBranch), task.Quote(r.BaseBranch)
 	if p.Held {
 		note("%s holds %s, so there is nothing to merge", name, r.Head)

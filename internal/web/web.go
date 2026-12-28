@@ -190,6 +190,7 @@ func newServer(c Config) (*server, http.Handler, error) {
 	page("/workflows/{id}", s.workflow)
 	page("/workflows/changes/{id}", s.runChanges)
 	private.HandleFunc("POST /workflows/accept/{id}", s.accept)
+	private.HandleFunc("POST /workflows/merge/{id}", s.mergeResult)
 	private.HandleFunc("POST /workflows/{id}/steps/{step}/decide", s.decide)
 	private.HandleFunc("POST /workflows/{id}/steps/{step}/confirm", s.confirm)
 	page("/devices", s.devices)

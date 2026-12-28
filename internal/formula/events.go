@@ -110,10 +110,10 @@ func (r *Run) send(e task.Env, lines []string) error {
 	return task.TellRun(e, r.ID, r.Project, r.Lead, r.Told.N, "formula run "+r.ID+"\n"+strings.Join(lines, "\n")+"\nread it with: munsu formula status "+r.ID+"\n")
 }
 
-// tellApproved tells the agent of the chat that leads r that sha was approved, unless it did that
-// itself. A lead in a terminal, as that of a closed chat is, runs the approval itself or hears of it
-// there. The approval stands whether the agent can be told or not.
-func (r *Run) tellApproved(e task.Env, sha string) {
+// tellAgent tells the agent of the chat that leads r of what, which the Human did to its result, unless
+// that agent did it itself. A lead in a terminal, as that of a closed chat is, does it itself or hears
+// of it there. What was done stands whether the agent can be told or not.
+func (r *Run) tellAgent(e task.Env, what string, lines ...string) {
 	chat := task.ChatOf(r.Lead)
 	if chat == "" || chat == e.Chat {
 		return
@@ -121,7 +121,7 @@ func (r *Run) tellApproved(e task.Env, sha string) {
 	if c, err := task.LoadChat(e.Home, chat); err == nil && !c.Closed.IsZero() {
 		return
 	}
-	if err := r.send(e, []string{"its result " + sha + " is approved", "nothing is merged: that stays the Human's to do or to ask for"}); err != nil && e.Warn != nil {
-		e.Warn("the agent of the chat was not told of the approval, so tell it in a message: " + err.Error())
+	if err := r.send(e, lines); err != nil && e.Warn != nil {
+		e.Warn("the agent of the chat was not told of the " + what + ", so tell it in a message: " + err.Error())
 	}
 }

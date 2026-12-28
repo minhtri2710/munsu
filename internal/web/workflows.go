@@ -360,6 +360,41 @@ func (s *server) accept(w http.ResponseWriter, r *http.Request) {
 		Warnings: ws.all(), Link: back, LinkText: "Back to the run"})
 }
 
+// mergeResult merges the approved result into the base branch at the commit the card showed.
+func (s *server) mergeResult(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !formula.ValidRunID(id) {
+		s.render(w, r, http.StatusNotFound, notFoundPage())
+		return
+	}
+	title, back := "Merge the result", "/workflows/"+id
+	if !s.form(w, r, title, back) {
+		return
+	}
+	sha, base := field(r, "sha"), field(r, "base")
+	if !taskdir.ValidSHA(sha) || !taskdir.ValidSHA(base) {
+		s.respond(w, r, http.StatusBadRequest, title, back, bad("the merge lacks the commits it is of", "open the chat again and merge from the card"))
+		return
+	}
+	ws := &warnings{}
+	e, ok := s.env(w, r, title, back, ws)
+	if !ok {
+		return
+	}
+	run, err := formula.MergeRun(r.Context(), e, id, sha, base)
+	if errors.Is(err, fs.ErrNotExist) {
+		s.render(w, r, http.StatusNotFound, notFoundPage())
+		return
+	}
+	if err != nil {
+		s.fail(w, r, title, back, err, ws)
+		return
+	}
+	s.treeMoved()
+	s.respond(w, r, http.StatusOK, title, back, outcome{Kind: kindDone, Title: "Result merged", Lines: []line{{Subject: short(sha), Text: " is in " + task.Redacted(run.BaseBranch) + " on this machine; nothing was pushed"}},
+		Warnings: ws.all(), Link: back, LinkText: "Back to the run"})
+}
+
 // decide is munsu formula approve|reject on the attempt, hand-in and revision the run page
 // showed: it records the request, which decides nothing, and answers with its confirmation.
 func (s *server) decide(w http.ResponseWriter, r *http.Request) {

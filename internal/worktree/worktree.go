@@ -131,6 +131,8 @@ func Adopt(ctx context.Context, g Git, p Provider, path string) (Tree, error) {
 type Git struct {
 	Dir string
 	Env []string
+	// Hooks has git run the repo's hooks, as the Human's own git there does.
+	Hooks bool
 }
 
 // NoMaintenance is the git setting under which a commit, merge or fetch starts no repack. git runs
@@ -143,6 +145,7 @@ const NoMaintenance = "maintenance.auto=false"
 // ConfigEnv is the variable git keeps its -c settings in, each quoted, for the git calls it makes.
 const ConfigEnv = "GIT_CONFIG_PARAMETERS"
 
+// GitArgv is the settings munsu gives its git, no hooks first.
 func GitArgv() []string {
 	return []string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "credential.helper=", "-c", NoMaintenance}
 }
@@ -255,7 +258,11 @@ func (g Git) command(ctx context.Context, args []string) (*exec.Cmd, error) {
 	if _, err := os.Stat(g.Dir); g.Dir != "" && errors.Is(err, fs.ErrNotExist) {
 		return nil, noDir(g.Dir)
 	}
-	cmd := exec.CommandContext(ctx, bin, append(GitArgv(), args...)...)
+	argv := GitArgv()
+	if g.Hooks {
+		argv = argv[2:]
+	}
+	cmd := exec.CommandContext(ctx, bin, append(argv, args...)...)
 	// At ctx's end git gets TERM, on which it removes its lock files and exits; one that has not
 	// exited a second later is killed, and Run returns then, though a child of git holds its pipes.
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }

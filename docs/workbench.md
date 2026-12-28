@@ -302,8 +302,15 @@ munsu's own records, never from what the agent says:
 - **A result** of a run that awaits your approval: the branch, the commit, what munsu's own records say
   was checked on that very commit and reviewed on its steps, each step's under **By step**, with what
   failed or was not done as a warning, the files that changed, what to know before a merge, and
-  **Approve result**, which is `munsu formula accept`. munsu never merges it into your branch; once approved, the card has the command, and the agent gets a mail that says so,
-  wherever you approved.
+  **Approve result**, which is `munsu formula accept`. Once approved, and only then, **Merge into**
+  your base branch makes the merge commit that the command under **Merge it in a terminal instead** would,
+  in the project's checkout on this machine, with your git hooks. It pushes nothing and deletes no branch.
+  It is refused, with nothing changed there, when that checkout is on another branch, has uncommitted or
+  untracked files, has a git operation in progress or a live task that writes in it, when either branch
+  moved since you were shown the card, and when the merge conflicts or a hook refuses it. A hook that
+  checks the merge runs in a fresh tree, so one that needs what git does not keep, such as
+  `node_modules`, can refuse it: use the command then. The agent gets a mail that says what you approved
+  or merged, wherever you did.
 - **Work**, a board beside the conversation, or above it where the window is narrow, has the plans that
   wait, the unfinished runs and the live tasks of the chat. Each is read from top to bottom: what is
   finished, **Now**, and what is **to come**, with a line from each step to those that wait on it. Steps

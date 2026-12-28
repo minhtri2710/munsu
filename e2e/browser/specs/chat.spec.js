@@ -639,12 +639,14 @@ test("a plan is approved in the chat, its work shows beside it, and its result i
   await expect.poll(() => below(page)).toBeLessThan(2);
   await expect(result).toContainText("waits for your approval");
   await expect(result).not.toContainText("merge --no-ff");
+  const merge = result.getByRole("button", { name: "Merge into main" });
+  await expect(merge).toHaveCount(0);
   const proof = result.getByRole("list", { name: "Checks and reviews" });
   await expect(proof.locator("li")).toHaveText(["munsu checked this exact result, passed: readme", "2 of 2 review votes passed, each on one step"]);
   await expect(proof.locator(".warn")).toHaveCount(0);
-  await expect(result.locator(".proof-steps dl")).toBeHidden();
+  await expect(result.locator(".fold dl")).toBeHidden();
   await result.getByText("By step", { exact: true }).click();
-  await expect(result.locator(".proof-steps dl")).toContainText(/build \w{7}1 of 1 reviewers passed it/);
+  await expect(result.locator(".fold dl")).toContainText(/build \w{7}1 of 1 reviewers passed it/);
   await result.getByText("By step", { exact: true }).click();
   if (phone) await work.getByRole("button", { name: /^Work/ }).click();
   await checkView(page, info, "chat-result");
@@ -659,6 +661,15 @@ test("a plan is approved in the chat, its work shows beside it, and its result i
   await expect(tab(page).getByRole("button", { name: "Show it" })).toHaveCount(0);
   // What must be known before the merge is above its command, and what is for later below.
   await expect(result).toContainText(/uncommitted.*merge --no-ff.*once it is merged.*branch -D/, { timeout: 15_000 });
+  await expect(result.getByLabel("Merge command")).toBeHidden();
+  // Refused, it says why and what to do, and the button is there for when that is done.
+  allowed.push(/status of 409/);
+  const tip = () => rig.git("rev-parse", "main"), was = tip();
+  await merge.click();
+  await expect(result).toContainText("1 uncommitted or untracked files", { timeout: 15_000 });
+  await expect(result).toContainText("then merge again");
+  await checkView(page, info, "chat-result-refused");
+  expect(tip()).toBe(was);
   fs.rmSync(dirty);
   await expect(result.getByRole("button", { name: "Approve result" })).toHaveCount(0);
   await expect(work).toHaveCount(0);
@@ -666,6 +677,13 @@ test("a plan is approved in the chat, its work shows beside it, and its result i
   await expect(log(page).locator(".msg:not(.you)").filter({ hasText: /its result \w{40} is approved/ })).toHaveCount(1);
   await expect(doing(page)).toContainText("Done, waiting for you");
   await checkView(page, info, "chat-result-approved");
+  await merge.click();
+  await expect(result.locator(".card-head")).toContainText("merged", { timeout: 30_000 });
+  await expect(merge).toHaveCount(0);
+  await expect(result).not.toContainText("merge --no-ff");
+  expect(rig.git("rev-parse", "main^1")).toBe(was);
+  await expect(log(page).locator(".msg:not(.you)").filter({ hasText: /its result \w{40} is merged into main as/ })).toHaveCount(1, { timeout: 15_000 });
+  await checkView(page, info, "chat-result-merged");
   // The cards stay where they arose.
   await say(page, "what now");
   await expect(log(page)).toContainText("you said what now");
@@ -697,7 +715,7 @@ steps:
   await expect(proof.locator("li.warn")).toHaveText(["No check of this result is on record", "Not passed by a reviewer: write"], { timeout: 60_000 });
   await expect(proof.locator("li")).toHaveCount(2);
   await result.getByText("By step", { exact: true }).click();
-  await expect(result.locator(".proof-steps dl")).toContainText(/not reviewed; an approval let it in\s*not checked alone/);
+  await expect(result.locator(".fold dl")).toContainText(/not reviewed; an approval let it in\s*not checked alone/);
   await checkView(page, info, "chat-result-bare");
 });
 

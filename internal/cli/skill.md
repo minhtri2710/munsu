@@ -230,7 +230,7 @@ A plan is steps for one goal in one project, each a task with its own writer, tr
 - `failed`, or held on a failed seat or at `max_rounds`: `munsu formula retry <run> <step> --attempt A` starts anew and keeps the old branch. `--profile P` runs its writers on another model; a reader's is changed in its layout. If it refuses over uncommitted files, commit them on that seat's branch in the tree it names and run it again; never take the `--discard` it offers without the Human's yes.
 - Yours to decide: a retry, a restart, a repair, one more round, dismissing a FAIL that does not hold, another profile. Where a command has `ask_human`, show him what the status prints, not your summary.
 
-**At the end** the run is `awaiting`: show him the result, `munsu/run-<run>` at the sha the status names, and the notes under `merge`, and ask once. `munsu formula accept` then prints the command that merges it into the base branch, which munsu never runs and you run only when he says so. What a step reports beyond its task is a new plan, never a wider brief.
+**At the end** the run is `awaiting`: show him the result, `munsu/run-<run>` at the sha the status names, and the notes under `merge`, and ask once. `munsu formula accept` then prints the command that merges it into the base branch, which you run only when he says so; he can also merge from the result's card in the web, and you are told. What a step reports beyond its task is a new plan, never a wider brief.
 
 **To change a workflow the Human keeps** (a formula with no `plan` block), when he asks:
 1. Read it with `munsu formula show <name>`; edit `formulas/<name>.yaml` in munsu's home yourself, only what he asked for.

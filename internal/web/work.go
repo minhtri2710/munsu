@@ -84,6 +84,9 @@ type resultMore struct {
 	Notes []string           `json:"notes"`
 	Merge string             `json:"merge"`
 	After string             `json:"after"`
+	// Base is where the base branch is, and Merged whether it holds the result.
+	Base   string `json:"base"`
+	Merged bool   `json:"merged"`
 }
 
 // resultProof says what was checked and reviewed of a result, and as warnings what was not or failed.
@@ -560,6 +563,6 @@ func (s *server) chatResult(w http.ResponseWriter, r *http.Request) {
 		m.Notes = append(m.Notes, "munsu cannot read the project's repository: "+oneLine(err.Error()))
 	}
 	out.Cut, out.Notes, out.Merge = c.Cut, append(out.Notes, redacted(m.Notes)...), m.Command
-	out.After = task.Redacted(m.After)
+	out.After, out.Base, out.Merged = task.Redacted(m.After), m.Base, m.Held
 	writeJSON(w, http.StatusOK, out)
 }

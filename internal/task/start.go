@@ -1499,17 +1499,26 @@ func (t *Task) primaryFree(ctx context.Context, e Env, again string) error {
 }
 
 func (t *Task) shared(e Env) error {
-	ts, err := Guarded(e)
-	if err != nil {
+	o, err := directIn(e, t.Project, t.ID)
+	if err != nil || o == "" {
 		return err
 	}
-	path := e.Config.Projects[t.Project].Path
+	return &refusal.Refusal{Why: fmt.Sprintf("task %s already has a direct writer in the primary %s", o, e.Config.Projects[t.Project].Path), Step: fmt.Sprintf("stop it with munsu stop %s, or give this task's writers their own trees with worktree: git-worktree", o)}
+}
+
+// directIn is a live task other than but whose writers work in the primary of project, "" for none.
+func directIn(e Env, project, but string) (string, error) {
+	ts, err := Guarded(e)
+	if err != nil {
+		return "", err
+	}
+	path := e.Config.Projects[project].Path
 	for _, o := range ts {
-		if o.ID != t.ID && filepath.Clean(e.Config.Projects[o.Project].Path) == filepath.Clean(path) && o.direct(e) {
-			return &refusal.Refusal{Why: fmt.Sprintf("task %s already has a direct writer in the primary %s", o.ID, path), Step: fmt.Sprintf("stop it with munsu stop %s, or give this task's writers their own trees with worktree: git-worktree", o.ID)}
+		if o.ID != but && filepath.Clean(e.Config.Projects[o.Project].Path) == filepath.Clean(path) && o.direct(e) {
+			return o.ID, nil
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // verify is the start gate: every role's harnesses meet min_version and have a live pass

@@ -356,8 +356,32 @@ func TestChatWork(t *testing.T) {
 	if _, body := r.ask(r.srv, "GET", at+"/results/"+run, "", nil); !strings.Contains(body, "merge --no-ff "+head) {
 		t.Errorf("no merge command: %s", body)
 	}
+	form := func(h map[string]string) map[string]string {
+		h["Content-Type"], h["Accept"] = "application/x-www-form-urlencoded", "application/json"
+		return h
+	}
+	for _, c := range []struct {
+		name, form string
+		header     map[string]string
+		code       int
+		want       string
+	}{
+		{"another site's page merges", "sha=" + head + "&base=" + base, form(map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}), 403, "cross-origin"},
+		{"a merge of no base", "sha=" + head, form(map[string]string{}), 400, "lacks the commits"},
+		{"a merge from where main is not", "sha=" + head + "&base=" + head, form(map[string]string{}), 409, "moved from"},
+	} {
+		if code, body := r.ask(r.srv, "POST", "/workflows/merge/"+run, c.form, c.header); code != c.code || !strings.Contains(body, c.want) {
+			t.Errorf("%s: %d %s", c.name, code, body)
+		}
+	}
 	if tip := git(t, r.repo, "rev-parse", "main"); tip != base {
 		t.Fatalf("munsu moved main to %s", tip)
+	}
+	if code, body := r.ask(r.srv, "POST", "/workflows/merge/"+run, "sha="+head+"&base="+base, form(map[string]string{})); code != 200 || !strings.Contains(body, "nothing was pushed") {
+		t.Fatalf("merge: %d %s", code, body)
+	}
+	if _, body := r.ask(r.srv, "GET", at+"/results/"+run, "", nil); !strings.Contains(body, `"merged":true`) || strings.Contains(body, "merge --no-ff") || git(t, r.repo, "rev-parse", "main^2") != head {
+		t.Errorf("after the merge: %s", body)
 	}
 
 	// An edit in the browser's editor makes another plan of an approved one: the yes was for the old.
