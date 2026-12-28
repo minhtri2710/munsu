@@ -108,7 +108,7 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The canvas scrolls down as one, and its diagram sideways. */
 .canvas-view .body { container-type: inline-size; }
 .canvas-view .page { padding: 4px 4px 16px; }
-.canvas-view .diagram { max-height: none; }
+.canvas-view .page .diagram { max-height: none; }
 .canvas-view .outcome-slot:not(:has(*)) + * { margin-top: 0; }
 .canvas-view .list { width: min(100%, 440px); margin: 6px 0; }
 .canvas-view .item > span { min-width: 0; overflow-wrap: anywhere; }
