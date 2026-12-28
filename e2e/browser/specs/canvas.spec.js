@@ -425,3 +425,53 @@ test("the agent draws a diagram, and changes it when asked", async ({ page }, in
   await expect(drawn("a")).toContainText("Only this");
   if (phone) await expect(tab(page).locator(".composer")).toBeVisible();
 });
+
+// crossed is what is wrong with an arrow: a line, another text or a box on its text, its text cut off,
+// or its end beside the box it leads to.
+const crossed = (page) => canvas(page).locator(".diagram svg").evaluate((svg) => {
+  const texts = [...svg.querySelectorAll("text")].map((t) => [t.textContent.trim().replace(/\s+/g, " "), t.getBBox()]), out = [];
+  const on = (b, x, y) => x > b.x - 1 && x < b.x + b.width + 1 && y > b.y && y < b.y + b.height;
+  const lap = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+  const lines = [...svg.querySelectorAll("path.dg-edge")], boxes = [...svg.querySelectorAll("foreignObject")].map((f) => f.getBBox());
+  for (const line of lines) {
+    const end = line.getPointAtLength(line.getTotalLength());
+    if (!boxes.some((b) => Math.abs(end.y - b.y) < 1 && end.x >= b.x + 6 && end.x <= b.x + b.width - 6)) out.push("an arrow misses its box at " + Math.round(end.x));
+  }
+  texts.forEach(([said, b], i) => {
+    for (const line of lines) {
+      const length = line.getTotalLength();
+      for (let at = 0; at <= length; at++) {
+        const p = line.getPointAtLength(at);
+        if (on(b, p.x, p.y)) { out.push("a line runs through " + said); break; }
+      }
+    }
+    if (boxes.some((box) => lap(b, box))) out.push("a box covers " + said);
+    if (texts.some(([, other], j) => j > i && lap(b, other))) out.push("another text covers " + said);
+    if (b.x < 0 || b.x + b.width > svg.width.baseVal.value) out.push("cut off: " + said);
+  });
+  return { texts: texts.length, out };
+});
+
+test("an arrow's text has no line through it, and its arrow ends on its box", async ({ page }, info) => {
+  const file = path.join(rig.root, "read-" + info.project.name + ".yaml");
+  const draw = async (name, boxes, arrows) => {
+    fs.writeFileSync(file, JSON.stringify({ boxes: boxes.map((id) => ({ id, text: "Step " + id })), arrows: arrows.map(([from, to, text = ""]) => ({ from, to, text })) }));
+    await say(page, "run munsu diagram " + name + " --file " + file);
+    await expect(chooser(page)).toHaveText(name, { timeout: 15_000 });
+    await expect(canvas(page).locator('[data-drawn="' + boxes.at(-1) + '"]')).toBeVisible();
+  };
+  await begin(page, "hello");
+  await toggle(page);
+  await draw("sign-in", ["open", "form", "check", "code", "home"],
+    [["open", "form"], ["form", "check"], ["check", "code", "yes"], ["code", "home", "code is right"], ["check", "form", "no, try again"]]);
+  expect(await crossed(page)).toEqual({ texts: 3, out: [] });
+  await checkView(page, info, "canvas-diagram-read");
+
+  // Several arrows into one box, from beside and from below it.
+  await draw("meet", ["a", "b", "c", "end", "after"],
+    [["a", "end", "the first way in here"], ["b", "end", "second, rather long way"], ["c", "end"], ["end", "after", "then"], ["after", "end", "go back to the middle"]]);
+  expect(await crossed(page)).toEqual({ texts: 4, out: [] });
+  await checkView(page, info, "canvas-diagram-meet");
+});
+  expect(Math.abs((await sides())[1])).toBeLessThanOrEqual(1);
+});

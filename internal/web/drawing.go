@@ -16,11 +16,16 @@ import (
 )
 
 // A drawn box's text is broken at drawnCols columns of its fixed-width font, which fill boxW.
-// labelRow is the height of one arrow's text over its box, labelLift how far over its arrowhead, and
-// labelChar about the width of a column of it.
+const drawnCols, drawnLine, drawnPad = 18, 17, 18
+
+// An arrow's text stands right of its line, over the box it leads to, in lines of at most labelCols
+// columns, fewer beside other texts but not under labelLeast. A column is labelCol tenths of a pixel
+// wide, a line labelRow high, and the last one's base labelFoot over the box. A text is labelGap from
+// its own line and labelClear from the next, and a line with no text has bareRoom.
 const (
-	drawnCols, drawnLine, drawnPad = 18, 17, 18
-	labelRow, labelLift, labelChar = 14, 6, 6
+	labelCols, labelLeast, labelCol = 10, 8, 66
+	labelRow, labelFoot             = 14, 12
+	labelGap, labelClear, bareRoom  = 4, 10, 12
 )
 
 // drawingView is a diagram of a chat, and Says all of it in words.
@@ -40,14 +45,12 @@ func drawingOf(chat string, d plan.Diagram) drawingView {
 		words[i] = cmp.Or(oneLine(task.Redacted(b.Text)), task.Redacted(b.ID))
 		lines[i] = broken(words[i], drawnCols)
 	}
-	arrows, rows, next := map[[2]int]plan.Arrow{}, make([]int, len(d.Boxes)), make([][]int, len(d.Boxes))
+	arrows, next := map[[2]int]plan.Arrow{}, make([][]int, len(d.Boxes))
 	for _, a := range d.Arrows {
 		from, to := index[a.From], index[a.To]
 		next[from] = append(next[from], to)
 		a.Text = oneLine(task.Redacted(a.Text))
-		if arrows[[2]int{from, to}] = a; a.Text != "" {
-			rows[to]++
-		}
+		arrows[[2]int{from, to}] = a
 	}
 	// Whoever reads it begins at what nothing leads to, or else at the first box. An arrow that comes
 	// back to where he has been has no say in the order.
@@ -82,7 +85,16 @@ func drawingOf(chat string, d plan.Diagram) drawingView {
 	g := formula.Layout(steps)
 	g.Edges = append(g.Edges, back...)
 	v := drawingView{Path: "/chats/" + chat + "/diagrams/" + d.Name, At: d.At.Format(time.RFC3339Nano), Name: d.Name}
-	v.diagramView = placeGraph(g, func(i int) int { return max(len(lines[i])*drawnLine+drawnPad, 40) }, func(i int) int { return rows[i] * labelRow })
+	texts := make([]string, len(g.Edges))
+	for i, e := range g.Edges {
+		texts[i] = arrows[[2]int{e.From, e.To}].Text
+	}
+	labels, ports, wide := besides(g, texts)
+	rows := make([]int, len(d.Boxes))
+	for i, e := range g.Edges {
+		rows[e.To] = max(rows[e.To], len(labels[i]))
+	}
+	v.diagramView = placeGraph(g, wide, func(i int) int { return max(len(lines[i])*drawnLine+drawnPad, 40) }, func(i int) int { return rows[i] * labelRow }, ports)
 	says := func(s string, isNew bool) {
 		if isNew {
 			s += " (new)"
@@ -94,22 +106,71 @@ func drawingOf(chat string, d plan.Diagram) drawingView {
 		n.ID, n.Lines, n.New = task.Redacted(d.Boxes[i].ID), lines[i], slices.Contains(d.NewBoxes, d.Boxes[i].ID)
 		says(words[i], n.New)
 	}
-	// Each text has a line of its own over the box, within its sides, at the arrow it is of.
-	row := make([]int, len(d.Boxes))
 	for i, e := range g.Edges {
 		a, l := arrows[[2]int{e.From, e.To}], &v.Edges[i]
-		l.New, l.Label = slices.Contains(d.NewArrows, [2]string{a.From, a.To}), a.Text
+		l.New, l.Label = slices.Contains(d.NewArrows, [2]string{a.From, a.To}), labels[i]
+		l.LabelX = v.Nodes[e.To].X + ports[i] + labelGap
+		l.LabelY = v.Nodes[e.To].Y - labelFoot - (len(l.Label)-1)*labelRow
 		said := words[e.From] + " → " + words[e.To]
-		if l.Label != "" {
-			row[e.To]++
-			left, wide := v.Nodes[e.To].X, columns(l.Label)*labelChar
-			l.LabelX = max(left, min(l.LabelX-4-wide/2, left+boxW-wide))
-			l.LabelY -= labelLift + (rows[e.To]-row[e.To])*labelRow
-			said += ": " + l.Label
+		if a.Text != "" {
+			said += ": " + a.Text
 		}
 		says(said, l.New)
 	}
 	return v
+}
+
+// besides breaks texts, those of g's edges, and gives where each edge arrives, so that no text reaches
+// the next line: a box's edges stay where they would be spread unless a text needs the room, and every
+// box is as wide as the one with the most to hold.
+func besides(g formula.Graph, texts []string) (labels [][]string, ports []int, wide int) {
+	into, told := make([][]int, len(g.Boxes)), make([]int, len(g.Boxes))
+	for i, e := range g.Edges {
+		into[e.To] = append(into[e.To], i)
+		if texts[i] != "" {
+			told[e.To]++
+		}
+	}
+	labels, wide = make([][]string, len(g.Edges)), boxW
+	room := make([]int, len(g.Edges))
+	for to, in := range into {
+		if told[to] == 0 {
+			continue
+		}
+		share := (boxW + 6 - bareRoom*(len(in)-told[to])) / told[to]
+		cols, all := max(labelLeast, min(labelCols, (share-labelGap-labelClear)*10/labelCol)), 0
+		for _, i := range in {
+			if room[i] = bareRoom; texts[i] != "" {
+				labels[i] = broken(texts[i], cols)
+				most := 0
+				for _, l := range labels[i] {
+					most = max(most, columns(l))
+				}
+				room[i] = labelGap + (most*labelCol+9)/10 + labelClear
+			}
+			all += room[i]
+		}
+		wide = max(wide, all+2)
+	}
+	ports = spread(g, wide)
+	for to, in := range into {
+		if told[to] == 0 {
+			continue
+		}
+		// From the right, the last text may end 4 short of the box's side; then from the left, no arrow
+		// arrives short of the box.
+		bound := wide + labelClear - 4
+		for _, i := range slices.Backward(in) {
+			bound = min(ports[i], bound-room[i])
+			ports[i] = bound
+		}
+		bound = bareRoom - labelGap
+		for _, i := range in {
+			ports[i] = max(ports[i], bound)
+			bound = ports[i] + room[i]
+		}
+	}
+	return labels, ports, wide
 }
 
 // columns is how many s takes; what comes after the alphabets of one column counts as two.

@@ -297,8 +297,16 @@ templ edges(es []diagramEdge) {
 		<path class={ "dg-edge", templ.KV("dg-of", e.Kind == "of"), templ.KV("dg-back", e.Kind == "back"), templ.KV("dg-new", e.New) } d={ e.Path } marker-end="url(#dg-arrow)"></path>
 	}
 	for _, e := range es {
-		if e.Label != "" {
-			<text class="dg-label" x={ itoa(e.LabelX) } y={ itoa(e.LabelY) }>{ e.Label }</text>
+		if len(e.Label) > 0 {
+			<text class="dg-label" x={ itoa(e.LabelX) } y={ itoa(e.LabelY) }>
+				for i, l := range e.Label {
+					if i == 0 {
+						<tspan>{ l }</tspan>
+					} else {
+						<tspan x={ itoa(e.LabelX) } dy="14">{ l }</tspan>
+					}
+				}
+			</text>
 		}
 	}
 }
@@ -322,7 +330,7 @@ templ drawing(v drawingView) {
 			<svg xmlns="http://www.w3.org/2000/svg" width={ itoa(v.Width) } height={ itoa(v.Height) } viewBox={ "0 0 " + itoa(v.Width) + " " + itoa(v.Height) } aria-hidden="true">
 				@edges(v.Edges)
 				for _, n := range v.Nodes {
-					<foreignObject x={ itoa(n.X) } y={ itoa(n.Y) } width={ itoa(boxW) } height={ itoa(n.H) }>
+					<foreignObject x={ itoa(n.X) } y={ itoa(n.Y) } width={ itoa(v.Wide) } height={ itoa(n.H) }>
 						<div class={ "dg-box", "dg-drawn", templ.KV("dg-new", n.New) } data-drawn={ n.ID }>
 							for _, l := range n.Lines {
 								<span>{ l }</span>
