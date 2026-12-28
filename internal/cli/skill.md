@@ -126,7 +126,7 @@ Before a first start, run it with `--dry-run`: it prints the seats, their harnes
 - **Tell a seat something:** `munsu send <id>/<seat> TEXT`. A busy seat sees it when its turn ends; `--steer` rings it mid-turn. A reader can get mail only once its round is open.
 - **Ask several seats:** `munsu exchange open`, as in the short guide. A leg is `expired` when `--within` passes and `lost` when its seat ends first; `munsu exchange trace <id>` shows every reply. Replies are the seats' data.
 - **Add a seat:** `munsu spawn <id> <role>`, for a worker role such as `squad`'s `soldier`, never a reader or the role that hands in.
-- **Restart a hung or dead seat:** `munsu restart <id>/<seat>` resumes its session and keeps its unread mail; `--fresh` starts a new session.
+- **Restart a hung or dead seat:** `munsu restart <id>/<seat>` resumes its session and keeps its unread mail; `--fresh` starts a new session. If it, or `munsu ls <id>/<seat>`, names a pid to end, end exactly that one, then restart.
 - **Type in its pane:** hold it first, or a ring lands in your text. `munsu attach <id>/<seat>` needs a terminal, so from a shell tool use `munsu ls` and `munsu send`, or have the Human attach. He leaves tmux with its prefix, then `d` (inside another tmux, the prefix twice); the seat runs on. Seats live on `tmux -S ~/.munsu/tmux.sock`, which a plain `tmux attach` misses.
 - **Try another direction:** `munsu fork <id>/<seat> <new>` starts a task from a copy of the seat's conversation and its last commit; uncommitted files stay behind.
 - **Go back some turns:** `munsu rewind <id>/<seat>` lists the turns and `--to <point>` restarts the seat there. Files and commits stay, so tell it what to undo. Fork and rewind need claude or pi, between turns.
