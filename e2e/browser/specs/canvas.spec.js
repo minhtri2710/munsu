@@ -452,7 +452,7 @@ const crossed = (page) => canvas(page).locator(".diagram svg").evaluate((svg) =>
   return { texts: texts.length, out };
 });
 
-test("an arrow's text has no line through it, and its arrow ends on its box", async ({ page }, info) => {
+test("an arrow's text has no line through it, and a diagram stands in the middle or scrolls from its left", async ({ page }, info) => {
   const file = path.join(rig.root, "read-" + info.project.name + ".yaml");
   const draw = async (name, boxes, arrows) => {
     fs.writeFileSync(file, JSON.stringify({ boxes: boxes.map((id) => ({ id, text: "Step " + id })), arrows: arrows.map(([from, to, text = ""]) => ({ from, to, text })) }));
@@ -460,11 +460,19 @@ test("an arrow's text has no line through it, and its arrow ends on its box", as
     await expect(chooser(page)).toHaveText(name, { timeout: 15_000 });
     await expect(canvas(page).locator('[data-drawn="' + boxes.at(-1) + '"]')).toBeVisible();
   };
+  // How far the diagram is from each side of its field.
+  const sides = () => canvas(page).locator(".diagram").evaluate((el) => {
+    const out = el.getBoundingClientRect(), in_ = el.firstElementChild.getBoundingClientRect();
+    return [in_.left - out.left, out.left + el.clientWidth - in_.right];
+  });
   await begin(page, "hello");
   await toggle(page);
   await draw("sign-in", ["open", "form", "check", "code", "home"],
     [["open", "form"], ["form", "check"], ["check", "code", "yes"], ["code", "home", "code is right"], ["check", "form", "no, try again"]]);
   expect(await crossed(page)).toEqual({ texts: 3, out: [] });
+  const [left, right] = await sides();
+  expect(left).toBeGreaterThan(8);
+  expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
   await checkView(page, info, "canvas-diagram-read");
 
   // Several arrows into one box, from beside and from below it.
@@ -472,6 +480,11 @@ test("an arrow's text has no line through it, and its arrow ends on its box", as
     [["a", "end", "the first way in here"], ["b", "end", "second, rather long way"], ["c", "end"], ["end", "after", "then"], ["after", "end", "go back to the middle"]]);
   expect(await crossed(page)).toEqual({ texts: 4, out: [] });
   await checkView(page, info, "canvas-diagram-meet");
-});
+
+  await draw("row", ["a", "b", "c", "d", "e", "f"], []);
+  const field = canvas(page).locator(".diagram");
+  expect(await field.evaluate((el) => el.scrollLeft)).toBe(0);
+  expect(Math.abs((await sides())[0])).toBeLessThanOrEqual(1);
+  await field.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
   expect(Math.abs((await sides())[1])).toBeLessThanOrEqual(1);
 });

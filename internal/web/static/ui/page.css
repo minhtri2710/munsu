@@ -153,7 +153,8 @@
   .decision p { margin: 0; }
   .decision-actions { justify-content: flex-start; }
   .diagram { overflow: auto; max-height: 70vh; border-radius: 8px; background: var(--field); }
-  .diagram svg { display: block; }
+  /* Narrower than its field a diagram stands in the middle; a wider one scrolls from its left edge. */
+  .diagram svg { display: block; margin-inline: auto; }
   .dg-edge { fill: none; stroke: var(--text-3); stroke-width: 1.5; }
   .dg-of { stroke-dasharray: 5 4; }
   .dg-back { stroke: var(--bad); stroke-dasharray: 2 3; }
