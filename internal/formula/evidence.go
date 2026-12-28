@@ -2,7 +2,6 @@ package formula
 
 import (
 	"github.com/minhtri2710/munsu/internal/task"
-	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // Evidence is what munsu's records hold of a run's result, never what an agent says of it. Checks
@@ -54,7 +53,7 @@ func (r *Run) Evidence(e task.Env) (ev Evidence) {
 // Passed counts the votes that pass s, and Against those that fail it and were not dismissed.
 func (s StepEvidence) Passed() (n int) {
 	for _, v := range s.Votes {
-		if v.Verdict == taskdir.VerdictPass {
+		if v.Passed() {
 			n++
 		}
 	}
@@ -63,7 +62,7 @@ func (s StepEvidence) Passed() (n int) {
 
 func (s StepEvidence) Against() (n int) {
 	for _, v := range s.Votes {
-		if v.Verdict == taskdir.VerdictFail && !v.Dismissed {
+		if v.Against() {
 			n++
 		}
 	}

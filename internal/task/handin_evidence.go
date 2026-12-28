@@ -55,6 +55,10 @@ type ReviewEvidence struct {
 	Findings  []ReviewFinding `json:"findings,omitempty"`
 }
 
+// Passed and Against are what v says of the hand-in; a FAIL dismissed says nothing.
+func (v ReviewEvidence) Passed() bool  { return v.Verdict == taskdir.VerdictPass }
+func (v ReviewEvidence) Against() bool { return v.Verdict == taskdir.VerdictFail && !v.Dismissed }
+
 type ReviewFinding struct {
 	taskdir.Finding
 	Key         string `json:"key"`
