@@ -80,6 +80,8 @@ func TestFakeRPCAgent(t *testing.T) {
 		case "ask":
 			say(`{"type":"extension_ui_request","id":"d1","method":%q,"title":"Sure?","options":["Allow","Block"],"message":"really"}`, arg)
 			return
+		case "notify":
+			say(`{"type":"extension_ui_request","id":"n","method":"notify","message":"heed","notifyType":%q}`, arg)
 		case "crash":
 			delta("half")
 			fmt.Fprintln(os.Stderr, "boom")
@@ -370,6 +372,19 @@ func TestLive(t *testing.T) {
 		r.send("hi", false)
 		if _, end := r.until(LiveTurnEnd); end.Err != nil {
 			t.Fatalf("the turn after it: %v", end.Err)
+		}
+	})
+	t.Run("a notice of a warning or an error is failed", func(t *testing.T) {
+		r := startLive(t, "1", nil)
+		for _, tc := range []struct {
+			kind   string
+			failed bool
+		}{{"info", false}, {"warning", true}, {"error", true}} {
+			r.send("notify "+tc.kind, false)
+			if _, e := r.until(LiveNotice); e.Failed != tc.failed {
+				t.Fatalf("%s: %+v", tc.kind, e)
+			}
+			r.until(LiveTurnEnd)
 		}
 	})
 	t.Run("a record too long is left out", func(t *testing.T) {

@@ -74,7 +74,7 @@ const (
 // LiveEvent is one thing a live agent did. Its text is the agent's: neither stripped nor redacted.
 type LiveEvent struct {
 	Kind, ID, Text string
-	// Name and Input are a tool call's; Failed is a tool, or a notice of an error.
+	// Name and Input are a tool call's; Failed is a tool, or a notice of an error or a warning.
 	Name   string
 	Input  json.RawMessage
 	Failed bool

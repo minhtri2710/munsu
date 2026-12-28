@@ -160,7 +160,7 @@ func piDialog(f fields) (LiveEvent, bool) {
 	case DialogEditor:
 		d.Text = f.text("prefill")
 	case "notify":
-		return LiveEvent{Kind: LiveNotice, Text: f.text("message"), Failed: f.text("notifyType") == "error"}, true
+		return LiveEvent{Kind: LiveNotice, Text: f.text("message"), Failed: f.text("notifyType") == "error" || f.text("notifyType") == "warning"}, true
 	case "setStatus":
 		return LiveEvent{Kind: LiveUntrusted, Text: "pi left out this project's own .pi settings, extensions and skills, as the project is not trusted; " +
 			"to load them, run pi in the project once and use /trust, then start the chat's agent again"}, f.text("statusKey") == piTrust
