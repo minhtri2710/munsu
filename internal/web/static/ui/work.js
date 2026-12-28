@@ -77,6 +77,13 @@ export function Ask({ d, give, busy }) {
 
 const SHOWN = 8;
 
+// Proof is what was checked and reviewed of a result. What was not, or failed, shows with it closed.
+function Proof({ lines, steps }) {
+  const say = (l) => html`<span class=${l.warn ? "warn" : ""}>${l.text}</span>`;
+  return html`<ul class="proof" role="list" aria-label="Checks and reviews">${lines.map((l) => html`<li class=${l.warn ? "warn" : "ok"}><${Icon} name=${l.warn ? "alert" : "check"} /><span>${l.text}</span></li>`)}</ul>
+    ${steps.length > 0 && html`<details class="proof-steps"><summary><${Icon} name="chev" />By step</summary><dl class="kv">${steps.map((s) => html`<div key=${s.id}><dt>${s.id} <code title=${s.sha}>${s.sha.slice(0, 7)}</code></dt><dd>${say(s.review)}${s.checks.text && html`<br />${say(s.checks)}`}</dd></div>`)}</dl></details>`}`;
+}
+
 // ResultCard is the result of a run. munsu approves it and never merges it: the card has the command.
 export function ResultCard({ chat, result }) {
   const [more, setMore] = useState(null), [busy, setBusy] = useState(false), [said, say] = useState(null);
@@ -100,6 +107,7 @@ export function ResultCard({ chat, result }) {
     <p class="goal">${result.name}</p>
     <p class="muted meta-line"><code>${result.branch}</code> at <code title=${result.sha}>${result.sha.slice(0, 12)}</code>, for <code>${result.base}</code></p>
     ${!more ? html`<p class="muted" role="status">Reading what changed…</p>` : more.error ? html`<${Outcome} data=${{ kind: "refused", ...more.error }} />` : html`
+      <${Proof} ...${more.proof} />
       <p>${plural(files.length, "file")} changed, +${sum("add")} −${sum("del")}</p>
       <ul class="files-changed">${files.slice(0, SHOWN).map((f) => html`<li key=${f.path}><code>${f.path}</code><span class="muted">${f.binary ? "binary" : "+" + Math.max(f.add, 0) + " −" + Math.max(f.del, 0)}</span></li>`)}${files.length > SHOWN && html`<li class="muted">and ${files.length - SHOWN} more</li>`}</ul>
       ${more.cut && html`<p class="warn">${more.cut}</p>`}

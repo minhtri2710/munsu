@@ -33,6 +33,13 @@ type DeliveryEvidence struct {
 	InFlight  bool   `json:"in_flight"`
 }
 
+func evidenceOf(rec taskdir.CheckRecord) (out []CheckEvidence) {
+	for _, res := range rec.Results {
+		out = append(out, CheckEvidence{res.Name, res.OK, res.ExitCode})
+	}
+	return out
+}
+
 type CheckEvidence struct {
 	Name string `json:"name"`
 	OK   bool   `json:"ok"`
@@ -81,9 +88,7 @@ func findingKey(seat string, rd int, f taskdir.Finding) string {
 func (t *Task) evidence(e Env, v HandInView, rs []taskdir.Round) EvidenceReport {
 	r := EvidenceReport{Task: t.ID, UUID: t.UUID, Base: t.BaseSha, Sha: v.Sha, Workflow: t.Workflow, Checks: t.Gate(e, v.Sha).State}
 	if c := v.Checks; c != nil && c.UUID == t.UUID && c.Sha == v.Sha {
-		for _, res := range c.Results {
-			r.Results = append(r.Results, CheckEvidence{res.Name, res.OK, res.ExitCode})
-		}
+		r.Results = evidenceOf(*c)
 	}
 	if r.Checks != GatePassed && r.Checks != GateFailed {
 		r.Partial = append(r.Partial, "required checks: "+string(r.Checks))

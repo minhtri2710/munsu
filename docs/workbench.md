@@ -299,9 +299,10 @@ munsu's own records, never from what the agent says:
   your yes to the agent as a message that names exactly that plan and digest; **Decline…** sends your
   no, with a reason if you give one. Each version of a plan has a card of its own. An answer to one that
   changed since is refused, and the new version shows; the same answer twice is sent once.
-- **A result** of a run that awaits your approval: the branch, the commit, the files that changed, what
-  to know before a merge, and **Approve result**, which is `munsu formula accept`. munsu never merges it
-  into your branch; once approved, the card has the command, and the agent gets a mail that says so,
+- **A result** of a run that awaits your approval: the branch, the commit, what munsu's own records say
+  was checked on that very commit and reviewed on its steps, each step's under **By step**, with what
+  failed or was not done as a warning, the files that changed, what to know before a merge, and
+  **Approve result**, which is `munsu formula accept`. munsu never merges it into your branch; once approved, the card has the command, and the agent gets a mail that says so,
   wherever you approved.
 - **Work**, a board beside the conversation, or above it where the window is narrow, has the plans that
   wait, the unfinished runs and the live tasks of the chat. Each is read from top to bottom: what is

@@ -1,6 +1,7 @@
 package formula
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -139,6 +140,78 @@ func TestApproveTold(t *testing.T) {
 		if n := len(now) - len(was); n != tc.told || m.run().State() != StateDone {
 			t.Errorf("approved by %s: %d messages, want %d; run %s", tc.name, n, tc.told, m.run().State())
 		}
+	}
+}
+
+// TestEvidence: a result's evidence is of its own commit and of the very hand-ins in it, whatever was
+// recorded on another.
+func TestEvidence(t *testing.T) {
+	t.Parallel()
+	test := config.RequiredCheck{Name: "test", Command: []string{"true"}}
+	m := newMergeIn(t, "git-worktree", "  critic: {harness: fake, count: 1, access: read, headless: true, prompt: reviewer.md}\n", []config.RequiredCheck{test},
+		"  - {id: a, brief: a}\n  - {id: b, needs: [a], brief: b}\n  - {id: c, needs: [b], brief: c}\n  - {id: ok, kind: approval, of: c}\n")
+	check := func(step, sha string, ok bool) {
+		t.Helper()
+		s := m.step(step)
+		noErr(t, m.dir(step).WriteChecks(taskdir.CheckRecord{UUID: s.uuid(), Sha: sha, Passed: ok, Results: []taskdir.CheckResult{{Name: "test", Command: test.Command, OK: ok, ExitCode: map[bool]int{false: 3}[ok]}}}))
+	}
+	vote := func(step string, marks ...taskdir.Verdict) {
+		t.Helper()
+		for i, role := range []string{"critic", "reviewer"}[:len(marks)] {
+			d := m.dir(step).Seat(taskdir.Name{Role: role, Index: 1, Round: 1}.String())
+			noErr(t, os.MkdirAll(string(d), 0o700))
+			noErr(t, d.WriteMark(taskdir.Mark{Verdict: marks[i]}))
+		}
+	}
+	// Checked and passed by both, but for a check of an earlier commit that failed.
+	sha := m.handIn("a", "a.txt", "a\n")
+	check("a", sha, true)
+	check("a", other, false)
+	vote("a", taskdir.VerdictPass, taskdir.VerdictPass)
+	m.round("a", sha, taskdir.RoundPass)
+	m.pump()
+	// Checked on another commit alone, with one reviewer against it.
+	sha = m.handIn("b", "b.txt", "b\n")
+	check("b", other, true)
+	vote("b", taskdir.VerdictFail, taskdir.VerdictPass)
+	m.round("b", sha, taskdir.RoundPass)
+	m.pump()
+	// Never reviewed, let in by an approval, its own check failed.
+	sha = m.handIn("c", "c.txt", "c\n")
+	check("c", sha, false)
+	m.pump()
+	noErr(t, locked(m.e, m.id, func(r *Run) error {
+		noErr(t, r.read(m.e))
+		s := &r.Steps[3]
+		s.Attempts = []Attempt{{N: 1, Task: r.Steps[2].Task, UUID: r.Steps[2].uuid(), Sha: sha, Outcome: OutcomeApproved}}
+		return r.write(m.e)
+	}))
+	m.pump()
+	r := m.run()
+	if r.State() != StateAwaiting {
+		t.Fatalf("run %s: %s", r.State(), m.states())
+	}
+	tell := func() string {
+		var out []string
+		ev := r.Evidence(m.e)
+		out = append(out, fmt.Sprint("result ", ev.Checks))
+		for _, s := range ev.Steps {
+			out = append(out, fmt.Sprint(s.ID, " ", s.By, " ", s.Checks, " ", s.Passed(), "-", s.Against(), " of ", len(s.Votes), " ", s.Err != nil))
+		}
+		return strings.Join(out, "\n")
+	}
+	const steps = "\na review [{test true 0}] 2-0 of 2 false\nb review [] 1-1 of 2 false\nc approval [{test false 3}] 0-0 of 2 false"
+	if got := tell(); got != "result [{test true 0}]"+steps {
+		t.Errorf("evidence:\n%s", got)
+	}
+	// The checks of an earlier merge are none of the result.
+	r.Steps[2].Integration.Checks = nil
+	if got := tell(); got != "result []"+steps {
+		t.Errorf("with none on the last merge:\n%s", got)
+	}
+	r.Steps[0].Integration.UUID, r.Steps[0].Attempts[0].UUID = "gone", "gone"
+	if got := tell(); !strings.Contains(got, "a review [] 0-0 of 0 true") {
+		t.Errorf("with a task gone:\n%s", got)
 	}
 }
 

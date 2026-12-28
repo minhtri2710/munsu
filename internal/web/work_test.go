@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -8,6 +9,8 @@ import (
 	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/plan"
 	"github.com/minhtri2710/munsu/internal/snapshot"
+	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // TestBoard: a run's steps stand on its board as finished, now or to come, each after what it waits on,
@@ -124,5 +127,41 @@ func TestPlanWaves(t *testing.T) {
 	}
 	if want := []string{"a() b() ", "both() one(after a) ", "rv(judges both, after one) ", "any(after any of both, one) "}; !slices.Equal(got, want) {
 		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+// TestProofOf: what failed or was not done is a warning in the lines a card always shows, and a check
+// of a step is never told as one of the result.
+func TestProofOf(t *testing.T) {
+	pass, fail := []task.CheckEvidence{{Name: "test", OK: true}}, []task.CheckEvidence{{Name: "test\n ghp_0123456789abcdefghijABCDEFGHIJ012345", Exit: 3}}
+	votes := func(vs ...taskdir.Verdict) (out []task.ReviewEvidence) {
+		for _, v := range vs {
+			out = append(out, task.ReviewEvidence{Verdict: v})
+		}
+		return out
+	}
+	yes, no := taskdir.VerdictPass, taskdir.VerdictFail
+	for name, tc := range map[string]struct {
+		ev   formula.Evidence
+		want string
+	}{
+		"all of it": {formula.Evidence{Checks: pass, Steps: []formula.StepEvidence{{ID: "a", Checks: pass, Votes: votes(yes, yes)}}},
+			"munsu checked this exact result, passed: test\n2 of 2 review votes passed, each on one step"},
+		"a step's check alone": {formula.Evidence{Steps: []formula.StepEvidence{{ID: "a", Checks: pass, Votes: votes(yes)}}},
+			"! No check of this result is on record\nChecked alone, before the merge: a\n1 of 1 review votes passed, each on one step"},
+		"nothing": {formula.Evidence{Steps: []formula.StepEvidence{{ID: "a", By: formula.KindApproval}}},
+			"! No check of this result is on record\n! Not passed by a reviewer: a"},
+		"a failed check and a vote against": {formula.Evidence{Checks: fail, Steps: []formula.StepEvidence{{ID: "a", Checks: fail, Votes: votes(yes, no)}}},
+			"! Failed on this result: test [redacted] (exit 3)\n! 1 of 2 reviewers failed step a\n! Failed on step a alone: test [redacted] (exit 3)\n1 of 2 review votes passed, each on one step"},
+		"records gone": {formula.Evidence{Checks: pass, Steps: []formula.StepEvidence{{ID: "a", Err: errors.New("no task")}}},
+			"munsu checked this exact result, passed: test\n! The records cannot be read of: a"},
+	} {
+		var got []string
+		for _, l := range proofOf(tc.ev).Lines {
+			got = append(got, map[bool]string{true: "! "}[l.Warn]+l.Text)
+		}
+		if g := strings.Join(got, "\n"); g != tc.want {
+			t.Errorf("%s:\n%s\nwant\n%s", name, g, tc.want)
+		}
 	}
 }

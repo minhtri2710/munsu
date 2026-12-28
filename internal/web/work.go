@@ -78,11 +78,25 @@ type resultCard struct {
 
 // resultMore is what the page of a result card reads once it shows, as git says it.
 type resultMore struct {
+	Proof resultProof        `json:"proof"`
 	Files []task.ChangedFile `json:"files"`
 	Cut   string             `json:"cut"`
 	Notes []string           `json:"notes"`
 	Merge string             `json:"merge"`
 	After string             `json:"after"`
+}
+
+// resultProof says what was checked and reviewed of a result, and as warnings what was not or failed.
+type resultProof struct {
+	Lines []line      `json:"lines"`
+	Steps []proofStep `json:"steps"`
+}
+
+type proofStep struct {
+	ID     string `json:"id"`
+	Sha    string `json:"sha"`
+	Review line   `json:"review"`
+	Checks line   `json:"checks"`
 }
 
 // chatRun is a run as the board of its chat draws it, or a plan that has none yet, whose digest Plan is.
@@ -439,6 +453,86 @@ func (s *server) decidePlan(ctx context.Context, id, digest string, yes bool, wh
 	return plan.Record(s.cfg.Home, id, p)
 }
 
+// proofOf puts ev in words. A step's checks ran on its hand-in alone, and are never told as the result's.
+func proofOf(ev formula.Evidence) resultProof {
+	p := resultProof{Steps: []proofStep{}}
+	say := func(warn bool, format string, args ...any) {
+		p.Lines = append(p.Lines, line{Text: fmt.Sprintf(format, args...), Warn: warn})
+	}
+	switch passed, failed := checkNames(ev.Checks); {
+	case failed != "":
+		say(true, "Failed on this result: %s", failed)
+	case passed != "":
+		say(false, "munsu checked this exact result, passed: %s", passed)
+	default:
+		say(true, "No check of this result is on record")
+	}
+	var alone, bare, unread []string
+	pass, votes := 0, 0
+	for _, s := range ev.Steps {
+		row := proofStep{ID: s.ID, Sha: s.Sha}
+		if s.Err != nil {
+			unread = append(unread, s.ID)
+			row.Review = line{Text: "its records cannot be read: " + oneLine(task.Redacted(s.Err.Error())), Warn: true}
+			p.Steps = append(p.Steps, row)
+			continue
+		}
+		yes, no := s.Passed(), s.Against()
+		pass, votes = pass+yes, votes+len(s.Votes)
+		switch {
+		case len(s.Votes) > 0:
+			row.Review = line{Text: fmt.Sprintf("%d of %d reviewers passed it", yes, len(s.Votes)), Warn: yes == 0 || no > 0}
+		case s.By == formula.KindApproval:
+			row.Review = line{Text: "not reviewed; an approval let it in", Warn: true}
+		default:
+			row.Review = line{Text: "no reviewer passed it", Warn: true}
+		}
+		if yes == 0 {
+			bare = append(bare, s.ID)
+		}
+		if no > 0 {
+			row.Review.Text += fmt.Sprintf(", %d failed it", no)
+			say(true, "%d of %d reviewers failed step %s", no, len(s.Votes), s.ID)
+		}
+		switch passed, failed := checkNames(s.Checks); {
+		case failed != "":
+			row.Checks = line{Text: "failed on it alone: " + failed, Warn: true}
+			say(true, "Failed on step %s alone: %s", s.ID, failed)
+		case passed != "":
+			row.Checks, alone = line{Text: "passed on it alone: " + passed}, append(alone, s.ID)
+		default:
+			row.Checks = line{Text: "not checked alone"}
+		}
+		p.Steps = append(p.Steps, row)
+	}
+	if len(ev.Checks) == 0 && len(alone) > 0 {
+		say(false, "Checked alone, before the merge: %s", strings.Join(alone, ", "))
+	}
+	if votes > 0 {
+		say(false, "%d of %d review votes passed, each on one step", pass, votes)
+	}
+	if len(bare) > 0 {
+		say(true, "Not passed by a reviewer: %s", strings.Join(bare, ", "))
+	}
+	if len(unread) > 0 {
+		say(true, "The records cannot be read of: %s", strings.Join(unread, ", "))
+	}
+	return p
+}
+
+// checkNames are the names of the checks in cs that passed, and those that failed with their exits.
+func checkNames(cs []task.CheckEvidence) (passed, failed string) {
+	var ok, bad []string
+	for _, c := range cs {
+		if name := oneLine(task.Redacted(c.Name)); c.OK {
+			ok = append(ok, name)
+		} else {
+			bad = append(bad, fmt.Sprintf("%s (exit %d)", name, c.Exit))
+		}
+	}
+	return strings.Join(ok, ", "), strings.Join(bad, ", ")
+}
+
 // chatResult is GET /ui/chats/{id}/results/{run}: what a result card shows beside the records.
 func (s *server) chatResult(w http.ResponseWriter, r *http.Request) {
 	e, _ := s.readEnv(r)
@@ -451,7 +545,7 @@ func (s *server) chatResult(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, notice{"this chat has no such run", "reload the page"})
 		return
 	}
-	out := resultMore{Files: []task.ChangedFile{}, Notes: []string{}}
+	out := resultMore{Proof: proofOf(run.Evidence(e)), Files: []task.ChangedFile{}, Notes: []string{}}
 	c, err := formula.Changes(r.Context(), e, id)
 	if err != nil {
 		s.chatFail(w, r, err)

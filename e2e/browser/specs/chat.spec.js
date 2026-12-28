@@ -639,6 +639,13 @@ test("a plan is approved in the chat, its work shows beside it, and its result i
   await expect.poll(() => below(page)).toBeLessThan(2);
   await expect(result).toContainText("waits for your approval");
   await expect(result).not.toContainText("merge --no-ff");
+  const proof = result.getByRole("list", { name: "Checks and reviews" });
+  await expect(proof.locator("li")).toHaveText(["munsu checked this exact result, passed: readme", "2 of 2 review votes passed, each on one step"]);
+  await expect(proof.locator(".warn")).toHaveCount(0);
+  await expect(result.locator(".proof-steps dl")).toBeHidden();
+  await result.getByText("By step", { exact: true }).click();
+  await expect(result.locator(".proof-steps dl")).toContainText(/build \w{7}1 of 1 reviewers passed it/);
+  await result.getByText("By step", { exact: true }).click();
   if (phone) await work.getByRole("button", { name: /^Work/ }).click();
   await checkView(page, info, "chat-result");
   // What waits is one press away, however far up it is.
@@ -667,6 +674,31 @@ test("a plan is approved in the chat, its work shows beside it, and its result i
   await expect(cards).toHaveCount(2);
   await result.getByRole("button", { name: "See the diff" }).click();
   await expect(tab(page)).toContainText(info.project.name + ".txt");
+});
+
+test("a result nobody checked or reviewed says so on its card", async ({ page }, info) => {
+  const name = info.project.name, layouts = path.join(rig.munsuHome, "layouts"), formulas = path.join(rig.munsuHome, "formulas");
+  fs.writeFileSync(path.join(layouts, "bare.yaml"), fs.readFileSync(path.join(layouts, "planned.yaml"), "utf8").replace("name: planned", "name: bare") + "review_on_demand: true\n");
+  fs.mkdirSync(formulas, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(formulas, "page-" + name + ".yaml"), `name: page-${name}
+steps:
+  - {id: write, layout: bare, brief: "soldier: echo ${name} > ${name}.txt && git add -A && git commit -qm work && munsu done -m work"}
+  - {id: look, kind: approval, of: write}
+`, { mode: 0o600 });
+  await begin(page, "run munsu formula run page-" + name + " --project docs --json");
+  const given = /"id": "([0-9a-f-]{36})"/;
+  await expect(log(page)).toContainText(given);
+  const id = given.exec(await log(page).textContent())[1];
+  let look;
+  await rig.waitFor("a hand-in to look at", 60_000, () => (look = rig.json("formula", "status", id).steps.find((s) => s.id === "look")).sha);
+  const asked = rig.json("formula", "approve", id, "look", "--task", look.task, "--sha", look.sha, "--revision", "0");
+  rig.munsu("formula", "confirm", id, "look", "--request", asked.id);
+  const result = tab(page).getByRole("region", { name: "Result of page-" + name }), proof = result.getByRole("list", { name: "Checks and reviews" });
+  await expect(proof.locator("li.warn")).toHaveText(["No check of this result is on record", "Not passed by a reviewer: write"], { timeout: 60_000 });
+  await expect(proof.locator("li")).toHaveCount(2);
+  await result.getByText("By step", { exact: true }).click();
+  await expect(result.locator(".proof-steps dl")).toContainText(/not reviewed; an approval let it in\s*not checked alone/);
+  await checkView(page, info, "chat-result-bare");
 });
 
 // aligned checks a board as it is drawn: no row runs over it, each step stands on the first line of its

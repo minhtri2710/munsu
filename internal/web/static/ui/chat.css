@@ -154,6 +154,13 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .plan-over[open] > summary > .goal { -webkit-line-clamp: none; }
 .plan-over[open] > summary { margin-bottom: 8px; }
 .meta-line { overflow-wrap: anywhere; font-size: 12px; }
+.card .proof { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; white-space: normal; }
+.proof li { display: flex; gap: 8px; }
+.proof li > span { min-width: 0; overflow-wrap: anywhere; color: var(--text); }
+.proof li.warn > span { color: inherit; }
+.proof svg { flex: none; margin-top: .3em; }
+.proof-steps summary { display: flex; align-items: center; gap: 8px; min-height: 28px; border-radius: 8px; cursor: pointer; list-style: none; color: var(--text-2); }
+.proof-steps dt { overflow-wrap: anywhere; }
 .card .files-changed { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; white-space: normal; }
 .files-changed li { display: flex; justify-content: space-between; gap: 10px; }
 .files-changed code { min-width: 0; overflow-wrap: anywhere; }
@@ -161,6 +168,6 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* On a phone a pane is not painted, so the marks of a board stand on the page. */
 @media (max-width: 759px) { .work-view { --stage: var(--canvas); } }
 @media (max-width: 759px), (pointer: coarse) {
-  .plan-steps summary, .plan-over > summary, .work-view .nav, .work-run li .nav, .canvas-head .nav { min-height: 44px; }
+  .plan-steps summary, .plan-over > summary, .proof-steps summary, .work-view .nav, .work-run li .nav, .canvas-head .nav { min-height: 44px; }
   .work-run:has(.side > .ib) .side:not(:has(> .ib)) { padding-right: 50px; }
 }

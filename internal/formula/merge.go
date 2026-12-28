@@ -22,12 +22,14 @@ type Integration struct {
 	Sha  string `yaml:"sha" json:"sha"`
 	By   Kind   `yaml:"by" json:"by"`
 	// From is the run's head the merge was made on, and Merge the commit made.
-	From      string     `yaml:"from" json:"from"`
-	Merge     string     `yaml:"merge,omitempty" json:"merge,omitempty"`
-	State     MergeState `yaml:"state" json:"state"`
-	Conflicts []string   `yaml:"conflicts,omitempty" json:"conflicts,omitempty"`
-	Error     string     `yaml:"error,omitempty" json:"error,omitempty"`
-	At        time.Time  `yaml:"at,omitempty" json:"at,omitzero"`
+	From  string     `yaml:"from" json:"from"`
+	Merge string     `yaml:"merge,omitempty" json:"merge,omitempty"`
+	State MergeState `yaml:"state" json:"state"`
+	// Checks are the required checks munsu ran on Merge, nil when the project had none.
+	Checks    []task.CheckEvidence `yaml:"checks,omitempty" json:"checks,omitempty"`
+	Conflicts []string             `yaml:"conflicts,omitempty" json:"conflicts,omitempty"`
+	Error     string               `yaml:"error,omitempty" json:"error,omitempty"`
+	At        time.Time            `yaml:"at,omitempty" json:"at,omitzero"`
 }
 
 type MergeState string
@@ -250,7 +252,7 @@ func (l Launch) Merge(ctx context.Context, e task.Env) (task.StopResult, error) 
 		}
 		killPoint("claimed")
 		if err == nil {
-			in.Conflicts, err = r.branch().Merge(ctx, e, in.From, in.Sha, task.TaskRef{ID: l.Task, UUID: l.UUID}, fmt.Sprintf("Merge step %s of run %s", l.Step, l.Run), retry, func(merge string) error {
+			in.Checks, in.Conflicts, err = r.branch().Merge(ctx, e, in.From, in.Sha, task.TaskRef{ID: l.Task, UUID: l.UUID}, fmt.Sprintf("Merge step %s of run %s", l.Step, l.Run), retry, func(merge string) error {
 				in.Merge, in.State = merge, Checking
 				err := l.save(e, in)
 				killPoint("checking")
