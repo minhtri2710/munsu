@@ -237,6 +237,9 @@ test("a card he asked for stays in view until he goes to the end or writes", asy
   await say(page, "sent after");
   await expect(log(page)).toContainText("you said sent after");
   await expect.poll(() => below(page)).toBeLessThan(2);
+  // The other chats of the rig count what waits here.
+  await answer("Approve").click();
+  await expect(answer("Approve")).toHaveCount(0);
 });
 
 test("a card he asked for ends the way back to an earlier place", async ({ page }, info) => {
@@ -273,6 +276,8 @@ test("a card he asked for ends the way back to an earlier place", async ({ page 
   await expect(at).toHaveCount(1);
   await grow(page, 2000);
   await expect(yes).toBeInViewport({ ratio: 1 });
+  await yes.click();
+  await expect(yes).toHaveCount(0);
 });
 
 test("the agent's questions are answered in the chat", async ({ page }, info) => {
