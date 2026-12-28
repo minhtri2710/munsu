@@ -305,6 +305,23 @@ test("the agent's questions are answered in the chat", async ({ page }, info) =>
   await expect(log(page)).toContainText("answered nothing");
 });
 
+test("an extension's notices wrap, and only a warning outlasts its turn", async ({ page }, info) => {
+  // Plain words, so that redaction leaves it whole.
+  const path = "/var/folders/" + "longfolder".repeat(30);
+  await begin(page, `/notify info Judge allowed ${path}`);
+  const lines = log(page).locator(".mark-line");
+  // The log cuts off what is wider than it, so each line is measured by itself.
+  const fits = () => expect.poll(() => lines.evaluateAll((ls) => ls.filter((l) => l.scrollWidth > l.clientWidth).length)).toBe(0);
+  await expect(lines.filter({ hasText: "Judge allowed" })).toBeVisible();
+  await fits();
+  await say(page, `notify warning Judge blocked ${path}`);
+  await expect(log(page)).toContainText("told");
+  await expect(lines.filter({ hasText: "Judge allowed" })).toHaveCount(0);
+  await expect(lines.filter({ hasText: "Judge blocked" })).toHaveClass(/warn/);
+  await fits();
+  await checkView(page, info, "chat-notice");
+});
+
 test("a failure is said with its next step, and the next message goes on", async ({ page, allowed }, info) => {
   await begin(page, "crash");
   const bad = tab(page).getByRole("alert");
