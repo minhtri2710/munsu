@@ -91,6 +91,8 @@ type resultMore struct {
 	Notes []string           `json:"notes"`
 	Merge string             `json:"merge"`
 	After string             `json:"after"`
+	// Spare deletes the branch of a run whose result the base holds.
+	Spare string `json:"spare"`
 	// Base is where the base branch is, and Merged whether it holds the result.
 	Base   string `json:"base"`
 	Merged bool   `json:"merged"`
@@ -576,7 +578,11 @@ func (s *server) chatResult(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		m.Notes = append(m.Notes, "munsu cannot read the project's repository: "+oneLine(err.Error()))
 	}
-	out.Cut, out.Notes, out.Merge = c.Cut, append(out.Notes, redacted(m.Notes)...), m.Command
+	// Of a result the base holds, the card says so itself.
+	if m.Held {
+		m.Notes = m.Lost
+	}
+	out.Cut, out.Notes, out.Merge, out.Spare = c.Cut, append(out.Notes, redacted(m.Notes)...), m.Command, task.Redacted(m.Spare)
 	out.After, out.Base, out.Merged = task.Redacted(m.After), m.Base, m.Held
 	writeJSON(w, http.StatusOK, out)
 }

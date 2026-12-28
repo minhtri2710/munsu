@@ -681,6 +681,14 @@ test("a plan is approved in the chat, its work shows beside it, and its result i
   await expect(result.locator(".card-head")).toContainText("merged", { timeout: 30_000 });
   await expect(merge).toHaveCount(0);
   await expect(result).not.toContainText("merge --no-ff");
+  // That it is merged is said in words, and the command that clears up is a tap away.
+  await expect(result).toContainText("merged into main");
+  await expect(result).not.toContainText(/[0-9a-f]{40}/);
+  const spare = result.getByLabel("Cleanup command");
+  await expect(spare).toBeHidden();
+  await result.getByText("Delete the run's branch in a terminal").click();
+  await expect(spare).toContainText(/branch -D munsu\/run-/);
+  await result.getByText("Delete the run's branch in a terminal").click();
   expect(rig.git("rev-parse", "main^1")).toBe(was);
   await expect(log(page).locator(".msg:not(.you)").filter({ hasText: /its result \w{40} is merged into main as/ })).toHaveCount(1, { timeout: 15_000 });
   await checkView(page, info, "chat-result-merged");

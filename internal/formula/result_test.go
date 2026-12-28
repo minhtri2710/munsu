@@ -299,6 +299,9 @@ func TestMergeCommand(t *testing.T) {
 		t.Fatalf("main holds %q", files)
 	}
 	merge(false, dropped, "nothing to merge", gone)
+	if got, err := m.run().MergeCommand(t.Context(), m.e); err != nil || len(got.Lost) != 1 || !strings.Contains(got.Lost[0], dropped) || !strings.HasSuffix(got.Spare, gone) {
+		t.Fatalf("lost %q, spare %q, %v", got.Lost, got.Spare, err)
+	}
 	rep, err := Report(t.Context(), m.e, m.id)
 	if noErr(t, err); rep.Merge == nil || len(rep.Merge.Notes) != 3 {
 		t.Fatalf("reported %+v", rep.Merge)

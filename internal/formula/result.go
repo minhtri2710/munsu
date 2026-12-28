@@ -3,6 +3,7 @@ package formula
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/refusal"
@@ -117,9 +118,12 @@ type MergeCommand struct {
 	Command string   `json:"command,omitempty"`
 	Notes   []string `json:"notes,omitempty"`
 	After   string   `json:"after,omitempty"`
-	// Base is where the base branch is, "" for gone, and Held whether it holds the result.
-	Base string `json:"-"`
-	Held bool   `json:"-"`
+	// Base is where the base branch is, "" for gone, and Held whether it holds the result. Then Lost
+	// are the Notes that warn of work it does not hold, and Spare deletes the run's branch.
+	Base  string   `json:"-"`
+	Held  bool     `json:"-"`
+	Lost  []string `json:"-"`
+	Spare string   `json:"-"`
 }
 
 // MergeCommand reads how r's result, once every step settled well, goes into its base branch.
@@ -148,9 +152,11 @@ func (r *Run) MergeCommand(ctx context.Context, e task.Env) (m MergeCommand, err
 	m.Base, m.Held = p.Base, p.Held
 	git, base, name := "git -C "+task.ShellArg(p.Path), task.ShellArg(r.BaseBranch), task.Quote(r.BaseBranch)
 	if p.Held {
+		m.Lost = slices.Clone(m.Notes)
 		note("%s holds %s, so there is nothing to merge", name, r.Head)
 		if st == StateDone {
-			note("the run's branch can go: %s branch -D %s", git, r.Branch)
+			m.Spare = fmt.Sprintf("%s branch -D %s", git, r.Branch)
+			note("the run's branch can go: %s", m.Spare)
 		}
 		return m, nil
 	}

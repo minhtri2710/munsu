@@ -115,7 +115,9 @@ export function ResultCard({ chat, result }) {
       <p>${plural(files.length, "file")} changed, +${sum("add")} −${sum("del")}</p>
       <ul class="files-changed">${files.slice(0, SHOWN).map((f) => html`<li key=${f.path}><code>${f.path}</code><span class="muted">${f.binary ? "binary" : "+" + Math.max(f.add, 0) + " −" + Math.max(f.del, 0)}</span></li>`)}${files.length > SHOWN && html`<li class="muted">and ${files.length - SHOWN} more</li>`}</ul>
       ${more.cut && html`<p class="warn">${more.cut}</p>`}
+      ${merged && html`<p>It is merged into <code>${result.base}</code>.</p>`}
       ${more.notes.map((n) => html`<p class="muted">${n}</p>`)}
+      ${more.spare && html`<details class="fold"><summary><${Icon} name="chev" />Delete the run's branch in a terminal</summary><pre class="wrap" tabindex="0" aria-label="Cleanup command">${more.spare}</pre></details>`}
       ${more.merge && html`<details class="fold"><summary><${Icon} name="chev" />Merge it in a terminal instead</summary><pre class="wrap" tabindex="0" aria-label="Merge command">${more.merge}</pre><p class="muted">${more.after}</p></details>`}`}
     <${Outcome} data=${told} take />
     <div class="card-actions">${waits && html`<${Btn} kind="primary sm" busy=${busy} onClick=${() => act("accept")}>Approve result<//>`}${!waits && more?.merge && html`<${Btn} kind="primary sm" busy=${busy} onClick=${() => act("merge", { base: more.base })}>Merge into ${result.base}<//>`}
