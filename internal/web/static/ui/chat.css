@@ -49,6 +49,14 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .progress > * { flex: none; }
 .progress > .name, .progress > .stuck { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .progress > .name { flex-shrink: 999; color: var(--text); }
+/* Where the line is narrow, a name is never a stump: of one run that is held up it is only read aloud, and
+   of several, which it tells apart, it keeps its room. */
+@container (max-width: 859px) {
+  .progress.sole.held > .name { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+  .progress:not(.sole) > .name { flex: none; max-width: 9em; }
+  /* The counts have what the step leaves, and give way to it. */
+  .progress > .stuck ~ .counts { flex: 1 1 0; min-width: 6em; overflow: hidden; text-overflow: ellipsis; }
+}
 .work-head > .progress { flex-basis: 100%; padding-left: 25px; }
 .work-run > .progress { margin: 0 10px 0 35px; }
 .work-list { display: grid; align-content: start; gap: 14px; max-height: 50cqh; overflow: auto; padding: 4px 0 10px; }

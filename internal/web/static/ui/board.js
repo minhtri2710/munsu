@@ -85,15 +85,17 @@ const taskOf = (s, live) => s.task && live.find((t) => t.id === s.task && t.live
 const asStands = (s, task, told) => s.part === "now" && s.tone !== "bad" && task?.needs.some((n) => !told.has(n)) ? { ...s, state: "needs you", tone: "warn" } : s;
 
 // Progress is how far run r is, by the states its steps have on the board: what stands still first.
-// Named, it stands apart from the board, and says whose it is and what the Now line would.
-function Progress({ run: r, live, named }) {
+// Named, it stands apart from the board, and says whose it is and what the Now line would. sole is the
+// line of a board's only run, whose name can give its room to what holds the run up.
+function Progress({ run: r, live, named, sole }) {
   const told = toldOf(r), steps = r.steps.map((s) => asStands(s, taskOf(s, live), told)), ids = (is) => steps.filter(is).map((s) => s.id);
   const yours = ids((s) => badgeOf(s) === "waiting"), n = (is) => ids(is).length, state = (...all) => (s) => all.includes(s.state);
   const stuck = (list, what, tone) => list.length > 0 && html`<span class=${"stuck " + tone}>${list.length} ${what}: ${list[0]}${list.length > 1 && " and " + (list.length - 1) + " more"}</span>`;
   const says = named && (r.plan || r.state === "awaiting") && still(r);
   const counts = r.plan ? [plural(steps.length, "step")] : [n((s) => s.part === "done" && !state("skipped", "dropped")(s) && !r.failed.includes(s.id)) + " of " + steps.length + " done",
     ...[["running", n(state("running"))], ["blocked", n(state("blocked"))], ["skipped", n(state("skipped"))], ["dropped", n((s) => s.part === "done" && s.state === "dropped")]].filter(([, k]) => k).map(([what, k]) => k + " " + what)];
-  return html`<span class="progress">${named && html`<span class="name">${r.name}</span>`}${stuck(r.failed, "failed", "bad")}${stuck(yours, yours.length === 1 ? "needs you" : "need you", "warn")}${says && html`<span class="stuck">${says}</span>`}<span>${counts.join(" · ")}</span></span>`;
+  const held = r.failed.length > 0 || yours.length > 0 || !!says;
+  return html`<span class=${"progress" + (sole ? " sole" : "") + (held ? " held" : "")}>${named && html`<span class="name">${r.name}</span>`}${stuck(r.failed, "failed", "bad")}${stuck(yours, yours.length === 1 ? "needs you" : "need you", "warn")}${says && html`<span class="stuck">${says}</span>`}<span class="counts">${counts.join(" · ")}</span></span>`;
 }
 
 function Step({ step: s, task, told }) {
@@ -157,7 +159,7 @@ export function Board({ chat, work, asks, needs, give, busy, show, hidden }) {
   went.current ||= failed < runs.length || alone.length > 0;
   const shown = chosen ?? (wide && went.current), lines = [...runs.filter((r) => r.state !== "failed"), ...runs.filter((r) => r.state === "failed")];
   return html`<aside class=${"work-view" + (shown ? " open" : "")} aria-label="Work of this chat" hidden=${hidden}>
-    <button type="button" class="nav work-head" aria-expanded=${String(shown)} onClick=${() => choose(!shown)}><${Icon} name=${shown ? "down" : "chev"} /><b>Work</b><span class="muted">${[[plans, "plan"], [runs.length - plans, "run"], [alone.length, "task"]].filter(([n]) => n).map(([n, what]) => plural(n, what)).join(", ")}</span>${needs > 0 && html`<${Chip} tone="warn">${needs + (needs === 1 ? " needs you" : " need you")}<//>`}${!shown && html`${lines.slice(0, LINES).map((r) => html`<${Progress} key=${r.id} run=${r} live=${live} named />`)}${lines.length > LINES && html`<span class="progress">and ${lines.length - LINES} more</span>`}`}</button>
+    <button type="button" class="nav work-head" aria-expanded=${String(shown)} onClick=${() => choose(!shown)}><${Icon} name=${shown ? "down" : "chev"} /><b>Work</b><span class="muted">${[[plans, "plan"], [runs.length - plans, "run"], [alone.length, "task"]].filter(([n]) => n).map(([n, what]) => plural(n, what)).join(", ")}</span>${needs > 0 && html`<${Chip} tone="warn">${needs + (needs === 1 ? " needs you" : " need you")}<//>`}${!shown && html`${lines.slice(0, LINES).map((r) => html`<${Progress} key=${r.id} run=${r} live=${live} named sole=${lines.length === 1} />`)}${lines.length > LINES && html`<span class="progress">and ${lines.length - LINES} more</span>`}`}</button>
     ${shown && html`<div class="work-list">${needs > 0 && html`<${Needs} work=${work} asks=${asks} give=${give} busy=${busy} show=${show} />`}${work?.note && html`<p class="warn">${work.note}</p>`}
       ${runs.map((r) => html`<${Run} key=${r.id} run=${r} live=${live} show=${show} />`)}
       ${alone.map((r) => html`<section class="work-run" key=${r.id} aria-label=${"Task " + nameOf(r)}><div class="work-step"><button type="button" class="nav" onClick=${() => open(taskURL(r.id))}><${Mark} kind="task" state=${taskState(r)} /><b class="name">${nameOf(r)}</b><span class="muted">${r.queued ? "queued" : r.title}</span></button><${Acts} run=${r} /></div>

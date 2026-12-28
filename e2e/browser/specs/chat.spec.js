@@ -880,6 +880,54 @@ test("a step whose agent ended needs you, and a failed one says what it holds up
   await checkView(page, info, "board-failed-folded");
 });
 
+test("the folded board cuts no run's name to a stump, and keeps the step that holds it up", async ({ page }, info) => {
+  const name = info.project.name, phone = name === "phone", steps = path.join(rig.root, "stump-" + name + ".yaml");
+  const gate = path.join(rig.root, "stump-go-" + name);
+  const step = (id, needs, does) => `  - {id: ${id}, needs: [${needs}], layout: planned, brief: "soldier: ${does}"}\n`;
+  fs.writeFileSync(steps, "steps:\n" + step("login", "", "exit 1") + step("styles", "", "until test -e " + gate + "; do sleep 0.1; done; exit 1") + step("tests", "login", "exit 1") + step("docs", "login", "exit 1"));
+  const work = tab(page).getByRole("complementary", { name: "Work of this chat" }), head = work.getByRole("button", { name: /^Work/ });
+  const run = async (goal, n) => {
+    await say(page, "run munsu plan --project app -m '" + goal + "' --file " + steps);
+    await tab(page).getByRole("button", { name: "Approve", exact: true }).click();
+    const yes = log(page).locator(".msg.you.answer");
+    await expect(yes).toHaveCount(n);
+    const said = /munsu formula run plan-(\w+) .* --digest \w+/.exec(await yes.last().locator("pre").textContent());
+    await say(page, "run " + said[0]);
+    if (await head.getAttribute("aria-expanded") === "true") await head.click();
+    const line = (text, count) => expect(work.locator(".work-head > .progress").filter({ hasText: text })).toHaveCount(count, { timeout: 60_000 });
+    await line(/needs you: login0 of 4 done · 1 running$/, 1);
+    rig.munsu("stop", rig.json("ls").tasks.find((t) => t.id.startsWith(said[1]) && t.id.endsWith(".1")).id, "--discard");
+    await line(/1 failed: login0 of 4 done · 1 running · 2 blocked$/, n);
+  };
+  // Of each line: how wide its name shows, whether it or its step is cut, and how high it is.
+  const lines = () => work.locator(".work-head > .progress").evaluateAll((all) => all.map((e) => {
+    // A part of a pixel over already draws the dots, which scrollWidth does not tell.
+    const name = e.querySelector(".name"), stuck = e.querySelector(".stuck"), cut = (x) => {
+      const text = document.createRange();
+      text.selectNodeContents(x);
+      return text.getBoundingClientRect().width > x.getBoundingClientRect().width + 0.01;
+    };
+    return { wide: name.clientWidth, stump: name.clientWidth > 1 && cut(name) && name.clientWidth < 80, step: !cut(stuck), one: e.clientHeight <= 20 };
+  }));
+  await begin(page, "hello");
+  await run("A goal too long to stand beside what holds its run up", 1);
+  const [only] = await lines();
+  expect(only).toMatchObject({ stump: false, step: true });
+  // Its name is read all the same.
+  await expect(head).toHaveAccessibleName(/A goal too long/);
+  if (phone) expect([only.wide <= 1, only.one]).toEqual([true, true]);
+  await checkView(page, info, "board-held");
+  // Several runs are told apart by name.
+  await run("Another goal as long, to be told from the first one", 2);
+  for (const l of await lines()) {
+    expect(l).toMatchObject({ stump: false, step: true });
+    expect(l.wide).toBeGreaterThanOrEqual(80);
+    if (phone) expect(l.one).toBe(true);
+  }
+  await checkView(page, info, "board-held-two");
+  fs.writeFileSync(gate, "");
+});
+
 test("what waits on you is on the board too, and is answered once", async ({ page, context }, info) => {
   const name = info.project.name, phone = name === "phone", file = (n) => path.join(rig.root, "waits-" + n + "-" + name + ".yaml");
   for (const n of ["first", "second"]) fs.writeFileSync(file(n), "steps:\n  - {id: " + n + ', layout: planned, brief: "soldier: echo ' + n + " > " + n + "-" + name + '.txt && git add -A && git commit -qm x && munsu done -m x"}\n');
