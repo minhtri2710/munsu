@@ -131,8 +131,8 @@ function resume(held, now) {
 // names it to come back to, earlier the address of the page before a cursor, own whether an item is
 // the Human's own, yours what else to draw for a message of his, draw a munsu card, name who answers, more the buttons beside a refusal and empty
 // what shows while nothing was said. over is told why it stopped, or null once it is dropped. moves is
-// given { show, sent }: show brings the card of an id, or the first that waits, into view, and sent is
-// called as he sends a message. The children come after its last entry. cards are more cards, which another channel sends, by their time.
+// given { show, sent, end }: show brings the card of an id, or the first that waits, into view, sent is
+// called as he sends a message, and end goes to the end and stays there. The children come after its last entry. cards are more cards, which another channel sends, by their time.
 export function Talk({ id: key, params, on, visible, label, name, live, earlier: before, own, yours, draw, more, empty, over: ended, moves, cards: more_ = [], children }) {
   const [page, setPage] = useState(null);
   const [over, setOver] = useState(null);
@@ -269,7 +269,8 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
     mark();
     settle();
   };
-  if (moves) moves.current = { show, sent: () => { asked.current = false; } };
+  const toEnd = () => { stick.current = true; asked.current = false; box.current.scrollTop = box.current.scrollHeight; };
+  if (moves) moves.current = { show, sent: () => { asked.current = false; }, end: toEnd };
 
   const earlier = async () => {
     const of = drawn.current;
@@ -307,7 +308,7 @@ export function Talk({ id: key, params, on, visible, label, name, live, earlier:
       })}
       ${children}
       ${state === "waiting" && html`<p class="muted" role="status">The connection is lost; this may be out of date.</p>`}
-      ${fresh && html`<${JumpLatest} onClick=${() => { stick.current = true; asked.current = false; box.current.scrollTop = box.current.scrollHeight; }} />`}`;
+      ${fresh && html`<${JumpLatest} onClick=${toEnd} />`}`;
   }
   return html`<div class="body log" ref=${box} tabindex="0" aria-label=${label} onScroll=${note}><div class="column">${body}</div></div>`;
 }

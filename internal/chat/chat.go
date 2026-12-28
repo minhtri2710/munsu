@@ -62,7 +62,8 @@ type State struct {
 	Doing     string
 	Notes     []Note
 	Untrusted string
-	// Err is why the agent could not start, or why it last ended by itself.
+	// Err is why the agent could not start, why it last ended by itself, or why, with no turn going, it
+	// took no message. A turn clears it.
 	Err error
 }
 
@@ -420,13 +421,23 @@ func (m *Manager) renew(a *agent) {
 	}
 }
 
-// give sends s, a's process, a message. A provider the agent has no login for shows only here.
+// give sends s, a's process, a message. A provider the agent has no login for shows only here, so the
+// state keeps why an agent with no turn refused it, until one is taken.
 func (a *agent) give(ctx context.Context, s *harness.LiveSession, text string, steer bool) error {
 	err := s.Send(ctx, text, steer)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if f, ok := errors.AsType[harness.RunFailed](err); ok && a.st.Model != "" && (f.Class() == harness.FailedLogin || f.Class() == harness.FailedModel) {
-		return noModel(a.st.Model, err)
+	f, refused := errors.AsType[harness.RunFailed](err)
+	switch {
+	case !refused:
+	case a.st.Model != "" && (f.Class() == harness.FailedLogin || f.Class() == harness.FailedModel):
+		err = noModel(a.st.Model, err)
+	default:
+		err = &refusal.Refusal{Why: "the agent took no message: " + f.Text, Step: "check the agent's login and model in a terminal, then send your message again", Cause: err}
+	}
+	if (refused || err == nil) && a.st.On && !a.st.Busy {
+		a.st.Err = err
+		a.change()
 	}
 	return err
 }
@@ -509,6 +520,9 @@ func (m *Manager) Close(id string) (string, error) {
 		return "", refuse("the agent works on a turn, which closing the chat would cut", "stop the turn or wait for its end, then close the chat")
 	}
 	a.end()
+	a.mu.Lock()
+	a.st.Err = nil
+	a.mu.Unlock()
 	if err := m.update(id, func(c *task.Chat) { c.Closed = time.Now().UTC() }); err != nil {
 		return "", err
 	}
@@ -756,7 +770,7 @@ func (m *Manager) on(a *agent, r *run, e task.Env, c task.Chat, ev harness.LiveE
 			a.wake, a.held = nil, a.wake.Key()
 		}
 		// The messages still queued were taken up by no turn; the record keeps them.
-		a.st = State{}
+		a.st = State{Err: a.st.Err}
 		if ev.Err != nil {
 			a.st.Err = ev.Err
 			if ev.Text != "" {

@@ -335,6 +335,63 @@ test("a failure is said with its next step, and the next message goes on", async
   await checkView(page, info, "chat-no-harness");
 });
 
+test("why the agent took no message shows on every page of the chat until it takes one", async ({ page, context, allowed }, info) => {
+  const file = path.join(rig.home, "fakelead.refuse"), bad = (at) => tab(at).getByRole("alert");
+  const words = "Add a page that lists the open orders. Show me the plan first.";
+  const told = async (at) => {
+    await expect(bad(at)).toHaveCount(1);
+    await expect(bad(at)).toContainText(/did not take the message.*No API key found.*Next step.*send your message again/s);
+    await expect(doing(at)).toContainText("did not take the message");
+    await expect(tab(at)).not.toContainText("Nothing said yet");
+  };
+  allowed.push(/status of 409/);
+  fs.writeFileSync(file, "No API key found for the provider.\n\nUse /login to log into a provider via OAuth or API key. See:\n  /opt/agent/install/releases/1.0.0/node_modules/@scope/coding-agent/docs/providers.md");
+  try {
+    await begin(page, words);
+    await told(page);
+    await expect(box(page)).toHaveValue(words);
+    await checkView(page, info, "chat-refused");
+    await page.reload();
+    await told(page);
+    await expect(box(page)).toHaveValue(words);
+    if (info.project.name === "desktop") await expect(page.getByRole("group", { name: "Chats" }).getByRole("button", { name: /^Add a page/ }).first()).toContainText("failed", { timeout: 15_000 });
+    const other = await context.newPage();
+    await other.goto(page.url());
+    await told(other);
+    fs.rmSync(file);
+    await tab(page).getByRole("button", { name: "Send", exact: true }).click();
+    await expect(log(page)).toContainText("you said Add a page");
+    await expect(box(page)).toHaveValue("");
+    for (const at of [page, other]) await expect(bad(at)).toHaveCount(0);
+    await other.close();
+
+    // A later one is told once where he sent it, brought into view, and its words are text.
+    await say(page, "run seq 80");
+    await expect(log(page)).toContainText("done: 1");
+    await expect(doing(page)).toContainText("Done, waiting for you");
+    await log(page).evaluate((e) => { e.scrollTop = 0; });
+    fs.writeFileSync(file, "No API key found for <b>it</b> with ghp_0123456789abcdefghij");
+    await say(page, "one more");
+    await told(page);
+    await expect(bad(page)).toContainText("<b>it</b> with [redacted]");
+    await expect(bad(page)).toBeInViewport({ ratio: 1 });
+    await expect(box(page)).toHaveValue("one more");
+    await checkView(page, info, "chat-refused-later");
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
+
+  // A message that is too long says nothing of the agent.
+  allowed.push(/status of 400/);
+  await begin(page, "a".repeat(257 << 10));
+  await expect(bad(page)).toHaveCount(1);
+  await expect(bad(page)).toContainText("over 256 KiB");
+  await expect(doing(page)).toContainText("Ready for your first message");
+  await page.reload();
+  await expect(doing(page)).toContainText("Ready for your first message");
+  await expect(bad(page)).toHaveCount(0);
+});
+
 test("a chat closes to go on in a terminal, and opens here again", async ({ page }, info) => {
   await begin(page, "remember this");
   await expect(log(page)).toContainText("you said remember this");

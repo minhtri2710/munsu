@@ -58,7 +58,7 @@ the test, except the one 401, 404 or 409 a spec names just before the step that 
 - `specs/chat.spec.js` has a rig of its own, whose lead agent is `e2e/testdata/fakelead`: it starts a
   chat from the empty page and from what is unfinished, follows a reply as it is written, queues,
   steers and stops, reloads in a turn, answers each kind of question, restarts serve in a turn, crashes
-  the agent, and closes a chat to a terminal and opens it again. Markup in what the agent says stays
+  the agent, has a message refused until the agent takes one, and closes a chat to a terminal and opens it again. Markup in what the agent says stays
   text. It follows the board of the chat's work from a plan to its result and through a failure, answers
   a question while another window does, from the board beside the chat or through its row above it, and
   measures that its tracks, marks and states line up.

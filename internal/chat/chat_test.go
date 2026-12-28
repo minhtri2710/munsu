@@ -443,6 +443,68 @@ func TestClose(t *testing.T) {
 	r.turn(task.TurnDone)
 }
 
+// TestRefused: why the agent took no message is told until it takes one, also once its idle process has
+// ended, and what says nothing of the agent is not told so.
+func TestRefused(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	file := filepath.Join(r.h, "fakelead.refuse")
+	refuse := func(why string) {
+		t.Helper()
+		noErr(t, os.WriteFile(file, []byte(why), 0o600))
+	}
+	send := func(text, want string) {
+		t.Helper()
+		var ref *refusal.Refusal
+		if err := r.m.Send(t.Context(), r.id, text, false); !errors.As(err, &ref) || !strings.Contains(ref.Why, want) || ref.Step == "" {
+			t.Errorf("%v, want a refusal of %q", err, want)
+		}
+	}
+	state := func(on bool, want string) {
+		t.Helper()
+		st, _, err := r.m.State(r.id)
+		if noErr(t, err); st.On != on || (st.Err != nil) != (want != "") || want != "" && !strings.Contains(st.Err.Error(), want) {
+			t.Errorf("on %v, err %v; want %v, %q", st.On, st.Err, on, want)
+		}
+	}
+	refuse("No API key found. Use /login")
+	send("first", "No API key found")
+	state(true, "No API key found")
+	first := r.pid()
+	noErr(t, os.Remove(file))
+	r.send("first")
+	r.turn(task.TurnDone)
+	state(true, "")
+	if now := r.pid(); now.PID != first.PID {
+		t.Fatalf("a second process, %d after %d", now.PID, first.PID)
+	}
+
+	send(" \n", "is empty")
+	send(strings.Repeat("a", maxWaiting+1), "1 MiB")
+	state(true, "")
+	r.send("hold")
+	r.until("the turn", func() bool { st, _, _ := r.m.State(r.id); return st.Busy })
+	refuse("not while it compacts")
+	send("later", "not while it compacts")
+	state(true, "")
+	_, err := r.m.Stop(t.Context(), r.id)
+	noErr(t, err)
+	r.turn(task.TurnStopped)
+
+	send("again", "not while it compacts")
+	a, err := r.m.agent(r.id)
+	noErr(t, err)
+	a.mu.Lock()
+	a.used = time.Now().Add(-2 * idleEnd)
+	a.mu.Unlock()
+	r.until("its idle end", func() bool { st, _, _ := r.m.State(r.id); return !st.On })
+	state(false, "not while it compacts")
+	_, err = r.m.Close(r.id)
+	noErr(t, err)
+	noErr(t, r.m.Reopen(r.id))
+	state(false, "")
+}
+
 // TestModel: every start of a chat's agent has the model defaults.chat_model names then, and one it
 // cannot run is refused before it gets a message.
 func TestModel(t *testing.T) {

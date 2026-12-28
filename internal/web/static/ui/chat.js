@@ -1,7 +1,7 @@
 // The chat with the Human's own lead agent, which munsu serve runs with no terminal: the
 // conversation from its session, what it does right now, the questions it asks, and the box he
 // writes in. Every text arrives redacted and is drawn as text.
-import { html, api, principal, store, useChannel, useEffect, useMedia, useRef, useState } from "./lib.js";
+import { html, api, principal, store, useChannel, useEffect, useLayoutEffect, useMedia, useRef, useState } from "./lib.js";
 import { Btn, Chip, Empty, Icon, IconBtn, Mark, Outcome, openDialog, openMenu, toast } from "./kit.js";
 import { Talk } from "./conversation.js";
 import { readDraft, writeDraft } from "./drafts.js";
@@ -17,11 +17,15 @@ const chatName = (c) => c.title || "New chat";
 export { chatName };
 
 // markOf is a chat's badge: what waits on the Human first.
-export const markOf = (c) => c.closed ? "stopped" : c.asks || c.needs ? "waiting" : c.turn === "running" ? "running" : c.turn === "failed" || c.turn === "cut" ? "bad" : "idle";
-export const saysOf = (c) => c.closed ? "closed" : c.asks ? "asks you" : c.needs ? "needs you" : { running: "working", failed: "failed", cut: "was cut off", stopped: "stopped" }[c.turn] || "idle";
+export const markOf = (c) => c.closed ? "stopped" : c.asks || c.needs ? "waiting" : c.turn === "running" ? "running" : c.failed || c.turn === "failed" || c.turn === "cut" ? "bad" : "idle";
+export const saysOf = (c) => c.closed ? "closed" : c.asks ? "asks you" : c.needs ? "needs you" : { running: "working", failed: "failed", cut: "was cut off" }[c.turn] || (c.failed ? "failed" : c.turn === "stopped" ? "stopped" : "idle");
 
 // lost is what a send with no answer says: it may have gone.
-const lost = (res) => res.status === 0 ? { ...res.data, why: "The message may have gone.", step: "check that munsu serve runs, and look at the chat before sending it again" } : { kind: "refused", ...res.data };
+const lost = (res) => res.status === 0 ? { ...res.data, why: "The message may have gone.", step: "check that munsu serve runs, and look at the chat before sending it again" } : { kind: "refused", failed: res.status === 502, ...res.data };
+// firsts is what came of the first message of a chat, by its id, until its page tells it.
+const firsts = new Map();
+// refused is an agent that runs and took no message.
+const refused = (st) => st.on && st.err, NOT_TAKEN = "The agent did not take the message";
 
 // Box is where he writes: Enter sends, and on a touch keyboard breaks the line.
 function Box({ label, placeholder, text, set, send, busy, focus, children }) {
@@ -40,7 +44,7 @@ function Box({ label, placeholder, text, set, send, busy, focus, children }) {
 
 // doing is what the agent does now, in words.
 const doing = (st) => st.dialogs.length ? "Waiting for your answer" : st.doing ? st.doing : st.tools.length ? "Running " + st.tools.at(-1) : st.text ? "Writing a reply" : st.thinking ? "Thinking" : st.busy ? "Working"
-  : st.closed ? "Closed" : st.err || st.turn === "failed" || st.turn === "cut" ? "Stopped by a failure" : st.turn ? "Done, waiting for you" : "Ready for your first message";
+  : st.closed ? "Closed" : refused(st) ? NOT_TAKEN : st.err || st.turn === "failed" || st.turn === "cut" ? "Stopped by a failure" : st.turn ? "Done, waiting for you" : "Ready for your first message";
 
 // Status is that line, which opens to the details behind it. needs is how much waits on the Human, the
 // agent's questions among it, and going whether work it started goes on.
@@ -54,7 +58,7 @@ function Status({ st, needs, going }) {
 const Waits = ({ title, list, yours, children }) => list.length > 0 && html`<div class="waits" role="group" aria-label=${title}><p class="muted">${title}</p>${list.map((t) => yours({ type: "user", text: t }, true) || html`<div class="msg you waiting"><${Markdown} text=${t} /></div>`)}${children}</div>`;
 
 function Now({ st, back, yours, give, busy }) {
-  const failed = !st.busy && (st.turn === "failed" || st.turn === "cut");
+  const failed = !st.busy && !refused(st) && (st.turn === "failed" || st.turn === "cut");
   return html`
     ${st.untrusted && html`<div class="refusal"><p><b>This project's own agent settings are left out</b></p><p>${st.harness} does not trust ${st.project} yet.</p><p><b>Next step: </b>start ${st.harness} once in the project in a terminal and trust it there.</p></div>`}
     ${st.taken && (st.taken.type === "munsu" ? html`<p class="muted mark-line">${st.taken.text}</p>` : yours(st.taken) || html`<div class="msg you"><${Markdown} text=${st.taken.text} /></div>`)}
@@ -62,7 +66,7 @@ function Now({ st, back, yours, give, busy }) {
     ${st.dialogs.map((d) => html`<div key=${d.id} data-at=${"ask " + d.id}><${Ask} d=${d} give=${give} busy=${busy} /></div>`)}
     ${failed && html`<div class="refusal" role="alert"><p><b>${st.turn === "cut" ? "The turn was cut off" : "The turn failed"}</b></p><p>${st.err?.why || st.why}</p><p><b>Next step: </b>${st.turn === "cut" ? "send a message, and the agent goes on in the same conversation" : "send your message again, or check the agent's login and model in a terminal"}</p></div>`}
     ${!st.busy && st.turn === "stopped" && html`<p class="muted mark-line">You stopped this turn.</p>`}
-    ${st.err && !failed && html`<div class="refusal" role="alert"><p><b>The agent does not run</b></p><p>${st.err.why}</p><p><b>Next step: </b>${st.err.step}</p></div>`}
+    ${st.err && !failed && html`<div class="refusal" role="alert"><p><b>${refused(st) ? NOT_TAKEN : "The agent does not run"}</b></p><p>${st.err.why}</p><p><b>Next step: </b>${st.err.step}</p></div>`}
     ${st.notes.map((n) => html`<p class=${"mark-line " + (n.warn ? "warn" : "muted")}>${n.text}</p>`)}
     <${Waits} title="Goes in at the agent's next step" list=${st.steer} yours=${yours} />
     <${Waits} title="Waits for this turn to end" list=${st.queued} yours=${yours} />
@@ -79,8 +83,11 @@ export function Chat({ id, visible, onDirty }) {
   // A question that is over goes at once, before the agent's state comes without it.
   const st = now && { ...now, dialogs: now.dialogs.filter((d) => !over.includes(d.id)) };
   useChannel(visible ? { kind: "work", task: id } : null, { work: setWork, refused: () => setWork(null), end: () => setWork(null) });
-  const [steer, setSteer] = useState(false), [busy, setBusy] = useState(false), [said, say] = useState(null), alive = useRef(true);
-  useEffect(() => () => { alive.current = false; }, []);
+  const [steer, setSteer] = useState(false), [busy, setBusy] = useState(false), [said, say] = useState(() => firsts.get(id) || null), alive = useRef(true);
+  useEffect(() => { firsts.delete(id); return () => { alive.current = false; }; }, []);
+  // The conversation tells why the agent took nothing, so the box does not tell it again.
+  const told = said && st?.err && (said.failed || said.why === st.err.why);
+  useLayoutEffect(() => { if (told) say(null); }, [told]);
   const type = (v) => { setText(v); writeDraft(principal, id, "chat", v); };
   // The list comes later than the chat itself, which has its name from its first message on.
   const live = (v) => {
@@ -103,7 +110,7 @@ export function Chat({ id, visible, onDirty }) {
     if (busy || !text.trim()) return;
     moves.current.sent();
     const sent = text, res = await post("send", { text: sent, steer: !!st?.busy && steer });
-    if (!res.ok) return;
+    if (!res.ok) return alive.current && moves.current.end();
     // Steering is for one message.
     setSteer(false);
     if (readDraft(principal, id, "chat") === sent) writeDraft(principal, id, "chat", "");
@@ -163,7 +170,7 @@ export function Chat({ id, visible, onDirty }) {
     <div class="chat-mid">${drawn.current && html`<${Canvas} key="canvas" work=${work} project=${project.current} visible=${visible && !!canvas.shown} kept=${canvas} keep=${keep} onDirty=${onDirty} mention=${st && !st.closed ? mention : null} />`}${st && html`<${Board} chat=${id} work=${work} asks=${st.dialogs} needs=${needs} give=${give} busy=${busy} show=${(card) => moves.current.show(card)} hidden=${!!canvas.shown} />`}<div class="chat-main" key="chat">
     <${Talk} id=${"chat " + id} visible=${visible} label="Chat with your lead agent" name="Agent" live=${!!st?.busy} own=${(i) => i.type === "user"} yours=${yours}
       moves=${moves} params=${{ kind: "chat", task: id }} on=${{ live }} over=${() => { setNow(null); setWork(null); }} earlier=${(at) => urlOf(id, "conversation") + "?" + new URLSearchParams({ before: at })}
-      cards=${cardsOf(st && work)} draw=${(c) => c.plan ? html`<${PlanCard} chat=${id} plan=${c.plan} closed=${st?.closed} />` : c.result ? html`<${ResultCard} chat=${id} result=${c.result} />` : html`<p class="muted mark-line">${c.text}</p>`} empty=${st && !st.taken && !st.busy && html`<${Empty} title="Nothing said yet"><p>Say what you want done. The agent starts with your first message.</p><//>`}>
+      cards=${cardsOf(st && work)} draw=${(c) => c.plan ? html`<${PlanCard} chat=${id} plan=${c.plan} closed=${st?.closed} />` : c.result ? html`<${ResultCard} chat=${id} result=${c.result} />` : html`<p class="muted mark-line">${c.text}</p>`} empty=${st && !st.taken && !st.busy && !st.err && html`<${Empty} title="Nothing said yet"><p>Say what you want done. The agent starts with your first message.</p><//>`}>
       ${st && html`<${Now} st=${st} back=${back} yours=${yours} give=${give} busy=${busy} />`}<//>
     <div class="composer-wrap">
       ${st?.closed ? html`<div class="column"><div class="blocked"><p>This chat is closed. Its conversation goes on in a terminal with:</p><pre class="wrap" tabindex="0">${st.resume}</pre>
@@ -173,7 +180,7 @@ export function Chat({ id, visible, onDirty }) {
             <button type="button" aria-pressed=${String(steer)} onClick=${() => setSteer(true)}>Steer</button></div>`}
           <span class="spacer"></span>
           ${st?.busy && html`<button type="button" class="stop" aria-label="Stop the turn" title="Stop the turn" disabled=${busy} onClick=${stop}><${Icon} name="stop" /></button>`}<//>`}
-      ${said && html`<div class="column"><${Outcome} data=${said} /></div>`}
+      ${said && !told && html`<div class="column"><${Outcome} data=${said} /></div>`}
     </div></div></div></div>`;
 }
 
@@ -218,10 +225,11 @@ export function NewChat({ go }) {
     store.set("chat", { project: at, harness: by });
     const { id } = made.data;
     writeDraft(principal, "new", "chat", "");
-    // The chat keeps the message when the agent does not start, and says why.
+    // The chat keeps the message when the agent does not take it, and says why.
     writeDraft(principal, id, "chat", text);
     const res = await api(urlOf(id, "send"), { json: { text } });
     if (res.ok) writeDraft(principal, id, "chat", "");
+    else firsts.set(id, lost(res));
     go(chatURL(id));
   };
   const recent = list.chats.slice(0, 20);

@@ -10,7 +10,8 @@
 //	untrusted  says the project is not trusted
 //
 // As pi does, it dies of a --model whose provider it does not know, "none", refuses each message for one
-// it has no login for, "out", and takes a name with no provider as one of "p".
+// it has no login for, "out", and takes a name with no provider as one of "p". While HOME/fakelead.refuse
+// exists it refuses each message with the words in it.
 //
 // munsu's wake line runs munsu inbox. Anything else is said back. HOME/fakelead.log gets each start
 // and each message taken up. With FAKELEAD_DEAF it ignores the end of its stdin and SIGTERM.
@@ -266,8 +267,12 @@ func main() {
 		}
 		var data any
 		start := false
-		if c.Type == "prompt" && provider == "out" {
-			say(m{"type": "response", "id": c.ID, "success": false, "error": "No API key found for out. Use /login"})
+		why, err := os.ReadFile(filepath.Join(os.Getenv("HOME"), "fakelead.refuse"))
+		if err != nil && provider == "out" {
+			why = []byte("No API key found for out. Use /login")
+		}
+		if c.Type == "prompt" && len(why) > 0 {
+			say(m{"type": "response", "id": c.ID, "success": false, "error": string(why)})
 			continue
 		}
 		a.mu.Lock()

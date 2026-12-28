@@ -209,6 +209,13 @@ func TestChats(t *testing.T) {
 		}
 	}
 	until("answered Block", `"items"`)
+	until(`"live"`, `"busy":false`)
+	// Why a message is refused holds what the agent said.
+	noErr(t, os.WriteFile(filepath.Join(filepath.Dir(r.repo), "fakelead.refuse"), []byte("no login for "+key), 0o600))
+	if code, body := ask(r.srv, "POST", at+"/send", `{"text":"hi"}`, phone); code != 409 || strings.Contains(body, key) || !strings.Contains(body, "no login for [redacted]") {
+		t.Fatalf("a refused message: %d %s", code, body)
+	}
+	until(`"live"`, `"failed":true`, "no login for [redacted]", `"step":`)
 	allow(false)
 	nextEvent(t, in, `"event":"refused"`, "paired devices no longer")
 }
