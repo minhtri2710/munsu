@@ -26,10 +26,17 @@ type chatWork struct {
 	Plans   []planCard   `json:"plans"`
 	Results []resultCard `json:"results"`
 	Runs    []chatRun    `json:"runs"`
+	// Diagrams is what the agent drew, the last first.
+	Diagrams []chatDrawn `json:"diagrams"`
 	// Needs counts what of it waits on the Human.
 	Needs int `json:"needs"`
 	// Note is what kept some of it from being read.
 	Note string `json:"note,omitempty"`
+}
+
+type chatDrawn struct {
+	Name string    `json:"name"`
+	At   time.Time `json:"at"`
 }
 
 type planCard struct {
@@ -139,7 +146,7 @@ type boardStep struct {
 }
 
 func emptyWork() chatWork {
-	return chatWork{Plans: []planCard{}, Results: []resultCard{}, Runs: []chatRun{}}
+	return chatWork{Plans: []planCard{}, Results: []resultCard{}, Runs: []chatRun{}, Diagrams: []chatDrawn{}}
 }
 
 // readWork is the work of c by the board v. Of the runs, those of its plans are all there, and any other
@@ -176,6 +183,13 @@ func (s *server) readWork(e task.Env, v boardView, c task.Chat) chatWork {
 	if err != nil {
 		s.cfg.Log.Printf("web: the plans of chat %s: %v", c.ID, err)
 		w.Note = "a plan of this chat cannot be read; see the munsu serve logs"
+	}
+	ds, err := plan.Diagrams(s.cfg.Home, c.ID)
+	if err != nil {
+		s.cfg.Log.Printf("web: the diagrams of chat %s: %v", c.ID, err)
+	}
+	for _, d := range ds {
+		w.Diagrams = append(w.Diagrams, chatDrawn{d.Name, d.At})
 	}
 	told := map[string]bool{}
 	for _, l := range runs {

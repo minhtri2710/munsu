@@ -29,8 +29,11 @@ type diagramView struct {
 }
 
 type diagramNode struct {
-	X, Y, Index int
-	ID, Sub     string
+	X, Y, H, Index int
+	ID, Sub        string
+	// Lines is the text of a drawn box, and New whether the drawing before had it not.
+	Lines []string
+	New   bool
 	// Run is the agent and the time of a step that started, "" for any other.
 	Run string
 	// Label is the box's accessible name, in full.
@@ -41,6 +44,55 @@ type diagramNode struct {
 type diagramEdge struct {
 	Path, Kind, Label string
 	LabelX, LabelY    int
+	New               bool
+}
+
+// placeGraph draws boxes and edges where g has them, layers downwards. A layer is as high as the
+// highest of its boxes, and over box i is room for above(i) pixels of text.
+func placeGraph(g formula.Graph, high, above func(int) int) diagramView {
+	highs, room := make([]int, g.Depth), make([]int, g.Depth)
+	for i, b := range g.Boxes {
+		highs[b.Layer], room[b.Layer] = max(highs[b.Layer], high(i)), max(room[b.Layer], above(i))
+	}
+	for _, e := range g.Edges {
+		if e.Back && g.Boxes[e.To].Layer == 0 {
+			room[0] = max(room[0], above(e.To)+gapY-diagramMargin) // it comes in from over the first layer
+		}
+	}
+	tops, y := make([]int, g.Depth), diagramMargin
+	for l := range tops {
+		tops[l] = y + room[l]
+		y = tops[l] + highs[l] + gapY
+	}
+	v := diagramView{Width: 2*diagramMargin + g.Width*(boxW+gapX) - gapX, Height: y - gapY + diagramMargin}
+	for i, b := range g.Boxes {
+		v.Nodes = append(v.Nodes, diagramNode{X: diagramMargin + b.Slot*(boxW+gapX), Y: tops[b.Layer], H: highs[b.Layer], Index: i})
+	}
+	// The edges into a box arrive side by side, so their labels stay apart.
+	into, port := make([]int, len(g.Boxes)), make([]int, len(g.Boxes))
+	for _, e := range g.Edges {
+		into[e.To]++
+	}
+	long := 0
+	for _, e := range g.Edges {
+		port[e.To]++
+		from, to := v.Nodes[e.From], v.Nodes[e.To]
+		sx, sy := from.X+boxW/2, from.Y+from.H
+		tx, ty := to.X+boxW*port[e.To]/(into[e.To]+1), to.Y
+		lane := ty - above(e.To) - 20 - diagramLaneStep*(g.Boxes[e.From].Slot%diagramLanes)
+		var p strings.Builder
+		fmt.Fprintf(&p, "M %d %d ", sx, sy)
+		if g.Boxes[e.To].Layer != g.Boxes[e.From].Layer+1 {
+			// One that goes round other layers has a rail of its own, so it is not taken for another.
+			k := long % 3
+			long++
+			lane = ty - above(e.To) - 11 - 3*k
+			fmt.Fprintf(&p, "V %d H %d ", sy+8+4*(g.Boxes[e.From].Slot%3), to.X-gapX/2-4+4*k)
+		}
+		fmt.Fprintf(&p, "V %d H %d V %d", lane, tx, ty)
+		v.Edges = append(v.Edges, diagramEdge{Path: p.String(), LabelX: tx + 4, LabelY: ty - 6})
+	}
+	return v
 }
 
 // diagramOf draws steps as formula.Layout places them, layers downwards. state is the run state
@@ -53,11 +105,10 @@ func diagramOf(steps []formula.Step, state func(int) (text, tone string)) diagra
 	if len(steps) == 0 {
 		return diagramView{Omitted: "No steps yet."}
 	}
-	x := func(i int) int { return diagramMargin + g.Boxes[i].Slot*(boxW+gapX) }
-	y := func(i int) int { return diagramMargin + g.Boxes[i].Layer*(boxH+gapY) }
-	v := diagramView{Width: 2*diagramMargin + g.Width*(boxW+gapX) - gapX, Height: 2*diagramMargin + g.Depth*(boxH+gapY) - gapY}
+	v := placeGraph(g, func(int) int { return boxH }, func(int) int { return 0 })
 	for i, s := range steps {
-		n := diagramNode{X: x(i), Y: y(i), Index: i, ID: s.ID, Sub: kindName(s)}
+		n := &v.Nodes[i]
+		n.ID, n.Sub = s.ID, kindName(s)
 		if s.Join == formula.JoinAny {
 			n.Sub += " · any need"
 		}
@@ -66,25 +117,9 @@ func diagramOf(steps []formula.Step, state func(int) (text, tone string)) diagra
 			text, tone := state(i)
 			n.Sub, n.Label, n.Tone = n.Sub+" · "+text, n.Label+", "+text, tone
 		}
-		v.Nodes = append(v.Nodes, n)
 	}
-	// The edges into a box arrive side by side, so their labels stay apart.
-	into, port := make([]int, len(steps)), make([]int, len(steps))
-	for _, e := range g.Edges {
-		into[e.To]++
-	}
-	for _, e := range g.Edges {
-		port[e.To]++
-		sx, sy := x(e.From)+boxW/2, y(e.From)+boxH
-		tx, ty := x(e.To)+boxW*port[e.To]/(into[e.To]+1), y(e.To)
-		lane := ty - 20 - diagramLaneStep*(g.Boxes[e.From].Slot%diagramLanes)
-		var p strings.Builder
-		fmt.Fprintf(&p, "M %d %d ", sx, sy)
-		if g.Boxes[e.To].Layer != g.Boxes[e.From].Layer+1 {
-			fmt.Fprintf(&p, "V %d H %d ", sy+gapY/4, x(e.To)-gapX/2)
-		}
-		fmt.Fprintf(&p, "V %d H %d V %d", lane, tx, ty)
-		d := diagramEdge{Path: p.String(), LabelX: tx + 4, LabelY: ty - 6}
+	for i, e := range g.Edges {
+		d := &v.Edges[i]
 		switch {
 		case e.Back:
 			d.Kind = "back"
@@ -93,7 +128,6 @@ func diagramOf(steps []formula.Step, state func(int) (text, tone string)) diagra
 		case e.Of:
 			d.Kind, d.Label = "of", "gates"
 		}
-		v.Edges = append(v.Edges, d)
 	}
 	return v
 }

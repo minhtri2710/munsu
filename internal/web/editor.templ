@@ -286,6 +286,58 @@ func deref(s *string) string {
 	return *s
 }
 
+// edges draws the arrows of a diagram, under its boxes.
+templ edges(es []diagramEdge) {
+	<defs>
+		<marker id="dg-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+			<path class="dg-arrow" d="M0,0 L8,4 L0,8 z"></path>
+		</marker>
+	</defs>
+	for _, e := range es {
+		<path class={ "dg-edge", templ.KV("dg-of", e.Kind == "of"), templ.KV("dg-back", e.Kind == "back"), templ.KV("dg-new", e.New) } d={ e.Path } marker-end="url(#dg-arrow)"></path>
+	}
+	for _, e := range es {
+		if e.Label != "" {
+			<text class="dg-label" x={ itoa(e.LabelX) } y={ itoa(e.LabelY) }>{ e.Label }</text>
+		}
+	}
+}
+
+templ drawingPage(v drawingView) {
+	@shell("Diagram " + v.Name) {
+		@drawing(v)
+	}
+}
+
+// drawing is a diagram of a chat, which follows what the agent draws over it. Its words are a list for
+// who cannot see it.
+templ drawing(v drawingView) {
+	<section class="panel" aria-label={ "Diagram " + v.Name } hx-get={ v.Path + "?at=" + v.At } hx-trigger="every 2s" hx-swap="outerHTML">
+		<ul class="visually-hidden">
+			for _, s := range v.Says {
+				<li>{ s }</li>
+			}
+		</ul>
+		<div class="diagram" data-diagram>
+			<svg xmlns="http://www.w3.org/2000/svg" width={ itoa(v.Width) } height={ itoa(v.Height) } viewBox={ "0 0 " + itoa(v.Width) + " " + itoa(v.Height) } aria-hidden="true">
+				@edges(v.Edges)
+				for _, n := range v.Nodes {
+					<foreignObject x={ itoa(n.X) } y={ itoa(n.Y) } width={ itoa(boxW) } height={ itoa(n.H) }>
+						<div class={ "dg-box", "dg-drawn", templ.KV("dg-new", n.New) } data-drawn={ n.ID }>
+							for _, l := range n.Lines {
+								<span>{ l }</span>
+							}
+							if n.New {
+								<span class="dg-tag">new</span>
+							}
+						</div>
+					</foreignObject>
+				}
+			</svg>
+		</div>
+	</section>
+}
+
 // diagram draws a workflow. Each box is a button that opens its step in the editor, or on a run
 // a link to its row.
 templ diagram(v diagramView, edit bool) {
@@ -294,21 +346,9 @@ templ diagram(v diagramView, edit bool) {
 	} else {
 		<div class="diagram" data-diagram>
 			<svg xmlns="http://www.w3.org/2000/svg" width={ itoa(v.Width) } height={ itoa(v.Height) } viewBox={ "0 0 " + itoa(v.Width) + " " + itoa(v.Height) } role="group" aria-label="Workflow diagram">
-				<defs>
-					<marker id="dg-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">
-						<path class="dg-arrow" d="M0,0 L8,4 L0,8 z"></path>
-					</marker>
-				</defs>
-				for _, e := range v.Edges {
-					<path class={ "dg-edge", templ.KV("dg-of", e.Kind == "of"), templ.KV("dg-back", e.Kind == "back") } d={ e.Path } marker-end="url(#dg-arrow)"></path>
-				}
-				for _, e := range v.Edges {
-					if e.Label != "" {
-						<text class="dg-label" x={ itoa(e.LabelX) } y={ itoa(e.LabelY) }>{ e.Label }</text>
-					}
-				}
+				@edges(v.Edges)
 				for _, n := range v.Nodes {
-					<foreignObject x={ itoa(n.X) } y={ itoa(n.Y) } width={ itoa(boxW) } height={ itoa(boxH) }>
+					<foreignObject x={ itoa(n.X) } y={ itoa(n.Y) } width={ itoa(boxW) } height={ itoa(n.H) }>
 						if edit {
 							<button id={ "box-" + itoa(n.Index) } type="submit" name="do" value={ "pick:" + itoa(n.Index) } class={ "dg-box", templ.KV("dg-picked", n.Picked), templ.KV("dg-error", n.Broken) } title={ n.Label } aria-label={ n.Label } aria-current={ strconv.FormatBool(n.Picked) } data-box={ n.ID } data-at={ itoa(n.Index) }>
 								<span class="dg-id">{ n.ID }</span>
@@ -328,7 +368,7 @@ templ diagram(v diagramView, edit bool) {
 				if edit {
 					for _, n := range v.Nodes {
 						// HTML, since touch-action does nothing on a shape inside an SVG.
-						<foreignObject x={ itoa(n.X + boxW/2 - 22) } y={ itoa(n.Y + boxH - 10) } width="44" height="44">
+						<foreignObject x={ itoa(n.X + boxW/2 - 22) } y={ itoa(n.Y + n.H - 10) } width="44" height="44">
 							<div class="dg-dot" data-dot data-at={ itoa(n.Index) } aria-hidden="true"></div>
 						</foreignObject>
 					}

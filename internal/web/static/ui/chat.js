@@ -8,7 +8,7 @@ import { readDraft, writeDraft } from "./drafts.js";
 import { Markdown } from "./markdown.js";
 import { NoProject } from "./shell-dialogs.js";
 import { Board } from "./board.js";
-import { Canvas, useKept } from "./canvas.js";
+import { Canvas, diagramURL, useKept } from "./canvas.js";
 import { Answer, Ask, PlanCard, ResultCard, cardsOf } from "./work.js";
 import { NEW_CHAT, change, chatURL, is, open, toHub, ws } from "./shell-state.js";
 
@@ -76,7 +76,7 @@ function Now({ st, back, yours, give, busy }) {
 // Chat is one chat: { id, visible, onDirty }, onDirty told whether its canvas has unsaved changes.
 export function Chat({ id, visible, onDirty }) {
   const [now, setNow] = useState(null), [over, setOver] = useState([]), [text, setText] = useState(() => readDraft(principal, id, "chat"));
-  const [work, setWork] = useState(null), [canvas, keep] = useKept(id), drawn = useRef(false), project = useRef("");
+  const [work, setWork] = useState(null), [canvas, keep] = useKept(id), drawn = useRef(false), project = useRef(""), pick = useRef(null);
   // Once drawn the canvas stays, as an edit on it lives only there.
   drawn.current ||= !!canvas.shown;
   if (now) project.current = now.project;
@@ -148,6 +148,11 @@ export function Chat({ id, visible, onDirty }) {
       el.setSelectionRange(el.value.length, el.value.length);
     });
   };
+  // see shows what is at path on the canvas, which is there from the next frame on.
+  const see = (path) => {
+    keep({ shown: true });
+    requestAnimationFrame(() => pick.current(path));
+  };
   // toWaiting shows the first that waits, from under a canvas too that took the place of the chat.
   const toWaiting = () => {
     if (view.current.querySelector(".chat-main").offsetParent) return moves.current.show();
@@ -167,10 +172,10 @@ export function Chat({ id, visible, onDirty }) {
   return html`<div class="view chat-view" ref=${view}>
     <div class="chat-head">${st && html`<${Status} st=${st} needs=${needs} going=${going} /><div class="head-side">${waits && !st.closed && html`<${Btn} kind="sm" onClick=${toWaiting}>Show it<//>`}<${Btn} kind="sm canvas-btn" aria-label="Canvas" title="Canvas" aria-expanded=${String(!!canvas.shown)} onClick=${() => keep({ shown: !canvas.shown })}><${Icon} name="flow" /><span>Canvas</span><//><${Chip}>${st.project}<//>
       <${IconBtn} icon="more" label="Chat actions" aria-haspopup="menu" onClick=${menu} /></div>`}</div>
-    <div class="chat-mid">${drawn.current && html`<${Canvas} key="canvas" work=${work} project=${project.current} visible=${visible && !!canvas.shown} kept=${canvas} keep=${keep} onDirty=${onDirty} mention=${st && !st.closed ? mention : null} />`}${st && html`<${Board} chat=${id} work=${work} asks=${st.dialogs} needs=${needs} give=${give} busy=${busy} show=${(card) => moves.current.show(card)} hidden=${!!canvas.shown} />`}<div class="chat-main" key="chat">
+    <div class="chat-mid">${drawn.current && html`<${Canvas} key="canvas" chat=${id} work=${work} project=${project.current} visible=${visible && !!canvas.shown} kept=${canvas} keep=${keep} onDirty=${onDirty} pick=${pick} mention=${st && !st.closed ? mention : null} />`}${st && html`<${Board} chat=${id} work=${work} asks=${st.dialogs} needs=${needs} give=${give} busy=${busy} show=${(card) => moves.current.show(card)} hidden=${!!canvas.shown} />`}<div class="chat-main" key="chat">
     <${Talk} id=${"chat " + id} visible=${visible} label="Chat with your lead agent" name="Agent" turns live=${!!st?.busy} own=${(i) => i.type === "user"} yours=${yours}
       moves=${moves} params=${{ kind: "chat", task: id }} on=${{ live }} over=${() => { setNow(null); setWork(null); }} earlier=${(at) => urlOf(id, "conversation") + "?" + new URLSearchParams({ before: at })}
-      cards=${cardsOf(st && work)} draw=${(c) => c.plan ? html`<${PlanCard} chat=${id} plan=${c.plan} closed=${st?.closed} />` : c.result ? html`<${ResultCard} chat=${id} result=${c.result} />` : html`<p class="muted mark-line">${c.text}</p>`} empty=${st && !st.taken && !st.busy && !st.err && html`<${Empty} title="Nothing said yet"><p>Say what you want done. The agent starts with your first message.</p><//>`}>
+      cards=${cardsOf(st && work)} draw=${(c) => c.plan ? html`<${PlanCard} chat=${id} plan=${c.plan} closed=${st?.closed} />` : c.result ? html`<${ResultCard} chat=${id} result=${c.result} />` : c.diagram ? html`<button type="button" class="item" onClick=${() => see(diagramURL(id, c.diagram.name))}><${Icon} name="flow" /><span class="grow"><b>${c.diagram.name}</b></span><span class="muted">Show the diagram</span></button>` : html`<p class="muted mark-line">${c.text}</p>`} empty=${st && !st.taken && !st.busy && !st.err && html`<${Empty} title="Nothing said yet"><p>Say what you want done. The agent starts with your first message.</p><//>`}>
       ${st && html`<${Now} st=${st} back=${back} yours=${yours} give=${give} busy=${busy} />`}<//>
     <div class="composer-wrap">
       ${st?.closed ? html`<div class="column"><div class="blocked"><p>This chat is closed. Its conversation goes on in a terminal with:</p><pre class="wrap" tabindex="0">${st.resume}</pre>

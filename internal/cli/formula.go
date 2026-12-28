@@ -240,16 +240,7 @@ munsu plan --project app -m "add rate limits" --file - --name plan-1a2b3c4d --di
 			if a.e.Seat != "" {
 				return errors.New("munsu plan runs outside a seat; " + task.Step(a.e.Up(), "ask %s"))
 			}
-			in := io.Reader(a.in)
-			if file != "-" {
-				f, err := os.Open(file)
-				if err != nil {
-					return fmt.Errorf("--file %s: %w; pass a readable file, or - for stdin", file, errors.Unwrap(err))
-				}
-				defer f.Close()
-				in = f
-			}
-			text, err := io.ReadAll(io.LimitReader(in, plan.MaxText+1))
+			text, err := a.fileText(file, plan.MaxText)
 			if err != nil {
 				return err
 			}
@@ -275,6 +266,59 @@ munsu plan --project app -m "add rate limits" --file - --name plan-1a2b3c4d --di
 	_ = c.MarkFlagRequired("message")
 	_ = c.MarkFlagRequired("file")
 	c.MarkFlagsRequiredTogether("name", "digest")
+	return c
+}
+
+// fileText is what file holds, - for stdin, and one byte of what is over limit.
+func (a *app) fileText(file string, limit int64) ([]byte, error) {
+	in := io.Reader(a.in)
+	if file != "-" {
+		f, err := os.Open(file)
+		if err != nil {
+			return nil, fmt.Errorf("--file %s: %w; pass a readable file, or - for stdin", file, errors.Unwrap(err))
+		}
+		defer f.Close()
+		in = f
+	}
+	return io.ReadAll(io.LimitReader(in, limit+1))
+}
+
+func (a *app) diagramCmd() *cobra.Command {
+	var file string
+	c := &cobra.Command{Use: "diagram <name>", Short: "Draw a diagram on the canvas of this chat, or print it", GroupID: "task",
+		Long: `Draw the boxes and arrows in --file as the diagram <name>, which the Human sees on the canvas of this
+chat, read from top to bottom. The file holds only boxes: [{id, text}] and arrows: [{from, to, text}], each text in quotes.
+The same name draws over the old one and marks what is new. Without --file it prints the drawing as it
+is, to change and send again. It is a picture: nothing runs or is approved by it. It works only in a
+chat of munsu serve.`, Args: args(1, 1),
+		Example: "munsu diagram login-flow --file login.yaml\nmunsu diagram login-flow",
+		RunE: func(_ *cobra.Command, as []string) error {
+			if file == "" {
+				d, err := plan.Drawn(a.e, as[0])
+				if err != nil {
+					return err
+				}
+				b, err := yaml.Marshal(d.Drawing)
+				if err != nil {
+					return err
+				}
+				a.emit(d.Drawing, func(w io.Writer) { fmt.Fprint(w, string(b)) })
+				return nil
+			}
+			text, err := a.fileText(file, plan.MaxDrawing)
+			if err != nil {
+				return err
+			}
+			d, err := plan.Draw(a.e, as[0], text)
+			if err != nil {
+				return err
+			}
+			a.emit(map[string]any{"name": d.Name, "boxes": len(d.Boxes), "arrows": len(d.Arrows)}, func(w io.Writer) {
+				fmt.Fprintf(w, "%s is on the canvas of this chat: %d boxes, %d arrows\n", d.Name, len(d.Boxes), len(d.Arrows))
+			})
+			return nil
+		}}
+	c.Flags().StringVar(&file, "file", "", "draw what PATH holds, - for stdin")
 	return c
 }
 

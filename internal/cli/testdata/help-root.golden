@@ -14,6 +14,8 @@
   TASKS
     dashboard [--flags]                 Live view of tasks and seats; keys run
                                         attach, send, review, restart and stop
+    diagram <name> [--flags]            Draw a diagram on the canvas of this
+                                        chat, or print it
     dispatch <id> [--flags]             Compare machines for a new task, or
                                         start it on one
     fork <id>/<seat> <new> [--flags]    Start a task from a copy of a seat's

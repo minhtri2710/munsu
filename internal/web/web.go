@@ -120,6 +120,7 @@ func newServer(c Config) (*server, http.Handler, error) {
 	}
 	page("/{$}", whole)
 	page("/chats/{id}", whole)
+	page("/chats/{id}/diagrams/{name}", s.chatted(s.chatDiagram))
 	page("/tasks", s.home)
 	page("/settings", whole)
 	page("/tasks/{id}/seats/{seat}/chat", whole)

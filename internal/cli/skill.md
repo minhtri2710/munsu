@@ -21,6 +21,8 @@ Set up once: `munsu init` registers the project, `munsu harness verify <name> --
 6. **Act** on what `munsu formula status <run>` names under `next`: retries, restarts and repairs are yours. The Human's are what has `ask_human`, a change of the goal or its limits, throwing work away, a login or billing.
 7. **Approve.** When the run is `awaiting`, show the Human its result and notes, and after his yes run `munsu formula accept <run> --sha SHA`. Merge the result into the base branch only when he says so.
 
+In a chat, draw a flow or parts on its canvas: `munsu diagram NAME --file F` (`--help`). To change it, print `munsu diagram NAME`, then redraw.
+
 ## One task
 
 1. `munsu start <id> --project P -m TEXT`, or `--brief FILE`; `--layout L` picks the seats (`munsu layout list`), and `--dry-run` starts nothing. `writer`, the default, has one writer and no review until you run `munsu review <id>`: until then its hand-in is unreviewed, which is not PASS. `solo` reviews each hand-in. A council layout answers instead, and its start waits for the answer.

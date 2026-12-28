@@ -165,6 +165,10 @@
   .dg-id { font: 500 13px/18px var(--mono); color: var(--strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .dg-sub { font-size: 11.5px; line-height: 16px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .dg-run { font-size: 11px; line-height: 14px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dg-drawn { position: relative; align-items: center; padding: 0; font: 500 12px/17px var(--mono); color: var(--strong); white-space: pre; }
+  .dg-new.dg-box { border: 2px solid var(--run); }
+  .dg-new.dg-edge { stroke: var(--run); stroke-width: 2; }
+  .dg-tag { position: absolute; top: -1px; right: 6px; padding: 0 4px; border-radius: 0 0 5px 5px; background: var(--run); color: var(--stage); font: 600 9.5px/12px var(--sans); }
   .dg-dot { width: 44px; height: 44px; cursor: crosshair; touch-action: none; }
   .dg-dot::before { content: ""; position: absolute; left: 16px; top: 4px; width: 12px; height: 12px; border-radius: 99px; background: var(--run); box-shadow: 0 0 0 2px var(--stage); }
   .dg-dot:hover::before { box-shadow: 0 0 0 4px color-mix(in srgb, var(--run) 30%, transparent); }

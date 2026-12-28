@@ -327,8 +327,8 @@ munsu's own records, never from what the agent says:
 and what waits on what. Work says how far things are and what waits on you; the canvas is where you see
 all of it and change it. Press **Canvas** again for Work.
 
-- The name on top chooses what it shows: a [workflow](#workflows), a plan or an unfinished run of this chat, or a
-  new workflow. Until you choose, it follows the plan or run the agent proposed or started last. Your
+- The name on top chooses what it shows: a [workflow](#workflows), a plan, an unfinished run or a diagram of this chat,
+  or a new workflow. Until you choose, it follows what the agent proposed, started or drew last. Your
   choice stays for that chat in this browser, also when the agent starts something else.
 - A workflow is edited there as in [the editor](#editing), and nothing is written before you save.
   **Run** opens its form with the chat's project filled in. A run keeps the steps it started with, so a
@@ -336,6 +336,10 @@ all of it and change it. Press **Canvas** again for Work.
 - A plan is only read there. To change it, ask the agent: its new version is another plan and needs your
   approval again. You approve it on its card, as before.
 - A run shows the state of each step. Pressing a step leads to its agent, or to why it failed.
+- A diagram is a picture the agent draws with `munsu diagram`, such as how a login works. Ask for one, and
+  say in the chat what to change: the new one takes its place, with **new** on each box that is new or says
+  something else. A line in the chat leads to it. Nothing runs or is approved by it. It is kept with the chat, in
+  `chats/<id>/diagrams` under munsu's home.
 - An edit you did not save stays while you fold the canvas or open another chat, and munsu asks before it is lost.
 - The speech bubble puts the id of what is shown in the message box, under what you wrote, to go on with; it sends nothing.
 - The arrows make the canvas larger. On a phone it then takes the place of the conversation.

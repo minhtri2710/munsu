@@ -300,6 +300,26 @@ func TestChatWork(t *testing.T) {
 	if code, body := r.ask(r.srv, "GET", "/workflows/"+now.Plan.ID, "", nil); code != 200 || !strings.Contains(body, `data-box="b"`) || !strings.Contains(body, "not started") || !strings.Contains(body, "ship it") || strings.Contains(body, "<form") {
 		t.Fatalf("the plan's page: %d %s", code, body)
 	}
+	// A diagram is drawn as text, and only for its own chat and whoever may see it.
+	e, err = r.load()
+	noErr(t, err)
+	e.Chat = id
+	drawn, err := plan.Draw(e, "flow", []byte("boxes: [{id: a, text: <img src=x onerror=alert(1)>}, {id: b, text: 'token "+key+"'}]\narrows: [{from: a, to: b, text: <b>go}]\n"))
+	noErr(t, err)
+	code, body := r.ask(r.srv, "GET", "/chats/"+id+"/diagrams/flow", "", nil)
+	if code != 200 || !strings.Contains(body, "&lt;img src=x") || !strings.Contains(body, ": &lt;b&gt;go") || strings.Contains(body, "<img") || strings.Contains(body, "<b>") || strings.Contains(body, key) || strings.Contains(body, "<a class=\"dg") {
+		t.Fatalf("the diagram: %d %s", code, body)
+	}
+	for _, c := range []struct {
+		path   string
+		header map[string]string
+		code   int
+	}{{"/chats/" + r.chat() + "/diagrams/flow", nil, 404}, {"/chats/" + id + "/diagrams/none", nil, 404}, {"/chats/" + id + "/diagrams/..%2Fchat", nil, 404}, {"/chats/x/diagrams/flow", nil, 404}, {"/chats/" + id + "/diagrams/flow", r.phone, 403},
+		{"/chats/" + id + "/diagrams/flow?at=" + drawn.At.Format(time.RFC3339Nano), map[string]string{"HX-Request": "true"}, 204}} {
+		if code, body := r.ask(r.srv, "GET", c.path, "", c.header); code != c.code || strings.Contains(body, "dg-box") {
+			t.Fatalf("%s: %d %s, want %d", c.path, code, body, c.code)
+		}
+	}
 	answer := func(digest, rest string) string { return `{"digest":"` + digest + `",` + rest + `}` }
 	for _, c := range []struct {
 		name, body string

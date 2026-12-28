@@ -352,3 +352,76 @@ test("a chosen workflow that is gone says so, and with none there is one to make
   await field(page, "wf-name").fill("first-" + info.project.name);
   await expect(canvas(page).locator("[data-box]")).toHaveCount(1);
 });
+
+test("the agent draws a diagram, and changes it when asked", async ({ page }, info) => {
+  const name = "draft-" + info.project.name, phone = info.project.name === "phone", file = path.join(rig.root, "drawn-" + name + ".yaml");
+  const drawn = (id) => canvas(page).locator('[data-drawn="' + id + '"]'), show = (n) => log(page).getByRole("button", { name: n + " Show the diagram" });
+  const draw = async (n, boxes, arrows) => {
+    fs.writeFileSync(file, JSON.stringify({ boxes: boxes.map(([id, text]) => ({ id, text })), arrows: arrows.map(([from, to, text = ""]) => ({ from, to, text })) }));
+    await say(page, "run munsu diagram " + n + " --file " + file);
+  };
+  const form = ["form", "The user enters an email address and a password"], home = ["home", "Home page"], wrong = ["lost", "Offer a new password"];
+  written(name);
+  await begin(page, "hello");
+  await draw("login-flow", [form, ["check", "Is the password right?"], home, wrong], [["form", "check"], ["check", "home", "yes"], ["check", "lost", "no"], ["lost", "form", "try again"]]);
+
+  // It leads to the canvas from its place in the chat, and opens nothing by itself.
+  await expect(show("login-flow")).toBeVisible({ timeout: 15_000 });
+  await expect(canvas(page)).toHaveCount(0);
+  await show("login-flow").click();
+  await expect(chooser(page)).toHaveText("login-flow");
+  await expect(drawn("form")).toContainText("email address");
+  await expect(canvas(page).locator(".dg-new")).toHaveCount(0);
+  // It reads from the top, whatever leads back.
+  const [first, then, last] = await Promise.all(["form", "check", "home"].map((id) => drawn(id).boundingBox()));
+  expect(first.y + first.height).toBeLessThan(then.y);
+  expect(then.y + then.height).toBeLessThan(last.y);
+  await expect(canvas(page).locator("form, a, .diagram button")).toHaveCount(0);
+  await expect(canvas(page).getByRole("listitem")).toContainText(["The user enters", "Is the password", "Home page", "Offer a new", "Offer a new password → The user enters an email address and a password: try again"]);
+  await fits(page);
+  await checkView(page, info, "canvas-diagram");
+
+  // Down, the canvas scrolls as one.
+  expect(await canvas(page).locator(".diagram").evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(0);
+
+  // The same name takes its place, with what is new marked.
+  await draw("login-flow", [form, ["check", "Is the password right?"], ["otp", "Ask for the one-time code"], home, wrong], [["form", "check"], ["check", "otp", "yes"], ["otp", "home"], ["check", "lost", "no"], ["lost", "form", "try again"]]);
+  await expect(drawn("otp")).toContainText("new", { timeout: 15_000 });
+  await expect(canvas(page).locator(".dg-box.dg-new")).toHaveCount(1);
+  await expect(canvas(page).locator(".dg-edge.dg-new")).toHaveCount(2);
+  await expect(show("login-flow")).toHaveCount(1);
+  await checkView(page, info, "canvas-diagram-changed");
+  await canvas(page).getByRole("button", { name: "Mention it in the chat" }).click();
+  await expect(tab(page).locator(".composer textarea")).toHaveValue("Diagram login-flow (munsu diagram login-flow): ");
+  // A drawing munsu refuses leaves the one there is.
+  await draw("login-flow", [form], [["form", "nowhere"]]);
+  await expect(log(page)).toContainText("leads to no box", { timeout: 15_000 });
+  await expect(drawn("otp")).toBeVisible();
+
+  // A wide one scrolls in itself.
+  await draw("wide", ["a", "b", "c", "d", "e", "f"].map((id) => [id, "Service " + id]), []);
+  await expect(chooser(page)).toHaveText("wide", { timeout: 15_000 });
+  await expect(drawn("f")).toBeAttached();
+  const wide = await canvas(page).locator(".diagram").evaluate((el) => [el.scrollWidth > el.clientWidth, document.documentElement.scrollWidth <= innerWidth]);
+  expect(wide).toEqual([true, true]);
+
+  // His choice stays, over a reload and with an edit he did not save.
+  await choose(page, "login-flow, a diagram");
+  await expect(drawn("otp")).toBeVisible();
+  await page.reload();
+  await expect(drawn("otp")).toContainText("new");
+  await choose(page, name);
+  await node(page, "ship").click();
+  await field(page, "step-brief").fill("Do not lose me.");
+  await draw("wide", [["a", "Only this"]], []);
+  await expect(log(page)).toContainText('"boxes": 1', { timeout: 15_000 });
+  await expect(show("wide")).toBeVisible();
+  await expect(field(page, "step-brief")).toHaveValue("Do not lose me.");
+  await show("wide").click();
+  await leave(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(field(page, "step-brief")).toHaveValue("Do not lose me.");
+  await show("wide").click();
+  await leave(page).getByRole("button", { name: "Leave them" }).click();
+  await expect(drawn("a")).toContainText("Only this");
+  if (phone) await expect(tab(page).locator(".composer")).toBeVisible();
+});

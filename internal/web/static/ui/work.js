@@ -8,8 +8,9 @@ const enc = encodeURIComponent;
 const PLAN = { waiting: ["warn", "waits for your approval"], approved: ["ok", "approved"], declined: ["quiet", "declined"], replaced: ["quiet", "replaced"], removed: ["quiet", "removed"], run: ["run", "has its run"] };
 const plural = (n, what) => n + " " + what + (n === 1 ? "" : "s");
 
-// cardsOf is the plans and results of work as entries of the conversation, by their time.
-export const cardsOf = (work) => !work ? [] : [...work.plans.map((plan) => ({ id: "plan " + plan.digest, at: plan.at, plan })), ...work.results.map((result) => ({ id: "result " + result.run, at: result.at, result }))];
+// cardsOf is the plans, results and diagrams of work as entries of the conversation, by their time.
+export const cardsOf = (work) => !work ? [] : [...work.plans.map((plan) => ({ id: "plan " + plan.digest, at: plan.at, plan })), ...work.results.map((result) => ({ id: "result " + result.run, at: result.at, result })),
+  ...work.diagrams.map((diagram) => ({ id: "diagram " + diagram.name, at: diagram.at, diagram }))];
 
 // Waves is the steps of a plan by what waits on what: each number is what can start once the ones before
 // are done. How many then run is up to the machine, so it never says that they do.
