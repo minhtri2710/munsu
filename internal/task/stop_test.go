@@ -2399,6 +2399,14 @@ roles:
 			if want(f.t, err, ""); !slices.Equal(f.warns, []string{left}) {
 				f.t.Fatalf("dry run warns %q, want %q", f.warns, left)
 			}
+			// A formula's next attempt would start beside it.
+			for _, dry := range []bool{true, false} {
+				_, err := Stop(context.Background(), f.e, "t1", StopOpts{By: StopReplaced, Keep: true, DryRun: dry})
+				want(f.t, err, "is not started again: …kill ")
+			}
+			if len(f.host.killed) != 0 {
+				f.t.Fatalf("refused, killed %v", f.host.killed)
+			}
 			return StopOpts{}
 		}, "main", []string{left}, nil},
 		{"process with its cwd in the primary", nil, func(f *fixture) StopOpts { f.sleepIn(f.primary); return StopOpts{} }, "main", nil, nil},

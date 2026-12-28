@@ -730,6 +730,14 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 	if err != nil {
 		return nil, nil, err
 	}
+	// The next attempt starts where this one ran, so it holds to the rule of a restart.
+	if o.By == StopReplaced {
+		for _, name := range slices.Sorted(maps.Keys(ss)) {
+			if err := e.notLeft(t, p.host, name); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
 	gctx, proj := context.WithoutCancel(ctx), e.Config.Projects[t.Project]
 	g := e.Git(primary, proj.CacheEnv)
 	var gone []Deleted
