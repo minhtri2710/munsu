@@ -843,6 +843,7 @@ func (t *Task) seatEnv(e Env, name string, s *taskdir.Seat, a *harness.Adapter, 
 	env["TMPDIR"] = s.Tmp
 	maps.Copy(env, pane.Fence(s.Tmp))
 	env["GIT_CONFIG_NOSYSTEM"], env["GIT_ATTR_NOSYSTEM"], env["GIT_CONFIG_GLOBAL"] = "1", "1", t.SeatDir(name).GitConfig()
+	env[worktree.ConfigEnv] = "'" + worktree.NoMaintenance + "'"
 	if t.Layout.Roles[s.Role].Access == layout.AccessWrite {
 		n, m := t.Identity(name)
 		env["GIT_AUTHOR_NAME"], env["GIT_AUTHOR_EMAIL"], env["GIT_COMMITTER_NAME"], env["GIT_COMMITTER_EMAIL"] = n, m, n, m

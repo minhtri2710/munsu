@@ -632,7 +632,7 @@ func (m *Manager) start(ctx context.Context, a *agent) (*harness.LiveSession, er
 	a.st = State{On: true, Model: model}
 	a.change()
 	a.mu.Unlock()
-	r.s, err = ad.StartLive(harness.LiveRun{Session: c.ID, Cwd: c.Dir, CfgDir: m.home.Chats(c.ID, "cfg"), Model: model, Env: e.Environ, Chat: c.ID, HangupWait: hangup,
+	r.s, err = ad.StartLive(harness.LiveRun{Session: c.ID, Cwd: c.Dir, CfgDir: m.home.Chats(c.ID, "cfg"), Model: model, Env: e.AgentEnv(), Chat: c.ID, HangupWait: hangup,
 		On:      func(ev harness.LiveEvent) { m.on(a, r, e, c, ev) },
 		OnIdent: func(id proc.Ident) error { return store.WriteYAML(task.ChatIdent(m.home, c.ID), id) }})
 	if err == nil && model != "" {

@@ -4,8 +4,13 @@ This page lists every place outside your own commands where munsu writes. It cov
 It is derived from the code. A guard test in `internal/store` fails when a `store.Home` path method names a top-level entry this page does not; a derived name, such as the rotated `watch.log.1`, is listed by hand.
 
 munsu never changes your git config and core munsu never pushes. Its own git calls run no hooks; a repository it creates still gets git's template files, such as `hooks/*.sample`. They pass
-`-c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper=`. A seat's git reads a munsu-made
+`-c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper= -c maintenance.auto=false`. A seat's git reads a munsu-made
 gitconfig through `GIT_CONFIG_GLOBAL`, never yours.
+
+Nothing munsu starts, seats and chat agents included, has git repack or prune your repository on its own: git does not keep two
+such runs apart, and commits made beside them can be lost. Your own commits, merges, pulls and fetches there still run git's
+automatic upkeep. In a repository only munsu writes to, run `git gc` yourself while no task is live. Your own git, or a tool of
+yours, that repacks while seats commit still carries that risk.
 
 ## By moment
 
@@ -13,7 +18,7 @@ gitconfig through `GIT_CONFIG_GLOBAL`, never yours.
 | --- | --- | --- | --- | --- |
 | `munsu init`, or the first `munsu start` in an unrecorded repository | `config.yaml` with the project, host, worktree provider, layout and enabled plugins. The home dir is made 0700 and flocked while config is written. | `~/.munsu/` | The project record every later command reads | `munsu config edit`. After every task is stopped and the service is uninstalled, `rm -rf ~/.munsu` |
 | `munsu service install` | A launchd plist `munsu.watch.<hash>.plist` that is `launchctl enable`d and bootstrapped into `gui/<uid>`. On Linux it is a systemd user unit `munsu-watch-<hash>.service` that is `systemctl --user enable --now`d, which adds its `default.target.wants` link. The path is under the user database's home, never `$HOME`. | `~/Library/LaunchAgents/` or `~/.config/systemd/user/` | Keeps one watcher per home running across logins | `munsu service uninstall` unloads it and removes the file. Tasks, panes and config stay. |
-| The watcher runs, from the service or the background watcher `munsu start` launches when none is registered | `watch.lock`, `watch.pid`, `watch.beat`, `watch.wake`, `watch.needs`, and `watch.log` with its rotated `watch.log.1`. It also delivers mail, handles requests and records rounds inside `tasks/`, and runs `git gc --auto` in live projects' primaries. | `~/.munsu/` | Liveness, the wake signal, the service log and the sidebar count | Stop the watcher (`munsu service uninstall`, or `kill` the pid that start printed), then remove the files |
+| The watcher runs, from the service or the background watcher `munsu start` launches when none is registered | `watch.lock`, `watch.pid`, `watch.beat`, `watch.wake`, `watch.needs`, and `watch.log` with its rotated `watch.log.1`. It also delivers mail, handles requests and records rounds inside `tasks/`. | `~/.munsu/` | Liveness, the wake signal, the service log and the sidebar count | Stop the watcher (`munsu service uninstall`, or `kill` the pid that start printed), then remove the files |
 | `munsu start` or `munsu spawn` | The task dir `tasks/<id>/` holds the task, layout, brief and role files and the seat dirs. Also `queue.yaml` and `queue.lock` for a start that waits, and `spawn.lock`. | `~/.munsu/` | The task's state, which the watcher and every command read | `munsu stop <id>`, then `munsu gc` |
 | | The pane host's record. tmux uses the socket `tmux.sock` with a tmux server whose session is `munsu`. herdr uses `herdr.yaml` and Rex uses `rex.yaml`, the workspace or session munsu owns. | `~/.munsu/` | Seats run in panes munsu can find again after a crash | Stopping the tasks closes the seats' panes. Remove the record once no munsu seat runs. |
 | | Each seat gets a private `TMPDIR` `t/<random>`. Each `cache_env` key a project sets gets `cache/<id>/<seat>/<KEY>`. | `~/.munsu/` | A seat's temp files and caches stay out of shared dirs | `munsu stop` removes them |

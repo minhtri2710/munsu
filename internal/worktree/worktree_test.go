@@ -89,7 +89,7 @@ func TestRunPrefixAndEnv(t *testing.T) {
 	if got := strings.Split(strings.TrimSpace(string(argv)), "\n"); !slices.Equal(got, want) {
 		t.Fatalf("argv %q, want %q", got, want)
 	}
-	if !slices.Equal(GitArgv(), []string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "credential.helper="}) {
+	if !slices.Equal(GitArgv(), []string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "credential.helper=", "-c", "maintenance.auto=false"}) {
 		t.Fatalf("prefix %q", GitArgv())
 	}
 	env, _ := os.ReadFile(filepath.Join(out, "env"))

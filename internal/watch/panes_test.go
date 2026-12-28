@@ -26,7 +26,8 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-func TestGC(t *testing.T) {
+// TestNoGC: the watcher repacks no project a live task's seats may be writing to, though git would.
+func TestNoGC(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.start("t1", "")
@@ -46,28 +47,10 @@ func TestGC(t *testing.T) {
 	if len(packs()) < 2 {
 		t.Fatalf("setup packs %v", packs())
 	}
+	was := packs()
 	f.panes()
-	if p := packs(); len(p) != 1 {
-		t.Fatalf("no gc ran: packs %v", p)
-	}
-	// The hung gc's child holds its stdout, as a foreground gc's repack does, and outlives it
-	// by up to 30s.
-	bin := t.TempDir()
-	started := filepath.Join(bin, "started")
-	os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n: > '"+started+"'\nsleep 30 &\nexec sleep 30\n"), 0o700)
-	f.setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	ctx, cancel := context.WithCancel(context.Background())
-	f.w = newWatcher(ctx, f.e, f.sys)
-	f.w.log = func(s string) { f.logs = append(f.logs, s) }
-	start := time.Now()
-	f.w.panes()
-	for i := 0; i < 100 && !exists(started); i++ {
-		time.Sleep(50 * time.Millisecond)
-	}
-	cancel()
-	f.w.jobs.Wait()
-	if !exists(started) || time.Since(start) > 10*time.Second || len(f.logs) != 0 {
-		t.Fatalf("a hung gc started %v, took %s after cancel; logs %q", exists(started), time.Since(start), f.logs)
+	if p := packs(); !slices.Equal(p, was) {
+		t.Fatalf("a pane pass repacked the project of a live task: packs %v, were %v", p, was)
 	}
 }
 

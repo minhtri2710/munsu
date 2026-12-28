@@ -25,6 +25,9 @@ No release has been tagged yet. Breaking changes below are for users of earlier 
 
 ### Changes
 
+- git no longer repacks a project behind seats that commit to it, which could lose their commits: no
+  git of munsu's, a seat's or a chat agent's starts maintenance, and the watcher runs no
+  `git gc --auto`. Your own git there still does; see [the footprint](docs/footprint.md).
 - The workbench opens on a chat with your own lead agent, which `munsu serve` runs with no terminal (pi
   for now; `live` is the new adapter key). Its plans and results show as cards to approve, its work
   beside the conversation, and munsu wakes it for the mail of what it leads. The board moved from `/` to

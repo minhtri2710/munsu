@@ -271,6 +271,14 @@ func (e Env) Git(dir string, strip []string) worktree.Git {
 	return worktree.Git{Dir: dir, Env: append(env, "PATH="+store.FilteredPATH(path, e.Home.SeatRoots()))}
 }
 
+// AgentEnv is e's environment for an agent munsu runs in a project beside its seats: its git starts
+// no maintenance there.
+func (e Env) AgentEnv() []string {
+	set, _ := store.LookupEnv(e.Environ, worktree.ConfigEnv)
+	env := slices.DeleteFunc(slices.Clone(e.Environ), func(kv string) bool { return strings.HasPrefix(kv, worktree.ConfigEnv+"=") })
+	return append(env, worktree.ConfigEnv+"="+strings.TrimSpace(set+" '"+worktree.NoMaintenance+"'"))
+}
+
 // Task is task.yaml. Lead is the lead's pane address; a child task has Parent "<task>/<seat>"
 // instead.
 type Task struct {

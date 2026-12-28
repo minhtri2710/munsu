@@ -123,7 +123,7 @@ func (b RunBranch) Merge(ctx context.Context, e Env, from, sha string, ref TaskR
 	if _, err := g.Run(ctx, "update-ref", "refs/munsu/merge", merge); err != nil {
 		return nil, err
 	}
-	_, err = b.git(e).Run(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "--", dir, "refs/munsu/merge")
+	_, err = b.git(e).Run(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--", dir, "refs/munsu/merge")
 	return nil, err
 }
 

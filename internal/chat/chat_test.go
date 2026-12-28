@@ -260,6 +260,9 @@ func TestTurns(t *testing.T) {
 	if n := strings.Count(r.said(), "start pid"); n != 2 {
 		t.Fatalf("%d starts:\n%s", n, r.said())
 	}
+	if n := strings.Count(r.said(), "git 'maintenance.auto=false'"); n != 2 {
+		t.Fatalf("%d starts whose git runs no maintenance beside the seats, want 2:\n%s", n, r.said())
+	}
 	if err := r.m.Send(t.Context(), r.id, " \n", false); err == nil {
 		t.Fatal("an empty message was sent")
 	}

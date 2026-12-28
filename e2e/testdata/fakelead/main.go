@@ -240,6 +240,7 @@ func main() {
 	}
 	provider, model := "p", "own"
 	start := fmt.Sprintf("start pid %d", os.Getpid())
+	a.log("git " + os.Getenv("GIT_CONFIG_PARAMETERS"))
 	if i := slices.Index(os.Args, "--model"); i > 0 {
 		start += " --model " + os.Args[i+1]
 		model, _, _ = strings.Cut(os.Args[i+1], ":")

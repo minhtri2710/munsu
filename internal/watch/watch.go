@@ -108,8 +108,7 @@ type watcher struct {
 	starting  map[string]int  // in-flight headless-start jobs per task ID
 	paned     time.Time       // when the running pane pass started
 	born      time.Time       // when this watcher was made
-	gcAt      map[string]time.Time
-	active    bool // set during a pass when any task/seat has live work, open round, or queued mail
+	active    bool            // set during a pass when any task/seat has live work, open round, or queued mail
 	// recovered is each task id's uuid whose crash-recovery step ran; blocked, when the pass first
 	// found each task's flock held in its current streak.
 	recovered map[string]string
@@ -137,7 +136,7 @@ type watcher struct {
 func newWatcher(ctx context.Context, e task.Env, s *sys) *watcher {
 	w := &watcher{ctx: ctx, e: e, sys: s, log: func(line string) { s.log.Print(line) }, logged: map[key]string{}, bells: map[string]*bell{},
 		undel: map[string]time.Time{}, backs: map[string]*backoff{}, budgetWaits: map[string]*task.BudgetWait{}, seen: map[string]*seen{}, leads: map[[2]string]leadQuiet{}, sent: map[string][]time.Time{}, shown: map[string]string{}, needs: map[string]string{}, hosts: map[string]beat.Host{},
-		jobs: &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}, busy: map[key]bool{}, owed: map[string]bool{}, starting: map[string]int{}, gcAt: map[string]time.Time{}, recovered: map[string]string{}, blocked: map[string]time.Time{}, uuids: map[string]string{},
+		jobs: &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}, busy: map[key]bool{}, owed: map[string]bool{}, starting: map[string]int{}, recovered: map[string]string{}, blocked: map[string]time.Time{}, uuids: map[string]string{},
 		taskSnap: map[string]memoTask{}, seatSnap: map[string]seatCache{}, refused: map[string]string{}, memo: newMemo(), born: s.now(),
 		wall: s.now().Round(0), awake: s.awake(), paid: map[string]paidRound{}}
 	w.e.Refused = func(t *task.Task, r task.Routed) { w.refuse(t, r, false) }

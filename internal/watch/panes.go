@@ -2,7 +2,6 @@ package watch
 
 import (
 	"cmp"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -36,11 +35,6 @@ const (
 	rings              = 4 // the first ring and three re-rings
 	// MailCap is the messages a seat may send a minute; the rest are held until released.
 	MailCap = 10
-	// gcWait bounds git gc --auto, which detaches and returns at once unless gc.autoDetach is
-	// false; a foreground gc of a large primary can take minutes. Run's ctx ending cuts it
-	// unlogged. gcInterval throttles repeat git gc --auto calls per project root.
-	gcWait     = 10 * time.Minute
-	gcInterval = 10 * time.Minute
 )
 
 func (w *watcher) panes() {
@@ -59,7 +53,6 @@ func (w *watcher) panes() {
 		if !ok {
 			return
 		}
-		gc := map[string][]string{}
 		for _, t := range live {
 			for _, s := range w.seatsOf(t.ID) {
 				if !w.busyWhile(pollKey(t, s), func() { w.poll(t, s, true) }) {
@@ -67,8 +60,6 @@ func (w *watcher) panes() {
 				}
 			}
 			w.tick(t)
-			p := w.e.Config.Projects[t.Project]
-			gc[p.Path] = p.CacheEnv
 		}
 		w.job("delivery", key{kind: "delivery"}, func() {
 			ctx, e, now := w.ctx, w.e, w.sys.now()
@@ -78,29 +69,6 @@ func (w *watcher) panes() {
 				w.once("", key{"delivery error", err.Error()}, "delivery: "+err.Error())
 			}
 		})
-		now := w.sys.now()
-		for dir, strip := range gc {
-			if last, ok := w.gcAt[dir]; ok && now.Sub(last) < gcInterval {
-				continue
-			}
-			w.gcAt[dir] = now
-			g := w.e.Git(dir, strip)
-			w.job("gc "+dir, key{"gc", dir}, func() {
-				ctx := w.ctx
-				var err error
-				w.off(func() {
-					gctx, cancel := context.WithTimeout(ctx, gcWait)
-					defer cancel()
-					_, err = g.Run(gctx, "gc", "--auto")
-					if err != nil && errors.Is(gctx.Err(), context.DeadlineExceeded) {
-						err = fmt.Errorf("git gc --auto in %s: cut after %s", dir, gcWait)
-					}
-				})
-				if err != nil && ctx.Err() == nil {
-					w.once("", key{"gc", dir}, err.Error())
-				}
-			})
-		}
 	})
 }
 

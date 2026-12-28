@@ -133,8 +133,18 @@ type Git struct {
 	Env []string
 }
 
+// NoMaintenance is the git setting under which a commit, merge or fetch starts no repack. git runs
+// that maintenance detached and gives up its lock as it detaches, so two started close together
+// repack at once and can each delete what the other counts on: worktrees share one object store, and
+// commits just made in it are lost. A repository's own config outranks a gitconfig file, so munsu
+// gives it as -c, or in ConfigEnv.
+const NoMaintenance = "maintenance.auto=false"
+
+// ConfigEnv is the variable git keeps its -c settings in, each quoted, for the git calls it makes.
+const ConfigEnv = "GIT_CONFIG_PARAMETERS"
+
 func GitArgv() []string {
-	return []string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "credential.helper="}
+	return []string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "credential.helper=", "-c", NoMaintenance}
 }
 
 func (g Git) Run(ctx context.Context, args ...string) (string, error) {
@@ -253,8 +263,7 @@ func (g Git) command(ctx context.Context, args []string) (*exec.Cmd, error) {
 	cmd.Dir = g.Dir
 	// Run and its callers tell git's errors by its English messages.
 	cmd.Env = append(slices.Clip(g.Env), "LC_ALL=C")
-	// A child of git, as a foreground gc's repack, can hold its pipes past its exit, which
-	// proc.Run bounds.
+	// A child of git can hold its pipes past its exit, which proc.Run bounds.
 	return cmd, nil
 }
 
@@ -657,8 +666,8 @@ const cloneLimit = time.Minute
 // would refuse with a cross-device link error. It writes nothing into the repo and adds no ref
 // there.
 //
-// git lists the object files and then links each, while a repack, which any commit can start,
-// moves loose objects into a new pack and deletes them. That fails the clone, or leaves it short of
+// git lists the object files and then links each, while a repack, which a commit of the Human's
+// can start, moves loose objects into a new pack and deletes them. That fails the clone, or leaves it short of
 // objects with exit 0, and a checkout that lacks a blob exits 0 too. So a clone counts only when the
 // repo's packs were the same before and after it: a loose file goes only once a pack holds its
 // object, and that pack was then there to be linked. A failed clone is made again only if the repo's

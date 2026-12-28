@@ -41,7 +41,7 @@ type Request struct {
 	//   - doctor and a command: new on every call, so a command run again is not recognised.
 	Event string `json:"event"`
 	// GitArgv are the arguments that go before a git subcommand, so that git runs no hook,
-	// fsmonitor or credential helper of the repository's.
+	// fsmonitor or credential helper of the repository's, and starts no repack beside its writers.
 	GitArgv []string `json:"git_argv"`
 	Hook    string   `json:"hook,omitempty"`
 	V       int      `json:"v"`

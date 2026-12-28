@@ -1168,7 +1168,7 @@ func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
 	}
 	for k, v := range map[string]string{"CLAUDECODE": "", "FOO_TOKEN": "", harness.ChatEnv: "", "FAKE_ENV": "1", "MUNSU_TASK": "t1", "MUNSU_GEN": "1",
 		"MUNSU_BUSY": tk.SeatDir("soldier-1").Busy(), "MUNSU_BRIEF": tk.dir.Brief(), "TMPDIR": s.Tmp, "TMUX_TMPDIR": s.Tmp,
-		"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": tk.SeatDir("soldier-1").GitConfig(), "HOME": f.e.getenv("HOME")} {
+		"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": tk.SeatDir("soldier-1").GitConfig(), "GIT_CONFIG_PARAMETERS": "'maintenance.auto=false'", "HOME": f.e.getenv("HOME")} {
 		if x.env[k] != v {
 			t.Errorf("env %s = %q, want %q", k, x.env[k], v)
 		}
@@ -1180,6 +1180,60 @@ func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
 	}
 	if out, _ := exec.Command("git", "config", "-f", tk.SeatDir("soldier-1").GitConfig(), "--get", "core.editor").Output(); len(out) != 0 {
 		t.Errorf("gitconfig carries core.editor %q", out)
+	}
+}
+
+// TestNoMaintenance: in a project whose own config has git run maintenance every time, a seat's
+// commit, a chat agent's and munsu's own calls start none; the Human's commit there does.
+func TestNoMaintenance(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.mustStart("t1")
+	for _, kv := range [][2]string{{"maintenance.auto", "true"}, {"maintenance.autoDetach", "false"}, {"maintenance.geometric-repack.auto", "-1"}, {"gc.auto", "1"}} {
+		git(t, f.primary, "config", kv[0], kv[1])
+	}
+	var seat []string
+	for k, v := range f.execs["soldier-1"].env {
+		seat = append(seat, k+"="+v)
+	}
+	agent := f.e
+	agent.Environ = append(slices.Clone(f.e.Environ), "GIT_CONFIG_PARAMETERS='user.name=kept'")
+	other := filepath.Join(t.TempDir(), "other")
+	git(t, f.primary, "clone", "-q", ".", other)
+	git(t, other, "commit", "-q", "--allow-empty", "-m", "other")
+	commit := []string{"commit", "-q", "--allow-empty", "-m", "x"}
+	for _, tc := range []struct {
+		name, dir string
+		env       []string // nil for munsu's own git
+		args      []string
+		want      bool
+	}{
+		{"the Human's commit", f.primary, f.e.Environ, commit, true},
+		{"a seat's commit", f.e.Home.Trees("t1", "soldier-1"), seat, commit, false},
+		{"a chat agent's commit", f.primary, agent.AgentEnv(), commit, false},
+		{"munsu's commit", f.primary, nil, commit, false},
+		{"munsu's fetch", f.primary, nil, []string{"fetch", "-q", "--no-tags", "--", other, "HEAD"}, false},
+	} {
+		trace := filepath.Join(t.TempDir(), "trace")
+		var err error
+		if tc.env == nil {
+			g := f.e.Git(tc.dir, nil)
+			g.Env = append(g.Env, "GIT_TRACE="+trace)
+			_, err = g.Run(context.Background(), tc.args...)
+		} else {
+			c := exec.Command("git", tc.args...)
+			c.Dir, c.Env = tc.dir, append(slices.Clone(tc.env), "GIT_TRACE="+trace)
+			err = c.Run()
+		}
+		noErr(t, err)
+		b, err := os.ReadFile(trace)
+		noErr(t, err)
+		if got := strings.Contains(string(b), "maintenance run"); got != tc.want {
+			t.Errorf("%s started maintenance: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if got, _ := store.LookupEnv(agent.AgentEnv(), "GIT_CONFIG_PARAMETERS"); got != "'user.name=kept' 'maintenance.auto=false'" {
+		t.Errorf("a chat agent's git settings %s lost one of the Human's or munsu's", got)
 	}
 }
 
