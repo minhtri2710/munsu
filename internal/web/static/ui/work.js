@@ -48,6 +48,11 @@ export const Answer = ({ plan, waiting }) => html`<details class=${"msg you answ
 export function Ask({ d, give, busy }) {
   const [text, set] = useState(d.kind === "editor" ? d.text : ""), answer = (ans) => give(d.id, ans);
   const field = { value: text, "aria-label": d.title || "Answer", onInput: (e) => set(e.target.value) };
+  // pi's question tool sends an option as one string, "name — description"; split only to draw it.
+  const option = (o, i) => {
+    const [name, ...rest] = o.split(" — ");
+    return html`<${Btn} key=${i} kind="sm" aria-label=${o} busy=${busy} onClick=${() => answer({ option: i })}><span>${name}</span>${rest.length > 0 && html`<span class="muted">${rest.join(" — ")}</span>`}<//>`;
+  };
   return html`<div class="card warn-edge" role="group" aria-label=${"The agent asks: " + d.title}>
     <div class="card-head"><${Icon} name="alert" /><b>${d.title || "The agent asks you"}</b></div>
     ${d.kind === "confirm" && d.text && html`<p>${d.text}</p>`}
@@ -55,7 +60,7 @@ export function Ask({ d, give, busy }) {
       ${d.kind === "input" && html`<input type="text" autocomplete="off" placeholder=${d.text} ...${field} />`}
       ${d.kind === "editor" && html`<textarea rows="5" ...${field}></textarea>`}
       <div class="card-actions">
-        ${d.kind === "select" && d.options.map((o, i) => html`<${Btn} key=${i} kind="sm" busy=${busy} onClick=${() => answer({ option: i })}>${o}<//>`)}
+        ${d.kind === "select" && html`<div class="options">${d.options.map(option)}</div>`}
         ${d.kind === "confirm" && html`<${Btn} kind="primary sm" busy=${busy} onClick=${() => answer({ yes: true })}>Yes<//><${Btn} kind="sm" busy=${busy} onClick=${() => answer({ yes: false })}>No<//>`}
         ${(d.kind === "input" || d.kind === "editor") && html`<${Btn} type="submit" kind="primary sm" busy=${busy}>Answer<//>`}
         <${Btn} kind="ghost sm" busy=${busy} onClick=${() => answer({ cancel: true })}>Dismiss<//>

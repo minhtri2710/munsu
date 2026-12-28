@@ -289,6 +289,9 @@ test("the agent's questions are answered in the chat", async ({ page }, info) =>
   await expect(tab(page).getByRole("complementary", { name: "Work of this chat" })).toHaveCount(0);
   await tab(page).getByRole("button", { name: "Show it" }).click();
   await expect(ask.getByRole("button", { name: "Allow" })).toBeFocused();
+  // The options are a list, one under another.
+  const [allow, block] = await Promise.all(["Allow", "Block"].map((name) => ask.getByRole("button", { name }).boundingBox()));
+  expect(block.y).toBeGreaterThanOrEqual(allow.y + allow.height);
   await ask.getByRole("button", { name: "Block" }).click();
   await expect(log(page)).toContainText("answered Block");
   await expect(ask).toHaveCount(0);
@@ -297,6 +300,9 @@ test("the agent's questions are answered in the chat", async ({ page }, info) =>
   await say(page, "ask choice");
   const merge = ask.getByRole("button", { name: /^1\. Merge/ });
   await expect(merge).toBeVisible();
+  // An option's name and its description are drawn apart, and neither is lost.
+  await expect(merge.getByText("1. Merge (Recommended)", { exact: true })).toBeVisible();
+  await expect(merge.getByText(/^bring the finished change into main/)).toBeVisible();
   expect(await ask.evaluate((e) => [...e.querySelectorAll("b, button")].filter((b) => b.getBoundingClientRect().right > e.getBoundingClientRect().right).length)).toBe(0);
   await checkView(page, info, "chat-asks-choice");
   await merge.click();
