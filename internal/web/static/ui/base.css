@@ -186,6 +186,9 @@ dialog.palette .dlg-head { display: none; }
 .card-head time { margin-left: auto; color: var(--text-3); }
 .card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 2px; }
 .card-actions .btn { padding-block: 4px; white-space: normal; overflow-wrap: anywhere; }
+.card-head.asks { flex-wrap: nowrap; align-items: flex-start; }
+.asks b { white-space: pre-line; }
+.asks .i { margin-top: 2px; }
 .card-actions .options { display: grid; gap: 4px; width: 100%; margin-bottom: 4px; }
 .options .btn { display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; gap: 0; padding: 6px 12px; border-radius: 12px; border-color: var(--line); background: var(--field); box-shadow: none; color: var(--strong); font-size: 13px; text-align: start; }
 .options .btn:hover { border-color: var(--line-2); background: var(--sel); filter: none; }

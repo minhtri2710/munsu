@@ -54,7 +54,7 @@ export function Ask({ d, give, busy }) {
     return html`<${Btn} key=${i} kind="sm" aria-label=${o} busy=${busy} onClick=${() => answer({ option: i })}><span>${name}</span>${rest.length > 0 && html`<span class="muted">${rest.join(" — ")}</span>`}<//>`;
   };
   return html`<div class="card warn-edge" role="group" aria-label=${"The agent asks: " + d.title}>
-    <div class="card-head"><${Icon} name="alert" /><b>${d.title || "The agent asks you"}</b></div>
+    <div class="card-head asks"><${Icon} name="alert" /><b>${d.title || "The agent asks you"}</b></div>
     ${d.kind === "confirm" && d.text && html`<p>${d.text}</p>`}
     <form class="form" onSubmit=${(e) => { e.preventDefault(); answer({ value: text }); }}>
       ${d.kind === "input" && html`<input type="text" autocomplete="off" placeholder=${d.text} ...${field} />`}
