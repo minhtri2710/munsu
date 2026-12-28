@@ -17,8 +17,8 @@
 │ review timeout  45m  [default]                                               │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Children ───────────────────────────────────────────────────────────────────╮
-│ layouts    solo, council-review, squad, scout                                │
-│ projects   the parent's                        [default]                     │
-│ max live   4                                   [set]                         │
-│ max depth  1                                   [set]                         │
+│ layouts    solo, isolated, squad, scout                                      │
+│ projects   the parent's                  [default]                           │
+│ max live   4                             [set]                               │
+│ max depth  1                             [set]                               │
 ╰──────────────────────────────────────────────────────────────────────────────╯

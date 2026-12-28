@@ -271,7 +271,6 @@ func TestBuiltins(t *testing.T) {
 		"writer": func(l *Layout) bool {
 			return writer(1)(l) && l.ReviewOnDemand && !l.Starts("reviewer") && l.Starts("soldier")
 		},
-		"council-review": writer(3),
 		"isolated": func(l *Layout) bool {
 			return writer(1)(l) && !l.ReviewOnDemand && l.Roles["soldier"].Worktree == "git-worktree"
 		},
@@ -281,7 +280,6 @@ func TestBuiltins(t *testing.T) {
 		},
 		"council": council(3),
 		"scout":   council(1),
-		"advisor": council(1),
 	} {
 		l, err := Load(name, t.TempDir())
 		noErr(t, err)

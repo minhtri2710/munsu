@@ -356,7 +356,7 @@ func TestInitPrompting(t *testing.T) {
 		asks   bool
 	}{
 		{"tty prompts", true, iotest.OneByteReader(strings.NewReader("demo\n" + settingsIn(layout.Layouts.Builtins(), false, pane.Tmux, worktree.Direct, "solo"))), nil, "solo", true},
-		{"no tty never prompts", false, nil, []string{"--layout", "council-review"}, "council-review", false},
+		{"no tty never prompts", false, nil, []string{"--layout", "isolated"}, "isolated", false},
 		{"--json never prompts", true, nil, []string{"--json"}, config.DefaultLayout, false},
 		{"--json=1 never prompts", true, nil, []string{"--json=1"}, config.DefaultLayout, false},
 		{"--json as a flag's value is no --json", true, nil, []string{"--project", "--json"}, config.DefaultLayout, true},

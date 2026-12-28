@@ -308,7 +308,7 @@ func TestCheck(t *testing.T) {
 		}
 		return map[string]string{"harnesses/fake.yaml": strings.Replace(fake, "isolate: {argv: [--isolate]}\n", "", 1), "verified.yaml": rows,
 			"layouts/mine.yaml": "name: mine\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md, worktree: probe}\n  reviewer: {count: 1, access: read, prompt: reviewer.md}\n",
-			"config.yaml":       "defaults: {roles: {advisor: {harness: pi}}}\nprojects: {app: {path: /src/app, layout: advisor}}\n"}
+			"config.yaml":       "defaults: {roles: {scout: {harness: pi}}}\nprojects: {app: {path: /src/app, layout: scout}}\n"}
 	}
 	// worker is probe with passes for git-worktree and providers, its soldier on git-worktree and a
 	// direct writer worker that lists harness, if any.
@@ -362,10 +362,10 @@ func TestCheck(t *testing.T) {
 			"config.yaml": "projects: {app: {path: /src/app, layout: solo}}\n"}, 0,
 			`"harness fake has no live pass; run munsu harness verify fake --project app"`},
 		{"harness without a live pass, only another layout's role with no harness runs it", map[string]string{"harnesses/fake.yaml": strings.Replace(fake, "isolate: {argv: [--isolate]}\n", "", 1),
-			"config.yaml": "projects: {app: {path: /src/app, layout: advisor}}\n"}, 0, `"harness fake has no live pass; it is unused: no layout's role lists it, and no project's own layout runs it"`},
+			"config.yaml": "projects: {app: {path: /src/app, layout: scout}}\n"}, 0, `"harness fake has no live pass; it is unused: no layout's role lists it, and no project's own layout runs it"`},
 		{"harness without a live pass, another layout lists it", map[string]string{"harnesses/fake.yaml": strings.Replace(fake, "isolate: {argv: [--isolate]}\n", "", 1),
 			"layouts/mine.yaml": "name: mine\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {count: 1, access: read, prompt: reviewer.md}\n",
-			"config.yaml":       "projects: {app: {path: /src/app, layout: advisor}}\n"}, 0, `"harness fake has no live pass; run munsu harness verify fake --layout mine --project app"`},
+			"config.yaml":       "projects: {app: {path: /src/app, layout: scout}}\n"}, 0, `"harness fake has no live pass; run munsu harness verify fake --layout mine --project app"`},
 		{"harness with a pass, a plugin-provider role with none", probe("git-worktree"), 0,
 			`"harness fake has no live pass for probe with spawn fingerprint ` + fp + `; run munsu harness verify fake --layout mine --project app"`},
 		{"harness with a pass, a plugin-provider role with one", probe("git-worktree", "probe"), 0, `"warnings": []`},

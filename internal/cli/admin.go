@@ -160,7 +160,7 @@ munsu layout new mine --from squad`,
 			a.emit(listed(layout.Layouts, names, func(n string) (bool, error) { return checked[n].builtin(), checked[n].err }), func(w io.Writer) { fmt.Fprintln(w, a.layoutTable(names, checked)) })
 			return nil
 		}},
-		yamlFlag(&cobra.Command{Use: "show <name>", Short: "Show a layout", Long: "Show the layout <name>.", Args: args(1, 1), Example: `munsu layout show council-review
+		yamlFlag(&cobra.Command{Use: "show <name>", Short: "Show a layout", Long: "Show the layout <name>.", Args: args(1, 1), Example: `munsu layout show solo
 munsu layout show squad --json`, RunE: func(_ *cobra.Command, as []string) error {
 			l, err := layout.Load(as[0], dir())
 			if errors.Is(err, layout.ErrNoLayout) {
@@ -773,7 +773,7 @@ func (a *app) verifyCmd() *cobra.Command {
 	var headless bool
 	c := &cobra.Command{Use: "verify <name>", Short: "Run an adapter's live pass", Long: "Run the live pass of adapter <name>. A ring " + pane.Tmux + " holds while someone types in the seat's pane is tried again for up to 3m; held past that, the pass fails saying someone was typing. " +
 		"With --headless it passes the headless mode instead, which a role with headless: true needs: each such role runs one turn with no pane, as the watcher runs it; a read role's reply must open with PASS, and a hand-in writer must commit in its own tree and hand that commit in with munsu done. A pass of one mode, or of a reader, never counts for another.",
-		Args: args(1, 1), Example: "munsu harness verify claude --project app\nmunsu harness verify pi --project app --layout council-review\nmunsu harness verify claude --project app --headless\nmunsu harness verify claude --project app --layout solo --profile fast", RunE: func(cmd *cobra.Command, as []string) error {
+		Args: args(1, 1), Example: "munsu harness verify claude --project app\nmunsu harness verify pi --project app --layout squad\nmunsu harness verify claude --project app --headless\nmunsu harness verify claude --project app --layout solo --profile fast", RunE: func(cmd *cobra.Command, as []string) error {
 			if err := a.leadOnly("verify a harness"); err != nil {
 				return err
 			}

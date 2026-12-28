@@ -82,7 +82,7 @@ func TestAdminGolden(t *testing.T) {
 			}
 			if strings.Contains(c.name, "-standing-") {
 				write(t, r.h.Layouts("standing.yaml"), []byte("name: standing\nstanding: true\nroles:\n  captain: {count: 1, access: none, prompt: soldier.md, reports_to: lead, can_start: true, can_manage: [review, restart, stop]}\n"+
-					"children: {layouts: [solo, council-review, squad, scout], max: 4, depth: 1}\n"))
+					"children: {layouts: [solo, isolated, squad, scout], max: 4, depth: 1}\n"))
 			}
 			if strings.Contains(c.name, "-errors-") {
 				write(t, r.h.Layouts("errors.yaml"), []byte("name: errors\nroles:\n  w: {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md, reports_to: x}\n  x: {harness: nosuch, count: 1, access: write, prompt: soldier.md, reports_to: w}\n"))
@@ -93,11 +93,11 @@ func TestAdminGolden(t *testing.T) {
 					write(t, r.h.Layouts(n+".yaml"), []byte("name: "+n+"\nroles:\n  w: {harness: mine, count: 1, access: write, hand_in: true, prompt: "+prompt+"}\n  r: {count: 1, access: read, prompt: reviewer.md}\n"))
 				}
 			}
-			builtin, isBuiltin, err := layout.Source("council-review", t.TempDir())
+			builtin, isBuiltin, err := layout.Source("isolated", t.TempDir())
 			if err != nil || !isBuiltin {
-				t.Fatalf("built-in council-review: %v, built-in %v", err, isBuiltin)
+				t.Fatalf("built-in isolated: %v, built-in %v", err, isBuiltin)
 			}
-			write(t, r.h.Layouts("council-review.yaml"), builtin)
+			write(t, r.h.Layouts("isolated.yaml"), builtin)
 			key := func(h string) string {
 				a, err := harness.Load(h, r.h.Harnesses())
 				noErr(t, err)

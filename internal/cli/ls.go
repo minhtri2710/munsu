@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/schedule"
 	"github.com/minhtri2710/munsu/internal/snapshot"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/ui"
@@ -148,6 +150,22 @@ func (a *app) lsSpend(id, seat string, other bool) error {
 	sp, err := t.Spend()
 	a.emit(sp, func(w io.Writer) { snapshot.RenderSpend(w, id, sp) })
 	return err
+}
+
+// taskOrRecord is task id, live, else its newest stopped record.
+func (a *app) taskOrRecord(id string) (*task.Task, error) {
+	t, err := task.Load(a.e, id)
+	if errors.Is(err, fs.ErrNotExist) || errors.As(err, new(*store.NoTask)) {
+		r, rerr := task.Stopped(a.e, id)
+		switch {
+		case rerr != nil:
+			return nil, rerr
+		case r == nil:
+			return nil, store.Missing(id)
+		}
+		return r.Task, nil
+	}
+	return t, err
 }
 
 // lsCompact is ls --compact of id, which reads no capture or transcript; with since set, only

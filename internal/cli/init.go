@@ -163,7 +163,7 @@ func (a *app) initCmd() *cobra.Command {
 	c := &cobra.Command{Use: "init",
 		Short: "Write config, project, host, provider, layout and plugins; idempotent", Args: args(0, 0), GroupID: "admin",
 		Example: `munsu init
-munsu init --project app --host tmux --worktree git-worktree --layout council-review
+munsu init --project app --host tmux --worktree git-worktree --layout solo
 munsu init --plugin notify`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.leadOnly("run munsu init"); err != nil {

@@ -97,7 +97,7 @@ survives spec edits. `schedule rm` removes both files, not any tasks already sta
 | `~/.munsu/harnesses/<name>.yaml` | User adapter; loaded first. |
 | [`internal/harness/builtin/`](../internal/harness/builtin) | Embedded fallback: `claude`, `codex`, `omp`, `pi`. |
 
-An adapter describes how to find and launch a harness, start or resume a session, set arguments and environment, and detect readiness or attention in its pane. It can describe isolation and approval behavior. Installing munsu does not install these harness programs. Use `munsu harness list`, `munsu harness show <name>`, `munsu harness capabilities [<name>|<id>/<seat>]`, or `munsu harness verify <name> --project <project>` to inspect or check one. The schema is [`harness.Adapter`](../internal/harness/harness.go).
+An adapter describes how to find and launch a harness, start or resume a session, set arguments and environment, and detect readiness or attention in its pane. It can describe isolation and approval behavior. Installing munsu does not install these harness programs. Use `munsu harness list`, `munsu harness show <name>`, `munsu harness capabilities [<name>]`, or `munsu harness verify <name> --project <project>` to inspect or check one. The schema is [`harness.Adapter`](../internal/harness/harness.go).
 
 `session_fork` is the arguments that start conversation `{session}` as a copy of conversation
 `{source}`, in place of `session_new`, for [`munsu fork`](../README.md#fork); only that key takes
@@ -116,7 +116,7 @@ munsu cuts a copy of the session file itself, and `session_rewind` is the launch
 arguments, with `{source}` the cut file. The built-in `claude` and `pi` set it. It is not part of a
 live pass's spawn fingerprint.
 
-`munsu harness capabilities` says, for each adapter in a pane and headless, or for one seat in its own mode, what munsu can do: interactive use, resume, adopt, lineage, fork, rewind, steer, interrupt, permissions, isolation, structured activity, usage and cost, each `supported`, `restricted`, `unsupported` or `unknown` with the reason. It reads the adapter's file and runs no harness, so it does not replace a live pass. A doorbell typed into a pane is not steering, and a restart or a git branch is not a fork or rewind. The source is [`Adapter.Capabilities`](../internal/harness/capability.go).
+`munsu harness capabilities` says, for each adapter in a pane and headless, what munsu can do: interactive use, resume, adopt, lineage, fork, rewind, steer, interrupt, permissions, isolation, structured activity, usage and cost, each `supported`, `restricted`, `unsupported` or `unknown` with the reason. It reads the adapter's file and runs no harness, so it does not replace a live pass. A doorbell typed into a pane is not steering, and a restart or a git branch is not a fork or rewind. The source is [`Adapter.Capabilities`](../internal/harness/capability.go).
 
 The optional `headless` block lets a read role, or an opted-in hand-in writer, run without a pane. `args` replace the session flags, and `format` is one of `claude-stream-json`, `codex-jsonl`, `pi-jsonl` or `acp`. Use `acp` for any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) on stdio. munsu is its read-only client and sends the prompt over the protocol rather than through `prompt_arg` (see [architecture](architecture.md#headless-seats)). For example, `headless: {args: [acp], format: acp}` runs `<command> acp`.
 
@@ -143,7 +143,7 @@ A live pass is per harness, model and effort, so a layout needs its own pass as 
 | Location | Source |
 | --- | --- |
 | `~/.munsu/layouts/<name>.yaml` | User layout; loaded first. |
-| [`internal/layout/builtin/layouts/`](../internal/layout/builtin/layouts) | Embedded fallback: `advisor`, `council`, `council-review`, `isolated`, `scout`, `solo`, `squad`, `writer`. A project and home that set no `layout` get `writer`. |
+| [`internal/layout/builtin/layouts/`](../internal/layout/builtin/layouts) | Embedded fallback: `council`, `isolated`, `scout`, `solo`, `squad`, `writer`. A project and home that set no `layout` get `writer`. |
 | `~/.munsu/prompts/` and [`internal/layout/builtin/prompts/`](../internal/layout/builtin/prompts) | User and embedded role prompts, looked up by file name. |
 
 A layout groups roles with a `count`, `access` (`write`, `read`, or `none`), a prompt, and optional settings such as `reports_to`, `hand_in`, `headless` (a read role, or a hand-in writer in its own `clone` or `git-worktree` tree, run with no pane; see [architecture](architecture.md#headless-seats)), and delegated permissions. It can also set seat limits and watcher timings. `review_on_demand: true`, which needs a `hand_in` role, opens no round on a hand-in: the hand-in is recorded unreviewed until `munsu review` opens a round on it, so a start runs and verifies no read role, and nothing is delivered until a round passes; `writer` sets it. See the [`solo.yaml` example](../internal/layout/builtin/layouts/solo.yaml) and [`layout.Layout`](../internal/layout/layout.go). Use `munsu layout list` and `munsu layout show <name>` to inspect definitions.

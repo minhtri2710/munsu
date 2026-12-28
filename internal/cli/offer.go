@@ -56,7 +56,7 @@ type offerBudgets struct {
 
 func (a *app) offerCmd() *cobra.Command {
 	var project, lay, harn string
-	c := &cobra.Command{Use: "offer", GroupID: "task", Args: args(0, 0),
+	c := &cobra.Command{Use: "offer", Hidden: true, GroupID: "task", Args: args(0, 0),
 		Short: "Say what this home could start now",
 		Long: "Say what this home could start now for a project: whether it is recorded, the watcher, live tasks and load against their limits, budgets, and each adapter's capabilities. " +
 			"It is advisory, reserves nothing and starts nothing; munsu dispatch asks each machine for it.",

@@ -23,7 +23,6 @@
                                         scrollback and screen, or its transcript
     machine <name> -- <cmd> [--flags]   Run a task command on a configured SSH
                                         machine
-    offer [--flags]                     Say what this home could start now
     plan -m GOAL --file PATH [--flags]  Propose steps as a plan to read, approve
                                         and run once
     queue [command] [--flags]           Show tasks waiting to start

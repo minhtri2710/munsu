@@ -10,7 +10,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-// TestHarnessCapabilities: the command shows each adapter's and one seat's capabilities, and runs
+// TestHarnessCapabilities: the command shows each adapter's capabilities, and runs
 // no harness to do so.
 func TestHarnessCapabilities(t *testing.T) {
 	const noHeadless = "name: %s\nversion_cmd: [%s, --version]\ncommand: [%s]\n"
@@ -25,10 +25,6 @@ func TestHarnessCapabilities(t *testing.T) {
 		{"every adapter as text", nil, true, 0, []string{"claude", "headless", "mine", "invalid", "colour"}},
 		{"one adapter", []string{"claude"}, false, 0, []string{`"headless_format": "claude-stream-json"`, `"pane": [`, `"headless": [`, `"name": "fork"`}},
 		{"one adapter as text", []string{"mine"}, true, 0, []string{"resume", "unsupported", "no headless block"}},
-		{"a pane seat", []string{"fix.login/soldier-1"}, false, 0, []string{`"uuid": "u1"`, `"gen": 3`, `"harness": "claude"`, `"mode": "pane"`}},
-		{"a pane seat as text", []string{"fix.login/soldier-1"}, true, 0, []string{"generation 3", "claude", "steer"}},
-		{"a seat never spawned", []string{"fix.login/reviewer-1.r2"}, false, 1, []string{"never spawned", "munsu ls fix.login"}},
-		{"no such task", []string{"nope/soldier-1"}, false, 1, []string{"nope"}},
 		{"no such adapter", []string{"nope"}, false, 1, []string{"unknown harness", "munsu harness list"}},
 		{"a broken adapter", []string{"broken"}, false, 1, []string{"colour is not a key", "munsu check"}},
 	} {
@@ -63,7 +59,7 @@ func TestHarnessCapabilities(t *testing.T) {
 			}
 		})
 	}
-	// A headless seat reads its headless mode, from its stopped record too.
+	// inspect reads a headless seat's capabilities in its headless mode, from its stopped record too.
 	r := newRig(t, false)
 	r.fixture(t)
 	d := taskdir.Dir(r.h.Tasks("fix.login"))
@@ -73,7 +69,7 @@ func TestHarnessCapabilities(t *testing.T) {
 			write(t, r.h.Done(".by-id", "fix.login", "fix.login.1000"), []byte{})
 			noErr(t, os.Rename(r.h.Tasks("fix.login"), r.h.Tasks(".done", "fix.login.1000")))
 		}
-		if code := r.run("harness", "capabilities", "fix.login/reviewer-1.r1"); code != 0 || !strings.Contains(r.out.String(), `"mode": "headless"`) {
+		if code := r.run("inspect", "fix.login/reviewer-1.r1"); code != 0 || !strings.Contains(r.out.String(), `"mode": "headless"`) || !strings.Contains(r.out.String(), `"capabilities": [`) {
 			t.Errorf("stopped %v: exit %d: %s%s", stopped, code, r.out.String(), r.err.String())
 		}
 	}

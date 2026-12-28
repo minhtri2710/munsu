@@ -85,7 +85,7 @@ task's journal and runs no harness.
   `seat.launched` event, from before munsu recorded them or cut off by a crash.
 - `denied` is a count alone: munsu records neither the tool nor what it was asked. Arguments are
   left out too, as are conversation ids except the one a rewind left.
-- `capabilities` is what munsu can do with the seat's harness, as `munsu harness capabilities`
+- `capabilities` is what munsu can do with the seat's harness, as `munsu harness capabilities <name>`
   prints it; `capabilities_unknown` takes its place when the adapter no longer loads.
 - `forked`, for a seat `munsu fork` made, names the source `task`, `uuid`, `seat` and `gen`, the
   commit `tip` its branch started at, and `conversation`: `copied`, `pending` or `dropped`. A launch

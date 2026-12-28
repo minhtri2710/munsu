@@ -4,13 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
-	"github.com/minhtri2710/munsu/internal/store"
-	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 )
@@ -43,10 +40,10 @@ func capsOf(name string, ad *harness.Adapter, err error) harnessCaps {
 }
 
 func (a *app) capabilitiesCmd() *cobra.Command {
-	return &cobra.Command{Use: "capabilities [<name>|<id>/<seat>]", Short: "Show what munsu can do with each adapter, or with one seat's",
-		Long: "Show what munsu can do with each adapter in a pane and headless: with <name> that adapter's, with <id>/<seat> those of the seat's harness in the mode the seat runs in. " +
+	return &cobra.Command{Use: "capabilities [<name>]", Short: "Show what munsu can do with each adapter",
+		Long: "Show what munsu can do with each adapter in a pane and headless: with <name> only that adapter's. " +
 			"Each capability is supported, restricted, unsupported or unknown, with why. It is read from the adapter's file as it is now and runs no harness; munsu harness verify is what proves a mode works.",
-		Args: args(0, 1), Example: "munsu harness capabilities\nmunsu harness capabilities claude\nmunsu harness capabilities fix.login/soldier-1 --json",
+		Args: args(0, 1), Example: "munsu harness capabilities\nmunsu harness capabilities claude",
 		RunE: func(_ *cobra.Command, as []string) error {
 			dir := a.e.Home.Harnesses()
 			if len(as) == 0 {
@@ -60,22 +57,6 @@ func (a *app) capabilitiesCmd() *cobra.Command {
 					out[i] = capsOf(n, ad, err)
 				}
 				a.emit(out, func(w io.Writer) { fmt.Fprintln(w, a.capsTable(out)) })
-				return nil
-			}
-			if id, seat, ok := strings.Cut(as[0], "/"); ok {
-				t, err := a.taskOrRecord(id)
-				if err != nil {
-					return err
-				}
-				sc, err := t.SeatCapabilities(a.e, seat)
-				if err != nil {
-					return err
-				}
-				a.emit(sc, func(w io.Writer) {
-					r := a.r()
-					fmt.Fprintln(w, r.Header("seat "+esc.Strip(id+"/"+seat), esc.Strip(fmt.Sprintf("%s · %s · generation %d", sc.Harness, sc.Mode, sc.Gen))))
-					fmt.Fprintln(w, r.Table(capHeads, capRows(sc.Capabilities)))
-				})
 				return nil
 			}
 			ad, err := harness.Load(as[0], dir)
@@ -100,22 +81,6 @@ func (a *app) capabilitiesCmd() *cobra.Command {
 			})
 			return nil
 		}}
-}
-
-// taskOrRecord is task id, live, else its newest stopped record.
-func (a *app) taskOrRecord(id string) (*task.Task, error) {
-	t, err := task.Load(a.e, id)
-	if errors.Is(err, fs.ErrNotExist) || errors.As(err, new(*store.NoTask)) {
-		r, rerr := task.Stopped(a.e, id)
-		switch {
-		case rerr != nil:
-			return nil, rerr
-		case r == nil:
-			return nil, store.Missing(id)
-		}
-		return r.Task, nil
-	}
-	return t, err
 }
 
 func installedBadge(hc harnessCaps) string {

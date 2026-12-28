@@ -94,7 +94,7 @@
         "source": "default"
       },
       "layout": {
-        "value": "council-review",
+        "value": "isolated",
         "source": "set"
       },
       "base": "dev",

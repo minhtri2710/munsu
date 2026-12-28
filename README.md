@@ -128,7 +128,7 @@ If the watcher stops, `send` and `done` still queue, and what they queue waits f
 
 | Group | Commands |
 | --- | --- |
-| Tasks | `start`, `fork`, `spawn` (add a seat), `ls`, `search`, `queue`, `formula`, `machine`, `dispatch`, `offer`, `dashboard`, `stop` |
+| Tasks | `start`, `fork`, `spawn` (add a seat), `ls`, `search`, `queue`, `formula`, `machine`, `dispatch`, `dashboard`, `stop` |
 | Seats | `attach`, `view`, `inspect`, `discover`, `observe`, `adopt`, `send`, `inbox`, `exchange`, `hold`, `release`, `restart`, `rewind`, `status` |
 | Review | `done`, `review`, `evidence`, `dismiss`, `delivery` |
 | Admin | `init`, `config`, `layout`, `harness`, `plugin`, `schedule`, `service`, `watch`, `serve`, `device`, `mcp`, `check`, `doctor`, `gc`, `skill`, `completion` |
@@ -245,10 +245,8 @@ A layout names a task's roles, how many seats each has, and whether they write, 
 | `writer` | The default: one writing soldier who hands in; no reviewer runs until `munsu review` opens a round on the hand-in, which stays unreviewed, not PASS, and is never delivered until a round passes it. |
 | `solo` | One writing soldier who hands in, one reviewer per round, opened by each hand-in. |
 | `isolated` | As `solo`, with the soldier in a git worktree of its own whatever the project's `worktree` is, so it fits a step of a plan in any project. |
-| `council-review` | One writing soldier, three reviewers per round. |
 | `squad` | A sergeant who hands in, a soldier (more with `munsu spawn`), three reviewers. |
 | `council` | Three read-only advisors answer the brief; no hand-in. |
-| `advisor` | One read-only advisor; no hand-in. |
 | `scout` | One read-only scout; no hand-in. |
 
 Pick one with `munsu start --layout`, a project's `layout`, or the home default, in that order; with none set, `writer`.

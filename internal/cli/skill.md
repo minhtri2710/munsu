@@ -83,10 +83,10 @@ To add a harness munsu does not ship, write `~/.munsu/harnesses/<name>.yaml` in 
 Before a first start, run it with `--dry-run`: it prints the seats, their harness and the limits, or the refusal, and starts nothing.
 
 **Pick the layout** (`munsu layout list`, `munsu layout show <name>`):
-- `writer`, the default: one writer, reviewed only when you run `munsu review <id>`. `solo`: a reviewer per hand-in. `council-review`: three. `isolated`: `solo` in a git worktree of its own.
+- `writer`, the default: one writer, reviewed only when you run `munsu review <id>`. `solo`: a reviewer per hand-in. `isolated`: `solo` in a git worktree of its own.
 - `squad`: a sergeant hands in and soldiers do parts. As shipped they reach only you; `reports_to: sergeant` on `soldier` in a copy lets each talk with the sergeant, and no longer with you.
-- `council`, `advisor`, `scout`: read-only seats that answer and hand in nothing.
-- Your own: `munsu layout new <name> --from <layout>`, then `munsu layout edit <name>`. For a council, copy one of the three. A role's `prompt:` names a file in `~/.munsu/layouts/` or a built-in prompt.
+- `council`, `scout`: read-only seats that answer and hand in nothing.
+- Your own: `munsu layout new <name> --from <layout>`, then `munsu layout edit <name>`. For a council, copy one of those two. A role's `prompt:` names a file in `~/.munsu/layouts/` or a built-in prompt.
 
 **Pick the harness.** A role that sets none runs yours, or the one `--harness` names; from a plain shell, pass it. To pin a role, set `harness:` in a copy of the layout or for the role in `config.yaml`: a name, or a list its seats take in turn, which is also what `munsu restart --harness` picks from.
 

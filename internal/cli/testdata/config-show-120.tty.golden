@@ -10,12 +10,12 @@
 │                                                         │ │ prompt rules.md  soldier              [set]              │
 ╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 ╭─ project app  ~/src/app ────────────────────────────────╮ ╭─ project scratch  …zw2z2g_z0dr0000gp/T/tmp.RgCs6zv0bd ───╮
-│ host      tmux    [default]                             │ │ host          tmux            [default]                  │
-│ worktree  direct  [default]                             │ │ worktree      direct          [default]                  │
-│ layout    solo    [default]                             │ │ layout        council-review  [set]                      │
-│ plugins   · none                                        │ │ base          dev             [set]                      │
-│                                                         │ │ role soldier  model opus      [set]                      │
-│                                                         │ │ cache env     GOCACHE         [set]                      │
+│ host      tmux    [default]                             │ │ host          tmux        [default]                      │
+│ worktree  direct  [default]                             │ │ worktree      direct      [default]                      │
+│ layout    solo    [default]                             │ │ layout        isolated    [set]                          │
+│ plugins   · none                                        │ │ base          dev         [set]                          │
+│                                                         │ │ role soldier  model opus  [set]                          │
+│                                                         │ │ cache env     GOCACHE     [set]                          │
 │                                                         │ │ plugins       · none                                     │
 ╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 ╭─ Next steps ─────────────────────────────────────────────────────────────────────────────────────────────────────────╮

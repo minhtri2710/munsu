@@ -98,7 +98,7 @@ munsu start fix.login -m "fix the login redirect"
 # queue a task behind a prerequisite
 munsu start test.login --project app -m "test the login fix" --after fix.login
 # start from a brief file with another layout
-munsu start fix.login --project app --brief brief.md --layout council-review
+munsu start fix.login --project app --brief brief.md --layout squad
 # run the roles that set no harness on pi
 munsu start fix.login --project app -m "fix it" --harness pi
 # validate only

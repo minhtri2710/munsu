@@ -345,10 +345,11 @@ func inspect(e Env, id, name, uuid string) (Inspection, error) {
 	for _, r := range st.Seat.Rewinds {
 		in.Rewinds = append(in.Rewinds, Rewound{From: r.From, Point: r.Point, At: r.At, Conversation: r.Conversation})
 	}
-	if sc, err := t.SeatCapabilities(e, name); err != nil {
+	headless := t.Headless(name)
+	if a, err := harness.Load(st.Seat.Harness, e.Home.Harnesses()); err != nil || headless && !a.SupportsHeadless() {
 		in.CapabilitiesUnknown = "the adapter of harness " + st.Seat.Harness + " does not load; see why with munsu check"
 	} else {
-		in.Capabilities = sc.Capabilities
+		in.Capabilities = a.Capabilities(headless)
 	}
 	return in, nil
 }

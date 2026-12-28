@@ -1,5 +1,0 @@
-name: advisor
-roles:
-  advisor: {count: 1, access: read, prompt: advisor.md}
-council: true
-limits: {max_seats: 1}
