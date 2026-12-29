@@ -398,6 +398,8 @@ test("the agent draws a diagram, and changes it when asked", async ({ page }, in
   await checkView(page, info, "canvas-diagram-changed");
   await canvas(page).getByRole("button", { name: "Mention it in the chat" }).click();
   await expect(tab(page).locator(".composer textarea")).toHaveValue("Diagram login-flow (munsu diagram login-flow): ");
+  // The caret goes to the end a frame later, which must not fall into the middle of a fill.
+  await expect(tab(page).locator(".composer textarea")).toBeFocused();
   // A drawing munsu refuses leaves the one there is.
   await draw("login-flow", [form], [["form", "nowhere"]]);
   await expect(log(page)).toContainText("leads to no box", { timeout: 15_000 });
