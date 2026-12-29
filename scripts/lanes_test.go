@@ -153,7 +153,8 @@ func laneRepo(t *testing.T, env []string) (repo, sha string) {
 }
 
 // stubGo stands for go, and its log line for each go test shows the env the body gave it. go env
-// prints a name, go build and vet exit STUB_BUILD, go test -json (lane 2) exits STUB_MAC, the e2e
+// prints a name, go build and vet exit STUB_BUILD, go test -json (lane 2) exits STUB_MAC, the
+// latency run passes its test and exits STUB_LATENCY (none: passes no test and exits 0), the e2e
 // suite's sweep (-run ^$) is only logged, the rex selection passes TestRexLive and exits STUB_REX
 // (none: passes no test and exits 0), and an e2e selection exits STUB_TMUX, STUB_HERDR or
 // STUB_GATE by its E2E_HOSTS. STUB_ROOT makes the tmux selection leave an e2e root with an owner
@@ -171,6 +172,7 @@ build|vet) exit ${STUB_BUILD:-0};;
 esac
 echo "go $* HOME=${HOME##*/.cache/} TMUX=${TMUX-unset} HERDR_ENV=${HERDR_ENV-unset} NO_COLOR=${NO_COLOR-unset} HERDR_CONFIG_PATH=${HERDR_CONFIG_PATH-unset} REX_BLOCK=${REX_BLOCK-unset} E2E_HOSTS=${E2E_HOSTS-unset}" >> "$STUB_LOG"
 case " $* " in
+*" -run ^TestHeadlessBurstAckToActLatency$ "*) [ "${STUB_LATENCY-}" = none ] && exit 0; echo '{"Action":"pass","Test":"TestHeadlessBurstAckToActLatency"}'; exit ${STUB_LATENCY:-0};;
 *' -json '*) exit ${STUB_MAC:-0};;
 *" -run ^$ "*) [ "${STUB_ROOT-}" != other ] && rm -rf $(sed -n 's/^root //p' "$STUB_LOG"); [ "${STUB_ROOT-}" = fail ] && exit 7; exit 0;;
 *" -run ^(TestRexLive)$ "*) [ "${STUB_REX-}" = none ] && exit 0; echo '--- PASS: TestRexLive (0.00s)'; exit ${STUB_REX:-0};;
@@ -228,7 +230,7 @@ func TestDarwin(t *testing.T) {
 	ut := strings.TrimSpace(string(o))
 	golden, err := filepath.Abs(filepath.Join("testdata", "e2e-owner.yaml"))
 	noErr(t, err)
-	green := []string{"LANE1 EXIT=0", "LANE2 EXIT=0", "TMUX EXIT=0", "HERDR EXIT=0", "GATE EXIT=0", "REX EXIT=0", "DARWIN EXIT=0"}
+	green := []string{"LANE1 EXIT=0", "LATENCY EXIT=0", "LANE2 EXIT=0", "TMUX EXIT=0", "HERDR EXIT=0", "GATE EXIT=0", "REX EXIT=0", "DARWIN EXIT=0"}
 	for _, r := range []struct {
 		name, args, stub, kind string
 		want                   int
@@ -236,18 +238,18 @@ func TestDarwin(t *testing.T) {
 		absent                 string
 	}{
 		{"all lanes pass", "@ all t", "", "", 0, green, "TMUX=1"},
-		{"mac only", "@ mac t", "", "", 0, append([]string{"staticcheck GOOS=host ./...", "staticcheck GOOS=linux ./..."}, green[:2]...), "TMUX EXIT"},
-		{"e2e only", "@ e2e t", "", "", 0, green[2:], "LANE1"},
+		{"mac only", "@ mac t", "", "", 0, append([]string{"staticcheck GOOS=host ./...", "staticcheck GOOS=linux ./...", "-skip ^TestHeadlessBurstAckToActLatency$ example.com/p", "-run ^TestHeadlessBurstAckToActLatency$ ./internal/watch"}, green[:3]...), "TMUX EXIT"},
+		{"e2e only", "@ e2e t", "", "", 0, green[3:], "LANE1"},
 		{"e2e with tmux and herdr missing", "@ e2e t", "", "bare tmux herdr", 2, []string{"missing on PATH: tmux herdr"}, "DARWIN EXIT"},
 		{"mac only with tmux missing", "@ mac t", "", "bare tmux", 2, []string{"missing on PATH: tmux"}, "DARWIN EXIT"},
 		{"mac only with shellcheck and staticcheck missing", "@ mac t", "", "bare shellcheck staticcheck", 2, []string{"missing on PATH: shellcheck staticcheck"}, "DARWIN EXIT"},
-		{"e2e only with shellcheck and staticcheck missing", "@ e2e t", "", "bare shellcheck staticcheck", 0, green[2:], "missing on PATH"},
+		{"e2e only with shellcheck and staticcheck missing", "@ e2e t", "", "bare shellcheck staticcheck", 0, green[3:], "missing on PATH"},
 		{"mac only with another shellcheck version", "@ mac t", "STUB_SCV=0.11.0", "", 2, []string{"shellcheck 0.11.0", "want 0.12.0"}, "DARWIN EXIT"},
-		{"e2e only with another shellcheck version", "@ e2e t", "STUB_SCV=0.11.0", "", 0, green[2:], "want 0.12.0"},
+		{"e2e only with another shellcheck version", "@ e2e t", "STUB_SCV=0.11.0", "", 0, green[3:], "want 0.12.0"},
 		{"mac only with another staticcheck version", "@ mac t", "STUB_STV=2026.1 (0.7.0)", "", 2, []string{"staticcheck 2026.1 (0.7.0)", "want 2026.2.2 (0.8.2)"}, "DARWIN EXIT"},
-		{"e2e only with another staticcheck version", "@ e2e t", "STUB_STV=2026.1 (0.7.0)", "", 0, green[2:], "want 2026.2.2"},
-		{"mac only with herdr and rex missing", "@ mac t", "", "bare herdr rex", 0, green[:2], "Rex.app"},
-		{"rex only in Rex.app", "@ e2e t", "", "bare rex", 0, append([]string{"using /Applications/Rex.app/"}, green[2:]...), "missing on PATH"},
+		{"e2e only with another staticcheck version", "@ e2e t", "STUB_STV=2026.1 (0.7.0)", "", 0, green[3:], "want 2026.2.2"},
+		{"mac only with herdr and rex missing", "@ mac t", "", "bare herdr rex", 0, green[:3], "Rex.app"},
+		{"rex only in Rex.app", "@ e2e t", "", "bare rex", 0, append([]string{"using /Applications/Rex.app/"}, green[3:]...), "missing on PATH"},
 		{"part the script lacks", "@ rex t", "", "", 2, []string{"usage"}, "DARWIN EXIT"},
 		{"tag with / is refused", "@ all ../x", "", "", 2, []string{"tag:"}, "DARWIN EXIT"},
 		{"tag of letters and digits", "@ all d22", "", "", 0, green, ""},
@@ -256,6 +258,8 @@ func TestDarwin(t *testing.T) {
 		{"shellcheck fails lane 1", "@ mac t", "STUB_SC=1", "", 1, []string{"LANE1 EXIT=1", "DARWIN EXIT=1"}, "LANE1 EXIT=0"},
 		{"staticcheck fails lane 1", "@ mac t", "STUB_ST=1", "", 1, []string{"LANE1 EXIT=1", "DARWIN EXIT=1"}, "LANE1 EXIT=0"},
 		{"lane 2 fails", "@ all t", "STUB_MAC=1", "", 1, []string{"LANE2 EXIT=1", "GATE EXIT=0"}, ""},
+		{"latency fails", "@ mac t", "STUB_LATENCY=1", "", 1, []string{"LATENCY EXIT=1", "LANE2 EXIT=0", "DARWIN EXIT=1"}, ""},
+		{"latency run that passes no test", "@ mac t", "STUB_LATENCY=none", "", 1, []string{"LATENCY EXIT=3", "LANE2 EXIT=0", "DARWIN EXIT=1"}, "LATENCY EXIT=0"},
 		{"tmux fails", "@ all t", "STUB_TMUX=1", "", 1, []string{"TMUX EXIT=1", "HERDR EXIT=0"}, ""},
 		{"herdr fails", "@ all t", "STUB_HERDR=1", "", 1, []string{"HERDR EXIT=1", "GATE EXIT=0"}, ""},
 		{"gate fails", "@ all t", "STUB_GATE=1", "", 1, []string{"GATE EXIT=1", "REX EXIT=0", "DARWIN EXIT=1"}, ""},

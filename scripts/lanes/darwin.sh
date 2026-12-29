@@ -1,8 +1,8 @@
 #!/bin/sh
-# darwin.sh <sha> [mac|e2e|all] [tag]: the darwin lanes (mac lane 1+2, e2e tmux/herdr/gate/rex) for
-# one SHA of the repo this script lives in, run on this host from a git archive of the SHA. Logs land in
-# ~/.cache/munsu-lanes/reports/darwin/<sha7>-<tag>/ with LANE1/LANE2/TMUX/HERDR/GATE/REX EXIT lines;
-# the last line of runner.log is DARWIN EXIT=<rc>.
+# darwin.sh <sha> [mac|e2e|all] [tag]: the darwin lanes (mac lane 1+2 and latency, e2e
+# tmux/herdr/gate/rex) for one SHA of the repo this script lives in, run on this host from a git
+# archive of the SHA. Logs land in ~/.cache/munsu-lanes/reports/darwin/<sha7>-<tag>/ with
+# LANE1/LATENCY/LANE2/TMUX/HERDR/GATE/REX EXIT lines; the last line of runner.log is DARWIN EXIT=<rc>.
 # One run at a time: the lock ~/.cache/munsu-lanes/locks/munsu-darwin names its holder by pid and ps lstart,
 # and a run reclaims it from a holder that is gone.
 # The run dir ~/.cache/munsu-lanes/<sha7>-<pid> holds the source, HOME, TMUX_TMPDIR, GOCACHE (its own,
@@ -160,7 +160,7 @@ while :; do
   [ $n -eq 0 ] && say "lock held by '$(tr '\t' ' ' < "$LK/holder")'; waiting"
   n=$((n+1)); [ $n -gt 120 ] && { say "ABORT: lock still held after 60m"; quit 3; }; nap
 done
-(cd "$O" && rm -f runner.log body.log mac.txt mac.json mac.slow lane2.rc sha.txt e2e.txt tmux.log herdr.log gate-tests.log rex.log teardown.log)
+(cd "$O" && rm -f runner.log body.log mac.txt mac.json mac.slow latency.json lane2.rc sha.txt e2e.txt tmux.log herdr.log gate-tests.log rex.log teardown.log)
 RL=$O/runner.log
 say "sha $SHA part $PART, run dir $R, TMPDIR $T"
 say "load: $(uptime)"
@@ -186,7 +186,7 @@ if [ -f "$O/lane2.rc" ]; then
   "$H/json-text.sh" "$O/mac.json" >> "$O/mac.txt"; echo "LANE2 EXIT=$(cat "$O/lane2.rc")" >> "$O/mac.txt"; rm -f "$O/lane2.rc"
   "$H/json-slow.sh" "$O/mac.json" > "$O/mac.slow"
 fi
-[ -f "$O/mac.txt" ] && { say "mac $O/mac.txt"; grep -E '^LANE[12] EXIT' "$O/mac.txt" | tee -a "$O/runner.log"; }
+[ -f "$O/mac.txt" ] && { say "mac $O/mac.txt"; grep -E '^(LANE[12]|LATENCY) EXIT' "$O/mac.txt" | tee -a "$O/runner.log"; }
 [ -f "$O/e2e.txt" ] && tee -a "$O/runner.log" < "$O/e2e.txt"
 summaries "$O" | tee -a "$O/runner.log"
 down
