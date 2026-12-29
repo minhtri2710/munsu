@@ -223,6 +223,8 @@ func TestChats(t *testing.T) {
 func (r *chatRig) repository() {
 	r.Helper()
 	git(r.T, r.repo, "init", "-q", "-b", "main")
+	git(r.T, r.repo, "config", "user.name", "h")
+	git(r.T, r.repo, "config", "user.email", "h@x")
 	noErr(r, os.WriteFile(filepath.Join(r.repo, "a"), []byte("a\n"), 0o600))
 	git(r.T, r.repo, "add", ".")
 	git(r.T, r.repo, "commit", "-q", "-m", "init")
