@@ -68,13 +68,6 @@ func newWaker(ctx context.Context, h store.Home) *waker {
 	return w
 }
 
-func ensureWakeFile(path string) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
-	if err == nil {
-		_ = f.Close()
-	}
-}
-
 func (w *waker) attach() {
 	if w.fd >= 0 {
 		_ = syscall.Close(w.fd)
@@ -223,17 +216,4 @@ func (w *waker) close() {
 	_ = syscall.Close(w.pipeR)
 	_ = syscall.Close(w.pipeW)
 	_ = syscall.Close(w.kq)
-}
-
-func sleepCtx(ctx context.Context, d time.Duration) bool {
-	if d <= 0 {
-		return false
-	}
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-	case <-t.C:
-	}
-	return false
 }

@@ -842,7 +842,7 @@ func TestHeadlessConcurrentStartOffMu(t *testing.T) {
 // ~500ms with the real kqueue waker loop.
 func TestHeadlessBurstAckToActLatency(t *testing.T) {
 	if runtime.GOOS != "darwin" {
-		t.Skip("kqueue vnode waker is darwin-only")
+		t.Skip("its bounds were measured on darwin only")
 	}
 	f := newFixture(t)
 	v, err := os.ReadFile(f.e.Home.Verified())

@@ -73,7 +73,7 @@ func (h Home) DevicesLock() string        { return h.join("devices.lock") }
 // TLS is serve's certificate dir, or a file in it: cert.pem and key.pem.
 func (h Home) TLS(elem ...string) string { return h.join(append([]string{"tls"}, elem...)...) }
 
-// WakeWatch nudges any kqueue EVFILT_VNODE watcher on h.WatchWake(). It is best-effort and
+// WakeWatch touches h.WatchWake(), which ends the watcher's wait at once. It is best-effort and
 // non-fatal: missing home dirs or transient errors are ignored.
 func WakeWatch(h Home) {
 	f, err := os.OpenFile(h.WatchWake(), os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)

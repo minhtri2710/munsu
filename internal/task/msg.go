@@ -780,7 +780,7 @@ func waitInbox(e Env, id, uuid string, all, peek bool, timeout, poll time.Durati
 		}
 		uuid = boxes[0].uuid
 		// Register directory watches BEFORE reading boxes so any message written or task
-		// moved after the read is queued in kqueue and wakes us immediately.
+		// moved after the read is queued and wakes us immediately.
 		dirs := make([]string, 0, len(boxes)+1)
 		for _, b := range boxes {
 			dirs = append(dirs, b.in)
