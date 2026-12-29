@@ -35,6 +35,10 @@ const (
 	// wakeWait bounds the agent's answer to a wake, its start included.
 	wakeWait = 2 * time.Minute
 	hangup   = 10 * time.Second
+	// settle is how long an agent taken back may need to take up a wake it read already.
+	settle = 10 * time.Second
+	// maxKept bounds a kept.json, which holds the input of each tool call that runs.
+	maxKept  = 64 << 20
 	maxTitle = 80
 	// maxWaiting bounds the text of the messages that wait for a turn, which chat.yaml keeps.
 	maxWaiting = 1 << 20
@@ -46,15 +50,16 @@ const (
 // State is what the process of a chat does now. The text in it is the agent's: neither stripped
 // nor redacted.
 type State struct {
-	// On is a process that runs, and Busy a turn it is in.
-	On, Busy bool
+	// On is a process that runs, and Busy a turn it is in. Its files tell both, and the Dialogs.
+	On   bool `json:"-"`
+	Busy bool `json:"-"`
 	// Model is what defaults.chat_model named when the process started, "" for its harness's choice.
 	Model string
 	// Text is the reply being written since the last whole one, Tools the calls that run.
 	Text     string
 	Thinking bool
 	Tools    []Tool
-	Dialogs  []harness.Dialog
+	Dialogs  []harness.Dialog `json:"-"`
 	Steer    []string
 	Queued   []string
 	// Doing is what holds the turn up, a retry or a compaction, and Notes what the agent or munsu
@@ -64,7 +69,7 @@ type State struct {
 	Untrusted string
 	// Err is why the agent could not start, why it last ended by itself, or why, with no turn going, it
 	// took no message. A turn clears it.
-	Err error
+	Err error `json:"-"`
 }
 
 type Tool struct {
@@ -83,6 +88,8 @@ type Manager struct {
 	load func() (task.Env, error)
 	log  *log.Logger
 	poke chan struct{}
+	// guard bounds an agent no serve drives; tests shorten it.
+	guard harness.LiveGuard
 
 	mu     sync.Mutex
 	owner  bool
@@ -108,6 +115,17 @@ type agent struct {
 	wake *task.ChatMail
 	took bool
 	held string
+	// asked is when the last message went out that no turn was seen to start from yet.
+	asked time.Time
+}
+
+// kept is a chat's kept.json: what serve made of the agent's output up to Mark, for the serve that
+// takes the agent back. Wake names the mail of agent.wake.
+type kept struct {
+	Mark  harness.LiveMark
+	State State
+	Wake  []string
+	Took  bool
 }
 
 // run is one process. gone is set at its LiveExit.
@@ -122,8 +140,8 @@ func New(h store.Home, load func() (task.Env, error), l *log.Logger) *Manager {
 
 func refuse(why, step string) error { return &refusal.Refusal{Why: why, Step: step} }
 
-// Run owns the chats until ctx ends, then ends every agent and returns once none is left. While
-// another serve of the home owns them it waits for that one's end.
+// Run owns the chats until ctx ends, then leaves each agent in a turn to the next serve, ends the
+// others and returns. While another serve of the home owns them it waits for that one's end.
 func (m *Manager) Run(ctx context.Context) {
 	tick := time.NewTicker(poll)
 	defer tick.Stop()
@@ -153,8 +171,8 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 }
 
-// own takes chats.lock and settles what a serve that was killed left: its agents still running,
-// proven to be the ones it started, are ended, and their turns were cut.
+// own takes chats.lock and what the serve before left: its agents still running, proven to be the
+// ones it started, go on here. One that cannot is ended, and its turn was cut.
 func (m *Manager) own() (*os.File, error) {
 	f, err := store.LockFile(syscall.LOCK_EX|syscall.LOCK_NB, func() (*os.File, error) {
 		return os.OpenFile(m.home.ChatsLock(), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
@@ -165,12 +183,30 @@ func (m *Manager) own() (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	e, err := m.load()
+	if err != nil {
+		// No agent can be taken back without it, and none is ended for a mistake in a file.
+		store.Unflock(f)
+		return nil, fmt.Errorf("they wait for a config.yaml that loads: %w", err)
+	}
 	cs, err := task.Chats(m.home)
 	if err != nil {
 		m.log.Printf("chats: %v", err)
 	}
+	mails, err := task.ChatMails(e)
+	if err != nil {
+		m.log.Printf("chats: mail: %v", err)
+	}
 	for _, c := range cs {
-		if err := m.settle(c); err != nil {
+		a, err := m.adopt(e, c, mails[c.ID])
+		if err != nil {
+			m.log.Printf("chat %s: its agent cannot be taken back: %v", c.ID, err)
+		}
+		if a != nil {
+			m.mu.Lock()
+			m.agents[c.ID] = a
+			m.mu.Unlock()
+		} else if err := m.settle(c); err != nil {
 			m.log.Printf("chat %s: %v", c.ID, err)
 		}
 	}
@@ -178,6 +214,77 @@ func (m *Manager) own() (*os.File, error) {
 	m.owner = true
 	m.mu.Unlock()
 	return f, nil
+}
+
+// adopt takes back the agent the serve before left to c, nil when it left none. One that ended
+// meanwhile told in its files how. mail is what c's agent is to be woken for now.
+func (m *Manager) adopt(e task.Env, c task.Chat, mail *task.ChatMail) (*agent, error) {
+	id, err := m.ident(c.ID)
+	if err != nil || id == nil {
+		return nil, err
+	}
+	b, err := store.ReadNoFollow(task.ChatKept(m.home, c.ID), maxKept)
+	if err != nil {
+		return nil, err
+	}
+	var k kept
+	if err := json.Unmarshal(b, &k); err != nil {
+		return nil, fmt.Errorf("%s: %w", task.ChatKept(m.home, c.ID), err)
+	}
+	a := newAgent(c.ID)
+	a.st = k.State
+	a.st.On, a.st.Busy, a.st.Dialogs = true, k.Mark.Busy, k.Mark.Dialogs
+	if t := k.Mark.Answering; t != "" {
+		a.st.Notes = append(a.st.Notes, Note{Text: "munsu serve ended as your answer to \u201c" + t + "\u201d went out, so the agent may not have it, and munsu does not send it again; if the agent still waits for it, stop the turn"})
+	}
+	a.wake, a.took = mail.Only(k.Wake), k.Took
+	r := &run{}
+	s, err := harness.AdoptLive(m.liveRun(a, r, e, c), *id, k.Mark)
+	if err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	r.s = s
+	if !r.gone {
+		a.run = r
+	}
+	wake := a.wake
+	unsure := wake != nil && !a.took
+	a.mu.Unlock()
+	if on, err := proc.Probe(id.PID); errors.Is(err, proc.ErrNoProcess) || err == nil && !on.SameStart(*id) {
+		<-s.Done()
+		// A new serve wakes for what the one before could not.
+		a.mu.Lock()
+		a.held = ""
+		a.mu.Unlock()
+	} else if unsure {
+		go m.settleWake(a, s, wake)
+	}
+	return a, nil
+}
+
+// settleWake drops the wake of an agent taken back that never got it, so that the next pass wakes it:
+// the serve before may have died between its record of the wake and the wake. The agent answers s
+// only once it read all that came before.
+func (m *Manager) settleWake(a *agent, s *harness.LiveSession, wake *task.ChatMail) {
+	ctx, cancel := context.WithTimeout(context.Background(), wakeWait)
+	defer cancel()
+	if _, err := s.Model(ctx); err != nil {
+		return
+	}
+	// In a turn it may wait in the agent's queue, which the same turn takes up.
+	for busy := true; busy; {
+		select {
+		case <-s.Done():
+			return
+		case <-time.After(settle):
+		}
+		a.mu.Lock()
+		if busy = a.st.Busy; !busy && a.wake == wake && !a.took {
+			a.wake = nil
+		}
+		a.mu.Unlock()
+	}
 }
 
 func (m *Manager) settle(c task.Chat) error {
@@ -194,23 +301,41 @@ func (m *Manager) settle(c task.Chat) error {
 	})
 }
 
-// endLeft ends the process that chat id's ident names, and drops that record once the process is
-// proven gone.
-func (m *Manager) endLeft(id string) error {
-	p := task.ChatIdent(m.home, id)
+// ident is the process chat id's record names, nil for none.
+func (m *Manager) ident(id string) (*proc.Ident, error) {
 	var was proc.Ident
-	if err := store.ReadYAML(p, 64<<10, &was); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
+	err := store.ReadYAML(task.ChatIdent(m.home, id), 64<<10, &was)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
 	}
-	if err := harness.EndLive(was, hangup); err != nil {
-		return fmt.Errorf("the agent an earlier munsu serve left running: %w", err)
-	}
-	return os.Remove(p)
+	return &was, err
 }
 
-// end ends every agent at once and lets none start again.
+// endLeft ends the process that chat id's ident names, and drops its files once the process is
+// proven gone.
+func (m *Manager) endLeft(id string) error {
+	was, err := m.ident(id)
+	if err != nil {
+		return err
+	}
+	if was != nil {
+		if err := harness.EndLive(*was, hangup); err != nil {
+			return fmt.Errorf("the agent an earlier munsu serve left running: %w", err)
+		}
+	}
+	return m.drop(id)
+}
+
+// drop removes the files of chat id's process, which is gone.
+func (m *Manager) drop(id string) error {
+	err := os.Remove(task.ChatIdent(m.home, id))
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	return cmp.Or(err, os.RemoveAll(task.ChatRun(m.home, id)))
+}
+
+// end lets no agent start again, leaves each that has work to the next serve and ends the others.
 func (m *Manager) end() {
 	m.mu.Lock()
 	m.owner = false
@@ -219,7 +344,20 @@ func (m *Manager) end() {
 	m.mu.Unlock()
 	var wg sync.WaitGroup
 	for _, a := range as {
-		wg.Go(func() { a.op.Lock(); defer a.op.Unlock(); a.end() })
+		wg.Go(func() {
+			a.op.Lock()
+			defer a.op.Unlock()
+			a.mu.Lock()
+			r := a.run
+			works := a.st.Busy || a.wake != nil || len(a.st.Dialogs) > 0 || time.Since(a.asked) < wakeWait
+			a.mu.Unlock()
+			if r != nil && works {
+				r.s.Leave()
+				m.log.Printf("chat %s: its agent, pid %d, goes on with its turn; the next munsu serve takes it back", a.id, r.s.Ident().PID)
+				return
+			}
+			a.end()
+		})
 	}
 	wg.Wait()
 }
@@ -242,10 +380,14 @@ func (m *Manager) agent(id string) (*agent, error) {
 	}
 	a := m.agents[id]
 	if a == nil {
-		a = &agent{id: id, changed: make(chan struct{}), used: time.Now()}
+		a = newAgent(id)
 		m.agents[id] = a
 	}
 	return a, nil
+}
+
+func newAgent(id string) *agent {
+	return &agent{id: id, changed: make(chan struct{}), used: time.Now()}
 }
 
 func (m *Manager) update(id string, f func(*task.Chat)) error {
@@ -312,6 +454,8 @@ func (m *Manager) wake(a *agent, mail *task.ChatMail) {
 	defer cancel()
 	s, err := m.start(ctx, a)
 	if err == nil {
+		// Kept before it goes out, so that no later serve gives it twice.
+		s.Keep()
 		err = a.give(ctx, s, task.ChatWake, false)
 	}
 	if err == nil {
@@ -424,10 +568,16 @@ func (m *Manager) renew(a *agent) {
 // give sends s, a's process, a message. A provider the agent has no login for shows only here, so the
 // state keeps why an agent with no turn refused it, until one is taken.
 func (a *agent) give(ctx context.Context, s *harness.LiveSession, text string, steer bool) error {
+	a.mu.Lock()
+	a.asked = time.Now()
+	a.mu.Unlock()
 	err := s.Send(ctx, text, steer)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	f, refused := errors.AsType[harness.RunFailed](err)
+	if refused {
+		a.asked = time.Time{}
+	}
 	switch {
 	case !refused:
 	case a.st.Model != "" && (f.Class() == harness.FailedLogin || f.Class() == harness.FailedModel):
@@ -646,9 +796,9 @@ func (m *Manager) start(ctx context.Context, a *agent) (*harness.LiveSession, er
 	a.st = State{On: true, Model: model}
 	a.change()
 	a.mu.Unlock()
-	r.s, err = ad.StartLive(harness.LiveRun{Session: c.ID, Cwd: c.Dir, CfgDir: m.home.Chats(c.ID, "cfg"), Model: model, Env: e.AgentEnv(), Chat: c.ID, HangupWait: hangup,
-		On:      func(ev harness.LiveEvent) { m.on(a, r, e, c, ev) },
-		OnIdent: func(id proc.Ident) error { return store.WriteYAML(task.ChatIdent(m.home, c.ID), id) }})
+	lr := m.liveRun(a, r, e, c)
+	lr.Model = model
+	r.s, err = ad.StartLive(lr)
 	if err == nil && model != "" {
 		err = a.pinned(ctx, r.s, ad, model)
 	}
@@ -664,6 +814,32 @@ func (m *Manager) start(ctx context.Context, a *agent) (*harness.LiveSession, er
 	}
 	a.run = r
 	return r.s, nil
+}
+
+// liveRun is how a's process r of chat c runs.
+func (m *Manager) liveRun(a *agent, r *run, e task.Env, c task.Chat) harness.LiveRun {
+	return harness.LiveRun{Session: c.ID, Cwd: c.Dir, CfgDir: m.home.Chats(c.ID, "cfg"), RunDir: task.ChatRun(m.home, c.ID), Env: e.AgentEnv(), Chat: c.ID, Guard: m.guard, HangupWait: hangup,
+		On:      func(ev harness.LiveEvent) { m.on(a, r, e, c, ev) },
+		Keep:    func(mark harness.LiveMark) error { return m.keep(a, mark) },
+		OnIdent: func(id proc.Ident) error { return store.WriteYAML(task.ChatIdent(m.home, c.ID), id) }}
+}
+
+// keep writes a's kept.json. A crash of the machine ends the agent too, so nothing is synced.
+func (m *Manager) keep(a *agent, mark harness.LiveMark) error {
+	a.mu.Lock()
+	k := kept{Mark: mark, State: a.st, Took: a.took}
+	if a.wake != nil {
+		k.Wake = a.wake.Names()
+	}
+	b, err := json.Marshal(k)
+	a.mu.Unlock()
+	if err == nil {
+		err = store.WriteFileNoSync(task.ChatKept(m.home, a.id), b, 0o600)
+	}
+	if err != nil {
+		m.log.Printf("chat %s: what its agent did is not kept for another munsu serve: %v", a.id, err)
+	}
+	return err
 }
 
 // pinned ends s, a's process just started, unless it runs model: a harness may match a name loosely, or
@@ -699,8 +875,8 @@ func (m *Manager) on(a *agent, r *run, e task.Env, c task.Chat, ev harness.LiveE
 	st := &a.st
 	switch ev.Kind {
 	case harness.LiveTurnStart:
-		st.Busy, st.Err = true, nil
-		m.note(a.id, func(c *task.Chat) { c.Turn = task.ChatTurn{State: task.TurnRunning, At: time.Now().UTC()} })
+		st.Busy, st.Err, a.asked = true, nil, time.Time{}
+		m.note(a.id, func(c *task.Chat) { c.Turn = task.ChatTurn{State: task.TurnRunning, At: ev.At.UTC()} })
 	case harness.LiveTurnEnd:
 		st.Busy, st.Text, st.Thinking, st.Tools, st.Doing = false, "", false, nil, ""
 		// An ordinary notice is news of the turn; a warning or an error stays to be seen.
@@ -708,7 +884,7 @@ func (m *Manager) on(a *agent, r *run, e task.Env, c task.Chat, ev harness.LiveE
 		a.used = time.Now()
 		m.turnEnded(a, ev)
 		seen := m.seen(e, c)
-		turn := task.ChatTurn{State: task.TurnDone, At: a.used.UTC()}
+		turn := task.ChatTurn{State: task.TurnDone, At: ev.At.UTC()}
 		switch {
 		case ev.Cut:
 			turn.State, turn.Why = task.TurnCut, "the agent's process ended during this turn"
@@ -738,7 +914,7 @@ func (m *Manager) on(a *agent, r *run, e task.Env, c task.Chat, ev harness.LiveE
 		if ev.Text == task.ChatWake {
 			a.took = a.wake != nil
 		}
-		m.note(a.id, func(c *task.Chat) { c.Turn.Said, c.Turn.SaidAt = ev.Text, time.Now().UTC() })
+		m.note(a.id, func(c *task.Chat) { c.Turn.Said, c.Turn.SaidAt = ev.Text, ev.At.UTC() })
 	case harness.LiveToolStart:
 		st.Text, st.Thinking, st.Doing = "", false, ""
 		st.Tools = append(st.Tools, Tool{ev.ID, ev.Name, ev.Input})
@@ -779,7 +955,7 @@ func (m *Manager) on(a *agent, r *run, e task.Env, c task.Chat, ev harness.LiveE
 				a.st.Err = fmt.Errorf("%w: %s", ev.Err, ev.Text)
 			}
 		}
-		if err := os.Remove(task.ChatIdent(m.home, a.id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := m.drop(a.id); err != nil {
 			m.log.Printf("chat %s: %v", a.id, err)
 		}
 		seen := m.seen(e, c)

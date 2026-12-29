@@ -130,7 +130,12 @@ func (p *piLive) message(m fields) (events []LiveEvent) {
 	text := joinText(content)
 	switch m.text("role") {
 	case "user":
-		return []LiveEvent{{Kind: LiveUser, Text: text}}
+		e := LiveEvent{Kind: LiveUser, Text: text}
+		var ms int64
+		if json.Unmarshal(m["timestamp"], &ms) == nil && ms > 0 {
+			e.At = time.UnixMilli(ms)
+		}
+		return []LiveEvent{e}
 	case "assistant":
 		p.failed = nil
 		if m.text("stopReason") == "error" {

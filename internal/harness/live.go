@@ -81,6 +81,9 @@ type LiveEvent struct {
 	Dialog *Dialog
 	// Steer and Queued are a LiveQueue's messages.
 	Steer, Queued []string
+	// At is when it came, or, of output written while no munsu ran, when the agent says it did or
+	// at the latest did.
+	At time.Time
 	// Stopped is a turn the Human stopped, and Cut one its process did not live to end.
 	Stopped, Cut bool
 	// Err is why a turn failed, a RunFailed when the agent said so, or why the process ended,
@@ -101,8 +104,9 @@ const (
 type Dialog struct {
 	ID, Kind, Title, Text string
 	Options               []string
-	// Wait is how long the agent itself waits, 0 for no end.
-	Wait time.Duration
+	// Wait is how long the agent itself waits, 0 for no end, and Since when it began to.
+	Wait  time.Duration
+	Since time.Time
 }
 
 // DialogAnswer answers a Dialog: Value one of a select's options or the text of an input or
@@ -119,8 +123,6 @@ const (
 	liveDialogs = 32
 	// liveWrite bounds a write to an agent that reads nothing.
 	liveWrite = 30 * time.Second
-	// liveDrain is how long output is read past the process's end, which a child may hold open.
-	liveDrain = time.Second
 )
 
 var (
@@ -137,14 +139,22 @@ type LiveRun struct {
 	Session, Cwd string
 	// CfgDir takes the files the adapter's args name. No seat writes it.
 	CfgDir string
+	// RunDir holds the files the agent speaks through while it runs. No seat writes it. Its parent
+	// dir is there; the start makes it, and whoever gets LiveExit removes it.
+	RunDir string
 	Model  string
 	// Env is the agent's environment, less every MUNSU_ variable: the agent is no seat. Chat goes
-	// to it as ChatEnv, which tells the munsu it calls whose lead it is.
-	Env  []string
-	Chat string
+	// to it as ChatEnv, which tells the munsu it calls whose lead it is, and Guard, or munsu's own
+	// bounds for the zero one, as LiveEnv.
+	Env   []string
+	Chat  string
+	Guard LiveGuard
 	// On gets every event, one at a time and in order. The agent's output is not read while it
 	// runs, so it returns soon, and it calls no method of the LiveSession.
 	On func(LiveEvent)
+	// Keep records the mark with what the events so far amount to, for the AdoptLive of a later
+	// munsu. It is called as On is. What is read before a mark that was kept is dropped from disk.
+	Keep func(LiveMark) error
 	// OnIdent keeps the process's identity before it is sent anything; its error ends the start.
 	OnIdent func(proc.Ident) error
 	// DialogWait is how long a dialog waits for the Human before munsu cancels it, 24h for 0.
@@ -155,15 +165,17 @@ type LiveRun struct {
 
 // LiveSession is a running live agent.
 type LiveSession struct {
-	run   LiveRun
-	id    proc.Ident
-	stdin *os.File
+	run LiveRun
+	id  proc.Ident
+	liveFiles
+	// tag tells this munsu's commands from those of one before, which the agent may answer yet.
+	tag string
 
 	// turn holds one message or stop at a time: an agent may take commands in another order
 	// than it reads them.
 	turn chan struct{}
-	// wmu serializes writes to stdin, and emu calls of run.On.
-	wmu, emu sync.Mutex
+	// wmu serializes writes to in.
+	wmu sync.Mutex
 
 	mu      sync.Mutex
 	seq     int
@@ -174,12 +186,28 @@ type LiveSession struct {
 	ended    bool
 	closing  bool
 
-	// pi and busy belong to the goroutine that reads the agent, then to the one that saw its end.
-	pi   piLive
-	busy bool
+	// emu holds one record of the agent, or one end of a dialog, with all that follows from it: the
+	// fields below and the calls of run.On and run.Keep.
+	emu       sync.Mutex
+	pi        piLive
+	busy      bool
+	offset    int64
+	kept      int64
+	answering string
+	// past is when out was last written before an AdoptLive, while that reads what was missed.
+	past time.Time
 
-	hangup       sync.Once
-	reaped, done chan struct{}
+	// r, line, long and at belong to the goroutine that reads out.
+	r    *bufio.Reader
+	line []byte
+	long bool
+	at   int64
+
+	hangup, leave sync.Once
+	// exit is why the process ended, once reaped is closed; left is closed when munsu lets the
+	// agent go on without it.
+	exit               error
+	reaped, left, done chan struct{}
 }
 
 type liveAnswer struct {
@@ -195,23 +223,13 @@ type openDialog struct {
 // EndLive ends the process a munsu that was killed left running, and its group: SIGTERM, then
 // SIGKILL after wait. It signals nothing unless id's pid still is that process.
 func EndLive(id proc.Ident, wait time.Duration) error {
-	same := func() (bool, error) {
-		now, err := proc.Probe(id.PID)
-		if errors.Is(err, proc.ErrNoProcess) {
-			return false, nil
-		}
-		return err == nil && now.SameStart(id) && !now.Defunct, err
-	}
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
-		if on, err := same(); err != nil || !on {
+		if on, err := leads(id); err != nil || !on {
 			return err
-		}
-		if g, err := syscall.Getpgid(id.PID); err != nil || g != id.PID {
-			return fmt.Errorf("pid %d is not the leader of its own process group, so it is not ended", id.PID)
 		}
 		syscall.Kill(-id.PID, sig)
 		for until := time.Now().Add(wait); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
-			if on, err := same(); err != nil || !on {
+			if on, err := runs(id); err != nil || !on {
 				return err
 			}
 		}
@@ -251,6 +269,7 @@ func (a *Adapter) StartLive(r LiveRun) (*LiveSession, error) {
 	if r.Chat != "" {
 		env = append(env, ChatEnv+"="+r.Chat)
 	}
+	env = append(env, r.Guard.env(r.RunDir))
 	path, _ := store.LookupEnv(env, "PATH")
 	bin, err := store.LookPath(argv[0], path)
 	if err != nil {
@@ -260,46 +279,120 @@ func (a *Adapter) StartLive(r LiveRun) (*LiveSession, error) {
 	if err := a.writeLiveAssets(r.CfgDir, x.assets); err != nil {
 		return nil, err
 	}
-	r.DialogWait, r.HangupWait = cmp.Or(r.DialogWait, 24*time.Hour), cmp.Or(r.HangupWait, 10*time.Second)
-
-	// The agent's stdin, stdout and stderr, each its read end first.
-	var pipes [6]*os.File
-	for i := 0; i < len(pipes) && err == nil; i += 2 {
-		pipes[i], pipes[i+1], err = os.Pipe()
+	if err := makeRunDir(r.RunDir); err != nil {
+		return nil, err
 	}
+	l := newLive(r)
+	in, out, errs, err := stdio(r.RunDir)
 	var pid int
 	var reap func() error
 	if err == nil {
-		pid, reap, err = proc.Start(argv, env, r.Cwd, pipes[0], pipes[3], pipes[5])
-	}
-	closeAll := func(fs ...*os.File) {
-		for _, f := range fs {
-			if f != nil {
-				f.Close()
-			}
+		if l.liveFiles, err = openLive(r.RunDir, false); err == nil {
+			pid, reap, err = proc.Start(argv, env, r.Cwd, in, out, errs)
 		}
 	}
-	closeAll(pipes[0], pipes[3], pipes[5])
+	(&liveFiles{in: in, out: out, err: errs}).close()
 	if err != nil {
-		closeAll(pipes[1], pipes[2], pipes[4])
+		l.close()
 		return nil, fmt.Errorf("start %s in %s: %w", a.Name, r.Cwd, err)
 	}
-	l := &LiveSession{run: r, stdin: pipes[1], turn: make(chan struct{}, 1), wait: map[string]chan liveAnswer{},
-		dialogs: map[string]*openDialog{}, answered: map[string]bool{}, reaped: make(chan struct{}), done: make(chan struct{})}
 	if l.id, err = proc.Probe(pid); err == nil {
 		l.id.Program = a.Command[0]
-		if r.OnIdent != nil {
-			err = r.OnIdent(l.id)
+		if err = r.OnIdent(l.id); err == nil {
+			err = r.Keep(LiveMark{})
 		}
 	}
 	if err != nil {
 		syscall.Kill(-pid, syscall.SIGKILL)
 		reap()
-		closeAll(pipes[1], pipes[2], pipes[4])
+		l.close()
 		return nil, err
 	}
-	go l.follow(pipes[2], pipes[4], reap)
+	l.r = bufio.NewReaderSize(l.out, 64<<10)
+	go func() {
+		l.exit = reap()
+		// What the agent left in its group ends with it.
+		syscall.Kill(-pid, syscall.SIGKILL)
+		close(l.reaped)
+	}()
+	go l.follow()
 	return l, nil
+}
+
+func newLive(r LiveRun) *LiveSession {
+	r.DialogWait, r.HangupWait = cmp.Or(r.DialogWait, 24*time.Hour), cmp.Or(r.HangupWait, 10*time.Second)
+	return &LiveSession{run: r, tag: strconv.FormatInt(time.Now().UnixNano(), 36) + ".", turn: make(chan struct{}, 1), wait: map[string]chan liveAnswer{},
+		dialogs: map[string]*openDialog{}, answered: map[string]bool{}, reaped: make(chan struct{}), left: make(chan struct{}), done: make(chan struct{})}
+}
+
+// AdoptLive takes back the agent id that an earlier munsu started with r and left at m. When it
+// returns, r.On has had all that the agent wrote since. It writes no message or answer again. An
+// agent that is gone gives what it wrote and then its LiveExit, which has no error unless the end
+// cut a turn. An error leaves the agent as it was.
+func AdoptLive(r LiveRun, id proc.Ident, m LiveMark) (*LiveSession, error) {
+	on, err := leads(id)
+	if err != nil {
+		return nil, err
+	}
+	l := newLive(r)
+	if l.liveFiles, err = openLive(r.RunDir, !on); err != nil {
+		return nil, err
+	}
+	fi, err := l.out.Stat()
+	if err == nil && (m.Offset < 0 || fi.Size() < m.Offset) {
+		err = fmt.Errorf("%s ends at %d, before %d, where munsu left it", l.out.Name(), fi.Size(), m.Offset)
+	}
+	if err == nil {
+		_, err = l.out.Seek(m.Offset, io.SeekStart)
+	}
+	if err == nil && on {
+		// The munsu before may have died in the middle of a line.
+		err = feed(l.in, []byte("\n"), liveWrite)
+	}
+	if err != nil {
+		l.close()
+		return nil, err
+	}
+	l.id, l.busy, l.offset, l.kept, l.at, l.past = id, m.Busy, m.Offset, m.Offset, m.Offset, fi.ModTime()
+	l.r = bufio.NewReaderSize(l.out, 64<<10)
+	if m.Failed != "" {
+		l.pi.failed = RunFailed{Text: m.Failed}
+	}
+	for _, d := range m.Dialogs {
+		l.open(d)
+	}
+	l.read()
+	l.emu.Lock()
+	l.past = time.Time{}
+	idle := !l.busy
+	l.emu.Unlock()
+	if on {
+		go l.watch()
+	} else {
+		l.closing = idle
+		close(l.reaped)
+	}
+	go l.follow()
+	return l, nil
+}
+
+// watch closes reaped once an agent that is no child of this munsu is gone.
+func (l *LiveSession) watch() {
+	for {
+		select {
+		case <-l.left:
+			return
+		case <-time.After(liveProbe):
+		}
+		if on, err := runs(l.id); err == nil && !on {
+			// Its group's number is no one else's while anything of the group is left.
+			if _, err := proc.Probe(l.id.PID); errors.Is(err, proc.ErrNoProcess) {
+				syscall.Kill(-l.id.PID, syscall.SIGKILL)
+			}
+			close(l.reaped)
+			return
+		}
+	}
 }
 
 func (a *Adapter) writeLiveAssets(dir string, names []string) error {
@@ -370,6 +463,8 @@ func (l *LiveSession) Stop(ctx context.Context) (queued []string, err error) {
 
 // Answer answers dialog id, once.
 func (l *LiveSession) Answer(id string, a DialogAnswer) error {
+	l.emu.Lock()
+	defer l.emu.Unlock()
 	l.mu.Lock()
 	d := l.dialogs[id]
 	switch {
@@ -387,14 +482,66 @@ func (l *LiveSession) Answer(id string, a DialogAnswer) error {
 	delete(l.dialogs, id)
 	l.answered[id] = !a.Cancel
 	l.mu.Unlock()
-	// The end is told first: a fast agent may end its turn as soon as it has the answer.
+	// The end is told first: a fast agent may end its turn as soon as it has the answer. It is kept
+	// first too, as an answer going out, so no later munsu asks for it again.
 	l.emit(LiveEvent{Kind: LiveDialogEnd, ID: id})
-	return l.write(l.pi.answer(d.Dialog, a))
+	l.answering = cmp.Or(d.Title, d.Kind)
+	l.keep()
+	err := l.write(l.pi.answer(d.Dialog, a))
+	l.answering = ""
+	l.keep()
+	return err
 }
 
-// Close ends the agent and all of its process group: it closes stdin and sends SIGTERM, which
-// lets the harness put its own things away, then SIGKILL after HangupWait. It returns once
-// nothing of the group is left.
+// Keep has run.Keep record where the agent stands now.
+func (l *LiveSession) Keep() {
+	l.emu.Lock()
+	defer l.emu.Unlock()
+	l.mu.Lock()
+	ended := l.ended
+	l.mu.Unlock()
+	if !ended {
+		l.keep()
+	}
+}
+
+// keep is Keep for a caller that holds emu. A mark that was not kept leaves the one before: what
+// came since is read again by the next munsu.
+func (l *LiveSession) keep() {
+	m := LiveMark{Offset: l.offset, Busy: l.busy, Answering: l.answering}
+	var f RunFailed
+	if errors.As(l.pi.failed, &f) {
+		m.Failed = f.Text
+	}
+	l.mu.Lock()
+	for _, d := range l.dialogs {
+		m.Dialogs = append(m.Dialogs, d.Dialog)
+	}
+	l.mu.Unlock()
+	slices.SortFunc(m.Dialogs, func(a, b Dialog) int { return a.Since.Compare(b.Since) })
+	if l.run.Keep(m) != nil {
+		return
+	}
+	l.kept = m.Offset
+	// A file system that has no holes keeps it all, up to the bound of the LiveGuard.
+	if n := m.Offset &^ (liveBlock - 1); n > 0 {
+		_ = store.PunchHole(l.out, 0, n)
+	}
+	if fi, err := l.err.Stat(); err == nil && fi.Size() > liveErrMax {
+		_ = l.err.Truncate(0)
+	}
+}
+
+// Leave lets the agent go on without this munsu, for the AdoptLive of the next one. It gives no
+// event any more. An agent that ended meanwhile has given its LiveExit.
+func (l *LiveSession) Leave() {
+	l.leave.Do(func() { close(l.left) })
+	<-l.done
+}
+
+// Close ends the agent and all of its process group with SIGTERM, which lets the harness put its
+// own things away, then with SIGKILL after HangupWait. It returns once nothing of the group is
+// left.
 func (l *LiveSession) Close() {
 	l.mu.Lock()
 	l.closing = true
@@ -405,7 +552,6 @@ func (l *LiveSession) Close() {
 
 func (l *LiveSession) terminate() {
 	l.hangup.Do(func() {
-		l.stdin.Close()
 		l.kill(syscall.SIGTERM)
 		select {
 		case <-l.reaped:
@@ -415,11 +561,9 @@ func (l *LiveSession) terminate() {
 	})
 }
 
-// kill signals the group while its leader is not reaped, so its number is no one else's.
+// kill signals the group while its leader is proven to be there.
 func (l *LiveSession) kill(sig syscall.Signal) {
-	select {
-	case <-l.reaped:
-	default:
+	if on, err := leads(l.id); err == nil && on {
 		syscall.Kill(-l.id.PID, sig)
 	}
 }
@@ -445,7 +589,7 @@ func (l *LiveSession) call(ctx context.Context, cmd map[string]any) (json.RawMes
 		return nil, ErrLiveEnded
 	}
 	l.seq++
-	id := strconv.Itoa(l.seq)
+	id := l.tag + strconv.Itoa(l.seq)
 	got := make(chan liveAnswer, 1)
 	l.wait[id] = got
 	l.mu.Unlock()
@@ -475,92 +619,99 @@ func (l *LiveSession) write(rec map[string]any) error {
 	}
 	l.wmu.Lock()
 	defer l.wmu.Unlock()
-	l.stdin.SetWriteDeadline(time.Now().Add(liveWrite))
-	if _, err := l.stdin.Write(append(b, '\n')); err != nil {
+	if err := feed(l.in, append(b, '\n'), liveWrite); err != nil {
 		go l.terminate()
 		return fmt.Errorf("%w: %w", ErrLiveEnded, err)
 	}
 	return nil
 }
 
+// emit gives e to run.On. The caller holds emu.
 func (l *LiveSession) emit(e LiveEvent) {
-	l.emu.Lock()
-	defer l.emu.Unlock()
+	switch {
+	case l.past.IsZero():
+		e.At = time.Now()
+	case e.At.IsZero():
+		e.At = l.past
+	}
 	l.run.On(e)
 }
 
-// follow reads the agent until it and its group are gone.
-func (l *LiveSession) follow(stdout, stderr *os.File, reap func() error) {
-	diag := &proc.Ends{N: 4 << 10}
-	read, copied := make(chan struct{}), make(chan struct{})
-	go func() { io.Copy(diag, stderr); close(copied) }()
-	go func() {
-		defer close(read)
-		l.read(stdout)
-		// An agent that lives on with its output closed can tell nothing more.
+// follow reads the agent until it and its group are gone, or munsu leaves it.
+func (l *LiveSession) follow() {
+	defer close(l.done)
+	defer l.close()
+	for {
+		gone := false
 		select {
 		case <-l.reaped:
-		case <-time.After(l.run.HangupWait):
-			l.terminate()
+			gone = true
+		default:
 		}
-	}()
-	exit := reap()
-	// What the agent left in its group ends with it.
-	syscall.Kill(-l.id.PID, syscall.SIGKILL)
-	close(l.reaped)
-	for _, f := range []*os.File{stdout, stderr} {
-		f.SetReadDeadline(time.Now().Add(liveDrain))
+		l.read()
+		if gone {
+			break
+		}
+		select {
+		case <-l.left:
+			l.emu.Lock()
+			defer l.emu.Unlock()
+			l.keep()
+			l.over()
+			return
+		case <-l.reaped:
+		case <-time.After(livePoll):
+		}
 	}
-	<-read
-	<-copied
-	stdout.Close()
-	stderr.Close()
-	l.stdin.Close()
+	l.emu.Lock()
+	defer l.emu.Unlock()
+	for _, id := range l.over() {
+		l.emit(LiveEvent{Kind: LiveDialogEnd, ID: id})
+	}
+	if l.busy {
+		l.busy = false
+		l.emit(LiveEvent{Kind: LiveTurnEnd, Cut: true, Err: ErrLiveEnded})
+	}
+	end := LiveEvent{Kind: LiveExit}
+	if !l.closing {
+		diag := &proc.Ends{N: 4 << 10}
+		io.Copy(diag, l.err)
+		end.Text = strings.TrimSpace(string(diag.Bytes()))
+		end.Err = ErrLiveEnded
+		if l.exit != nil {
+			end.Err = fmt.Errorf("%w: %w", ErrLiveEnded, l.exit)
+		}
+	}
+	l.emit(end)
+}
 
+// over fails each command that waits, and every later one, and returns the dialogs that were open.
+func (l *LiveSession) over() (open []string) {
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.ended = true
-	closing := l.closing
 	for _, got := range l.wait {
 		select {
 		case got <- liveAnswer{err: ErrLiveEnded}:
 		default:
 		}
 	}
-	var open []string
 	for id, d := range l.dialogs {
 		d.timer.Stop()
 		open = append(open, id)
 	}
 	clear(l.dialogs)
-	l.mu.Unlock()
-	for _, id := range open {
-		l.emit(LiveEvent{Kind: LiveDialogEnd, ID: id})
-	}
-	if l.busy {
-		l.emit(LiveEvent{Kind: LiveTurnEnd, Cut: true, Err: ErrLiveEnded})
-	}
-	end := LiveEvent{Kind: LiveExit}
-	if !closing {
-		end.Text = strings.TrimSpace(string(diag.Bytes()))
-		end.Err = ErrLiveEnded
-		if exit != nil {
-			end.Err = fmt.Errorf("%w: %w", ErrLiveEnded, exit)
-		}
-	}
-	l.emit(end)
-	close(l.done)
+	return open
 }
 
-// read takes the agent's records until its output ends. A record ends at LF alone: U+2028 and
-// its like stand unescaped in JSON strings.
-func (l *LiveSession) read(f *os.File) {
-	r := bufio.NewReaderSize(f, 64<<10)
-	var line []byte
-	long := false
+// read takes the agent's records up to the end of out as it is now. A record ends at LF alone:
+// U+2028 and its like stand unescaped in JSON strings.
+func (l *LiveSession) read() {
 	for {
-		part, err := r.ReadSlice('\n')
-		if long = long || len(line)+len(part) > liveLine; !long {
-			line = append(line, part...)
+		part, err := l.r.ReadSlice('\n')
+		l.at += int64(len(part))
+		if l.long = l.long || len(l.line)+len(part) > liveLine; !l.long {
+			l.line = append(l.line, part...)
 		}
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
@@ -568,18 +719,21 @@ func (l *LiveSession) read(f *os.File) {
 		if err != nil {
 			return
 		}
-		if long {
-			l.emit(LiveEvent{Kind: LiveNotice, Failed: true, Text: fmt.Sprintf("munsu left out one record of the agent, over %d MiB; its session file holds it", liveLine>>20)})
-		} else {
-			l.record(bytes.TrimSpace(line))
-		}
-		if line, long = line[:0], false; cap(line) > 1<<20 {
-			line = nil
+		l.record(bytes.TrimSpace(l.line), l.long)
+		if l.line, l.long = l.line[:0], false; cap(l.line) > 1<<20 {
+			l.line = nil
 		}
 	}
 }
 
-func (l *LiveSession) record(line []byte) {
+func (l *LiveSession) record(line []byte, long bool) {
+	l.emu.Lock()
+	defer l.emu.Unlock()
+	l.offset = l.at
+	if long {
+		l.emit(LiveEvent{Kind: LiveNotice, Failed: true, Text: fmt.Sprintf("munsu left out one record of the agent, over %d MiB; its session file holds it", liveLine>>20)})
+		return
+	}
 	id, answer, events := l.pi.read(line)
 	if answer != nil {
 		l.mu.Lock()
@@ -604,11 +758,20 @@ func (l *LiveSession) record(line []byte) {
 			}
 			l.busy = false
 		case LiveDialog:
+			if e.Dialog.Since = l.past; l.past.IsZero() {
+				e.Dialog.Since = time.Now()
+			}
 			if !l.open(*e.Dialog) {
 				continue
 			}
 		}
 		l.emit(e)
+		if e.Kind == LiveTurnEnd {
+			l.keep()
+		}
+	}
+	if l.offset-l.kept > liveKeep {
+		l.keep()
 	}
 }
 
@@ -619,6 +782,7 @@ func (l *LiveSession) open(d Dialog) bool {
 	if d.Wait > 0 {
 		wait = min(wait, d.Wait)
 	}
+	wait = max(0, time.Until(d.Since.Add(wait)))
 	l.mu.Lock()
 	full := len(l.dialogs) >= liveDialogs
 	if !full {

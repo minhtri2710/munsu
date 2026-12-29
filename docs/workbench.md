@@ -278,7 +278,10 @@ or sooner when the agent says so. A crash, a limit or a missing login shows with
 - munsu wakes the agent when a task it leads sends it mail, once for each new message and never in
   the middle of a turn. A plain `munsu inbox` gives that agent the mail of its own tasks only.
 - An agent that did nothing for 30 minutes is ended; your next message starts it again in the same
-  conversation. When serve ends, its agents end with it, and a turn cut that way says so.
+  conversation.
+- An agent in a turn works on when serve is stopped, crashes or is updated. The next serve takes it back,
+  and the open page shows what was written meanwhile. With no serve it ends 10 minutes after its turn, or
+  after 24 hours in one. An agent that does nothing ends with serve.
 - **Close and go on in a terminal** ends the agent and gives the command that takes the conversation
   on there, with the same model. **Open it here again** is refused while a terminal may still hold it.
 - pi leaves out a project's own settings and extensions until you trust the project in a terminal; the chat says when it does.

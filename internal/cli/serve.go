@@ -158,7 +158,7 @@ munsu serve --lan --lan-host 192.168.1.20`,
 			chatCtx, endChats := context.WithCancel(ctx)
 			ended := make(chan struct{})
 			go func() { defer close(ended); chats.Run(chatCtx) }()
-			// No agent of a chat outlives serve.
+			// An agent in a turn goes on for the next serve; no other one outlives this.
 			defer func() { endChats(); <-ended }()
 			return serveHTTP(ctx, ln, tlsCfg, handler, hooks, logger)
 		},

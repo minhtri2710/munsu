@@ -59,7 +59,7 @@ func (r *rig) web(args ...string) (base string, stop func(), logPath string) {
 
 // TestLeadChat: the lead agent of a chat in the workbench leads tasks and plans by the CLI, as the
 // one in a terminal beside it does. munsu wakes it once for its mail, which the terminal's lead
-// does not take, and a serve that ends leaves no agent behind and loses no mail.
+// does not take, and a serve that ends leaves no idle agent behind and loses no mail.
 func TestLeadChat(t *testing.T) {
 	t.Parallel()
 	present(t, "tmux")
@@ -181,6 +181,11 @@ soldier-bell: munsu send lead "word two"'`)
 	before := wakes()
 	r.must("stop", id, "--discard")
 	r.waitFor("the run's news read by the chat", time.Minute, func() bool { return wakes() > before })
+	// An agent in a turn would go on without serve.
+	r.waitFor("the end of that turn", time.Minute, func() bool {
+		c, err := corelib.LoadChat(munsuOf(r.home), chat.ID)
+		return err == nil && c.Turn.State == corelib.TurnDone
+	})
 	stop()
 	if left := agents(); len(left) != 0 {
 		t.Fatalf("serve left agents behind: %+v", left)

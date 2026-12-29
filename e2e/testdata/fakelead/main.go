@@ -6,7 +6,8 @@
 //	           says and runs each CMD in turn, then replies "all done"; "fail"
 //	           and "hold" among them do as below, and end it
 //	hold       works until it is steered or stopped
-//	slow       streams its reply a word at a time, a second long
+//	slow [N]   streams its reply of N words, or 10, ten a second
+//	flood N    writes N MiB of a tool call's updates, and replies
 //	ask KIND…  asks with a dialog of each kind, all open at once, and replies with each answer;
 //	           "choice" is a select with a long path in its title and whole sentences as its options,
 //	           as a question tool's are
@@ -22,7 +23,8 @@
 // exists it refuses each message with the words in it.
 //
 // munsu's wake line runs munsu inbox. Anything else is said back. HOME/fakelead.log gets each start
-// and each message taken up. With FAKELEAD_DEAF it ignores the end of its stdin and SIGTERM.
+// and each message taken up. With FAKELEAD_DEAF it ignores the end of its stdin and SIGTERM. As pi with
+// munsu's pi-live.ts does, it holds itself to the LiveGuard in MUNSU_LIVE.
 package main
 
 import (
@@ -34,6 +36,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -53,6 +56,7 @@ type agent struct {
 	n             int
 	parent        string
 	busy          bool
+	since         time.Time
 	steer, queued []string
 	stop          chan struct{}
 	steered       chan struct{}
@@ -146,7 +150,7 @@ func (a *agent) turn(msg string) {
 			continue
 		}
 		say(m{"type": "agent_settled", "aborted": aborted})
-		a.busy = false
+		a.busy, a.since = false, time.Now()
 		a.mu.Unlock()
 		return
 	}
@@ -214,7 +218,11 @@ func (a *agent) do(msg string) {
 			}
 		})
 	case "slow":
-		for i := range 10 {
+		n, _ := strconv.Atoi(arg)
+		if n == 0 {
+			n = 10
+		}
+		for i := range n {
 			say(m{"type": "message_update", "assistantMessageEvent": m{"type": "text_delta", "delta": fmt.Sprintf("word%d ", i)}})
 			select {
 			case <-a.stop:
@@ -223,7 +231,16 @@ func (a *agent) do(msg string) {
 			case <-time.After(100 * time.Millisecond):
 			}
 		}
-		a.message(m{"role": "assistant", "content": text("word0 to word9"), "stopReason": "stop"})
+		a.message(m{"role": "assistant", "content": text(fmt.Sprintf("word0 to word%d", n-1)), "stopReason": "stop"})
+	case "flood":
+		n, _ := strconv.Atoi(arg)
+		a.tool("", "bash", m{"command": "yes"}, func() (string, error) {
+			for range n * 16 {
+				say(m{"type": "tool_execution_update", "partialResult": strings.Repeat("y", 64<<10)})
+			}
+			return "yes", nil
+		})
+		a.reply("flooded")
 	case "ask":
 		kinds, asked := strings.Fields(arg), a.parent
 		for i, kind := range kinds {
@@ -262,13 +279,47 @@ func (a *agent) do(msg string) {
 	}
 }
 
+// guard ends the agent as the LiveGuard in MUNSU_LIVE says.
+func (a *agent) guard() {
+	var g struct {
+		Dir                    string
+		Idle, All, Tick, Bytes int64
+	}
+	if json.Unmarshal([]byte(os.Getenv("MUNSU_LIVE")), &g) != nil {
+		return
+	}
+	var gone time.Time
+	for range time.Tick(time.Duration(g.Tick) * time.Millisecond) {
+		if f, err := os.OpenFile(filepath.Join(g.Dir, "here"), os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			f.Close()
+			gone = time.Time{}
+		} else if gone.IsZero() {
+			gone = time.Now()
+		}
+		var st syscall.Stat_t
+		syscall.Fstat(1, &st)
+		a.mu.Lock()
+		idle := !a.busy && time.Since(a.since).Milliseconds() > g.Idle
+		a.mu.Unlock()
+		alone := int64(0)
+		if !gone.IsZero() {
+			alone = time.Since(gone).Milliseconds()
+		}
+		if st.Blocks*512 > g.Bytes || alone > g.All || alone > g.Idle && idle {
+			a.log("ended itself")
+			os.Exit(143)
+		}
+	}
+}
+
 func main() {
 	if slices.Contains(os.Args, "--version") {
 		fmt.Println("fakelead 1.0.0")
 		return
 	}
 	i := slices.Index(os.Args, "--session-id")
-	a := &agent{sid: os.Args[i+1], stop: make(chan struct{}), steered: make(chan struct{}, 1), answer: make(chan string)}
+	a := &agent{sid: os.Args[i+1], stop: make(chan struct{}), steered: make(chan struct{}, 1), answer: make(chan string), since: time.Now()}
+	go a.guard()
 	cwd, _ := os.Getwd()
 	dir := filepath.Join(os.Getenv("HOME"), ".pi", "agent", "sessions", "--"+strings.ReplaceAll(strings.Trim(cwd, "/"), "/", "-")+"--")
 	os.MkdirAll(dir, 0o700)
@@ -303,7 +354,9 @@ func main() {
 	for in.Scan() {
 		var c command
 		if json.Unmarshal(in.Bytes(), &c) != nil {
-			os.Exit(4)
+			a.log("got a broken line")
+			say(m{"type": "response", "command": "parse", "success": false, "error": "Failed to parse command"})
+			continue
 		}
 		var data any
 		start := false

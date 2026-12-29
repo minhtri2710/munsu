@@ -459,7 +459,11 @@ test("a failure is said with its next step, and the next message goes on", async
   await expect(doing(page)).toContainText("Running bash");
   allowed.push(/ERR_|Failed to (fetch|load)|status of 50/);
   await rig.restartServe();
-  await expect(bad.first()).toContainText("The turn was cut off");
+  // The turn goes on under the next serve, and is stopped there.
+  await expect(doing(page)).toContainText("Running bash");
+  await expect(bad).toHaveCount(0);
+  await tab(page).getByRole("button", { name: "Stop the turn" }).click();
+  await expect(doing(page)).not.toContainText("Running bash");
   await say(page, "are you there");
   await expect(log(page)).toContainText("you said are you there");
 
@@ -471,6 +475,22 @@ test("a failure is said with its next step, and the next message goes on", async
   await expect(bad.first()).toContainText("Next step");
   await expect(box(page)).toHaveValue("nobody home");
   await checkView(page, info, "chat-no-harness");
+});
+
+test("a page left open over a restart of serve shows the whole reply once", async ({ page, allowed }) => {
+  allowed.push(/ERR_|Failed to (fetch|load)|status of 50/);
+  await begin(page, "slow 80");
+  await expect(log(page)).toContainText("word3 ");
+  const starts = () => fs.readFileSync(path.join(rig.home, "fakelead.log"), "utf8").match(/start pid/g).length;
+  const n = starts();
+  await rig.restartServe();
+  await expect(log(page)).toContainText(/word0 word1 .*word40 /);
+  await expect(log(page)).toContainText("word0 to word79");
+  await expect(doing(page)).toContainText("Done, waiting for you");
+  await expect(log(page).getByText("slow 80", { exact: true })).toHaveCount(1);
+  await expect(log(page).getByText(/word0/)).toHaveCount(1);
+  await expect(tab(page).getByRole("alert")).toHaveCount(0);
+  expect(starts(), "another agent was started").toBe(n);
 });
 
 test("why the agent took no message shows on every page of the chat until it takes one", async ({ page, context, allowed }, info) => {

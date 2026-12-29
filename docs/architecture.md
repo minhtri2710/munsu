@@ -42,6 +42,23 @@ A layout with `review_on_demand: true` (the built-in `writer`, the default when 
 
 A `headless` block with `format: acp` runs an [Agent Client Protocol](https://agentclientprotocol.com) agent, so any ACP agent can be a headless reader through a user harness YAML alone, with no parser of its own. The run's stdin and stdout carry JSON-RPC 2.0, its stderr goes to `headless.err`, and once the turn ends munsu writes its result line to `headless.out`. munsu acts as the client ([`harness.RunACP`](../internal/harness/acp.go)): it sends `initialize` (protocol version 1, with no file system or terminal capability), `session/new` in the seat's tree, then `session/prompt` with the seat's prompt instead of `prompt_arg`. The reply is the `agent_message_chunk` text after the turn's last tool call. Input and output tokens come from the prompt's answer: when its `totalTokens` is its input and output tokens, with or without its thought tokens, the cache reads and writes are taken as counted in its input, and otherwise they are added to it. The cost comes from the last `usage_update`; one in another currency leaves the cost incomplete. munsu rejects every `session/request_permission`, choosing a reject option or else cancelling, and refuses every other request the agent makes. When the turn ends, munsu appends one `acp_result` line to `headless.out`, closes the agent's stdin and sends SIGTERM to its process group. The file pass then reads that line as it reads any headless output. A turn that ends with anything but `end_turn`, an error answer, a malformed message or output that stops early is recorded as a failed run.
 
+## A chat's agent and serve
+
+The agent of a chat is no part of `munsu serve`: it speaks through files, so a serve that is stopped, killed or replaced by another build does not cut its turn, and there is no process between the two. While it runs, `chats/<id>/run/` (0700, each file 0600) holds:
+
+| File | What it is |
+| --- | --- |
+| `in` | A FIFO, the agent's stdin. The agent has it open for writing too, so it never ends. |
+| `out`, `err` | Its stdout, which serve follows by offset, and its stderr. The records are the agent's own; munsu adds no format to them. |
+| `here` | A FIFO that serve has open for reading. The kernel closes it with serve, however that ends, so the agent can tell that it is alone. |
+| `kept.json` | How far serve read `out`, and what that came to: the reply so far, running calls, open questions, waiting messages and the mail it was woken for. |
+
+The serve that holds `chats.lock` proves the process by `ident.yaml` (its pid and start) and that the files are what munsu made: this user's, of that mode and kind, and no links. Then it reads on from the offset in `kept.json` and follows. Reading again only rebuilds what serve knows; it sends nothing. An answer or a wake is recorded before it goes out, so none is sent twice: serve says of an answer whose fate is unknown that it may not have arrived, and wakes again only an agent that read all its input and took up no wake. An agent that cannot be taken back is ended when it is proven to be munsu's, left alone when it is not, and its turn is told as cut.
+
+serve gives back the disk of what it read every 8 MiB and at each turn's end, by a hole in `out`. An agent bounds itself, as no other process is sure to be there: pi by [`pi-live.ts`](../internal/harness/builtin/assets/pi-live.ts), which munsu loads into it. It ends with SIGTERM 10 minutes after its turn when no serve is there, 24 hours after serve went even in a turn, and when its output takes 512 MiB of disk. serve removes `run/` once the agent is gone.
+
+What this does not do: munsu cannot know the exit status of an agent it took back. A service manager that ends a whole cgroup (systemd without `KillMode=process`) or a restart of the machine ends the agents too, and their turns are cut. A stop of the turn that serve is killed in may lose the messages it was giving back.
+
 ## Names used in code
 
 - A **task** is a globally named unit of work within a munsu home. It records a UUID, project, brief, layout, seats, and Git base.
@@ -71,7 +88,7 @@ no file or commit of the seat's tree is changed.
 | [`internal/task`](../internal/task), [`internal/worktree`](../internal/worktree), [`internal/formula`](../internal/formula) | Task lifecycle, Git operations, seats, worktree providers, review rules, and formula workflows. `formula` also owns saving a definition (the only writer of `formulas/`, under the same checks a run makes) and laying out its graph for a diagram. |
 | [`internal/store`](../internal/store), [`internal/taskdir`](../internal/taskdir) | Filesystem primitives, home and task paths, and record formats. |
 | [`internal/watch`](../internal/watch), [`internal/schedule`](../internal/schedule), [`internal/beat`](../internal/beat), [`internal/service`](../internal/service) | File and pane processing, cron schedules, watcher readiness, and OS service management. |
-| [`internal/chat`](../internal/chat) | The lead agents of the workbench's chats: one long-lived process each, started, resumed, woken for mail and ended by the one `munsu serve` that holds `chats.lock`. The harness layer (`harness.Live`) speaks the agent's own protocol, so nothing above it knows which harness it is. |
+| [`internal/chat`](../internal/chat) | The lead agents of the workbench's chats: one long-lived process each, started, resumed, woken for mail and ended by the one `munsu serve` that holds `chats.lock`. An agent in a turn outlives that serve, and the next one takes it back ([below](#a-chats-agent-and-serve)). The harness layer (`harness.Live`) speaks the agent's own protocol, so nothing above it knows which harness it is. |
 | [`internal/plan`](../internal/plan) | Plans a lead proposes with `munsu plan`, and what became of each version shown in a chat; the diagrams a chat's agent draws. |
 | [`internal/api`](../internal/api) | Local HTTP API (`munsu serve`) and signed outbound lifecycle webhooks. |
 | [`internal/web`](../internal/web), [`internal/device`](../internal/device), [`internal/qr`](../internal/qr) | The browser workbench (`web.New(Config)` returns an `http.Handler` with no dependency on cobra or serve's listener, so another host can mount it), `--lan` device pairing with serve's self-signed certificate, and the QR encoder for pairing links. See [Browser workbench](workbench.md). |

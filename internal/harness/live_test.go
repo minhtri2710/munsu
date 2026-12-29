@@ -121,6 +121,7 @@ func TestFakeRPCAgent(t *testing.T) {
 	say(`{"type":"extension_ui_request","id":"s","method":"setStatus","statusKey":"other","statusText":"x"}`)
 	say(`{"type":"extension_ui_request","id":"s","method":"setStatus","statusKey":%q,"statusText":"refused"}`, piTrust)
 	in := bufio.NewScanner(os.Stdin)
+	in.Buffer(nil, 4<<20)
 	for in.Scan() {
 		var c struct {
 			ID, Type, Message, StreamingBehavior string
@@ -184,7 +185,8 @@ func fakeLive(t *testing.T) *Adapter {
 
 func startLive(t *testing.T, mode string, edit func(*LiveRun)) *liveRig {
 	r := &liveRig{T: t, got: make(chan LiveEvent, 1000)}
-	run := LiveRun{Session: "0a1b2c3d-0000", Cwd: t.TempDir(), CfgDir: filepath.Join(t.TempDir(), "cfg"), Model: "p/m",
+	run := LiveRun{Session: "0a1b2c3d-0000", Cwd: t.TempDir(), CfgDir: filepath.Join(t.TempDir(), "cfg"), RunDir: filepath.Join(t.TempDir(), "run"), Model: "p/m",
+		OnIdent: func(proc.Ident) error { return nil }, Keep: func(LiveMark) error { return nil },
 		Env: append(os.Environ(), "FAKE_RPC_AGENT="+mode, "MUNSU_TASK=t", "MUNSU_SEAT=s", "MUNSU_BUSY=/b"),
 		On:  func(e LiveEvent) { r.got <- e }, HangupWait: 5 * time.Second}
 	if edit != nil {
@@ -240,7 +242,7 @@ func TestLive(t *testing.T) {
 		})
 		r.send("env", false)
 		_, e := r.until(LiveReply)
-		if !inOrder(e.Text, "[] tree…--mode rpc --session-id 0a1b2c3d-0000 -e "+cfg+"/pi-live.ts --model p/m") || strings.Contains(e.Text, "approve") || strings.Contains(e.Text, "exclude-tools") {
+		if !inOrder(e.Text, "[\"MUNSU_LIVE=…\"] tree…--mode rpc --session-id 0a1b2c3d-0000 -e "+cfg+"/pi-live.ts --model p/m") || strings.Contains(e.Text, "approve") || strings.Contains(e.Text, "exclude-tools") {
 			t.Fatalf("env, dir and args: %s", e.Text)
 		}
 		if _, err := os.Stat(filepath.Join(cfg, "pi-live.ts")); err != nil {
@@ -316,7 +318,7 @@ func TestLive(t *testing.T) {
 			// The answer cannot go out once the dialog's end is told, unless it already has.
 			run.On = func(e LiveEvent) {
 				if e.Kind == LiveDialogEnd {
-					r.l.stdin.Close()
+					r.l.in.Close()
 				}
 				on(e)
 			}
@@ -422,6 +424,13 @@ func TestLive(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a message larger than the FIFO", func(t *testing.T) {
+		r := startLive(t, "1", nil)
+		r.send(strings.Repeat("word ", 90<<10), false)
+		if _, e := r.until(LiveReply); len(e.Text) < 400<<10 {
+			t.Fatalf("%d bytes came back", len(e.Text))
+		}
+	})
 	t.Run("a wait the caller gives up", func(t *testing.T) {
 		r := startLive(t, "1", nil)
 		ctx, cancel := context.WithCancel(t.Context())
@@ -432,7 +441,7 @@ func TestLive(t *testing.T) {
 		r.send("hi", false)
 	})
 	t.Run("a start that fails", func(t *testing.T) {
-		run := LiveRun{Session: "0a1b2c3d-0000", Cwd: t.TempDir(), CfgDir: t.TempDir(), Env: os.Environ(), On: func(LiveEvent) {}}
+		run := LiveRun{Session: "0a1b2c3d-0000", Cwd: t.TempDir(), CfgDir: t.TempDir(), RunDir: filepath.Join(t.TempDir(), "run"), Env: os.Environ(), On: func(LiveEvent) {}}
 		gone := fakeLive(t)
 		gone.Command = []string{"no-such-pi"}
 		var ref *refusal.Refusal
@@ -452,4 +461,56 @@ func TestLive(t *testing.T) {
 			t.Fatalf("process %d was left: %v", pid, err)
 		}
 	})
+}
+
+// TestLiveGuard runs the extension each pi of a chat loads, in node with a pi that holds its handlers.
+func TestLiveGuard(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no node")
+	}
+	src, err := os.ReadFile("builtin/assets/pi-live.ts")
+	noErr(t, err)
+	for _, tc := range []struct {
+		name, after string
+		guard       LiveGuard
+		served      bool
+		ends        string
+	}{
+		{"idle with no serve", "", LiveGuard{Idle: 100, All: 1 << 40, Tick: 50, Bytes: 1 << 40}, false, "nothing to do"},
+		{"idle with a serve", "", LiveGuard{Idle: 100, All: 100, Tick: 50, Bytes: 1 << 40}, true, ""},
+		{"in a turn with no serve", "on.agent_start();", LiveGuard{Idle: 100, All: 1 << 40, Tick: 50, Bytes: 1 << 40}, false, ""},
+		{"after that turn", "on.agent_start(); on.agent_settled();", LiveGuard{Idle: 100, All: 1 << 40, Tick: 50, Bytes: 1 << 40}, false, "nothing to do"},
+		{"in a turn no serve comes back to", "on.agent_start();", LiveGuard{Idle: 100, All: 300, Tick: 50, Bytes: 1 << 40}, false, "came back"},
+		{"too much output", "on.agent_start(); process.stdout.write('x'.repeat(1 << 20));", LiveGuard{Idle: 1 << 40, All: 1 << 40, Tick: 50, Bytes: 256 << 10}, true, "more disk"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tmp := t.TempDir()
+			dir, ext, js := filepath.Join(tmp, "run"), filepath.Join(tmp, "live.mjs"), filepath.Join(tmp, "main.mjs")
+			noErr(t, makeRunDir(dir))
+			noErr(t, os.WriteFile(ext, src, 0o600))
+			noErr(t, os.WriteFile(js, []byte(`import guard from "./live.mjs";
+const on = {};
+guard({ on: (name, f) => { on[name] = f; } });
+on.session_start({}, { isProjectTrusted: () => true });
+`+tc.after+`
+setTimeout(() => process.exit(7), 1500);`), 0o600))
+			in, out, errs, err := stdio(dir)
+			noErr(t, err)
+			if tc.served {
+				here, err := openRun(dir, liveHere, os.O_RDONLY)
+				noErr(t, err)
+				defer here.Close()
+			}
+			c := exec.Command(node, js)
+			c.Env = append(os.Environ(), tc.guard.env(dir))
+			c.Stdin, c.Stdout, c.Stderr = in, out, errs
+			err = c.Run()
+			said, _ := os.ReadFile(filepath.Join(dir, liveErr))
+			if ended := c.ProcessState.ExitCode() != 7; ended != (tc.ends != "") || !strings.Contains(string(said), tc.ends) {
+				t.Fatalf("%v, and it said: %s", err, said)
+			}
+		})
+	}
 }

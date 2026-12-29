@@ -53,6 +53,12 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	fakeBin = dir
+	if h := os.Getenv("CHAT_TEST_SERVE"); h != "" {
+		os.RemoveAll(dir)
+		fakeBin = os.Getenv("CHAT_TEST_BIN")
+		serveProcess(h)
+		os.Exit(0)
+	}
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
@@ -69,6 +75,7 @@ type rig struct {
 	logs        *syncLog
 	// model is config.yaml's defaults.chat_model.
 	model atomic.Value
+	guard harness.LiveGuard
 }
 
 type syncLog struct {
@@ -86,6 +93,13 @@ func newRig(t *testing.T, env ...string) *rig {
 	h, err := filepath.EvalSymlinks(t.TempDir())
 	noErr(t, err)
 	r := &rig{T: t, h: h, repo: filepath.Join(h, "repo"), home: store.Home{Root: filepath.Join(h, ".munsu")}, logs: &syncLog{}}
+	// An agent in a turn outlives its serve, but no test.
+	t.Cleanup(func() {
+		var id proc.Ident
+		if store.ReadYAML(task.ChatIdent(r.home, r.id), 64<<10, &id) == nil {
+			harness.EndLive(id, time.Second)
+		}
+	})
 	r.env = append([]string{"HOME=" + h, "PATH=" + fakeBin + ":/usr/bin:/bin"}, env...)
 	noErr(t, os.MkdirAll(r.home.Harnesses(), 0o700))
 	noErr(t, os.MkdirAll(r.home.Tasks(), 0o700))
@@ -109,6 +123,7 @@ func (r *rig) load() (task.Env, error) {
 func (r *rig) serve() {
 	r.Helper()
 	m := New(r.home, r.load, log.New(r.logs, "", 0))
+	m.guard = r.guard
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); m.Run(ctx) }()
@@ -357,7 +372,7 @@ func TestWake(t *testing.T) {
 
 func TestOwner(t *testing.T) {
 	t.Parallel()
-	t.Run("one serve at a time, and its end ends the agent", func(t *testing.T) {
+	t.Run("one serve at a time, and the next goes on with the agent", func(t *testing.T) {
 		t.Parallel()
 		r := newRig(t)
 		r.send("hold")
@@ -374,12 +389,11 @@ func TestOwner(t *testing.T) {
 			t.Fatalf("a second owner: %v", err)
 		}
 		first()
-		r.gone(id)
-		if c := r.turn(task.TurnCut); c.Turn.Why == "" {
-			t.Fatalf("turn %+v", c.Turn)
-		}
-		r.until("the second to take over", func() bool { return m.Send(t.Context(), r.id, "hi", false) == nil })
+		r.until("the second to take over", func() bool { return m.Send(t.Context(), r.id, "hi", true) == nil })
 		r.turn(task.TurnDone)
+		if now := r.pid(); now != id || strings.Count(r.said(), "start pid") != 1 {
+			t.Fatalf("agent %+v after %+v:\n%s", now, id, r.said())
+		}
 	})
 	t.Run("what a killed serve left is ended", func(t *testing.T) {
 		t.Parallel()

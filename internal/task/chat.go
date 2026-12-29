@@ -141,6 +141,12 @@ func Chats(h store.Home) (cs []Chat, err error) {
 // ChatIdent is the file that holds the identity of the process chat id runs, while it does.
 func ChatIdent(h store.Home, id string) string { return h.Chats(id, "ident.yaml") }
 
+// ChatRun is the dir of the files that process speaks through, and ChatKept the file in it that holds
+// what munsu serve made of them so far.
+func ChatRun(h store.Home, id string) string { return h.Chats(id, "run") }
+
+func ChatKept(h store.Home, id string) string { return h.Chats(id, "run", "kept.json") }
+
 // ChatFile is the session file of c: harness.ErrNoSessionFile before its first turn.
 func ChatFile(e Env, c Chat, a *harness.Adapter) (string, error) {
 	return sessionFile(e, a, c.Dir, c.ID)
@@ -360,18 +366,40 @@ func isFile(p string) bool {
 	return err == nil
 }
 
-// Key names the mail of m: other mail, or more of it, has another.
-func (m *ChatMail) Key() string {
-	var b strings.Builder
-	for i, t := range m.tasks {
-		fmt.Fprintln(&b, t.UUID, m.mail[i])
-	}
-	for _, r := range m.runs {
-		fmt.Fprintln(&b, r.ID, r.msgs)
-	}
-	fmt.Fprint(&b, m.own)
-	return b.String()
+// Names are the messages of m, each with whose it is.
+func (m *ChatMail) Names() (names []string) {
+	m.keep(func(n string) bool { names = append(names, n); return true })
+	return names
 }
+
+// Only is what of m names holds, nil for nothing: the mail an earlier munsu serve woke the agent
+// for, of which some may be read by now.
+func (m *ChatMail) Only(names []string) *ChatMail {
+	if m == nil || !m.keep(func(n string) bool { return slices.Contains(names, n) }) {
+		return nil
+	}
+	return m
+}
+
+// keep drops from m what ok is false for, and reports whether any is left.
+func (m *ChatMail) keep(ok func(string) bool) (left bool) {
+	of := func(whose string, names []string) []string {
+		names = slices.DeleteFunc(slices.Clone(names), func(n string) bool { return !ok(whose + " " + n) })
+		left = left || len(names) > 0
+		return names
+	}
+	for i, t := range m.tasks {
+		m.mail[i] = of(t.UUID, m.mail[i])
+	}
+	for i, r := range m.runs {
+		m.runs[i].msgs = of(r.ID, r.msgs)
+	}
+	m.own = of(m.id, m.own)
+	return left
+}
+
+// Key names the mail of m: other mail, or more of it, has another.
+func (m *ChatMail) Key() string { return strings.Join(m.Names(), "\n") }
 
 // Claim marks the mail of m as woken for, once the agent ended a turn that took the wake up: it is
 // no ack. A task stopped since has no box left to mark.
