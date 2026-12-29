@@ -424,6 +424,18 @@ func TestLive(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a write that comes too late for a munsu that left", func(t *testing.T) {
+		r := startLive(t, "yes", nil)
+		id := r.l.Ident()
+		r.l.Leave()
+		if err := r.l.write(r.l.pi.state()); !errors.Is(err, ErrLiveEnded) {
+			t.Errorf("the write: %v", err)
+		}
+		time.Sleep(300 * time.Millisecond)
+		if on, err := runs(id); err != nil || !on {
+			t.Fatalf("it ended the agent left to the next munsu: %v %v", on, err)
+		}
+	})
 	t.Run("a message larger than the FIFO", func(t *testing.T) {
 		r := startLive(t, "1", nil)
 		r.send(strings.Repeat("word ", 90<<10), false)

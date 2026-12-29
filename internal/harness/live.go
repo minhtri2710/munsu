@@ -611,7 +611,7 @@ func (l *LiveSession) call(ctx context.Context, cmd map[string]any) (json.RawMes
 }
 
 // write sends one record. One that does not go out whole leaves the stream broken, so the agent
-// is ended.
+// is ended, unless this munsu leaves it: the next one ends a broken line.
 func (l *LiveSession) write(rec map[string]any) error {
 	b, err := json.Marshal(rec)
 	if err != nil {
@@ -620,7 +620,11 @@ func (l *LiveSession) write(rec map[string]any) error {
 	l.wmu.Lock()
 	defer l.wmu.Unlock()
 	if err := feed(l.in, append(b, '\n'), liveWrite); err != nil {
-		go l.terminate()
+		select {
+		case <-l.left:
+		default:
+			go l.terminate()
+		}
 		return fmt.Errorf("%w: %w", ErrLiveEnded, err)
 	}
 	return nil
