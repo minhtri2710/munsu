@@ -131,7 +131,11 @@ type cursorRun struct {
 	seq int64
 }
 
-var uuidRE = regexp.MustCompile(`^[0-9A-Za-z-]{1,64}$`)
+var cursorUUID = regexp.MustCompile(`^[0-9A-Za-z-]{1,64}$`)
+
+// CursorUUID reports whether s can stand for a run's uuid in a cursor: short, and of letters, digits
+// and dashes only. It takes more than ValidUUID does.
+func CursorUUID(s string) bool { return cursorUUID.MatchString(s) }
 
 // String is the cursor as text: the mint time in UTC seconds, the filter key, then id:uuid:seq
 // per run, by uuid. It names at most activityRuns runs, so it stays under CursorMax bytes.
@@ -158,7 +162,7 @@ func parseCursor(s string, f ActivityFilter) (cursor, error) {
 	c := cursor{since: since, key: parts[1], at: map[string]cursorRun{}}
 	for _, p := range parts[2:] {
 		f := strings.Split(p, ":")
-		if len(f) != 3 || ValidateID(f[0]) != nil || !uuidRE.MatchString(f[1]) {
+		if len(f) != 3 || ValidateID(f[0]) != nil || !CursorUUID(f[1]) {
 			return cursor{}, ErrCursor
 		}
 		seq, err := strconv.ParseInt(f[2], 10, 64)

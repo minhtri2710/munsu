@@ -64,6 +64,9 @@ var layers = map[string][]string{
 	"internal/task": {"internal/asset", "internal/beat", "internal/config", "internal/esc", "internal/harness", "internal/layout",
 		"internal/pane", "internal/plugin", "internal/plugin/hook", "internal/proc", "internal/redact", "internal/refusal", "internal/store",
 		"internal/taskdir", "internal/worktree", "sdk"},
+	// search reads the records task and taskdir name and shows only what redact leaves; task never
+	// calls it.
+	"internal/search": {"internal/esc", "internal/redact", "internal/refusal", "internal/store", "internal/task", "internal/taskdir"},
 	// Schedule actions refuse stale views with a why and a step.
 	"internal/schedule": {"internal/refusal", "internal/store", "internal/task"},
 	// formula runs workflows on the queue; its gates refuse with a why and a step (refusal).
@@ -85,8 +88,9 @@ var layers = map[string][]string{
 	// (formula), and uses the same locked schedule operations as the CLI (schedule). It asks the
 	// owner of the lead agents' processes to pass a message on (chat), and starts none itself. It
 	// shows the plans a chat's agent proposed and records the Human's answer to one (plan). It
-	// redacts the text of chats, plans and runs before a page shows it (redact).
-	"internal/web": {"internal/beat", "internal/chat", "internal/device", "internal/formula", "internal/pane", "internal/plan", "internal/proc", "internal/qr", "internal/redact", "internal/refusal", "internal/schedule", "internal/snapshot",
+	// redacts the text of chats, plans and runs before a page shows it (redact), and searches
+	// the records as munsu search does (search).
+	"internal/web": {"internal/beat", "internal/chat", "internal/device", "internal/formula", "internal/pane", "internal/plan", "internal/proc", "internal/qr", "internal/redact", "internal/refusal", "internal/schedule", "internal/search", "internal/snapshot",
 		"internal/store", "internal/task", "internal/taskdir"},
 	// The watcher advances formula runs, as it runs schedules, before it dispatches the queue.
 	"internal/watch": {"internal/beat", "internal/config", "internal/esc", "internal/formula", "internal/harness", "internal/layout", "internal/pane",
@@ -96,7 +100,7 @@ var layers = map[string][]string{
 	// cli's serve gives the chats' owner its life, which ends before serve does.
 	"internal/cli": {"internal/api", "internal/asset", "internal/beat", "internal/chat", "internal/config", "internal/dashboard", "internal/device", "internal/esc",
 		"internal/formula", "internal/harness", "internal/layout", "internal/mcp", "internal/pane", "internal/plan", "internal/plugin",
-		"internal/plugin/hook", "internal/proc", "internal/qr", "internal/refusal", "internal/schedule", "internal/service", "internal/snapshot",
+		"internal/plugin/hook", "internal/proc", "internal/qr", "internal/refusal", "internal/schedule", "internal/search", "internal/service", "internal/snapshot",
 		"internal/store", "internal/task", "internal/taskdir", "internal/ui", "internal/watch", "internal/web", "internal/worktree", "sdk"},
 }
 

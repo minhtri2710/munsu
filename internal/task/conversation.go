@@ -500,6 +500,15 @@ func prefix(rt *os.Root, name string, n int64) ([]byte, error) {
 // briefShown is how much of a brief a page shows, in bytes.
 const briefShown = 16 << 10
 
+// ProtocolLen is the length of munsu's seat protocol at the start of a brief, 0 when it has none.
+// munsu writes that text into every brief, so what a task was asked to do starts after it.
+func ProtocolLen(brief []byte) int {
+	if strings.HasPrefix(string(brief), protocol) {
+		return len(protocol)
+	}
+	return 0
+}
+
 // BriefText is what t was asked to do, without munsu's protocol before it, stripped, redacted and
 // within briefShown, and whether it was cut.
 func (t *Task) BriefText() (text string, cut bool, err error) {
@@ -508,7 +517,7 @@ func (t *Task) BriefText() (text string, cut bool, err error) {
 		return "", false, err
 	}
 	// A CR is a space, as in match, so stripping it glues nothing to the start of a key.
-	text, cut = redact.Bounded(strings.ReplaceAll(string(b[protocolLen(b):]), "\r", " "), briefShown)
+	text, cut = redact.Bounded(strings.ReplaceAll(string(b[ProtocolLen(b):]), "\r", " "), briefShown)
 	return strings.TrimSpace(text), cut, nil
 }
 

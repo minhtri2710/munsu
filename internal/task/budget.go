@@ -232,7 +232,7 @@ func (t *Task) warnStoppedBudget(e Env) {
 	if !slices.ContainsFunc(caps, func(c capScope) bool { return c.Scope != "task" }) {
 		return
 	}
-	_, sec, _ := doneName(filepath.Base(string(t.dir)))
+	_, sec, _ := ParseDoneName(filepath.Base(string(t.dir)))
 	if err := t.countFor(caps, time.Unix(sec, 0)); err != nil {
 		e.warn(fmt.Sprintf("cannot read stopped spend in %s: %v", t.dir, err))
 		return
@@ -291,7 +291,7 @@ func (snap budgetSnapshot) addStopped(e Env, caps []capScope, live map[TaskRef]b
 		if snap.names[name] {
 			continue
 		}
-		id, sec, ok := doneName(name)
+		id, sec, ok := ParseDoneName(name)
 		if !ok {
 			continue
 		}

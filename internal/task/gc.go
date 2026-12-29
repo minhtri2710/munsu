@@ -18,7 +18,9 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-func doneName(name string) (id string, sec int64, ok bool) {
+// ParseDoneName is the task id and the stop time, in UTC seconds, that a tasks/.done record is named
+// for; ok is false for a name no stop gives one.
+func ParseDoneName(name string) (id string, sec int64, ok bool) {
 	id, sec, ok = taskdir.ParseRecord(name)
 	return id, sec, ok && ValidateID(id) == nil
 }
@@ -64,7 +66,7 @@ func SetAsideDone(e Env) (string, error) {
 		return "", err
 	}
 	for _, d := range ents {
-		if _, _, ok := doneName(d.Name()); ok && d.IsDir() && applyOf(e.Home.Done(d.Name()), nil) == applyRunning {
+		if _, _, ok := ParseDoneName(d.Name()); ok && d.IsDir() && applyOf(e.Home.Done(d.Name()), nil) == applyRunning {
 			return "", &refusal.Refusal{
 				Why:  fmt.Sprintf("the stop apply of %s runs, so %s is not moved aside", e.Home.Done(d.Name()), e.Home.Done()),
 				Step: "run munsu gc again once it ends",
@@ -158,20 +160,20 @@ func GC(e Env, older time.Duration, dry bool, runs ...string) (gone []Removed, s
 	// free for a stop of the id, so the loop below passes over it.
 	leftovers := map[string]bool{}
 	for _, r := range recs {
-		name := r.name + trashSuffix
+		name := r.Name + trashSuffix
 		p := filepath.Join(dir, name)
 		if fi, err := os.Lstat(p); err != nil || !fi.IsDir() {
 			continue
 		}
-		leftovers[r.name] = true
-		if t, ok := readRecord(e, r.id, p); ok {
+		leftovers[r.Name] = true
+		if t, ok := readRecord(e, r.ID, p); ok {
 			unacked[name], note[name] = count(t), leftoverNote
 		} else {
 			note[name] = unreadableNote
 		}
 		if !dry {
 			if remove(p) {
-				removeDoneIndex(e, r.id, r.name)
+				removeDoneIndex(e, r.ID, r.Name)
 			} else {
 				left[name] = p
 			}
@@ -179,11 +181,11 @@ func GC(e Env, older time.Duration, dry bool, runs ...string) (gone []Removed, s
 		names = append(names, name)
 	}
 	for _, r := range recs {
-		p := filepath.Join(dir, r.name)
-		if fi, err := os.Lstat(p); leftovers[r.name] || err != nil || !fi.IsDir() || !r.at.Before(time.Now().Add(-older)) {
+		p := filepath.Join(dir, r.Name)
+		if fi, err := os.Lstat(p); leftovers[r.Name] || err != nil || !fi.IsDir() || !r.At.Before(time.Now().Add(-older)) {
 			continue
 		}
-		t, ok := readRecord(e, r.id, p)
+		t, ok := readRecord(e, r.ID, p)
 		if !ok {
 			continue
 		}
@@ -192,8 +194,8 @@ func GC(e Env, older time.Duration, dry bool, runs ...string) (gone []Removed, s
 				continue
 			}
 		}
-		if referenced[TaskRef{r.id, t.UUID}] {
-			held, why[r.name] = append(held, r.name), "referenced by the task queue"
+		if referenced[TaskRef{r.ID, t.UUID}] {
+			held, why[r.Name] = append(held, r.Name), "referenced by the task queue"
 			continue
 		}
 		switch applyOf(p, nil) {
@@ -201,7 +203,7 @@ func GC(e Env, older time.Duration, dry bool, runs ...string) (gone []Removed, s
 			continue
 		case applyPending:
 			pa, _ := readPending(p)
-			held, why[r.name] = append(held, r.name), "its stop apply of "+strings.Join(pa.Plugins, ", ")+" is pending"
+			held, why[r.Name] = append(held, r.Name), "its stop apply of "+strings.Join(pa.Plugins, ", ")+" is pending"
 			continue
 		}
 		// A running delivery hook holds the record's dir flock (deliverDone, RetryDelivery).
@@ -215,10 +217,10 @@ func GC(e Env, older time.Duration, dry bool, runs ...string) (gone []Removed, s
 			stuck = append(stuck, lerr.Error())
 			continue
 		}
-		unacked[r.name] = count(t)
+		unacked[r.Name] = count(t)
 		for _, c := range t.scopes(e, nil) {
-			if c.applies(&t, r.at) {
-				note[r.name] = "removing this record releases spend counted by the " + c.Scope + " budget"
+			if c.applies(&t, r.At) {
+				note[r.Name] = "removing this record releases spend counted by the " + c.Scope + " budget"
 				break
 			}
 		}
@@ -233,12 +235,12 @@ func GC(e Env, older time.Duration, dry bool, runs ...string) (gone []Removed, s
 				break
 			}
 			if remove(trash) {
-				removeDoneIndex(e, r.id, r.name)
+				removeDoneIndex(e, r.ID, r.Name)
 			} else {
-				left[r.name] = trash
+				left[r.Name] = trash
 			}
 		}
-		names = append(names, r.name)
+		names = append(names, r.Name)
 	}
 	if len(stuck) > 0 {
 		err = &refusal.Refusal{Why: "gc did not finish: " + strings.Join(stuck, "; "), Step: "fix what it names, then run munsu gc again"}
@@ -308,7 +310,7 @@ func skip(names []string, why map[string]string) []Skipped {
 
 // recordAt is the task id and stop time, as ls prints it, of a record name or its trash name.
 func recordAt(name string) (id, at string) {
-	id, sec, _ := doneName(strings.TrimSuffix(name, trashSuffix))
+	id, sec, _ := ParseDoneName(strings.TrimSuffix(name, trashSuffix))
 	return id, time.Unix(sec, 0).UTC().Format(time.RFC3339)
 }
 
@@ -331,13 +333,13 @@ func StoppedMail(e Env) (out []Gone, err error) {
 	mails := map[string][]string{}
 	errs := map[string]error{}
 	names, err := doneListed(e, doneMailDir, func(name string) bool {
-		id, _, _ := doneName(name)
+		id, _, _ := ParseDoneName(name)
 		rec := Task{place: recordPlace(e, id, e.Home.Done(name))}
 		mails[name], errs[name] = rec.UnackedMail(taskdir.Lead)
 		return len(mails[name]) > 0 || errs[name] != nil
 	})
 	for _, name := range names {
-		id, _, _ := doneName(name)
+		id, _, _ := ParseDoneName(name)
 		p := e.Home.Done(name)
 		mail, uerr := mails[name], errs[name]
 		if t, ok := readRecord(e, id, p); ok {

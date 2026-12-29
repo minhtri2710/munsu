@@ -42,7 +42,7 @@ func (f *fixture) stoppedDir(name, id string, files ...string) string {
 func (f *fixture) indexDone(name string) string {
 	f.t.Helper()
 	rec := strings.TrimSuffix(name, trashSuffix)
-	if _, _, ok := doneName(rec); ok {
+	if _, _, ok := ParseDoneName(rec); ok {
 		noErr(f.t, IndexDone(f.e, rec))
 	}
 	return f.e.Home.Done(name)

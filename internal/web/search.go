@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/refusal"
+	"github.com/minhtri2710/munsu/internal/search"
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
@@ -20,10 +21,10 @@ var searchParams = []string{"q", "project", "kind", "task", "after"}
 
 // searchView is the search form and, with a query, a page of hits.
 type searchView struct {
-	Query    task.SearchQuery
+	Query    search.Query
 	Projects []string
 	// Page is nil with no query; Older is the next page's address, "" for none.
-	Page  *task.SearchPage
+	Page  *search.Page
 	Older string
 }
 
@@ -35,9 +36,9 @@ func (v searchView) Kind() string {
 	return ""
 }
 
-var searchKinds = slices.DeleteFunc(slices.Clone(task.SearchKinds), func(k string) bool { return k == task.SearchConversation })
+var searchKinds = slices.DeleteFunc(slices.Clone(search.Kinds), func(k string) bool { return k == search.KindConversation })
 
-// search renders what task.Search finds without conversations: the form alone for no query,
+// search renders what search.Find finds without conversations: the form alone for no query,
 // else a page of hits with a link for the next one. It logs no query and no excerpt.
 func (s *server) search(w http.ResponseWriter, r *http.Request) {
 	refuse := func(status int, why, step string) {
@@ -54,9 +55,9 @@ func (s *server) search(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	v := searchView{Query: task.SearchQuery{Text: params.Get("q"), Project: params.Get("project"), Task: params.Get("task"), After: params.Get("after")}}
+	v := searchView{Query: search.Query{Text: params.Get("q"), Project: params.Get("project"), Task: params.Get("task"), After: params.Get("after")}}
 	for _, k := range params["kind"] {
-		if k == task.SearchConversation {
+		if k == search.KindConversation {
 			refuse(http.StatusBadRequest, "conversations are never searched here", "search them with munsu search --conversations")
 			return
 		}
@@ -85,7 +86,7 @@ func (s *server) search(w http.ResponseWriter, r *http.Request) {
 		if v.Query.Text == "" {
 			return nil
 		}
-		p, err := task.Search(r.Context(), task.Env{Home: s.cfg.Home}, v.Query)
+		p, err := search.Find(r.Context(), task.Env{Home: s.cfg.Home}, v.Query)
 		v.Page = &p
 		return err
 	}()

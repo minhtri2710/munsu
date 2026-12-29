@@ -24,6 +24,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/redact"
+	"github.com/minhtri2710/munsu/internal/search"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -258,7 +259,7 @@ func TestHeadlessReader(t *testing.T) {
 			// Search reads a reply handed in as the review it became, and one never handed in, with
 			// the exit notice that says why, only as conversation.
 			found := func(text string, conversations bool) (kinds []string) {
-				p, err := task.Search(context.Background(), f.e, task.SearchQuery{Text: text, Conversations: conversations})
+				p, err := search.Find(context.Background(), f.e, search.Query{Text: text, Conversations: conversations})
 				noErr(t, err)
 				for _, x := range p.Hits {
 					kinds = append(kinds, x.Kind)
@@ -268,7 +269,7 @@ func TestHeadlessReader(t *testing.T) {
 			}
 			switch {
 			case tc.done == "" && tc.verdict != "":
-				if got := found("sound", false); !slices.Contains(got, task.SearchReview) {
+				if got := found("sound", false); !slices.Contains(got, search.KindReview) {
 					t.Fatalf("promoted reply found as %q", got)
 				}
 			case tc.exit != "":
@@ -279,7 +280,7 @@ func TestHeadlessReader(t *testing.T) {
 				} else if refused {
 					reply = "a refused login"
 				}
-				if got, all := found(reply, false), found(reply, true); got != nil || !slices.Equal(all, []string{task.SearchConversation}) {
+				if got, all := found(reply, false), found(reply, true); got != nil || !slices.Equal(all, []string{search.KindConversation}) {
 					t.Fatalf("%q, never handed in, found as %q, with conversations %q", reply, got, all)
 				}
 			}

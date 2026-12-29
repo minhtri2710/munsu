@@ -17,6 +17,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/redact"
+	"github.com/minhtri2710/munsu/internal/search"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -40,7 +41,7 @@ func TestSearchPage(t *testing.T) {
 	put("seats/lead/inbox/11111111-1111-4111-8111-111111111111", "from: fix.login/soldier-1\nto: fix.login/lead\n\nzebra <script>alert(1)</script>\n")
 	put("seats/lead/inbox/silent_fix.login_u_soldier-1_1", "from: munsu\nto: fix.login/lead\n\nquiet"+redact.ScreenFrame+"zebra onscreen\n")
 	put("seats/soldier-1/transcript", "zebra transcript\n")
-	put("brief.md", strings.Repeat("many lines\n", task.SearchLimit+1))
+	put("brief.md", strings.Repeat("many lines\n", search.Limit+1))
 
 	// hold, once set, keeps each search's read open until released.
 	var mu sync.Mutex

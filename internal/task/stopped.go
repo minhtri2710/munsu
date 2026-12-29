@@ -118,7 +118,7 @@ func Records(e Env, id string) ([]DoneRecord, error) {
 	}
 	var recs []DoneRecord
 	for _, name := range names {
-		rid, sec, ok := doneName(name)
+		rid, sec, ok := ParseDoneName(name)
 		if !ok || rid != id || !doneDir(rt, name) {
 			continue
 		}
@@ -245,7 +245,7 @@ func indexDone(e Env, rt *os.Root, id, name string) error {
 // tasks/.done with its index when there is none: a record put there another way is read by no
 // one until it is listed. The readers drop the entries it does not need.
 func IndexDone(e Env, name string) error {
-	id, _, ok := doneName(name)
+	id, _, ok := ParseDoneName(name)
 	if !ok {
 		return fmt.Errorf("%s is not named <id>.<UTC seconds>", e.Home.Done(name))
 	}
@@ -365,7 +365,7 @@ func removeDoneIndex(e Env, id, recName string) {
 }
 
 func markDoneSubIndex(e Env, sub, rec string) {
-	if _, _, ok := doneName(rec); !ok {
+	if _, _, ok := ParseDoneName(rec); !ok {
 		return
 	}
 	rt, _ := openDone(e)
@@ -377,7 +377,7 @@ func markDoneSubIndex(e Env, sub, rec string) {
 }
 
 func clearDoneSubIndex(e Env, sub, rec string) {
-	if _, _, ok := doneName(rec); !ok {
+	if _, _, ok := ParseDoneName(rec); !ok {
 		return
 	}
 	rt, _ := openDone(e)
@@ -415,7 +415,7 @@ func syncDone(e Env, sub, dir string, needs func() bool) {
 		return
 	}
 	recName := filepath.Base(dir)
-	if _, _, ok := doneName(recName); !ok {
+	if _, _, ok := ParseDoneName(recName); !ok {
 		return
 	}
 	rt, _ := openDone(e)
@@ -456,7 +456,7 @@ func doneListed(e Env, sub string, has func(name string) bool) ([]string, error)
 	}
 	var out []string
 	for _, name := range names {
-		if _, _, ok := doneName(name); !ok || !doneDir(rt, name) {
+		if _, _, ok := ParseDoneName(name); !ok || !doneDir(rt, name) {
 			continue
 		}
 		if dropDone(e, rt, filepath.Join(sub, name), func() bool { return has(name) }) {
@@ -467,15 +467,15 @@ func doneListed(e Env, sub string, has func(name string) bool) ([]string, error)
 	return out, nil
 }
 
-// doneEntry is a record tasks/.done/.by-id lists: its name, task id and stop time.
-type doneEntry struct {
-	name, id string
-	at       time.Time
+// DoneEntry is a record tasks/.done/.by-id lists: its name, task id and stop time.
+type DoneEntry struct {
+	Name, ID string
+	At       time.Time
 }
 
 // doneAll is every record tasks/.done/.by-id lists, sorted by name, whether or not its dir is
 // there: gc finishes a record whose dir it renamed to <record>.gc, and its entries go last.
-func doneAll(e Env) ([]doneEntry, error) {
+func doneAll(e Env) ([]DoneEntry, error) {
 	rt, err := openDone(e)
 	if rt == nil {
 		return nil, err
@@ -485,7 +485,7 @@ func doneAll(e Env) ([]doneEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []doneEntry
+	var out []DoneEntry
 	for _, id := range ids {
 		if ValidateID(id) != nil {
 			continue
@@ -495,44 +495,44 @@ func doneAll(e Env) ([]doneEntry, error) {
 			return nil, err
 		}
 		for _, name := range names {
-			if rid, sec, ok := doneName(name); ok && rid == id {
-				out = append(out, doneEntry{name, id, time.Unix(sec, 0).UTC()})
+			if rid, sec, ok := ParseDoneName(name); ok && rid == id {
+				out = append(out, DoneEntry{name, id, time.Unix(sec, 0).UTC()})
 			}
 		}
 	}
-	slices.SortFunc(out, func(a, b doneEntry) int { return strings.Compare(a.name, b.name) })
+	slices.SortFunc(out, func(a, b DoneEntry) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
 }
 
-// doneNewest is every record dir in tasks/.done that its .by-id index lists, newest first, ties
+// NewestDone is every record dir in tasks/.done that its .by-id index lists, newest first, ties
 // by name: one read of tasks/.done, then a look at each record's entry, lazily, so a page of the
 // newest costs one look per record it passes, not a read of every id's index dir. keep, when not
 // nil, drops a record before that look.
-func doneNewest(e Env, keep func(doneEntry) bool) (iter.Seq[doneEntry], error) {
+func NewestDone(e Env, keep func(DoneEntry) bool) (iter.Seq[DoneEntry], error) {
 	rt, err := openDone(e)
 	if rt == nil {
-		return func(func(doneEntry) bool) {}, err
+		return func(func(DoneEntry) bool) {}, err
 	}
 	names, err := readRootDirNames(rt, ".")
 	if err != nil {
 		rt.Close()
 		return nil, err
 	}
-	var recs []doneEntry
+	var recs []DoneEntry
 	for _, name := range names {
-		if id, sec, ok := doneName(name); ok {
-			if r := (doneEntry{name, id, time.Unix(sec, 0).UTC()}); keep == nil || keep(r) {
+		if id, sec, ok := ParseDoneName(name); ok {
+			if r := (DoneEntry{name, id, time.Unix(sec, 0).UTC()}); keep == nil || keep(r) {
 				recs = append(recs, r)
 			}
 		}
 	}
-	slices.SortFunc(recs, func(a, b doneEntry) int {
-		return cmp.Or(b.at.Compare(a.at), strings.Compare(b.name, a.name))
+	slices.SortFunc(recs, func(a, b DoneEntry) int {
+		return cmp.Or(b.At.Compare(a.At), strings.Compare(b.Name, a.Name))
 	})
-	return func(yield func(doneEntry) bool) {
+	return func(yield func(DoneEntry) bool) {
 		defer rt.Close()
 		for _, r := range recs {
-			if _, lerr := rt.Lstat(filepath.Join(doneByIDDir, r.id, r.name)); lerr == nil && doneDir(rt, r.name) && !yield(r) {
+			if _, lerr := rt.Lstat(filepath.Join(doneByIDDir, r.ID, r.Name)); lerr == nil && doneDir(rt, r.Name) && !yield(r) {
 				return
 			}
 		}
@@ -556,7 +556,7 @@ type Archived struct {
 // names once and looks up the index entry of only the records it passes, loading only the
 // page's, so a newest page costs one dir read however many tasks stopped.
 func Archive(e Env, off, n int) (page []Archived, more bool, err error) {
-	recs, err := doneNewest(e, nil)
+	recs, err := NewestDone(e, nil)
 	if err != nil {
 		return nil, false, err
 	}
@@ -568,8 +568,8 @@ func Archive(e Env, off, n int) (page []Archived, more bool, err error) {
 		if len(page) == n {
 			return page, true, nil
 		}
-		a := Archived{ID: r.id, At: r.at, Dir: taskdir.Dir(e.Home.Done(r.name))}
-		t, lerr := loadAt(recordPlace(e, r.id, e.Home.Done(r.name)), r.id)
+		a := Archived{ID: r.ID, At: r.At, Dir: taskdir.Dir(e.Home.Done(r.Name))}
+		t, lerr := loadAt(recordPlace(e, r.ID, e.Home.Done(r.Name)), r.ID)
 		if lerr != nil {
 			a.Err = lerr
 		} else {
@@ -585,8 +585,8 @@ func DoneNames(e Env) ([]string, error) {
 	recs, err := doneAll(e)
 	var out []string
 	for _, r := range recs {
-		if fi, lerr := os.Lstat(e.Home.Done(r.name)); lerr == nil && fi.IsDir() {
-			out = append(out, r.name)
+		if fi, lerr := os.Lstat(e.Home.Done(r.Name)); lerr == nil && fi.IsDir() {
+			out = append(out, r.Name)
 		}
 	}
 	return out, err
@@ -657,7 +657,7 @@ func loadAs(e Env, id, uuid string, stopped func() (*Record, error)) (*Task, err
 }
 
 func LoadRecord(e Env, name string) (*Task, error) {
-	id, _, ok := doneName(name)
+	id, _, ok := ParseDoneName(name)
 	if !ok {
 		return nil, fmt.Errorf("%s is not named <id>.<UTC seconds>", e.Home.Done(name))
 	}

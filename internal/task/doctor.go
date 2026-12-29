@@ -214,7 +214,7 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 		add("unreadable_done", step, "the stopped tasks in %s are not checked: %v", e.Home.Done(), err)
 	}
 	for _, r := range recs {
-		id, dir, t := r.id, taskdir.Dir(e.Home.Done(r.name)), Task{}
+		id, dir, t := r.ID, taskdir.Dir(e.Home.Done(r.Name)), Task{}
 		if fi, err := os.Lstat(string(dir) + trashSuffix); err == nil && fi.IsDir() {
 			add("gc_leftover", "munsu gc", "%s%s is left by a gc that could not delete it", dir, trashSuffix)
 		}

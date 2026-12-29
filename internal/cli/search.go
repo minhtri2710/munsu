@@ -7,13 +7,14 @@ import (
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/esc"
+	"github.com/minhtri2710/munsu/internal/search"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 )
 
 func (a *app) searchCmd() *cobra.Command {
-	var q task.SearchQuery
+	var q search.Query
 	c := &cobra.Command{Use: "search <text>", Short: "Find text in live and stopped tasks", Args: args(1, 1), GroupID: "task",
 		Long: "Find <text> in the briefs, mail, hand-ins, reviews, check results and journal of live tasks, by id, then of stopped ones, newest first. " +
 			"A hit is a line that holds the text, case aside; accents count, and hits are not ranked. " +
@@ -32,12 +33,12 @@ munsu search timeout --task fix.login --conversations`,
 			q := q
 			q.Text = as[0]
 			switch {
-			case c.Flags().Changed("limit") && (q.Limit < 1 || q.Limit > task.SearchMax):
-				return fmt.Errorf("--limit takes 1 to %d", task.SearchMax)
+			case c.Flags().Changed("limit") && (q.Limit < 1 || q.Limit > search.Max):
+				return fmt.Errorf("--limit takes 1 to %d", search.Max)
 			case c.Flags().Changed("after") && q.After == "":
-				return task.ErrSearchCursor
+				return search.ErrCursor
 			}
-			p, err := task.Search(c.Context(), a.e, q)
+			p, err := search.Find(c.Context(), a.e, q)
 			if err != nil {
 				return err
 			}
@@ -47,15 +48,15 @@ munsu search timeout --task fix.login --conversations`,
 	f := c.Flags()
 	f.StringVar(&q.Project, "project", "", "search only the tasks of this project")
 	f.StringVar(&q.Task, "task", "", "search only the runs of this task id")
-	f.StringSliceVar(&q.Kinds, "kind", nil, "search only these kinds: "+strings.Join(task.SearchKinds, ", "))
+	f.StringSliceVar(&q.Kinds, "kind", nil, "search only these kinds: "+strings.Join(search.Kinds, ", "))
 	f.BoolVar(&q.Conversations, "conversations", false, "also search what agents said or showed")
-	f.IntVar(&q.Limit, "limit", 0, "the most hits of one page, up to "+strconv.Itoa(task.SearchMax)+" (default "+strconv.Itoa(task.SearchLimit)+")")
+	f.IntVar(&q.Limit, "limit", 0, "the most hits of one page, up to "+strconv.Itoa(search.Max)+" (default "+strconv.Itoa(search.Limit)+")")
 	f.StringVar(&q.After, "after", "", "go on from where a page of the same search ended")
 	return c
 }
 
 // searchAgain is the command that reads the page after one of q that ended at next.
-func searchAgain(q task.SearchQuery, next string) string {
+func searchAgain(q search.Query, next string) string {
 	out := []string{"munsu", "search"}
 	for _, f := range [][2]string{{"--project", q.Project}, {"--task", q.Task}, {"--kind", strings.Join(q.Kinds, ",")}} {
 		if f[1] != "" {
@@ -76,7 +77,7 @@ func searchAgain(q task.SearchQuery, next string) string {
 	return strings.Join(append(out, task.ShellArg(q.Text)), " ")
 }
 
-func (a *app) renderSearch(w io.Writer, q task.SearchQuery, p task.SearchPage) {
+func (a *app) renderSearch(w io.Writer, q search.Query, p search.Page) {
 	for _, h := range p.Hits {
 		state := "stopped"
 		if h.Live {

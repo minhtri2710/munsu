@@ -201,7 +201,7 @@ The limits:
 - A page reads at most a bounded number of runs and bytes, and of each file, its first part or, for a journal or conversation, its newest. A note says what was cut, unreadable or left out. When more is left, the output gives the command that goes on; a page with no hit and a command is not a finished search. A paged search loses no task that was there when it began and is still kept and listed, but a run that stops meanwhile can show twice.
 - Secrets are redacted by pattern, one line at a time, which cannot find every one. A line matches only as redacted, so a redacted value is not found by searching for it.
 
-Code: [`task/search.go`](../internal/task/search.go), [`cli/search.go`](../internal/cli/search.go).
+Code: [`search/search.go`](../internal/search/search.go), [`cli/search.go`](../internal/cli/search.go).
 
 ## Read status with ls, dashboard or view
 

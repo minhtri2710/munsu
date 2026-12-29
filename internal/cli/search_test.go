@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/search"
 )
 
 func TestSearch(t *testing.T) {
@@ -63,7 +63,7 @@ func TestSearch(t *testing.T) {
 			t.Fatalf("next command %q", again)
 		}
 		r.a.tty = false
-		var first, next task.SearchPage
+		var first, next search.Page
 		if code := r.run("search", "## Remember", "--task", "fix.login", "--limit", "1"); code != 0 || json.Unmarshal(r.out.Bytes(), &first) != nil {
 			t.Fatal(r.err.String())
 		}
@@ -77,7 +77,7 @@ func TestSearch(t *testing.T) {
 }
 
 func TestSearchAgain(t *testing.T) {
-	got := searchAgain(task.SearchQuery{Text: "-x it's", Project: "a b", Kinds: []string{"mail", "conversation"}, Conversations: true}, "abc")
+	got := searchAgain(search.Query{Text: "-x it's", Project: "a b", Kinds: []string{"mail", "conversation"}, Conversations: true}, "abc")
 	want := `munsu search --project 'a b' --kind mail,conversation --conversations --after abc -- '-x it'\''s'`
 	if got != want {
 		t.Errorf("got %s, want %s", got, want)

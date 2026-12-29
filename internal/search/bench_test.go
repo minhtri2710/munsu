@@ -1,4 +1,4 @@
-package task
+package search
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
@@ -42,12 +43,12 @@ func BenchmarkSearchWalk(b *testing.B) {
 		id := fmt.Sprintf("old.%d", i)
 		name := taskdir.RecordName(id, int64(1_700_000_000-i))
 		if i == 0 {
-			noErr(b, IndexDone(h.e, name))
+			noErr(b, task.IndexDone(h.e, name))
 		} else {
 			h.put(h.e.Home.Done(".by-id", id), map[string]string{name: ""})
 		}
 		d := taskdir.Dir(h.e.Home.Done(name))
-		noErr(b, errors.Join(os.MkdirAll(string(d), 0o700), store.WriteYAML(d.TaskYAML(), Task{ID: id, UUID: searchUUID(i), Project: "app", Host: "tmux"})))
+		noErr(b, errors.Join(os.MkdirAll(string(d), 0o700), store.WriteYAML(d.TaskYAML(), task.Task{ID: id, UUID: searchUUID(i), Project: "app", Host: "tmux"})))
 		h.put(string(d), files)
 	}
 	for i := range 100 {
@@ -56,10 +57,10 @@ func BenchmarkSearchWalk(b *testing.B) {
 	}
 	for _, c := range []struct {
 		name string
-		q    SearchQuery
+		q    Query
 	}{
-		{"nowhere", SearchQuery{Text: "nowhere-word"}},
-		{"nowhere-conversations", SearchQuery{Text: "nowhere-word", Conversations: true}},
+		{"nowhere", Query{Text: "nowhere-word"}},
+		{"nowhere-conversations", Query{Text: "nowhere-word", Conversations: true}},
 	} {
 		b.Run(c.name, func(b *testing.B) {
 			var pages []time.Duration
@@ -68,7 +69,7 @@ func BenchmarkSearchWalk(b *testing.B) {
 				pages, total = nil, 0
 				for q := c.q; ; {
 					t0 := time.Now()
-					p, err := Search(context.Background(), h.e, q)
+					p, err := Find(context.Background(), h.e, q)
 					d := time.Since(t0)
 					noErr(b, err)
 					pages, total = append(pages, d), total+d

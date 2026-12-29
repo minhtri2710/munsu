@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/redact"
@@ -212,101 +211,6 @@ func TestItemKept(t *testing.T) {
 	call.Output, call.Done = "token=fakepw12345", true
 	if got := f.item(call).Tool; !got.Done || got.Output != "token=[redacted]" {
 		t.Errorf("with its result: %+v", got)
-	}
-}
-
-// TestRedactVariants: every way of naming a credential, with every quoting, and with the value
-// plain, joined from parts, continued over lines, unclosed or cut, shows none of the secret to any
-// reader, and leaves the next command alone.
-func TestRedactVariants(t *testing.T) {
-	// A search reads line by line, so what spans lines is blanked before the text is split.
-	for _, l := range lines("a\n-----BEGIN PRIVATE KEY-----\nMIIEow/IBAAK\n-----END PRIVATE KEY-----\nb\napp --password \\\n MIIEfakepw\nmachine db.test\nlogin app\npassword \"a \\\"q\\\" MIIEfakepw\"\ncurl http://db.test \\\n  -u app:MIIEfakepw", 0, 0, SearchMail, time.Time{}) {
-		if strings.Contains(l.text, "MIIE") {
-			t.Errorf("search line %q holds the key", l.text)
-		}
-	}
-	const secret, after = "Fk9secret77", "\ngo test ./..."
-	prefixes := []string{"password=", "password: ", "password = ", "deploy --token ", "deploy --password=", "curl -u app:", "curl --user app:",
-		"Cookie: sid=", "Set-Cookie: sid=", "Authorization: ApiKey ", "Authorization: token ", "Authorization: Bearer ", "Authorization: Digest response=",
-		"machine a login b password ", `machine a login "b c" password `, "machine a\n  login b\n  password ", "psql --password \\\n ", "password=\\\n"}
-	quotes := []string{"", `"`, "'", `\"`}
-	pad := strings.Repeat("x ", toolMax/2-60)
-	failed := 0
-	for _, prefix := range prefixes {
-		for _, q := range quotes {
-			values := map[string]string{"plain": q + secret + q, "continued after a part": q + "abc\\\n" + secret + q, "unclosed": q + secret,
-				"continued and unclosed": q + "abc\\\n" + secret}
-			if q != "" {
-				values["joined after"] = q + "abc" + q + secret
-				values["joined before"] = "abc" + q + secret + q
-				for _, first := range []string{" ", ")", "]", "}", ",", ";", "+", "."} {
-					values["opens with "+first] = q + first + secret + q
-					values["unclosed with "+first] = q + first + secret
-				}
-			}
-			// A shell word that holds the quote it is in: 'a'\\''b', "a"\\""b".
-			if q == "'" || q == `"` {
-				quoteIn := q + `\` + q + q
-				values["holds its quote"] = q + "abc" + quoteIn + secret + q
-				values["holds its quote, then punctuation"] = q + "abc" + quoteIn + "." + secret + q
-				values["holds its quote, unclosed"] = q + "abc" + quoteIn + "." + secret
-				other := map[string]string{"'": `"`, `"`: "'"}[q]
-				values["quote of its kind in another"] = q + "abc" + q + other + q + other + q + secret + q
-				values["escaped quote, then bare"] = q + "abc" + q + `\` + q + secret
-			}
-			for how, value := range values {
-				text := prefix + value
-				closed := !strings.Contains(how, "unclosed")
-				cut, _ := redact.Bounded(pad+text+" "+strings.Repeat("y ", redact.Slack), toolMax)
-				// A search redacts line by line what maskSpanning left.
-				var searched []string
-				for _, l := range lines(text, 0, 0, SearchMail, time.Time{}) {
-					searched = append(searched, redact.Shown(l.text))
-				}
-				got := map[string]string{"page": redact.Shown(text), "cut": cut, "screen": redact.Screen(strings.Split(text, "\n")), "search": strings.Join(searched, "\n")}
-				for where, out := range got {
-					if strings.Contains(out, "secret") {
-						if failed++; failed <= 30 {
-							t.Errorf("%s, %s: %q gives %q", where, how, text, out[max(0, len(out)-70):])
-						}
-					}
-				}
-				if out := redact.Shown(text + after); closed && !strings.HasSuffix(out, after) {
-					if failed++; failed <= 30 {
-						t.Errorf("next command: %q gives %q", text+after, out)
-					}
-				}
-			}
-		}
-	}
-	// The same inside a single-quoted argument, where the idiom leaves and rejoins it.
-	for _, prefix := range prefixes {
-		for _, text := range []string{"sh -c '" + prefix + `abc'\\''` + secret + "' -v", "sh -c '" + prefix + `'\''` + secret + `'\''` + "' -v"} {
-			for _, out := range []string{redact.Shown(text), redact.Text(redact.MaskSpanning(text))} {
-				if strings.Contains(out, "secret") {
-					if failed++; failed <= 30 {
-						t.Errorf("enclosed: %q gives %q", text, out)
-					}
-				}
-			}
-		}
-	}
-	// Digits, then , or }, open a value as often as they are a count.
-	for _, prefix := range []string{"password=", "DB_PASSWORD=", "deploy --token ", "deploy --password=", "password: ", "password = "} {
-		for _, mark := range []string{",", "}"} {
-			text := prefix + "8402" + mark + secret
-			cut, _ := redact.Bounded(pad+text+" "+strings.Repeat("y ", redact.Slack), toolMax)
-			for _, out := range []string{redact.Shown(text), cut, redact.Screen([]string{text}), redact.Text(redact.MaskSpanning(text))} {
-				if strings.Contains(out, "secret") || strings.Contains(out, "8402") {
-					if failed++; failed <= 30 {
-						t.Errorf("digits first: %q gives %q", text, out[max(0, len(out)-70):])
-					}
-				}
-			}
-		}
-	}
-	if failed > 0 {
-		t.Errorf("%d failures", failed)
 	}
 }
 

@@ -1,4 +1,4 @@
-package task
+package search
 
 import (
 	"context"
@@ -10,16 +10,25 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
+func noErr(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 type searchHome struct {
 	t  testing.TB
-	e  Env
+	e  task.Env
 	ly []byte
 }
 
@@ -27,7 +36,7 @@ func newSearchHome(t testing.TB) *searchHome {
 	h := store.Home{Root: t.TempDir()}
 	ly, _, err := layout.Source("solo", h.Layouts())
 	noErr(t, err)
-	return &searchHome{t, Env{Home: h}, ly}
+	return &searchHome{t, task.Env{Home: h}, ly}
 }
 
 func searchUUID(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", n) }
@@ -44,7 +53,7 @@ func (h *searchHome) put(dir string, files map[string]string) {
 func (h *searchHome) run(id string, n int, files map[string]string) string {
 	h.t.Helper()
 	d := taskdir.Dir(h.e.Home.Tasks(id))
-	noErr(h.t, errors.Join(os.MkdirAll(string(d), 0o700), store.WriteYAML(d.TaskYAML(), Task{ID: id, UUID: searchUUID(n), Project: "app", Host: "tmux"}),
+	noErr(h.t, errors.Join(os.MkdirAll(string(d), 0o700), store.WriteYAML(d.TaskYAML(), task.Task{ID: id, UUID: searchUUID(n), Project: "app", Host: "tmux"}),
 		os.WriteFile(d.LayoutYAML(), h.ly, 0o600)))
 	h.put(string(d), files)
 	return string(d)
@@ -53,20 +62,20 @@ func (h *searchHome) run(id string, n int, files map[string]string) string {
 func (h *searchHome) stop(id string, sec int64) string {
 	h.t.Helper()
 	name := taskdir.RecordName(id, sec)
-	noErr(h.t, IndexDone(h.e, name))
+	noErr(h.t, task.IndexDone(h.e, name))
 	noErr(h.t, os.Rename(h.e.Home.Tasks(id), h.e.Home.Done(name)))
 	return h.e.Home.Done(name)
 }
 
-func (h *searchHome) search(q SearchQuery) SearchPage {
+func (h *searchHome) search(q Query) Page {
 	h.t.Helper()
-	p, err := Search(context.Background(), h.e, q)
+	p, err := Find(context.Background(), h.e, q)
 	noErr(h.t, err)
 	return p
 }
 
 // hits are the hits of one page as "task kind seat", sorted.
-func hits(p SearchPage) []string {
+func hits(p Page) []string {
 	var out []string
 	for _, x := range p.Hits {
 		out = append(out, strings.TrimSpace(x.Task+" "+x.Kind+" "+x.Seat))
@@ -77,13 +86,13 @@ func hits(p SearchPage) []string {
 
 // walk pages q to its end under bounds b, running between after each page, and gives every hit's
 // "uuid excerpt".
-func (h *searchHome) walk(q SearchQuery, b searchBounds, between func(page int, p SearchPage)) (out []string, notes []string) {
+func (h *searchHome) walk(q Query, b bounds, between func(page int, p Page)) (out []string, notes []string) {
 	h.t.Helper()
 	for i := 0; ; i++ {
 		if i > 500 {
 			h.t.Fatal("the walk does not end")
 		}
-		p, err := search(context.Background(), h.e, q, b)
+		p, err := find(context.Background(), h.e, q, b)
 		noErr(h.t, err)
 		for _, x := range p.Hits {
 			out = append(out, x.UUID+" "+x.Excerpt)
@@ -92,7 +101,7 @@ func (h *searchHome) walk(q SearchQuery, b searchBounds, between func(page int, 
 		if p.Next == "" {
 			return out, notes
 		}
-		if len(p.Next) > SearchCursorMax || p.Next == q.After {
+		if len(p.Next) > cursorMax || p.Next == q.After {
 			h.t.Fatalf("cursor %q", p.Next)
 		}
 		q.After = p.Next
@@ -114,10 +123,13 @@ const (
 func TestSearchKinds(t *testing.T) {
 	t.Parallel()
 	h := newSearchHome(t)
+	b, err := os.ReadFile(filepath.Join("..", "task", "protocol.md"))
+	noErr(t, err)
+	protocol := string(b)
 	secret := "password: " + secretV
 	files := func(id string) map[string]string {
-		notice := func(kind NoticeKind) string {
-			return "seats/lead/inbox/" + (&Task{ID: id, UUID: searchUUID(1)}).NoticeKey(kind, "soldier-1", 1).String()
+		notice := func(kind task.NoticeKind) string {
+			return "seats/lead/inbox/" + (&task.Task{ID: id, UUID: searchUUID(1)}).NoticeKey(kind, "soldier-1", 1).String()
 		}
 		msg := func(body string) string { return string(taskdir.Message("munsu", id+"/lead", false, []byte(body))) }
 		return map[string]string{
@@ -129,9 +141,9 @@ func TestSearchKinds(t *testing.T) {
 			"seats/reviewer-1.r1/dismissed":                 "reason: needle dismissal\n",
 			"checks/" + searchSha + ".yaml":                 "results:\n- {name: lint, command: [run], ok: false, exit_code: 1, output: \"needle check " + secret + "\"}\n",
 			"events.jsonl":                                  `{"seq":1,"time":"2026-01-02T03:04:05Z","kind":"task.started","detail":"needle journal ` + secret + `"}` + "\n",
-			notice(NoticeSilent):                            msg("needle before" + redact.ScreenFrame + "needle onscreen\n"),
-			notice(NoticeExit):                              msg("headless seat " + id + "/soldier-1 ended with no hand-in: needle reason." + "\n"),
-			notice(NoticeExit) + "0":                        msg("seat " + id + "/soldier-1 exited on its own. needle exited" + redact.ScreenFrame + "needle onscreen\n"),
+			notice(task.NoticeSilent):                       msg("needle before" + redact.ScreenFrame + "needle onscreen\n"),
+			notice(task.NoticeExit):                         msg("headless seat " + id + "/soldier-1 ended with no hand-in: needle reason." + "\n"),
+			notice(task.NoticeExit) + "0":                   msg("seat " + id + "/soldier-1 exited on its own. needle exited" + redact.ScreenFrame + "needle onscreen\n"),
 			"seats/soldier-1/headless.out":                  `needle reply ` + secret + ` {"api_key\":\"` + secretV + `\"} \nsk-abcdefgh12345678` + "\n",
 			"seats/soldier-1/last.txt":                      "needle last\n",
 			"seats/soldier-1/transcript":                    "\x1b[31mneedle transcript\x1b[0m\rtoken: " + secretV + "\rdrawn\rsk-abcdefgh12345678\n",
@@ -149,7 +161,7 @@ func TestSearchKinds(t *testing.T) {
 		}
 	}
 	slices.Sort(want)
-	p := h.search(SearchQuery{Text: "NEEDLE"})
+	p := h.search(Query{Text: "NEEDLE"})
 	if got := hits(p); !slices.Equal(got, want) || p.Next != "" || len(p.Notes) != 0 {
 		t.Fatalf("hits %q next %q notes %q, want %q", got, p.Next, p.Notes, want)
 	}
@@ -162,29 +174,29 @@ func TestSearchKinds(t *testing.T) {
 		}
 	}
 	for _, c := range []struct {
-		q    SearchQuery
+		q    Query
 		want []string
 	}{
-		{SearchQuery{Text: "onscreen"}, nil},
-		{SearchQuery{Text: "needle reason"}, nil},
-		{SearchQuery{Text: "needle reply"}, nil},
-		{SearchQuery{Text: "needle transcript"}, nil},
-		{SearchQuery{Text: "needle before", Task: "new"}, []string{"new mail munsu"}},
-		{SearchQuery{Text: "onscreen", Task: "new", Conversations: true}, []string{"new conversation munsu", "new conversation munsu"}},
-		{SearchQuery{Text: "needle exited", Task: "new"}, []string{"new mail munsu"}},
-		{SearchQuery{Text: "needle reason", Task: "new", Conversations: true}, []string{"new conversation munsu"}},
-		{SearchQuery{Text: "needle reply", Task: "new", Conversations: true}, []string{"new conversation soldier-1"}},
-		{SearchQuery{Text: "needle", Task: "new", Conversations: true, Kinds: []string{"conversation"}},
+		{Query{Text: "onscreen"}, nil},
+		{Query{Text: "needle reason"}, nil},
+		{Query{Text: "needle reply"}, nil},
+		{Query{Text: "needle transcript"}, nil},
+		{Query{Text: "needle before", Task: "new"}, []string{"new mail munsu"}},
+		{Query{Text: "onscreen", Task: "new", Conversations: true}, []string{"new conversation munsu", "new conversation munsu"}},
+		{Query{Text: "needle exited", Task: "new"}, []string{"new mail munsu"}},
+		{Query{Text: "needle reason", Task: "new", Conversations: true}, []string{"new conversation munsu"}},
+		{Query{Text: "needle reply", Task: "new", Conversations: true}, []string{"new conversation soldier-1"}},
+		{Query{Text: "needle", Task: "new", Conversations: true, Kinds: []string{"conversation"}},
 			[]string{"new conversation munsu", "new conversation munsu", "new conversation munsu", "new conversation soldier-1", "new conversation soldier-1", "new conversation soldier-1"}},
-		{SearchQuery{Text: "needle", Task: "old", Kinds: []string{"mail", "journal"}}, []string{"old journal", "old mail munsu", "old mail munsu", "old mail soldier-1"}},
-		{SearchQuery{Text: "needle", Project: "other"}, nil},
+		{Query{Text: "needle", Task: "old", Kinds: []string{"mail", "journal"}}, []string{"old journal", "old mail munsu", "old mail munsu", "old mail soldier-1"}},
+		{Query{Text: "needle", Project: "other"}, nil},
 		// A redacted value is not found, in any kind; the rest of its line is.
-		{SearchQuery{Text: secretV, Conversations: true}, nil},
-		{SearchQuery{Text: "hunter2", Conversations: true}, nil},
-		{SearchQuery{Text: "sk-abc", Conversations: true}, nil},
-		{SearchQuery{Text: "needle mail password: [redacted]", Task: "new"}, []string{"new mail soldier-1"}},
-		{SearchQuery{Text: "needle check password", Task: "new"}, []string{"new check"}},
-		{SearchQuery{Text: "seat protocol"}, nil},
+		{Query{Text: secretV, Conversations: true}, nil},
+		{Query{Text: "hunter2", Conversations: true}, nil},
+		{Query{Text: "sk-abc", Conversations: true}, nil},
+		{Query{Text: "needle mail password: [redacted]", Task: "new"}, []string{"new mail soldier-1"}},
+		{Query{Text: "needle check password", Task: "new"}, []string{"new check"}},
+		{Query{Text: "seat protocol"}, nil},
 	} {
 		if got := hits(h.search(c.q)); !slices.Equal(got, c.want) {
 			t.Errorf("%+v: %q, want %q", c.q, got, c.want)
@@ -196,7 +208,7 @@ func TestSearchKinds(t *testing.T) {
 // stop, are removed or reuse an id between them.
 func TestSearchPaging(t *testing.T) {
 	t.Parallel()
-	small := searchBounds{runs: 2, bytes: 4 << 10, file: 1 << 20, entries: 100}
+	small := bounds{runs: 2, bytes: 4 << 10, file: 1 << 20, entries: 100}
 	mk := func() (*searchHome, []string) {
 		h := newSearchHome(t)
 		var want []string
@@ -227,7 +239,7 @@ func TestSearchPaging(t *testing.T) {
 		slices.Sort(want)
 		return h, want
 	}
-	q := SearchQuery{Text: "pin", Conversations: true, Limit: 2}
+	q := Query{Text: "pin", Conversations: true, Limit: 2}
 	once := func(got []string) []string { return slices.Compact(slices.Sorted(slices.Values(got))) }
 
 	h, want := mk()
@@ -235,8 +247,8 @@ func TestSearchPaging(t *testing.T) {
 	if slices.Sort(got); !slices.Equal(got, want) {
 		t.Fatalf("got %q\nwant %q", got, want)
 	}
-	for _, b := range []searchBounds{{runs: 1, bytes: 1 << 20, file: 1 << 20, entries: 100}, {runs: 100, bytes: 1, file: 1 << 20, entries: 100}} {
-		got, _ := h.walk(SearchQuery{Text: "pin", Conversations: true, Limit: SearchMax}, b, nil)
+	for _, b := range []bounds{{runs: 1, bytes: 1 << 20, file: 1 << 20, entries: 100}, {runs: 100, bytes: 1, file: 1 << 20, entries: 100}} {
+		got, _ := h.walk(Query{Text: "pin", Conversations: true, Limit: Max}, b, nil)
 		if slices.Sort(got); !slices.Equal(got, want) {
 			t.Fatalf("bounds %+v: got %q", b, got)
 		}
@@ -262,7 +274,7 @@ func TestSearchPaging(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			h, want := mk()
 			h.t = t
-			got, _ := h.walk(q, small, func(page int, _ SearchPage) {
+			got, _ := h.walk(q, small, func(page int, _ Page) {
 				if page == c.page {
 					c.do(h)
 				}
@@ -311,8 +323,8 @@ func TestSearchBounds(t *testing.T) {
 	noErr(t, os.MkdirAll(h.e.Home.Tasks("broken"), 0o700))
 	noErr(t, os.WriteFile(filepath.Join(h.e.Home.Tasks("broken"), "task.yaml"), []byte("[["), 0o600))
 
-	bounds := searchBounds{runs: 100, bytes: 1 << 20, file: 160, entries: 100}
-	q := SearchQuery{Text: "pin", Conversations: true}
+	bounds := bounds{runs: 100, bytes: 1 << 20, file: 160, entries: 100}
+	q := Query{Text: "pin", Conversations: true}
 	got, notes := h.walk(q, bounds, nil)
 	all := strings.Join(got, "\n")
 	for _, w := range []string{"pin head", "pin tail", "pin verdict", "pin whole"} {
@@ -326,7 +338,7 @@ func TestSearchBounds(t *testing.T) {
 		}
 	}
 	// The broken run's note is past this run's cap on notes, so it is read on its own.
-	_, broken := h.walk(SearchQuery{Text: "pin", Task: "broken"}, bounds, nil)
+	_, broken := h.walk(Query{Text: "pin", Task: "broken"}, bounds, nil)
 	notes = append(notes, broken...)
 	for _, w := range []string{"first 0 KiB", "newest 0 KiB", "is over 0 KiB", "regular file", "no readable task.yaml", "does not make", "not a readable dir", "and more texts"} {
 		if !slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, w) }) {
@@ -334,47 +346,143 @@ func TestSearchBounds(t *testing.T) {
 		}
 	}
 	// Case aside, accents not: the excerpt is cut on runes to a small size.
-	p := h.search(SearchQuery{Text: "\u00c9t\u00e9"})
-	if len(p.Hits) != 1 || len(p.Hits[0].Excerpt) > searchExcerpt+6 || !strings.HasSuffix(p.Hits[0].Excerpt, "\u00e9...") {
+	p := h.search(Query{Text: "\u00c9t\u00e9"})
+	if len(p.Hits) != 1 || len(p.Hits[0].Excerpt) > excerptLen+6 || !strings.HasSuffix(p.Hits[0].Excerpt, "\u00e9...") {
 		t.Errorf("accented hits %+v", p.Hits)
 	}
-	if p := h.search(SearchQuery{Text: "ete"}); len(p.Hits) != 0 {
+	if p := h.search(Query{Text: "ete"}); len(p.Hits) != 0 {
 		t.Errorf("accents are significant: %+v", p.Hits)
 	}
 
 	// Each refusal, with the nearest query that is taken.
-	first, err := search(context.Background(), h.e, SearchQuery{Text: "pin", Limit: 1}, bounds)
+	first, err := find(context.Background(), h.e, Query{Text: "pin", Limit: 1}, bounds)
 	noErr(t, err)
 	for _, c := range []struct {
-		q  SearchQuery
+		q  Query
 		ok bool
 	}{
-		{SearchQuery{Text: "p"}, false},
-		{SearchQuery{Text: "pi"}, true},
-		{SearchQuery{Text: strings.Repeat("p", SearchQueryMax+1)}, false},
-		{SearchQuery{Text: strings.Repeat("p", SearchQueryMax)}, true},
-		{SearchQuery{Text: "p\ti"}, false},
-		{SearchQuery{Text: "p i"}, true},
-		{SearchQuery{Text: "pin", Kinds: []string{"conversation"}}, false},
-		{SearchQuery{Text: "pin", Kinds: []string{"conversation"}, Conversations: true}, true},
-		{SearchQuery{Text: "pin", Kinds: []string{"mails"}}, false},
-		{SearchQuery{Text: "pin", Task: "A"}, false},
-		{SearchQuery{Text: "pin", Task: "a"}, true},
-		{SearchQuery{Text: "pin", After: first.Next}, true},
-		{SearchQuery{Text: "pan", After: first.Next}, false},
-		{SearchQuery{Text: "pin", Task: "a", After: first.Next}, false},
-		{SearchQuery{Text: "pin", Conversations: true, After: first.Next}, false},
-		{SearchQuery{Text: "pin", After: first.Next[1:]}, false},
-		{SearchQuery{Text: "pin", After: strings.Repeat("e", SearchCursorMax+1)}, false},
+		{Query{Text: "p"}, false},
+		{Query{Text: "pi"}, true},
+		{Query{Text: strings.Repeat("p", queryMax+1)}, false},
+		{Query{Text: strings.Repeat("p", queryMax)}, true},
+		{Query{Text: "p\ti"}, false},
+		{Query{Text: "p i"}, true},
+		{Query{Text: "pin", Kinds: []string{"conversation"}}, false},
+		{Query{Text: "pin", Kinds: []string{"conversation"}, Conversations: true}, true},
+		{Query{Text: "pin", Kinds: []string{"mails"}}, false},
+		{Query{Text: "pin", Task: "A"}, false},
+		{Query{Text: "pin", Task: "a"}, true},
+		{Query{Text: "pin", After: first.Next}, true},
+		{Query{Text: "pan", After: first.Next}, false},
+		{Query{Text: "pin", Task: "a", After: first.Next}, false},
+		{Query{Text: "pin", Conversations: true, After: first.Next}, false},
+		{Query{Text: "pin", After: first.Next[1:]}, false},
+		{Query{Text: "pin", After: strings.Repeat("e", cursorMax+1)}, false},
 	} {
-		_, err := Search(context.Background(), h.e, c.q)
+		_, err := Find(context.Background(), h.e, c.q)
 		if (err == nil) != c.ok {
 			t.Errorf("%.80v: %v", c.q, err)
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := Search(ctx, h.e, SearchQuery{Text: "pin"}); !errors.Is(err, context.Canceled) {
+	if _, err := Find(ctx, h.e, Query{Text: "pin"}); !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled: %v", err)
+	}
+}
+
+// TestRedactVariants: every way of naming a credential, with every quoting, and with the value
+// plain, joined from parts, continued over lines, unclosed or cut, shows none of the secret to any
+// reader, and leaves the next command alone.
+func TestRedactVariants(t *testing.T) {
+	const toolMax = 4 << 10 // a bound a conversation page cuts a text at
+	// A search reads line by line, so what spans lines is blanked before the text is split.
+	for _, l := range lines("a\n-----BEGIN PRIVATE KEY-----\nMIIEow/IBAAK\n-----END PRIVATE KEY-----\nb\napp --password \\\n MIIEfakepw\nmachine db.test\nlogin app\npassword \"a \\\"q\\\" MIIEfakepw\"\ncurl http://db.test \\\n  -u app:MIIEfakepw", 0, 0, kindMail, time.Time{}) {
+		if strings.Contains(l.text, "MIIE") {
+			t.Errorf("search line %q holds the key", l.text)
+		}
+	}
+	const secret, after = "Fk9secret77", "\ngo test ./..."
+	prefixes := []string{"password=", "password: ", "password = ", "deploy --token ", "deploy --password=", "curl -u app:", "curl --user app:",
+		"Cookie: sid=", "Set-Cookie: sid=", "Authorization: ApiKey ", "Authorization: token ", "Authorization: Bearer ", "Authorization: Digest response=",
+		"machine a login b password ", `machine a login "b c" password `, "machine a\n  login b\n  password ", "psql --password \\\n ", "password=\\\n"}
+	quotes := []string{"", `"`, "'", `\"`}
+	pad := strings.Repeat("x ", toolMax/2-60)
+	failed := 0
+	for _, prefix := range prefixes {
+		for _, q := range quotes {
+			values := map[string]string{"plain": q + secret + q, "continued after a part": q + "abc\\\n" + secret + q, "unclosed": q + secret,
+				"continued and unclosed": q + "abc\\\n" + secret}
+			if q != "" {
+				values["joined after"] = q + "abc" + q + secret
+				values["joined before"] = "abc" + q + secret + q
+				for _, first := range []string{" ", ")", "]", "}", ",", ";", "+", "."} {
+					values["opens with "+first] = q + first + secret + q
+					values["unclosed with "+first] = q + first + secret
+				}
+			}
+			// A shell word that holds the quote it is in: 'a'\\''b', "a"\\""b".
+			if q == "'" || q == `"` {
+				quoteIn := q + `\` + q + q
+				values["holds its quote"] = q + "abc" + quoteIn + secret + q
+				values["holds its quote, then punctuation"] = q + "abc" + quoteIn + "." + secret + q
+				values["holds its quote, unclosed"] = q + "abc" + quoteIn + "." + secret
+				other := map[string]string{"'": `"`, `"`: "'"}[q]
+				values["quote of its kind in another"] = q + "abc" + q + other + q + other + q + secret + q
+				values["escaped quote, then bare"] = q + "abc" + q + `\` + q + secret
+			}
+			for how, value := range values {
+				text := prefix + value
+				closed := !strings.Contains(how, "unclosed")
+				cut, _ := redact.Bounded(pad+text+" "+strings.Repeat("y ", redact.Slack), toolMax)
+				// A search redacts line by line what redact.MaskSpanning left.
+				var searched []string
+				for _, l := range lines(text, 0, 0, kindMail, time.Time{}) {
+					searched = append(searched, redact.Shown(l.text))
+				}
+				got := map[string]string{"page": redact.Shown(text), "cut": cut, "screen": redact.Screen(strings.Split(text, "\n")), "search": strings.Join(searched, "\n")}
+				for where, out := range got {
+					if strings.Contains(out, "secret") {
+						if failed++; failed <= 30 {
+							t.Errorf("%s, %s: %q gives %q", where, how, text, out[max(0, len(out)-70):])
+						}
+					}
+				}
+				if out := redact.Shown(text + after); closed && !strings.HasSuffix(out, after) {
+					if failed++; failed <= 30 {
+						t.Errorf("next command: %q gives %q", text+after, out)
+					}
+				}
+			}
+		}
+	}
+	// The same inside a single-quoted argument, where the idiom leaves and rejoins it.
+	for _, prefix := range prefixes {
+		for _, text := range []string{"sh -c '" + prefix + `abc'\\''` + secret + "' -v", "sh -c '" + prefix + `'\''` + secret + `'\''` + "' -v"} {
+			for _, out := range []string{redact.Shown(text), redact.Text(redact.MaskSpanning(text))} {
+				if strings.Contains(out, "secret") {
+					if failed++; failed <= 30 {
+						t.Errorf("enclosed: %q gives %q", text, out)
+					}
+				}
+			}
+		}
+	}
+	// Digits, then , or }, open a value as often as they are a count.
+	for _, prefix := range []string{"password=", "DB_PASSWORD=", "deploy --token ", "deploy --password=", "password: ", "password = "} {
+		for _, mark := range []string{",", "}"} {
+			text := prefix + "8402" + mark + secret
+			cut, _ := redact.Bounded(pad+text+" "+strings.Repeat("y ", redact.Slack), toolMax)
+			for _, out := range []string{redact.Shown(text), cut, redact.Screen([]string{text}), redact.Text(redact.MaskSpanning(text))} {
+				if strings.Contains(out, "secret") || strings.Contains(out, "8402") {
+					if failed++; failed <= 30 {
+						t.Errorf("digits first: %q gives %q", text, out[max(0, len(out)-70):])
+					}
+				}
+			}
+		}
+	}
+	if failed > 0 {
+		t.Errorf("%d failures", failed)
 	}
 }

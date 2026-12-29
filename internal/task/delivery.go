@@ -74,11 +74,11 @@ func DispatchDelivery(ctx context.Context, e Env, live []*Task, now time.Time) e
 		if ctx.Err() != nil {
 			break
 		}
-		dir := e.Home.Done(r.name)
+		dir := e.Home.Done(r.Name)
 		if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() || !recordDue(taskdir.Dir(dir), names, now) {
 			continue
 		}
-		errs = append(errs, deliverDone(ctx, e, r.name, r.id, active, names, now))
+		errs = append(errs, deliverDone(ctx, e, r.Name, r.ID, active, names, now))
 	}
 	return errors.Join(errs...)
 }
