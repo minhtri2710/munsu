@@ -16,13 +16,15 @@ import (
 	"strings"
 )
 
-// Role is whose tools a server exposes: a writer seat's, a reader seat's or the lead's.
+// Role is whose tools a server exposes: a writer seat's, a reader seat's, a coordinator's, which is
+// a seat that neither writes nor reads, or the lead's.
 type Role string
 
 const (
-	Writer Role = "writer"
-	Reader Role = "reader"
-	Lead   Role = "lead"
+	Writer      Role = "writer"
+	Reader      Role = "reader"
+	Coordinator Role = "coordinator"
+	Lead        Role = "lead"
 )
 
 const (
@@ -38,13 +40,14 @@ const (
 	ExchangeTrace = "munsu_exchange_trace"
 )
 
-// scopes is each role's tools. A reader never hands in here, and the lead has no seat whose
+// scopes is each role's tools. A coordinator has nothing to hand in, and the lead has no seat whose
 // status it could set. A reader reaches only the lead, which no exchange asks, so it opens none;
 // the lead is never asked, so it replies to none.
 var scopes = map[Role][]string{
-	Writer: {Done, ExchangeOpen, ExchangeReply, Inbox, Send, Status},
-	Reader: {ExchangeReply, Inbox, Send, Status},
-	Lead:   {Dismiss, ExchangeOpen, ExchangeTrace, Inbox, Ls, Review, Send},
+	Writer:      {Done, ExchangeOpen, ExchangeReply, Inbox, Send, Status},
+	Reader:      {Done, ExchangeReply, Inbox, Send, Status},
+	Coordinator: {ExchangeReply, Inbox, Send, Status},
+	Lead:        {Dismiss, ExchangeOpen, ExchangeTrace, Inbox, Ls, Review, Send},
 }
 
 // Scope is role's tool names, sorted, or nil for a role munsu does not know.
@@ -60,8 +63,8 @@ var specs = map[string]spec{
 		`{"type":"object","properties":{"id":{"type":"string"},"all":{"type":"boolean"},"compact":{"type":"boolean"},"peek":{"type":"boolean"},"ack":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":64}},"additionalProperties":false}`},
 	Send: {"Send a message, as munsu send does: to is lead, a seat, or <id>/<seat>; the layout's reports_to edges decide the route.",
 		`{"type":"object","properties":{"to":{"type":"string"},"text":{"type":"string"}},"required":["to","text"],"additionalProperties":false}`},
-	Done: {"Hand in your committed work with a summary, as munsu done -m does in a writer seat.",
-		`{"type":"object","properties":{"message":{"type":"string"}},"additionalProperties":false}`},
+	Done: {"End as munsu done does. A writer hands in its committed work, with a summary as message and no verdict. A reader gives its verdict once, with its reasons as message.",
+		`{"type":"object","properties":{"verdict":{"type":"string","enum":["PASS","FAIL","BLOCKED"]},"message":{"type":"string"}},"additionalProperties":false}`},
 	Status: {"Report your seat's progress in one line, as munsu status does; an empty message clears it.",
 		`{"type":"object","properties":{"message":{"type":"string"},"percent":{"type":"integer","minimum":0,"maximum":100}},"additionalProperties":false}`},
 	Ls: {"Show tasks, seats and rounds as munsu ls --json does, or one task by id; compact keeps state, seats, the latest round, spend, errors and steps, with a cursor for one task; since, a cursor, returns only the sections changed since that read and the next cursor, or unchanged with no cursor, as the one given still holds.",
@@ -110,7 +113,7 @@ type Server struct {
 func New(role Role, version string, handlers map[string]Handler) (*Server, error) {
 	scope, ok := scopes[role]
 	if !ok {
-		return nil, fmt.Errorf("no MCP role %q; give writer, reader or lead", role)
+		return nil, fmt.Errorf("no MCP role %q; give writer, reader, coordinator or lead", role)
 	}
 	s := &Server{role: role, version: version, handlers: map[string]Handler{}}
 	for _, name := range scope {

@@ -1,9 +1,14 @@
 package cli
 
 import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
@@ -25,11 +30,12 @@ func TestMCPServe(t *testing.T) {
 	}{
 		{"the lead", "", "", nil, 0, []string{"munsu_ls", "munsu_review", "munsu_inbox", "munsu_send", "munsu_exchange_trace", "is not in a lead's scope"}, []string{`"name":"munsu_done"`, "munsu_status"}, ""},
 		{"a writer seat", "fix.login", "soldier-1", nil, 0, []string{`"name":"munsu_done"`, "munsu_status", "munsu_inbox", "munsu_send"}, []string{"munsu_ls", "munsu_review"}, ""},
-		{"a reader seat", "fix.login", "reviewer-1.r1", nil, 0, []string{"munsu_status", "is not in a reader's scope"}, []string{"munsu_ls", "munsu_review", `"name":"munsu_done"`}, ""},
+		{"a reader seat", "fix.login", "reviewer-1.r1", nil, 0, []string{`"name":"munsu_done"`, "munsu_status", "a reader ends with munsu done PASS|FAIL|BLOCKED"}, []string{"munsu_ls", "munsu_review", "munsu_exchange_open"}, ""},
+		{"a seat of no access", "fix.login", "captain-1", nil, 0, []string{"munsu_status", "is not in a coordinator's scope"}, []string{`"name":"munsu_done"`, "munsu_exchange_open"}, ""},
 		{"--task without --seat", "", "", []string{"--task", "fix.login"}, 1, []string{"--task and --seat go together"}, nil, ""},
-		{"a reader bound by flags", "", "", []string{"--task", "fix.login", "--seat", "reviewer-1.r1"}, 0, []string{"is not in a reader's scope"}, []string{"munsu_ls"}, ""},
+		{"a reader bound by flags", "", "", []string{"--task", "fix.login", "--seat", "reviewer-1.r1"}, 0, []string{"a reader ends with munsu done"}, []string{"munsu_ls"}, ""},
 		{"a seat binding another seat", "fix.login", "reviewer-1.r1", []string{"--task", "fix.login", "--seat", "soldier-1"}, 1, []string{"serves only its own tools"}, nil, ""},
-		{"a seat binding itself", "fix.login", "reviewer-1.r1", []string{"--task", "fix.login", "--seat", "reviewer-1.r1"}, 0, []string{"is not in a reader's scope"}, nil, ""},
+		{"a seat binding itself", "fix.login", "reviewer-1.r1", []string{"--task", "fix.login", "--seat", "reviewer-1.r1"}, 0, []string{"a reader ends with munsu done"}, nil, ""},
 		{"a seat the task does not have", "", "", []string{"--task", "fix.login", "--seat", "reviewer-9.r1"}, 1, []string{"fix.login/reviewer-9.r1 is not a seat"}, nil, ""},
 		{"the lead's compact ls", "", "", nil, 0, []string{`\"uuid\":\"u1\"`, `\"steps\":[`, `\"held\":1`}, []string{`\"plugins\":[`, `\"harness\"`}, call("munsu_ls", `{"id":"fix.login","compact":true}`)},
 		{"the lead's compact ls with an unknown key", "", "", nil, 0, []string{"unknown field", "brief", `"isError":true`}, []string{`\"uuid\"`}, call("munsu_ls", `{"compact":true,"brief":true}`)},
@@ -45,6 +51,11 @@ func TestMCPServe(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
+			if c.seat == "captain-1" {
+				td := taskdir.Dir(r.h.Tasks("fix.login"))
+				write(t, td.LayoutYAML(), []byte("name: standing\nstanding: true\nroles:\n  captain: {harness: claude, count: 1, access: none, prompt: soldier.md, reports_to: lead}\n"))
+				write(t, td.Seat(c.seat).SeatYAML(), taskdir.Seat{Role: "captain", Harness: "claude"})
+			}
 			t.Setenv("MUNSU_TASK", c.task)
 			t.Setenv("MUNSU_SEAT", c.seat)
 			r.a.in = strings.NewReader(list + done + c.in)
@@ -59,6 +70,53 @@ func TestMCPServe(t *testing.T) {
 				if strings.Contains(got, n) {
 					t.Errorf("%q in %s", n, got)
 				}
+			}
+		})
+	}
+}
+
+// TestMCPVerdict: munsu_done records a reader's verdict as munsu done does, and by its rules.
+func TestMCPVerdict(t *testing.T) {
+	call := func(args string) string {
+		return `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"munsu_done","arguments":` + args + "}}\n"
+	}
+	const ok = `\"done\":true`
+	for _, tc := range []struct {
+		name, seat, in string
+		voted          bool // the watcher took a verdict of this seat before
+		want           []string
+		rec            taskdir.Handin // what waits for the watcher
+	}{
+		{"PASS", "reviewer-1.r1", call(`{"verdict":"PASS","message":"sound"}`), false, []string{ok}, taskdir.Handin{Verdict: "PASS", Body: "sound"}},
+		{"FAIL", "reviewer-1.r1", call(`{"verdict":"FAIL","message":"loops"}`), false, []string{ok}, taskdir.Handin{Verdict: "FAIL", Body: "loops"}},
+		{"BLOCKED", "reviewer-1.r1", call(`{"verdict":"BLOCKED","message":"no build"}`), false, []string{ok}, taskdir.Handin{Verdict: "BLOCKED", Body: "no build"}},
+		{"a word that is no verdict", "reviewer-1.r1", call(`{"verdict":"pass"}`), false, []string{`"isError":true`, "PASS|FAIL|BLOCKED"}, taskdir.Handin{}},
+		{"a second one while the first waits", "reviewer-1.r1", call(`{"verdict":"FAIL","message":"loops"}`) + call(`{"verdict":"PASS"}`), false, []string{ok, "first verdict is final"}, taskdir.Handin{Verdict: "FAIL", Body: "loops"}},
+		{"a second one once the first is taken", "reviewer-1.r1", call(`{"verdict":"PASS"}`), true, []string{`"isError":true`, "first verdict is final"}, taskdir.Handin{}},
+		{"a writer's", "soldier-1", call(`{"verdict":"PASS"}`), false, []string{`"isError":true`, "without a verdict"}, taskdir.Handin{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			sd := taskdir.Dir(r.h.Tasks("fix.login")).Seat(tc.seat)
+			noErr(t, os.MkdirAll(filepath.Dir(sd.Done()), 0o700))
+			if !tc.voted {
+				noErr(t, os.RemoveAll(sd.Verdict()))
+			}
+			t.Setenv("MUNSU_TASK", "fix.login")
+			t.Setenv("MUNSU_SEAT", tc.seat)
+			r.a.in = strings.NewReader(tc.in)
+			if code := r.run("mcp", "serve"); code != 0 {
+				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(r.out.String(), w) {
+					t.Errorf("want %q in %s", w, r.out.String())
+				}
+			}
+			var got taskdir.Handin
+			if err := store.ReadYAML(sd.Done(), 1<<20, &got); err != nil && !errors.Is(err, fs.ErrNotExist) || got != tc.rec {
+				t.Errorf("%+v, %v waits for the watcher, want %+v", got, err, tc.rec)
 			}
 		})
 	}

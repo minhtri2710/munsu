@@ -75,7 +75,7 @@ no file or commit of the seat's tree is changed.
 | [`internal/plan`](../internal/plan) | Plans a lead proposes with `munsu plan`, and what became of each version shown in a chat; the diagrams a chat's agent draws. |
 | [`internal/api`](../internal/api) | Local HTTP API (`munsu serve`) and signed outbound lifecycle webhooks. |
 | [`internal/web`](../internal/web), [`internal/device`](../internal/device), [`internal/qr`](../internal/qr) | The browser workbench (`web.New(Config)` returns an `http.Handler` with no dependency on cobra or serve's listener, so another host can mount it), `--lan` device pairing with serve's self-signed certificate, and the QR encoder for pairing links. See [Browser workbench](workbench.md). |
-| [`internal/mcp`](../internal/mcp) | MCP stdio server (`munsu mcp serve`) whose tools are scoped to the caller's role: a writer seat, a reader seat, or the lead. |
+| [`internal/mcp`](../internal/mcp) | MCP stdio server (`munsu mcp serve`) whose tools are scoped to the caller's role: a writer seat, a reader seat, a coordinator (a seat of `access: none`), or the lead. |
 | [`internal/pane`](../internal/pane), [`internal/harness`](../internal/harness), [`internal/proc`](../internal/proc) | Host operations, harness launch and screen signals, and process identity. |
 | [`internal/config`](../internal/config), [`internal/layout`](../internal/layout), [`internal/asset`](../internal/asset) | Settings, layout schema, and user/embedded asset lookup. |
 | [`internal/snapshot`](../internal/snapshot), [`internal/dashboard`](../internal/dashboard) | Shared status model and Bubble Tea dashboard. |

@@ -55,9 +55,10 @@ func call(t *testing.T, s *Server, msg string) answer {
 // handler runs; each refusal row is followed by the nearest call the role may make.
 func TestScope(t *testing.T) {
 	for role, want := range map[Role][]string{
-		Writer: {Done, ExchangeOpen, ExchangeReply, Inbox, Send, Status},
-		Reader: {ExchangeReply, Inbox, Send, Status},
-		Lead:   {Dismiss, ExchangeOpen, ExchangeTrace, Inbox, Ls, Review, Send},
+		Writer:      {Done, ExchangeOpen, ExchangeReply, Inbox, Send, Status},
+		Reader:      {Done, ExchangeReply, Inbox, Send, Status},
+		Coordinator: {ExchangeReply, Inbox, Send, Status},
+		Lead:        {Dismiss, ExchangeOpen, ExchangeTrace, Inbox, Ls, Review, Send},
 	} {
 		s, err := New(role, "v0", handlers(new([]string)))
 		if err != nil {
@@ -77,8 +78,8 @@ func TestScope(t *testing.T) {
 		tool string
 		want string // refusal text, "" for a call that reaches its handler
 	}{
-		{"a reader hands in", Reader, Done, "tool munsu_done is not in a reader's scope"},
-		{"a reader reports status", Reader, Status, ""},
+		{"a coordinator ends", Coordinator, Done, "tool munsu_done is not in a coordinator's scope"},
+		{"a reader gives its verdict", Reader, Done, ""},
 		{"a writer lists tasks", Writer, Ls, "tool munsu_ls is not in a writer's scope"},
 		{"a writer hands in", Writer, Done, ""},
 		{"the lead hands in", Lead, Done, "tool munsu_done is not in a lead's scope"},
@@ -126,7 +127,7 @@ func TestNew(t *testing.T) {
 		{"an unknown role", "operator", "", `no MCP role "operator"`},
 		{"a known role", Lead, "", ""},
 		{"a scoped tool without a handler", Reader, Status, "role reader's tool munsu_status has no handler"},
-		{"an unscoped tool without a handler", Reader, Done, ""},
+		{"an unscoped tool without a handler", Reader, Review, ""},
 	} {
 		hs := handlers(new([]string))
 		delete(hs, c.drop)

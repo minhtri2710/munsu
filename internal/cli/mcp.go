@@ -22,7 +22,7 @@ func (a *app) mcpCmd() *cobra.Command {
 	var id, seat string
 	serve := &cobra.Command{Use: "serve", Short: "Serve the tools of this seat's role, or the lead's, over MCP on stdio", Args: args(0, 0),
 		Long: "Serve the tools of this seat's role over the Model Context Protocol on stdin and stdout until stdin ends. A writer seat gets " + mcp.Inbox + ", " + mcp.Send + ", " + mcp.Done + ", " + mcp.Status + ", " + mcp.ExchangeOpen + " and " + mcp.ExchangeReply +
-			"; a reader seat, or one that neither writes nor reads, gets the same without " + mcp.Done + " and " + mcp.ExchangeOpen + "; the lead, outside a seat, gets " + mcp.Ls + ", " + mcp.Inbox + ", " + mcp.Send + ", " + mcp.Review + ", " + mcp.Dismiss + ", " + mcp.ExchangeOpen + " and " + mcp.ExchangeTrace +
+			"; a reader seat, which gives its verdict with " + mcp.Done + ", gets the same without " + mcp.ExchangeOpen + ", and a seat that neither writes nor reads gets neither of the two; the lead, outside a seat, gets " + mcp.Ls + ", " + mcp.Inbox + ", " + mcp.Send + ", " + mcp.Review + ", " + mcp.Dismiss + ", " + mcp.ExchangeOpen + " and " + mcp.ExchangeTrace +
 			". A tool outside the role is neither listed nor callable. The seat is MUNSU_TASK and MUNSU_SEAT; outside a seat, --task and --seat bind one.",
 		Example: `# in an MCP client's config, run from a seat's pane or the lead's
 munsu mcp serve
@@ -75,8 +75,10 @@ func (a *app) mcpRole(id, seat string) (mcp.Role, error) {
 	switch t.Layout.Roles[name].Access {
 	case layout.AccessWrite:
 		return mcp.Writer, nil
-	case layout.AccessRead, layout.AccessNone:
+	case layout.AccessRead:
 		return mcp.Reader, nil
+	case layout.AccessNone:
+		return mcp.Coordinator, nil
 	}
 	return "", fmt.Errorf("seat %s/%s has no role access munsu mcp serve knows", a.e.Task, a.e.Seat)
 }
@@ -149,7 +151,7 @@ func (a *app) mcpTools(role mcp.Role) map[string]mcp.Handler {
 			return sendResult{To: p.To, Route: why, Sent: true, Note: a.e.DeadNote(p.To), OnHold: a.e.HoldNote(p.To) != ""}, nil
 		},
 	}
-	if role != mcp.Reader {
+	if role == mcp.Writer || role == mcp.Lead {
 		hs[mcp.ExchangeOpen] = func(_ context.Context, raw json.RawMessage) (any, error) {
 			var p struct {
 				To     []string `json:"to"`
@@ -266,15 +268,16 @@ func (a *app) mcpTools(role mcp.Role) map[string]mcp.Handler {
 		}
 		return map[string]bool{"status": true}, task.Status(a.e, p.Message, p.Percent)
 	}
-	if role == mcp.Writer {
+	if role == mcp.Writer || role == mcp.Reader {
 		hs[mcp.Done] = func(ctx context.Context, raw json.RawMessage) (any, error) {
 			var p struct {
+				Verdict string `json:"verdict"`
 				Message string `json:"message"`
 			}
 			if err := mcp.Decode(raw, &p); err != nil {
 				return nil, err
 			}
-			return map[string]bool{"done": true}, task.Done(ctx, a.e, "", []byte(p.Message))
+			return map[string]bool{"done": true}, task.Done(ctx, a.e, p.Verdict, []byte(p.Message))
 		}
 	}
 	return hs

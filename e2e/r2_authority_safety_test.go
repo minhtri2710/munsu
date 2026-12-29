@@ -285,7 +285,7 @@ watch: {review_timeout: 5m}
 		_, stderr, err = r.munsuAsSeat("auth1", "reviewer-1.r1", "dismiss", "auth1/reviewer-1.r1", "--sha", sha1, "-m", "nope")
 		assertRefused(t, "reader munsu dismiss", err, stderr, "lead")
 
-		// Reader MCP refusals: impersonating writer refused; munsu_done/munsu_dismiss refused.
+		// Reader MCP refusals: impersonating writer, munsu_done without a verdict and munsu_dismiss.
 		readerEnv := []string{"MUNSU_TASK=auth1", "MUNSU_SEAT=reviewer-1.r1"}
 		_, stderr, err = r.mcpExchange(readerEnv, []string{"--task", "auth1", "--seat", "soldier-1"},
 			`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
@@ -300,17 +300,19 @@ watch: {review_timeout: 5m}
 		if len(mcpLines) != 3 {
 			t.Fatalf("reader MCP responses = %d (%v), want 3", len(mcpLines), mcpLines)
 		}
-		if strings.Contains(mcpLines[0], "munsu_done") || strings.Contains(mcpLines[0], "munsu_dismiss") || !strings.Contains(mcpLines[0], "munsu_status") {
+		if !strings.Contains(mcpLines[0], "munsu_done") || strings.Contains(mcpLines[0], "munsu_dismiss") || !strings.Contains(mcpLines[0], "munsu_status") {
 			t.Fatalf("reader tools/list = %s", mcpLines[0])
 		}
-		if !strings.Contains(mcpLines[1], "not in a reader's scope") || !strings.Contains(mcpLines[2], "not in a reader's scope") {
-			t.Fatalf("reader forbidden MCP calls not refused: %v", mcpLines[1:3])
+		if !strings.Contains(mcpLines[1], `"isError":true`) || !strings.Contains(mcpLines[1], "PASS|FAIL|BLOCKED") || !strings.Contains(mcpLines[2], "not in a reader's scope") {
+			t.Fatalf("reader MCP calls not refused: %v", mcpLines[1:3])
 		}
 
-		// Nearest-valid control for reader: submit FAIL verdict via CLI, then lead dismisses via MCP.
-		_, stderr, err = r.munsuAsSeat("auth1", "reviewer-1.r1", "done", "FAIL", "-m", "nit only")
-		if err != nil {
-			t.Fatalf("reader munsu done FAIL failed: %v: %s", err, stderr)
+		// Nearest-valid control for reader: submit FAIL verdict via MCP, then lead dismisses via MCP.
+		mcpLines, stderr, err = r.mcpExchange(readerEnv, nil,
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"munsu_done","arguments":{"verdict":"FAIL","message":"nit only"}}}`)
+		noErr(t, err)
+		if len(mcpLines) != 1 || strings.Contains(mcpLines[0], `"isError":true`) || !strings.Contains(mcpLines[0], `\"done\":true`) {
+			t.Fatalf("reader MCP munsu_done FAIL = %v (stderr=%s)", mcpLines, stderr)
 		}
 		o, sha := r.outcome("auth1", 1)
 		if o != "FAIL" || sha != sha1 {
