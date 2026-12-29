@@ -85,7 +85,7 @@ func runBoxes(e Env, wait bool) ([]inboxDir, error) {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
-		out = append(out, inboxDir{in, ack, id, id, taskdir.Lead, "", string(chat), taskdir.Dir(e.Home.FormulaRuns(id))})
+		out = append(out, inboxDir{in, ack, id, id, taskdir.Lead, "", string(chat), taskdir.Dir(e.Home.FormulaRuns(id)), ""})
 	}
 	return out, err
 }

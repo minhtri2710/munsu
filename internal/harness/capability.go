@@ -57,6 +57,9 @@ func (a *Adapter) Rewinds() bool { return len(a.SessionRewind) > 0 }
 // its end, so that a turn it reported done means an idle seat.
 func (a *Adapter) ReportsTurns() bool { return holds(a.Args, "-busy.") || holds(a.Args, "state=busy") }
 
+// ReportsEnds reports whether the adapter's own args say that it writes a turn's end.
+func (a *Adapter) ReportsEnds() bool { return a.ReportsTurns() || holds(a.Args, "state=done") }
+
 // holds is whether one of argv holds s.
 func holds(argv []string, s string) bool {
 	return slices.ContainsFunc(argv, func(a string) bool { return strings.Contains(a, s) })

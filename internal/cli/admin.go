@@ -501,7 +501,7 @@ munsu harness verify claude --project app`,
 		a.capabilitiesCmd(),
 		a.verifyCmd())
 	c.Long = "Adapters and live passes; " + task.CommandRule + ". An adapter's env_pass copies variables from the pane server's env: a " + pane.Tmux + " seat server the watcher service started first has only the service's env, so its seats get none of them. " +
-		"A seat reports its hook state by writing the one line " + harness.HookLine("<s>") + " to the file $" + harness.BusyEnv + ", <s> being busy, input (a turn waits on a person's dialog, flagged needs_input with no marker), idle, done (a turn ended) or failed (an API error ended it). " +
+		"A seat reports its hook state by writing the one line " + harness.HookLine("<s>") + " to the file $" + harness.BusyEnv + ", <s> being busy, input (a turn waits on a person's dialog, flagged needs_input with no marker), idle, done (a turn ended) or failed (an API error ended it). As it writes done or failed it should also touch $" + harness.BusyEnv + ".end: without that, a restart in a turn tells the seat again of all the mail its last run read, not only of that turn's. " +
 		"An adapter with needs_input markers should write a state other than input once its dialog closes; without that, the watcher clears the flag about " + harness.ScreenClear.String() + " after the dialog leaves the screen, as a slower fallback, and after an input line only once its empty composer shows."
 	return c
 }

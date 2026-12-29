@@ -316,6 +316,8 @@ type Task struct {
 	place   `yaml:"-"`
 	// claims holds the marker of each seat a claim of this Task has not released.
 	claims map[string]*os.File
+	// cut is the turn a restart found its seat in before it killed it.
+	cut map[string]openTurn
 }
 
 var (

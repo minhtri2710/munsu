@@ -381,6 +381,11 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 			}
 		}
 	}
+	turn, cut := t.cut[name]
+	if !cut {
+		turn = t.openTurn(e, name, s)
+	}
+	t.tellAgain(e, name, turn)
 	if t.capped(e, name) && (!r.Headless || t.Admitted[name] != s.Gen+1) {
 		return budgetStop("seat "+t.tag(name), "generation was not admitted", "run munsu restart "+t.tag(name))
 	}

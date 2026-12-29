@@ -106,8 +106,12 @@ func (d SeatDir) Rung() string { return d.at("rung") }
 // Interrupted is interrupted, the hook state line munsu's interrupt ended; see MarkInterrupted.
 func (d SeatDir) Interrupted() string { return d.at("interrupted") }
 func (d SeatDir) Busy() string        { return d.at("rw", "busy") }
-func (d SeatDir) Done() string        { return d.at("rw", "done") }
-func (d SeatDir) Status() string      { return d.at("rw", "status") }
+
+// TurnEnd is rw/busy.end, which a hook touches as it reports a turn's end: the next turn's line
+// takes the place of the end in rw/busy, and a turn may write its own line more than once.
+func (d SeatDir) TurnEnd() string { return d.Busy() + ".end" }
+func (d SeatDir) Done() string    { return d.at("rw", "done") }
+func (d SeatDir) Status() string  { return d.at("rw", "status") }
 
 // AnsweredHandin is answered/handin, where the watcher keeps the seat's answered hand-ins.
 func (d SeatDir) AnsweredHandin() string { return d.at("answered", "handin") }
@@ -124,6 +128,10 @@ func (d SeatDir) Ack() string {
 	}
 	return d.at("rw", "ack")
 }
+
+// Again is rw/again, which names the messages the seat read in a turn that never ended: each was
+// made unread again, and reads as maybe handled already.
+func (d SeatDir) Again() string { return d.at("rw", "again") }
 
 func (d SeatDir) Outbox() string {
 	if d.lead() {

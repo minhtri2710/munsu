@@ -154,6 +154,11 @@ func (t *Task) restart(ctx context.Context, e Env, name string, fresh bool, harn
 			return errors.Join(err, t.save())
 		}
 	}
+	// Read before the kill, on which a harness may still report its cut turn done.
+	// A headless run's result is read once it is dead.
+	if !r.Headless {
+		t.cut = map[string]openTurn{name: t.openTurn(e, name, s)}
+	}
 	if err := t.Kill(e, host, name); err != nil {
 		return err
 	}

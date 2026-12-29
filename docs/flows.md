@@ -151,7 +151,14 @@ sequenceDiagram
 
 The inbox, not the pane, contains the message. A seat's busy/hold state and the host's capabilities affect when and how it is nudged. munsu rings a lead only in the pane it can prove `munsu start` or `munsu formula run` ran in: the pane's process must be munsu's own ancestor, so a pane variable handed on by a daemon, or a pane munsu reaches through a process that cannot be traced, rings nothing, and the command says so. A daemon or `munsu serve` in the foreground of a pane does run in it, so what it starts still rings that pane. A lead without a pane can use `munsu inbox --wait`. If the watcher stops, `send` can still queue mail, but it will not be routed until the watcher is running again.
 
-Code: [`task/msg.go`](../internal/task/msg.go), [`watch/files.go`](../internal/watch/files.go), [`watch/panes.go`](../internal/watch/panes.go).
+`munsu inbox` acks a message as it prints it, so a seat that dies in that turn may never have acted on it. The seat's next run, by a restart, a rewind or the resume of its task, finds that mail unread again, marked as maybe handled already; reading it acks it again, so only another turn that never ends tells it once more. The rules:
+
+- A pane seat's mail is told again when it was read after the last turn end its hooks reported and after that run started. `munsu restart` looks before it kills. A turn an API error or munsu's Stop ended is over; one interrupted by a key in the pane may not be reported, and then counts as never ended. A harness that reports a turn done as it is hung up on by something other than munsu hides the cut.
+- A headless run is one turn, over once it gave a result. The mail of a run that failed or was killed is told to the next.
+- Where a harness reports no turn end, munsu cannot know. It tells nothing again, and warns at the restart how many messages the last run had read. A home's own adapter that writes `done` but does not touch `$MUNSU_BUSY.end` is told of all its last run read, if it died in a turn.
+- A fork has an inbox of its own and its source goes on, so it is told nothing. The lead's mail and a chat's are never told again.
+
+Code: [`task/msg.go`](../internal/task/msg.go), [`task/again.go`](../internal/task/again.go), [`watch/files.go`](../internal/watch/files.go), [`watch/panes.go`](../internal/watch/panes.go).
 
 ## Hand in and review a commit
 

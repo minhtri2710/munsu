@@ -454,12 +454,14 @@ func (e Env) CallerNotices(ns []plugin.Notice) []plugin.Notice {
 // read takes, and Path holds the whole message. ID, set only by a peek, is what an ack names it
 // by. plugin marks a plugin notice.
 type Message struct {
-	Task   string `json:"task"`
-	ID     string `json:"id,omitempty"`
-	From   string `json:"from"`
-	Path   string `json:"path"`
-	Text   string `json:"text"`
-	Acked  bool   `json:"acked"`
+	Task  string `json:"task"`
+	ID    string `json:"id,omitempty"`
+	From  string `json:"from"`
+	Path  string `json:"path"`
+	Text  string `json:"text"`
+	Acked bool   `json:"acked"`
+	// Again marks an unread message a turn that never ended read before.
+	Again  bool `json:"maybe_handled,omitempty"`
 	plugin bool
 	// kind and body are Text's frame as one word and its stripped preview; cut is Text's Whole
 	// line when the preview is cut, else "".
@@ -486,19 +488,24 @@ type CompactMessage struct {
 	Text  string `json:"text"`
 	Cut   string `json:"cut,omitempty"`
 	Acked bool   `json:"acked,omitempty"`
+	Again bool   `json:"maybe_handled,omitempty"`
 }
+
+// againLine follows the frame of a message told Again.
+const againLine = "[read before, in a turn that never ended: it may be handled already, so check before you act on it]"
 
 // Compact is m as inbox --compact shows it.
 func (m Message) Compact() CompactMessage {
-	return CompactMessage{Task: m.Task, ID: m.ID, From: m.From, Kind: m.kind, Text: m.body, Cut: m.cut, Acked: m.Acked}
+	return CompactMessage{Task: m.Task, ID: m.ID, From: m.From, Kind: m.kind, Text: m.body, Cut: m.cut, Acked: m.Acked, Again: m.Again}
 }
 
 // inboxDir is the box of seat seat, or the lead's, of the task id with uuid in dir: in and ack are
 // its dirs. parent is a seat box's task's parent seat, whose mail reads as its lead's. chat is the
-// chat that leads it, when one does.
+// chat that leads it, when one does. again is a seat box's dir of the mail told again.
 type inboxDir struct {
 	in, ack, id, uuid, seat, parent, chat string
 	dir                                   taskdir.Dir
+	again                                 string
 }
 
 // msgID is the ID of message name in box b: the task's uuid, the box's seat and the name, so an
@@ -614,7 +621,7 @@ func inboxDirs(e Env, id, uuid string, say, wait bool) ([]inboxDir, error) {
 		if err != nil {
 			return nil, err
 		}
-		return []inboxDir{{t.SeatDir(e.Seat).Inbox(), t.SeatDir(e.Seat).Ack(), t.ID, t.UUID, e.Seat, t.Parent, "", t.dir}}, nil
+		return []inboxDir{{t.SeatDir(e.Seat).Inbox(), t.SeatDir(e.Seat).Ack(), t.ID, t.UUID, e.Seat, t.Parent, "", t.dir, t.SeatDir(e.Seat).Again()}}, nil
 	}
 	var ts []*Task
 	var err error
@@ -650,13 +657,13 @@ func inboxDirs(e Env, id, uuid string, say, wait bool) ([]inboxDir, error) {
 	}
 	var boxes []inboxDir
 	for _, t := range ts {
-		boxes = append(boxes, inboxDir{t.SeatDir(taskdir.Lead).Inbox(), t.SeatDir(taskdir.Lead).Ack(), t.ID, t.UUID, taskdir.Lead, "", t.Lead.Chat(), t.dir})
+		boxes = append(boxes, inboxDir{t.SeatDir(taskdir.Lead).Inbox(), t.SeatDir(taskdir.Lead).Ack(), t.ID, t.UUID, taskdir.Lead, "", t.Lead.Chat(), t.dir, ""})
 	}
 	if id == "" {
 		runs, err := runBoxes(e, wait)
 		if e.Chat != "" {
 			in, ack := chatInbox(e.Home, e.Chat)
-			runs = append(runs, inboxDir{in, ack, e.Chat, e.Chat, taskdir.Lead, "", e.Chat, taskdir.Dir(e.Home.Chats(e.Chat))})
+			runs = append(runs, inboxDir{in, ack, e.Chat, e.Chat, taskdir.Lead, "", e.Chat, taskdir.Dir(e.Home.Chats(e.Chat)), ""})
 		}
 		return append(boxes, runs...), err
 	}
@@ -861,6 +868,10 @@ func readInbox(e Env, boxes []inboxDir, all, peek bool) ([]Message, error) {
 			}
 			if err := m.read(b.id, b.dir, b.parent); err != nil {
 				return msgs, err
+			}
+			if _, err := os.Lstat(filepath.Join(b.again, d.Name())); b.again != "" && err == nil && !m.Acked {
+				frame, rest, _ := strings.Cut(m.Text, "\n")
+				m.Again, m.Text = true, frame+"\n"+againLine+"\n"+rest
 			}
 			if peek {
 				m.ID = b.msgID(d.Name())

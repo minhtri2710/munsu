@@ -1002,6 +1002,9 @@ func compactInboxView(w io.Writer, c compactInboxResult) {
 		if m.Acked {
 			head += ", acked before"
 		}
+		if m.Again {
+			head += ", read before in a turn that never ended, maybe handled"
+		}
 		fmt.Fprintln(w, head)
 		fmt.Fprintln(w, m.Text)
 		if m.Cut != "" {

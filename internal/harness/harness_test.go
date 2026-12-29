@@ -430,6 +430,11 @@ func TestBusyHooks(t *testing.T) {
 		}
 		got, _ := os.ReadFile(busy)
 		fi, _ := os.Stat(busy)
+		// The next turn's line takes the end's place, so the end is kept beside it; codex writes no
+		// other line.
+		if _, err := os.Stat(busy + ".end"); (err == nil) != (tc.ended && tc.event != "codex notify") {
+			t.Errorf("%s %s: end file %v, want it only at a turn's end", tc.event, tc.kind, err)
+		}
 		// Only a permission or elicitation dialog reads as input; an answered one is busy again.
 		input := tc.event == "PermissionRequest" || tc.event == "Elicitation"
 		if tc.seed == "none" || strings.HasPrefix(tc.seed, "gen=") {
@@ -455,6 +460,9 @@ func TestBusyHooks(t *testing.T) {
 		m := write.FindSubmatch(src)
 		if err != nil || !slices.Contains(a.Args, "{asset:"+file+"}") || !strings.Contains(string(src), "const file = process.env."+BusyEnv+";") || m == nil {
 			t.Fatalf("%s: %s does not write $%s from its args: %v", name, file, BusyEnv, err)
+		}
+		if !strings.Contains(string(src), "if (state === \"done\") writeFileSync(`${file}.end`, \"\");") {
+			t.Errorf("%s: %s keeps no turn end", name, file)
 		}
 		states := map[string]bool{}
 		for _, p := range put.FindAllSubmatch(src, -1) {
