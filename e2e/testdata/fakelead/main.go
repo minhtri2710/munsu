@@ -20,7 +20,7 @@
 //
 // As pi does, it dies of a --model whose provider it does not know, "none", refuses each message for one
 // it has no login for, "out", and takes a name with no provider as one of "p". While HOME/fakelead.refuse
-// exists it refuses each message with the words in it.
+// exists it refuses each message with the words in it, and while HOME/fakelead.mute does it tells no state.
 //
 // munsu's wake line runs munsu inbox. Anything else is said back. HOME/fakelead.log gets each start
 // and each message taken up. With FAKELEAD_DEAF it ignores the end of its stdin and SIGTERM. As pi with
@@ -366,6 +366,10 @@ func main() {
 		}
 		if c.Type == "prompt" && len(why) > 0 {
 			say(m{"type": "response", "id": c.ID, "success": false, "error": string(why)})
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), "fakelead.mute")); err == nil && c.Type == "get_state" {
+			say(m{"type": "response", "id": c.ID, "success": false, "error": "no state now"})
 			continue
 		}
 		a.mu.Lock()

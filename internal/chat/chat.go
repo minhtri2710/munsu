@@ -269,9 +269,8 @@ func (m *Manager) adopt(e task.Env, c task.Chat, mail *task.ChatMail) (*agent, e
 func (m *Manager) settleWake(a *agent, s *harness.LiveSession, wake *task.ChatMail) {
 	ctx, cancel := context.WithTimeout(context.Background(), wakeWait)
 	defer cancel()
-	if _, err := s.Model(ctx); err != nil {
-		return
-	}
+	// One that answers with an error, or not in time, had its time too.
+	_, _ = s.Model(ctx)
 	// In a turn it may wait in the agent's queue, which the same turn takes up.
 	for busy := true; busy; {
 		select {
