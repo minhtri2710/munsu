@@ -344,7 +344,7 @@ func TestLeft(t *testing.T) {
 	t.Run("output", func(t *testing.T) {
 		t.Parallel()
 		g := quick
-		g.Idle, g.Bytes = 60_000, 64<<20
+		g.Idle, g.Bytes = 60_000, 32<<20
 		r := left(t, g)
 		disk := func() int64 {
 			var st syscall.Stat_t
@@ -353,19 +353,23 @@ func TestLeft(t *testing.T) {
 			}
 			return st.Blocks * 512
 		}
-		// Far over the bound in all, and read as it comes.
-		for i := range 10 {
-			r.send("flood 20")
+		// Far over the bound in all, and read as it comes. The race detector makes the reading of
+		// 20 MiB take ten seconds and more, so no one turn holds much.
+		for i := range 50 {
+			r.send("flood 4")
 			r.until("the reply", func() bool { return strings.Count(r.talk(), "flooded") == i+1 && !r.state().Busy })
 		}
 		// The end of the turn is told a moment before the disk is given back. APFS holds up to 16 MiB
 		// ahead of a file that grows.
 		r.until("the disk of 200 MiB back", func() bool { return disk() < 20<<20 })
 		id := r.pid()
-		r.send("run sleep 1; true")
+		// It fills the disk only once no serve is there to give any back.
+		free := filepath.Join(r.h, "free")
+		r.send("run until [ -e '" + free + "' ]; do sleep 0.1; done")
 		r.turn(task.TurnRunning)
 		r.send("flood 200")
 		r.stop()
+		noErr(t, os.WriteFile(free, nil, 0o600))
 		r.gone(id)
 		if n := disk(); n < g.Bytes || n > 220<<20 {
 			t.Fatalf("%d bytes on disk", n)
