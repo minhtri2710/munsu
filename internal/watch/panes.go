@@ -302,6 +302,13 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 		acked:       func(since time.Time) bool { return w.acked(t, s, since) },
 		overdue:     func() bool { return reader && w.overdue(t) },
 		canSilent:   func() bool { return t.CanGoSilent(s, st, data) },
+		wrote: func(after time.Time) time.Time {
+			// Others write in the primary checkout too, so a write there proves nothing of this seat.
+			if st.Tree.Path == "" || st.Caps().InPrimary {
+				return time.Time{}
+			}
+			return treeWrite(st.Tree.Path, after, w.sys.now(), treeEntries)
+		},
 	}, w.sys.now())
 	switch {
 	case p.raise != "":

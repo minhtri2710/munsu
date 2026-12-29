@@ -36,6 +36,9 @@ type seen struct {
 	// answered, so it holds no ring; peeked is the hook state's mtime young last read; turn is
 	// the mtime of the last turn end nudge decided on, zero while it is to be weighed again.
 	input, over, peeked, turn time.Time
+	// wrote is the last file write the seat's tree proved, and quiet the since of the still screen
+	// for which it proved none, so a tree is looked at once for each time silent is due.
+	wrote, quiet time.Time
 }
 
 // show keeps h, the hash of a read's loud lines, and reports whether the screen changed.
@@ -86,7 +89,8 @@ type flag struct {
 // when there is none, its screen and flag, and the task's facts about it. The funcs read the
 // seat's or task's files, so poll asks them only when their answer counts: acked, an ack written
 // since a time; overdue, a reader whose open round has passed review_timeout; canSilent,
-// task.CanGoSilent.
+// task.CanGoSilent; wrote, when a file of the seat's own tree was last written after a time, zero
+// for not proven.
 type pollObs struct {
 	hook        harness.HookState
 	stamp       time.Time
@@ -99,6 +103,7 @@ type pollObs struct {
 	acked       func(since time.Time) bool
 	overdue     func() bool
 	canSilent   func() bool
+	wrote       func(after time.Time) time.Time
 }
 
 // pollStep is what a poll does: at most one of raise, answered, absent, failed and silent, then
@@ -180,7 +185,14 @@ func (sn *seen) poll(o pollObs, now time.Time) pollStep {
 		p.absent = true
 	case hs.Failed:
 		p.failed = true
-	case o.canSilent() && !(in && o.stamp.Equal(sn.over)) && now.Sub(sn.since) >= o.silentAfter:
+	case o.canSilent() && !(in && o.stamp.Equal(sn.over)) && now.Sub(sn.since) >= o.silentAfter && now.Sub(sn.wrote) >= o.silentAfter:
+		if !sn.quiet.Equal(sn.since) {
+			if at := o.wrote(now.Add(-o.silentAfter)); !at.IsZero() {
+				sn.wrote = at
+				break
+			}
+			sn.quiet = sn.since
+		}
 		p.silent = true
 	}
 	if !ok && hs.Ended && !hs.Failed && !o.stamp.IsZero() && !o.noNudge && !o.stamp.Equal(sn.turn) {

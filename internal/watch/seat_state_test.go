@@ -98,6 +98,7 @@ func TestSeatPoll(t *testing.T) {
 			p := sn.poll(pollObs{
 				hook: s.hook, stamp: stamp, screen: s.screen, flag: fl, born: born, silentAfter: time.Minute,
 				acked: func(time.Time) bool { return false }, overdue: func() bool { return false }, canSilent: func() bool { return s.silent },
+				wrote: func(time.Time) time.Time { return time.Time{} },
 			}, at(s.at))
 			g := ""
 			switch {

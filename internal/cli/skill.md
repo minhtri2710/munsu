@@ -182,7 +182,7 @@ Stop names each branch it deleted with the `git branch` that restores it. After 
   - `session_not_found`: `munsu restart <id>/<seat> --fresh`. `usage_limit`, `model_unavailable`: restart once the limit resets or the harness is updated.
   - A reader that shows one counts absent. For its trust dialog, run that harness once in the project's checkout and accept, then `munsu review <id>`; a council starts again. A reader in a `clone` is not covered by that trust: give its role `worktree: git-worktree` in the layout, which reaches only later tasks.
 - `exit`: restart the seat. A dead reader can come back only while its round is open.
-- `silent`: its screen has not changed for `silent_after` in the middle of a turn. `stuck`: it never came up, perhaps at a dialog munsu does not know. `failed`: an API error ended its turn. Look first, then answer, wait or restart. codex reports only the end of a turn, so its hung turn never reads `silent`.
+- `silent`: for `silent_after` in the middle of a turn its screen has not changed and no file in a tree of its own was written. `stuck`: it never came up, perhaps at a dialog munsu does not know. `failed`: an API error ended its turn. Look first, then answer, wait or restart. codex reports only the end of a turn, so its hung turn never reads `silent`.
 - `nudge`: munsu reminded the seat of its hand-in or verdict and it still sits idle. It may be waiting on an answer from you.
 - `held`: the seat sent over 10 messages in a minute. Later mail can arrive before what is held.
 - `undelivered`: it names each message and why. Do not send again what it says is still queued; send again to the new reader what an ended one never read. A seat rung four times without an ack is likely hung: restart it.

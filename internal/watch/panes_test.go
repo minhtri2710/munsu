@@ -1495,6 +1495,90 @@ func TestPanes(t *testing.T) {
 	}
 }
 
+// TestSilentTree: a file the seat wrote in its own tree within silent_after puts the notice off to
+// silent_after past that write; whatever proves no such write leaves it where the still screen puts it.
+func TestSilentTree(t *testing.T) {
+	t.Parallel()
+	put := func(at time.Duration, elem ...string) func(*testing.T, *fixture, string) {
+		return func(t *testing.T, f *fixture, tree string) {
+			p := filepath.Join(append([]string{tree}, elem...)...)
+			noErr(t, errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), os.WriteFile(p, []byte("x"), 0o600), os.Chtimes(p, time.Time{}, f.clock.Add(at))))
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		write func(t *testing.T, f *fixture, tree string)
+		wrote bool
+	}{
+		{"nothing", func(*testing.T, *fixture, string) {}, false},
+		{"a file, 5 minutes ago", put(-5*time.Minute, "src", "deep", "main.go"), true},
+		{"a file, silent_after ago", put(-20*time.Minute, "main.go"), false},
+		{"a file that claims to be from later", put(time.Hour, "main.go"), false},
+		{"a file under .git", put(-5*time.Minute, "sub", ".git", "index"), false},
+		{"a file behind a link", func(t *testing.T, f *fixture, tree string) {
+			out := t.TempDir()
+			put(-5*time.Minute, "main.go")(t, f, out)
+			noErr(t, errors.Join(os.Symlink(out, filepath.Join(tree, "dir")), os.Symlink(filepath.Join(out, "main.go"), filepath.Join(tree, "file"))))
+		}, false},
+		{"a tree that is itself a link", func(t *testing.T, f *fixture, tree string) {
+			out := t.TempDir()
+			put(-5*time.Minute, "main.go")(t, f, out)
+			noErr(t, errors.Join(os.Rename(tree, tree+".old"), os.Symlink(out, tree)))
+		}, false},
+		{"a tree with a dir munsu cannot read above it", func(t *testing.T, f *fixture, tree string) {
+			put(-5*time.Minute, "b", "deep", "main.go")(t, f, tree)
+			noErr(t, os.MkdirAll(filepath.Join(tree, "a"), 0))
+		}, false},
+		{"direct: a file in the shared checkout", put(-5*time.Minute, "main.go"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			if strings.HasPrefix(tc.name, "direct") {
+				f.e.Config.Defaults.Worktree = "direct"
+			}
+			f.start("t1", "")
+			f.host.screen["t1/soldier-1"] = []string{"working"}
+			noErr(t, os.WriteFile(f.sd("t1", "soldier-1").Busy(), []byte("gen=1 state=busy\n"), 0o600))
+			told := func() int {
+				f.panes()
+				return len(f.inbox("t1", "lead"))
+			}
+			if n := told(); n != 0 {
+				t.Fatalf("%d notices at once", n)
+			}
+			f.clock = f.clock.Add(20 * time.Minute)
+			tc.write(t, f, f.seat("t1", "soldier-1").Tree.Path)
+			if n := told(); (n == 0) != tc.wrote {
+				t.Fatalf("%d notices once silent is due, want none: %v", n, tc.wrote)
+			}
+			f.clock = f.clock.Add(15*time.Minute - time.Second)
+			if n := told(); (n == 0) != tc.wrote {
+				t.Fatalf("%d notices under silent_after from the write, want none: %v", n, tc.wrote)
+			}
+			f.clock = f.clock.Add(time.Second)
+			if n := told(); n != 1 || !strings.HasPrefix(f.inbox("t1", "lead")[0], f.key("silent", "t1", "soldier-1", 1)+"_") {
+				t.Fatalf("lead %v, want one silent notice", f.inbox("t1", "lead"))
+			}
+		})
+	}
+	dir, now := t.TempDir(), time.Now()
+	for _, n := range []string{"a", "b", "sub/c"} {
+		at := now.Add(-time.Hour)
+		if n == "sub/c" {
+			at = now.Add(-time.Minute)
+		}
+		p := filepath.Join(dir, n)
+		noErr(t, errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), os.WriteFile(p, nil, 0o600), os.Chtimes(p, time.Time{}, at)))
+	}
+	if at := treeWrite(dir, now.Add(-10*time.Minute), now, 3); !at.IsZero() {
+		t.Fatalf("a tree over the bound proved a write at %s", at)
+	}
+	if at := treeWrite(dir, now.Add(-10*time.Minute), now, 4); at.IsZero() {
+		t.Fatal("a tree within the bound proved no write")
+	}
+}
+
 func TestTick(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
