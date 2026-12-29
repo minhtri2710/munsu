@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
@@ -39,7 +40,7 @@ func TestConversation(t *testing.T) {
 			map[string]any{"type": "text", "text": "ghp_\x1b[1m0123456789abcdefghij " + strings.Repeat("a ", saidMax)},
 		}}}),
 		line(map[string]any{"type": "user", "uuid": "r1", "parentUuid": "a1", "message": map[string]any{"content": []any{
-			map[string]any{"type": "tool_result", "tool_use_id": "t1", "content": strings.Repeat("x\n", (toolMax+redactSlack-10)/2) + "password=" + key},
+			map[string]any{"type": "tool_result", "tool_use_id": "t1", "content": strings.Repeat("x\n", (toolMax+redact.Slack-10)/2) + "password=" + key},
 		}}}),
 	}, "\n")+"\n"), 0o600))
 	lead := tk.SeatDir(taskdir.Lead)
@@ -131,22 +132,6 @@ func TestToolRedaction(t *testing.T) {
 	}
 }
 
-// TestBoundedCut: a secret across the cut leaves no part of itself, and redacting a long key does
-// not take the text before it.
-func TestBoundedCut(t *testing.T) {
-	pad := strings.Repeat("x ", toolMax/2-12)
-	for name, s := range map[string]string{
-		"URL":       pad + "psql postgres://app:fakepw12345@db.test/x " + strings.Repeat("y ", redactSlack),
-		"key block": pad + "-----BEGIN PRIVATE KEY-----\n" + strings.Repeat("fakepw/12345\n", redactSlack),
-		"escaped":   pad + `{\"password\":\"fakepw12345\"}` + strings.Repeat("y ", redactSlack),
-	} {
-		got, cut := bounded(s, toolMax)
-		if !cut || !strings.HasPrefix(got, pad) || !strings.Contains(got[len(pad):], "[red") || strings.Contains(got, "fake") {
-			t.Errorf("%s: cut %v, %d bytes ending %q", name, cut, len(got), got[max(0, len(got)-80):])
-		}
-	}
-}
-
 // TestConversationMail: a mailbox a seat swapped for a link shows nothing from where it leads,
 // the sender of mail waiting in a seat's outbox is that seat whatever it says, and mail with no
 // header still carries every field.
@@ -230,33 +215,16 @@ func TestItemKept(t *testing.T) {
 	}
 }
 
-// TestUnclosedQuote: right after what names a credential a quote opens a value, whatever comes
-// first in it, at the cut of a long text and on a screen's last line, closed or not.
-func TestUnclosedQuote(t *testing.T) {
-	pad := strings.Repeat("x ", toolMax/2-40)
-	for _, name := range []string{"password=", "deploy --token ", "Cookie: sid=", "Authorization: Digest response=",
-		"machine a login b password ", "curl -u app:", "Authorization: ApiKey "} {
-		for _, quote := range []string{`"`, "'", `\\"`} {
-			for _, first := range []string{" ", ")", "]", "}", ",", ";", "+", "."} {
-				open := name + quote + first + "fakepw1234"
-				for _, value := range []string{open, open + quote} {
-					cut, _ := bounded(pad+value+" "+strings.Repeat("y ", redactSlack), toolMax)
-					for where, got := range map[string]string{"cut": cut, "screen": Evidence([]string{"ready", value}),
-						"search": redact(maskSpanning(value)), "page": shown(value)} {
-						if strings.Contains(got, "fake") {
-							t.Errorf("%s of %q: %q", where, value, got[max(0, len(got)-60):])
-						}
-					}
-				}
-			}
-		}
-	}
-}
-
 // TestRedactVariants: every way of naming a credential, with every quoting, and with the value
 // plain, joined from parts, continued over lines, unclosed or cut, shows none of the secret to any
 // reader, and leaves the next command alone.
 func TestRedactVariants(t *testing.T) {
+	// A search reads line by line, so what spans lines is blanked before the text is split.
+	for _, l := range lines("a\n-----BEGIN PRIVATE KEY-----\nMIIEow/IBAAK\n-----END PRIVATE KEY-----\nb\napp --password \\\n MIIEfakepw\nmachine db.test\nlogin app\npassword \"a \\\"q\\\" MIIEfakepw\"\ncurl http://db.test \\\n  -u app:MIIEfakepw", 0, 0, SearchMail, time.Time{}) {
+		if strings.Contains(l.text, "MIIE") {
+			t.Errorf("search line %q holds the key", l.text)
+		}
+	}
 	const secret, after = "Fk9secret77", "\ngo test ./..."
 	prefixes := []string{"password=", "password: ", "password = ", "deploy --token ", "deploy --password=", "curl -u app:", "curl --user app:",
 		"Cookie: sid=", "Set-Cookie: sid=", "Authorization: ApiKey ", "Authorization: token ", "Authorization: Bearer ", "Authorization: Digest response=",
@@ -289,13 +257,13 @@ func TestRedactVariants(t *testing.T) {
 			for how, value := range values {
 				text := prefix + value
 				closed := !strings.Contains(how, "unclosed")
-				cut, _ := bounded(pad+text+" "+strings.Repeat("y ", redactSlack), toolMax)
+				cut, _ := redact.Bounded(pad+text+" "+strings.Repeat("y ", redact.Slack), toolMax)
 				// A search redacts line by line what maskSpanning left.
 				var searched []string
 				for _, l := range lines(text, 0, 0, SearchMail, time.Time{}) {
-					searched = append(searched, shown(l.text))
+					searched = append(searched, redact.Shown(l.text))
 				}
-				got := map[string]string{"page": shown(text), "cut": cut, "screen": Evidence(strings.Split(text, "\n")), "search": strings.Join(searched, "\n")}
+				got := map[string]string{"page": redact.Shown(text), "cut": cut, "screen": redact.Screen(strings.Split(text, "\n")), "search": strings.Join(searched, "\n")}
 				for where, out := range got {
 					if strings.Contains(out, "secret") {
 						if failed++; failed <= 30 {
@@ -303,7 +271,7 @@ func TestRedactVariants(t *testing.T) {
 						}
 					}
 				}
-				if out := shown(text + after); closed && !strings.HasSuffix(out, after) {
+				if out := redact.Shown(text + after); closed && !strings.HasSuffix(out, after) {
 					if failed++; failed <= 30 {
 						t.Errorf("next command: %q gives %q", text+after, out)
 					}
@@ -314,7 +282,7 @@ func TestRedactVariants(t *testing.T) {
 	// The same inside a single-quoted argument, where the idiom leaves and rejoins it.
 	for _, prefix := range prefixes {
 		for _, text := range []string{"sh -c '" + prefix + `abc'\\''` + secret + "' -v", "sh -c '" + prefix + `'\''` + secret + `'\''` + "' -v"} {
-			for _, out := range []string{shown(text), redact(maskSpanning(text))} {
+			for _, out := range []string{redact.Shown(text), redact.Text(redact.MaskSpanning(text))} {
 				if strings.Contains(out, "secret") {
 					if failed++; failed <= 30 {
 						t.Errorf("enclosed: %q gives %q", text, out)
@@ -327,8 +295,8 @@ func TestRedactVariants(t *testing.T) {
 	for _, prefix := range []string{"password=", "DB_PASSWORD=", "deploy --token ", "deploy --password=", "password: ", "password = "} {
 		for _, mark := range []string{",", "}"} {
 			text := prefix + "8402" + mark + secret
-			cut, _ := bounded(pad+text+" "+strings.Repeat("y ", redactSlack), toolMax)
-			for _, out := range []string{shown(text), cut, Evidence([]string{text}), redact(maskSpanning(text))} {
+			cut, _ := redact.Bounded(pad+text+" "+strings.Repeat("y ", redact.Slack), toolMax)
+			for _, out := range []string{redact.Shown(text), cut, redact.Screen([]string{text}), redact.Text(redact.MaskSpanning(text))} {
 				if strings.Contains(out, "secret") || strings.Contains(out, "8402") {
 					if failed++; failed <= 30 {
 						t.Errorf("digits first: %q gives %q", text, out[max(0, len(out)-70):])

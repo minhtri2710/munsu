@@ -22,6 +22,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -476,7 +477,7 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 	add := func(name string, err error) bool {
 		c := Check{Name: name, OK: err == nil}
 		if err != nil {
-			c.Why = err.Error() + Evidence(screen)
+			c.Why = err.Error() + redact.Screen(screen)
 		}
 		cs = append(cs, c)
 		return c.OK
@@ -609,7 +610,7 @@ func (t *Task) headlessChecks(ctx context.Context, e Env, name string, spawnErr 
 	if err == nil {
 		usage = &res.Usage
 	}
-	tail := Evidence(t.HeadlessTail(name, data))
+	tail := redact.Screen(t.HeadlessTail(name, data))
 	if run = cmp.Or(run, err); run != nil {
 		cs = append(cs, Check{"run", false, run.Error() + tail})
 	} else {

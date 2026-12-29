@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/chat"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/task"
 )
@@ -84,14 +85,14 @@ type chatList struct {
 }
 
 func viewOf(c task.Chat, st chat.State) chatView {
-	return chatView{ID: c.ID, Title: task.Redacted(c.Title), Project: c.Project, Harness: c.Harness, Dir: c.Dir, Used: c.Used, Closed: !c.Closed.IsZero(),
-		Turn: c.Turn.State, Why: task.Redacted(c.Turn.Why), Failed: st.Err != nil, Asks: len(st.Dialogs)}
+	return chatView{ID: c.ID, Title: redact.Shown(c.Title), Project: c.Project, Harness: c.Harness, Dir: c.Dir, Used: c.Used, Closed: !c.Closed.IsZero(),
+		Turn: c.Turn.State, Why: redact.Shown(c.Turn.Why), Failed: st.Err != nil, Asks: len(st.Dialogs)}
 }
 
 func redacted(ss []string) []string {
 	out := []string{}
 	for _, s := range ss {
-		out = append(out, task.Redacted(s))
+		out = append(out, redact.Shown(s))
 	}
 	return out
 }
@@ -102,15 +103,15 @@ func noticeOf(err error) *notice {
 		return nil
 	}
 	if rf := (*refusal.Refusal)(nil); errors.As(err, &rf) {
-		return &notice{task.Redacted(rf.Why), task.Redacted(rf.Step)}
+		return &notice{redact.Shown(rf.Why), redact.Shown(rf.Step)}
 	}
-	return &notice{task.Redacted(err.Error()), "send your message again to start the agent anew"}
+	return &notice{redact.Shown(err.Error()), "send your message again to start the agent anew"}
 }
 
 func (s *server) liveOf(c task.Chat, st chat.State, err error, page task.ConversationPage) chatLive {
 	v := chatLive{chatView: viewOf(c, st), Model: st.Model, On: st.On, Busy: st.Busy, Text: task.Writing(st.Text), Thinking: st.Thinking, Tools: []string{}, Taken: c.Turn.Taken(page),
-		Dialogs: []chatDialog{}, Steer: redacted(st.Steer), Queued: redacted(st.Queued), Left: []string{}, Doing: task.Redacted(st.Doing), Notes: []line{},
-		Untrusted: task.Redacted(st.Untrusted), Err: noticeOf(cmp.Or(err, st.Err))}
+		Dialogs: []chatDialog{}, Steer: redacted(st.Steer), Queued: redacted(st.Queued), Left: []string{}, Doing: redact.Shown(st.Doing), Notes: []line{},
+		Untrusted: redact.Shown(st.Untrusted), Err: noticeOf(cmp.Or(err, st.Err))}
 	if !st.On {
 		if e, err := s.cfg.Load(); err == nil {
 			v.Model = e.Config.Defaults.ChatModel
@@ -120,10 +121,10 @@ func (s *server) liveOf(c task.Chat, st chat.State, err error, page task.Convers
 		v.Tools = append(v.Tools, task.ToolLine(t.Name, t.Input))
 	}
 	for _, d := range st.Dialogs {
-		v.Dialogs = append(v.Dialogs, chatDialog{d.ID, d.Kind, task.Redacted(d.Title), task.Redacted(d.Text), redacted(d.Options)})
+		v.Dialogs = append(v.Dialogs, chatDialog{d.ID, d.Kind, redact.Shown(d.Title), redact.Shown(d.Text), redacted(d.Options)})
 	}
 	for _, n := range st.Notes {
-		v.Notes = append(v.Notes, line{Text: task.Redacted(n.Text), Warn: n.Failed})
+		v.Notes = append(v.Notes, line{Text: redact.Shown(n.Text), Warn: n.Failed})
 	}
 	if len(st.Steer)+len(st.Queued) == 0 {
 		v.Left = redacted(c.Queue)
@@ -314,7 +315,7 @@ func (s *server) chatFail(w http.ResponseWriter, r *http.Request, err error) {
 		writeJSON(w, http.StatusGatewayTimeout, notice{"the agent has not answered in time, and may still take this up", "watch the chat before you send it again"})
 	default:
 		s.cfg.Log.Printf("web: %s: %v", r.URL.Path, err)
-		writeJSON(w, http.StatusBadGateway, notice{"the agent did not take it: " + task.Redacted(err.Error()), "see why in the munsu serve logs, then try again"})
+		writeJSON(w, http.StatusBadGateway, notice{"the agent did not take it: " + redact.Shown(err.Error()), "see why in the munsu serve logs, then try again"})
 	}
 }
 

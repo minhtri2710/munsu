@@ -16,6 +16,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -27,9 +28,6 @@ const maxChat = 32 << 20
 // ChatWake is the whole message a chat's agent gets for munsu mail, whatever a seat wrote in it: the
 // line a pane is rung with.
 const ChatWake = pane.Doorbell
-
-// Redacted is agent text as a page may show it: with no control characters and no credential.
-func Redacted(s string) string { return shown(s) }
 
 // Chat is chats/<id>/chat.yaml: a conversation the Human has in the workbench with his own agent,
 // which leads the tasks and formula runs it starts. ID, a uuid, also names the harness's session.
@@ -219,7 +217,7 @@ func (t ChatTurn) Taken(p ConversationPage) *ConversationItem {
 // be the start of a credential, which redaction matches only once it is whole.
 func Writing(s string) string {
 	s = s[:strings.LastIndexAny(s, " \n\t")+1]
-	s, _ = bounded(s, saidMax)
+	s, _ = redact.Bounded(s, saidMax)
 	return s
 }
 

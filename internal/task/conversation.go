@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,18 +12,16 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
-	"unicode/utf8"
 
-	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -38,9 +35,6 @@ const (
 	saidMax             = 32 << 10
 	thoughtMax          = 8 << 10
 	toolMax             = 4 << 10
-	// redactSlack is read past a bound before redaction, so a credential the cut would split is
-	// still whole when it is matched.
-	redactSlack = 4 << 10
 	// transcriptsMax is the most session files a Transcripts keeps indexed.
 	transcriptsMax = 32
 	// doneMax is the most text bytes of finished items kept for one session file.
@@ -459,7 +453,7 @@ func (c *conversationSource) mail(since, until time.Time) ([]ConversationCard, e
 		if _, ok := cards[id]; ok && m.queued {
 			continue
 		}
-		data, err := prefix(m.box, m.name, toolMax+2*redactSlack)
+		data, err := prefix(m.box, m.name, toolMax+2*redact.Slack)
 		// Delivered or removed since the listing.
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -479,8 +473,8 @@ func (c *conversationSource) mail(since, until time.Time) ([]ConversationCard, e
 			}
 			continue
 		}
-		card := ConversationCard{ID: id, At: m.at.UTC(), Type: "mail", From: shown(from), To: shown(to)}
-		card.Text, card.Cut = bounded(body, toolMax)
+		card := ConversationCard{ID: id, At: m.at.UTC(), Type: "mail", From: redact.Shown(from), To: redact.Shown(to)}
+		card.Text, card.Cut = redact.Bounded(body, toolMax)
 		if m.lead && !c.t.acked(taskdir.Lead, m.name) {
 			card.Ack = c.t.UUID + ":" + taskdir.Lead + ":" + m.name
 		}
@@ -503,33 +497,6 @@ func prefix(rt *os.Root, name string, n int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, n))
 }
 
-// shown is s as it may leave the host: stripped of control sequences and redacted.
-func shown(s string) string { return redact(esc.Strip(s)) }
-
-// bounded is the start of s, stripped and redacted, within max bytes, and whether it was cut.
-func bounded(s string, limit int) (string, bool) {
-	// By key first, while the JSON is still whole.
-	s = structured(s)
-	long := len(s) > limit+redactSlack
-	if long {
-		s = s[:limit+redactSlack]
-	}
-	s = shown(s)
-	n := limit
-	if long && !strings.HasSuffix(s, "[redacted]") {
-		// The end of what was read may be half a credential, which redaction does not match.
-		n = min(n, len(s)-redactSlack/2)
-	}
-	if len(s) <= n {
-		return s, long
-	}
-	n = max(n, 0)
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n], true
-}
-
 // briefShown is how much of a brief a page shows, in bytes.
 const briefShown = 16 << 10
 
@@ -541,7 +508,7 @@ func (t *Task) BriefText() (text string, cut bool, err error) {
 		return "", false, err
 	}
 	// A CR is a space, as in match, so stripping it glues nothing to the start of a key.
-	text, cut = bounded(strings.ReplaceAll(string(b[protocolLen(b):]), "\r", " "), briefShown)
+	text, cut = redact.Bounded(strings.ReplaceAll(string(b[protocolLen(b):]), "\r", " "), briefShown)
 	return strings.TrimSpace(text), cut, nil
 }
 
@@ -574,149 +541,16 @@ func itemOf(b harness.Block) ConversationItem {
 	case harness.BlockTool:
 		t := &ConversationTool{Done: b.Done, Failed: b.Failed}
 		var cutIn, cutOut bool
-		t.Name, _ = bounded(b.Name, 200)
-		t.Input, cutIn = bounded(toolInput(b.Input), toolMax)
-		t.Output, cutOut = bounded(b.Output, toolMax)
+		t.Name, _ = redact.Bounded(b.Name, 200)
+		t.Input, cutIn = redact.Bounded(redact.ToolInput(b.Input), toolMax)
+		t.Output, cutOut = redact.Bounded(b.Output, toolMax)
 		it.Tool, it.Cut = t, cutIn || cutOut
 	case harness.BlockThinking:
-		it.Text, it.Cut = bounded(b.Text, thoughtMax)
+		it.Text, it.Cut = redact.Bounded(b.Text, thoughtMax)
 	default:
-		it.Text, it.Cut = bounded(b.Text, saidMax)
+		it.Text, it.Cut = redact.Bounded(b.Text, saidMax)
 	}
 	return it
-}
-
-// toolInput is a call's arguments as lines a person reads: what a credential's key holds is
-// redacted on the decoded tree, then every value is named by its path, so redaction matches the
-// rest as it would on a screen, however deeply it was nested.
-func toolInput(raw json.RawMessage) string {
-	v, ok := decoded(string(raw))
-	if !ok {
-		return string(raw)
-	}
-	v, _ = scrub(v)
-	var b strings.Builder
-	var walk func(path string, v any)
-	walk = func(path string, v any) {
-		switch v := v.(type) {
-		case map[string]any:
-			for _, k := range slices.Sorted(maps.Keys(v)) {
-				walk(strings.TrimPrefix(path+"."+esc.Strip(k), "."), v[k])
-			}
-		case []any:
-			for i, x := range v {
-				walk(fmt.Sprintf("%s[%d]", path, i), x)
-			}
-		default:
-			if path != "" {
-				b.WriteString(path + ": ")
-			}
-			fmt.Fprintln(&b, v)
-		}
-	}
-	walk("", v)
-	return strings.TrimSuffix(b.String(), "\n")
-}
-
-// decoded is s as one JSON value, numbers as they are written.
-func decoded(s string) (any, bool) {
-	var v any
-	d := json.NewDecoder(strings.NewReader(s))
-	d.UseNumber()
-	if d.Decode(&v) != nil {
-		return nil, false
-	}
-	_, err := d.Token()
-	return v, errors.Is(err, io.EOF)
-}
-
-var (
-	credentialKeyRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("(?i)" + credentialKey) })
-	// A key that counts something, as max_tokens does, whose number is no credential.
-	countKeyRE = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile("(?i)tokens$|(^|[_-])(max|min|num|count|limit|total|budget)([_-]|$)")
-	})
-)
-
-// hidden is what key k keeps of v: all of it is redacted but a yes or no, and a count.
-func hidden(k string, v any) (any, bool) {
-	var n string
-	switch v := v.(type) {
-	case bool, nil:
-		return v, false
-	case json.Number:
-		n = v.String()
-	case string:
-		n = v
-	}
-	if _, err := strconv.ParseFloat(n, 64); err == nil && countKeyRE().MatchString(k) {
-		return v, false
-	}
-	return "[redacted]", true
-}
-
-// scrub redacts in a decoded JSON tree everything under a credential's key, the value of a pair
-// that names one, and the same in JSON a string holds; it reports whether it changed anything.
-func scrub(v any) (any, bool) {
-	changed := false
-	switch v := v.(type) {
-	case map[string]any:
-		named := ""
-		for k, x := range v {
-			if s, ok := x.(string); ok && (strings.EqualFold(k, "name") || strings.EqualFold(k, "key")) && credentialKeyRE().MatchString(esc.Strip(s)) {
-				named = esc.Strip(s)
-			}
-		}
-		for k, x := range v {
-			plain, did := esc.Strip(k), false
-			switch {
-			case credentialKeyRE().MatchString(plain):
-				v[k], did = hidden(plain, x)
-			case named != "" && strings.EqualFold(plain, "value"):
-				v[k], did = hidden(named, x)
-			}
-			if !did {
-				v[k], did = scrub(x)
-			}
-			changed = changed || did
-		}
-		return v, changed
-	case []any:
-		for i, x := range v {
-			did := false
-			v[i], did = scrub(x)
-			changed = changed || did
-		}
-		return v, changed
-	case string:
-		s := structured(v)
-		return s, s != v
-	}
-	return v, false
-}
-
-// structured is s with its credentials redacted by their keys, when s is a JSON object or list
-// that holds one; anything else is s as it is, for redact to read.
-func structured(s string) string {
-	t := strings.TrimSpace(esc.Strip(s))
-	if t == "" || t[0] != '{' && t[0] != '[' {
-		return s
-	}
-	v, ok := decoded(t)
-	if !ok {
-		return s
-	}
-	v, changed := scrub(v)
-	if !changed {
-		return s
-	}
-	var b strings.Builder
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	if enc.Encode(v) != nil {
-		return "[redacted]"
-	}
-	return strings.TrimSuffix(b.String(), "\n")
 }
 
 // Turn is the latest turn of a seat's conversation: its state as the session file records it,

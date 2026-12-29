@@ -16,6 +16,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plan"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/task"
 )
@@ -206,7 +207,7 @@ func (s *server) readWork(e task.Env, v boardView, c task.Chat) chatWork {
 			}
 		}
 		if at := l.Run.ResultTold(); !at.IsZero() {
-			w.Results = append(w.Results, resultCard{Run: l.ID, Name: r.Name, At: at, Branch: l.Run.Branch, Base: task.Redacted(l.Run.BaseBranch), Sha: l.Run.Head, Approved: l.Run.State() == formula.StateDone})
+			w.Results = append(w.Results, resultCard{Run: l.ID, Name: r.Name, At: at, Branch: l.Run.Branch, Base: redact.Shown(l.Run.BaseBranch), Sha: l.Run.Head, Approved: l.Run.State() == formula.StateDone})
 		}
 	}
 	// What waits in a run that waits itself is one thing.
@@ -222,19 +223,19 @@ func (s *server) readWork(e task.Env, v boardView, c task.Chat) chatWork {
 }
 
 func planOf(p plan.Proposal, state string) planCard {
-	c := planCard{Name: p.Plan.Name, Digest: p.Digest, At: p.At, Project: p.Plan.Plan.Project, Goal: task.Redacted(p.Plan.Plan.Goal), Waves: []planWave{}, State: state, Why: task.Redacted(p.Why)}
+	c := planCard{Name: p.Plan.Name, Digest: p.Digest, At: p.At, Project: p.Plan.Plan.Project, Goal: redact.Shown(p.Plan.Plan.Goal), Waves: []planWave{}, State: state, Why: redact.Shown(p.Why)}
 	if state == plan.Ran {
 		c.Run = p.Plan.Plan.ID
 	}
 	if !p.Decided.IsZero() {
-		c.Said, c.Decided, c.Yes = task.Redacted(answerOf(p)), p.Decided, p.Yes
+		c.Said, c.Decided, c.Yes = redact.Shown(answerOf(p)), p.Decided, p.Yes
 	}
 	var before []string
 	for _, wave := range formula.Waves(p.Plan.Steps) {
 		w, ids := planWave{Branched: wave.Branched}, []string{}
 		for _, i := range wave.Steps {
 			s := p.Plan.Steps[i]
-			st := planStep{ID: s.ID, Kind: kindName(s), After: afterOf(s), Layout: s.Layout, Profile: s.Profile, Brief: task.Redacted(s.Brief)}
+			st := planStep{ID: s.ID, Kind: kindName(s), After: afterOf(s), Layout: s.Layout, Profile: s.Profile, Brief: redact.Shown(s.Brief)}
 			if s.Of == "" && s.When == nil && s.Join != formula.JoinAny && len(s.Needs) == len(before) && !slices.ContainsFunc(s.Needs, func(id string) bool { return !slices.Contains(before, id) }) {
 				st.After = ""
 			}
@@ -492,7 +493,7 @@ func proofOf(ev formula.Evidence) resultProof {
 		row := proofStep{ID: s.ID, Sha: s.Sha}
 		if s.Err != nil {
 			unread = append(unread, s.ID)
-			row.Review = line{Text: "its records cannot be read: " + oneLine(task.Redacted(s.Err.Error())), Warn: true}
+			row.Review = line{Text: "its records cannot be read: " + oneLine(redact.Shown(s.Err.Error())), Warn: true}
 			p.Steps = append(p.Steps, row)
 			continue
 		}
@@ -543,7 +544,7 @@ func proofOf(ev formula.Evidence) resultProof {
 func checkNames(cs []task.CheckEvidence) (passed, failed string) {
 	var ok, bad []string
 	for _, c := range cs {
-		if name := oneLine(task.Redacted(c.Name)); c.OK {
+		if name := oneLine(redact.Shown(c.Name)); c.OK {
 			ok = append(ok, name)
 		} else {
 			bad = append(bad, fmt.Sprintf("%s (exit %d)", name, c.Exit))
@@ -559,7 +560,7 @@ func (s *server) chatResult(w http.ResponseWriter, r *http.Request) {
 	run, err := formula.ReadRun(e, id)
 	if err != nil || task.ChatOf(run.Lead) != r.PathValue("id") {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			s.cfg.Log.Printf("web: read formula run %s: %v", task.Redacted(id), err)
+			s.cfg.Log.Printf("web: read formula run %s: %v", redact.Shown(id), err)
 		}
 		writeJSON(w, http.StatusNotFound, notice{"this chat has no such run", "reload the page"})
 		return
@@ -571,7 +572,7 @@ func (s *server) chatResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, f := range c.Files {
-		f.Path, f.Old = task.Redacted(f.Path), task.Redacted(f.Old)
+		f.Path, f.Old = redact.Shown(f.Path), redact.Shown(f.Old)
 		out.Files = append(out.Files, f)
 	}
 	m, err := run.MergeCommand(r.Context(), e)
@@ -582,7 +583,7 @@ func (s *server) chatResult(w http.ResponseWriter, r *http.Request) {
 	if m.Held {
 		m.Notes = m.Lost
 	}
-	out.Cut, out.Notes, out.Merge, out.Spare = c.Cut, append(out.Notes, redacted(m.Notes)...), m.Command, task.Redacted(m.Spare)
-	out.After, out.Base, out.Merged = task.Redacted(m.After), m.Base, m.Held
+	out.Cut, out.Notes, out.Merge, out.Spare = c.Cut, append(out.Notes, redacted(m.Notes)...), m.Command, redact.Shown(m.Spare)
+	out.After, out.Base, out.Merged = redact.Shown(m.After), m.Base, m.Held
 	writeJSON(w, http.StatusOK, out)
 }

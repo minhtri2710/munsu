@@ -22,6 +22,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -1167,7 +1168,7 @@ func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned proc.Ident
 				return true, fmt.Errorf("seat %s/%s %w, and its pane closed with it, so munsu could not read why", t.ID, name, errExitedBeforeIdent)
 			}
 			t.dir.WriteFile(t.SeatDir(name).Last(), []byte(strings.Join(screen, "\n")+"\n"), 0o600)
-			ev := Evidence(screen)
+			ev := redact.Screen(screen)
 			if ev == "" {
 				return true, fmt.Errorf("seat %s/%s %w, and its screen is empty, so munsu could not read why", t.ID, name, errExitedBeforeIdent)
 			}

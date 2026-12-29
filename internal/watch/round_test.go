@@ -18,6 +18,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -675,7 +676,7 @@ func TestCouncilVote(t *testing.T) {
 				t.Fatalf("round %q", r)
 			}
 			n := f.read(filepath.Join(f.sd("t1", "lead").Inbox(), f.key("council", "t1", "1")))
-			want := append(tc.want, ": PASS.\ntally: ", " (N=3; PASS>=2, FAIL>=2)", "\n\nadvisor-1.r1:"+task.ScreenFrame+"on screen\n\nThe council has concluded")
+			want := append(tc.want, ": PASS.\ntally: ", " (N=3; PASS>=2, FAIL>=2)", "\n\nadvisor-1.r1:"+redact.ScreenFrame+"on screen\n\nThe council has concluded")
 			for _, seat := range []string{"advisor-1.r1", "advisor-2.r1"} {
 				want = append(want, seat+": PASS\n[t1/"+seat+" text", "reasons of "+seat)
 			}

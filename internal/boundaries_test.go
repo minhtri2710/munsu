@@ -49,10 +49,12 @@ var layers = map[string][]string{
 	"internal/worktree": {"internal/proc", "internal/refusal", "internal/store"},
 	"internal/config":   {"internal/esc", "internal/refusal", "internal/store", "internal/worktree"},
 	"internal/taskdir":  {"internal/esc", "internal/proc", "internal/store", "internal/worktree"},
-	"internal/harness":  {"internal/asset", "internal/proc", "internal/refusal", "internal/store"},
-	"internal/layout":   {"internal/asset", "internal/config", "internal/refusal", "internal/store", "internal/taskdir", "internal/worktree"},
-	"internal/pane":     {"internal/desktop", "internal/harness", "internal/proc", "internal/refusal", "internal/store"},
-	"internal/service":  {"internal/beat", "internal/pane", "internal/proc", "internal/store"},
+	// redact judges text alone, so nothing it hides depends on a task; worktree tells it a git sha.
+	"internal/redact":  {"internal/esc", "internal/worktree"},
+	"internal/harness": {"internal/asset", "internal/proc", "internal/refusal", "internal/store"},
+	"internal/layout":  {"internal/asset", "internal/config", "internal/refusal", "internal/store", "internal/taskdir", "internal/worktree"},
+	"internal/pane":    {"internal/desktop", "internal/harness", "internal/proc", "internal/refusal", "internal/store"},
+	"internal/service": {"internal/beat", "internal/pane", "internal/proc", "internal/store"},
 	// First-party plugins see only the hook protocol and low-level helpers, never tasks.
 	"plugins/gitdelivery":    {"internal/esc", "internal/plugin/hook", "internal/proc", "internal/worktree", "sdk"},
 	"plugins/githubdelivery": {"internal/esc", "internal/plugin/hook", "internal/proc", "internal/worktree", "sdk"},
@@ -60,12 +62,12 @@ var layers = map[string][]string{
 	"internal/plugin": {"internal/asset", "internal/config", "internal/esc", "internal/plugin/hook", "internal/proc", "internal/refusal",
 		"internal/store", "internal/worktree", "plugins/gitdelivery", "plugins/githubdelivery", "plugins/notify", "sdk"},
 	"internal/task": {"internal/asset", "internal/beat", "internal/config", "internal/esc", "internal/harness", "internal/layout",
-		"internal/pane", "internal/plugin", "internal/plugin/hook", "internal/proc", "internal/refusal", "internal/store",
+		"internal/pane", "internal/plugin", "internal/plugin/hook", "internal/proc", "internal/redact", "internal/refusal", "internal/store",
 		"internal/taskdir", "internal/worktree", "sdk"},
 	// Schedule actions refuse stale views with a why and a step.
 	"internal/schedule": {"internal/refusal", "internal/store", "internal/task"},
 	// formula runs workflows on the queue; its gates refuse with a why and a step (refusal).
-	"internal/formula": {"internal/esc", "internal/refusal", "internal/store", "internal/task"},
+	"internal/formula": {"internal/esc", "internal/redact", "internal/refusal", "internal/store", "internal/task"},
 	// plan writes proposed steps as a formula file; its refusals carry a why and a step.
 	"internal/plan": {"internal/esc", "internal/formula", "internal/layout", "internal/refusal", "internal/store", "internal/task"},
 	// chat owns the processes of the workbench's lead agents and wakes them for munsu mail: harness
@@ -82,12 +84,13 @@ var layers = map[string][]string{
 	// devices and mints pairing codes (device), shown as a QR code (qr). It runs workflows and records decisions
 	// (formula), and uses the same locked schedule operations as the CLI (schedule). It asks the
 	// owner of the lead agents' processes to pass a message on (chat), and starts none itself. It
-	// shows the plans a chat's agent proposed and records the Human's answer to one (plan).
-	"internal/web": {"internal/beat", "internal/chat", "internal/device", "internal/formula", "internal/pane", "internal/plan", "internal/proc", "internal/qr", "internal/refusal", "internal/schedule", "internal/snapshot",
+	// shows the plans a chat's agent proposed and records the Human's answer to one (plan). It
+	// redacts the text of chats, plans and runs before a page shows it (redact).
+	"internal/web": {"internal/beat", "internal/chat", "internal/device", "internal/formula", "internal/pane", "internal/plan", "internal/proc", "internal/qr", "internal/redact", "internal/refusal", "internal/schedule", "internal/snapshot",
 		"internal/store", "internal/task", "internal/taskdir"},
 	// The watcher advances formula runs, as it runs schedules, before it dispatches the queue.
 	"internal/watch": {"internal/beat", "internal/config", "internal/esc", "internal/formula", "internal/harness", "internal/layout", "internal/pane",
-		"internal/plugin", "internal/plugin/hook", "internal/proc", "internal/refusal", "internal/schedule", "internal/store",
+		"internal/plugin", "internal/plugin/hook", "internal/proc", "internal/redact", "internal/refusal", "internal/schedule", "internal/store",
 		"internal/task", "internal/taskdir", "internal/worktree", "sdk"},
 	// The CLI is the composition root.
 	// cli's serve gives the chats' owner its life, which ends before serve does.

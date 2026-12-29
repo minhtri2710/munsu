@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
@@ -128,9 +129,9 @@ func TestSearchKinds(t *testing.T) {
 			"seats/reviewer-1.r1/dismissed":                 "reason: needle dismissal\n",
 			"checks/" + searchSha + ".yaml":                 "results:\n- {name: lint, command: [run], ok: false, exit_code: 1, output: \"needle check " + secret + "\"}\n",
 			"events.jsonl":                                  `{"seq":1,"time":"2026-01-02T03:04:05Z","kind":"task.started","detail":"needle journal ` + secret + `"}` + "\n",
-			notice(NoticeSilent):                            msg("needle before" + ScreenFrame + "needle onscreen\n"),
+			notice(NoticeSilent):                            msg("needle before" + redact.ScreenFrame + "needle onscreen\n"),
 			notice(NoticeExit):                              msg("headless seat " + id + "/soldier-1 ended with no hand-in: needle reason." + "\n"),
-			notice(NoticeExit) + "0":                        msg("seat " + id + "/soldier-1 exited on its own. needle exited" + ScreenFrame + "needle onscreen\n"),
+			notice(NoticeExit) + "0":                        msg("seat " + id + "/soldier-1 exited on its own. needle exited" + redact.ScreenFrame + "needle onscreen\n"),
 			"seats/soldier-1/headless.out":                  `needle reply ` + secret + ` {"api_key\":\"` + secretV + `\"} \nsk-abcdefgh12345678` + "\n",
 			"seats/soldier-1/last.txt":                      "needle last\n",
 			"seats/soldier-1/transcript":                    "\x1b[31mneedle transcript\x1b[0m\rtoken: " + secretV + "\rdrawn\rsk-abcdefgh12345678\n",

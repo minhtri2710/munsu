@@ -19,6 +19,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -318,7 +319,7 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	case p.absent:
 		w.absent(t, s, "review_timeout")
 	case p.failed:
-		w.toLead(t, t.NoticeKey(task.NoticeFailed, s, st.Gen), fmt.Sprintf("seat %[1]s, generation %[2]d: its last turn ended on an API error, and munsu does nothing more. Look with munsu attach %[1]s, or relaunch it with munsu restart %[1]s.", tag, st.Gen)+task.Evidence(screen))
+		w.toLead(t, t.NoticeKey(task.NoticeFailed, s, st.Gen), fmt.Sprintf("seat %[1]s, generation %[2]d: its last turn ended on an API error, and munsu does nothing more. Look with munsu attach %[1]s, or relaunch it with munsu restart %[1]s.", tag, st.Gen)+redact.Screen(screen))
 	case p.silent:
 		w.toLead(t, t.NoticeKey(task.NoticeSilent, s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.UTC().Format(time.RFC3339), tag))
 	}
@@ -480,7 +481,7 @@ func (w *watcher) exited(t *task.Task, s string, st *taskdir.Seat, a *harness.Ad
 	if t.Layout.Roles[st.Role].Access == layout.AccessRead && w.lapsed(t, s, "exit") {
 		return kill, kept
 	}
-	text := head + task.Evidence(last) + "\n" + next
+	text := head + redact.Screen(last) + "\n" + next
 	if rd, open, _ := t.ReaderRound(s); open && stop == "" && t.Layout.Roles[st.Role].Access == layout.AccessRead {
 		if due, err := t.RoundDue(); err == nil {
 			text += fmt.Sprintf("; unless it is restarted, round %d counts it absent at %s", rd.N, due.UTC().Format(time.RFC3339))
@@ -592,7 +593,7 @@ func (w *watcher) tellFlag(t *task.Task, s string, st *taskdir.Seat, code string
 	case !recorded:
 		k = t.NoticeKey(task.NoticeAttentionUnrecorded, s, st.Gen, code)
 	}
-	w.toLead(t, k, head+task.Evidence(screen)+"\n"+next)
+	w.toLead(t, k, head+redact.Screen(screen)+"\n"+next)
 	if read {
 		w.absent(t, s, "attention_required "+code)
 	}

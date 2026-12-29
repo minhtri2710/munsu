@@ -13,6 +13,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -337,7 +338,7 @@ func (t *Task) cutByHarness(ctx context.Context, e Env, name string, src *rewind
 		why := err.Error()
 		var ce *harness.CutError
 		if errors.As(err, &ce) && ce.Output != "" {
-			why += ": " + esc.Ends(redact(esc.OneLine(ce.Output)), 0, 300)
+			why += ": " + esc.Ends(redact.Text(esc.OneLine(ce.Output)), 0, 300)
 		}
 		return "", failed(why)
 	}
@@ -430,7 +431,7 @@ func (t *Task) sinceRewind(ctx context.Context, e Env, name string, s *taskdir.S
 }
 
 func turnPoint(p harness.Point, tr *tree) TurnPoint {
-	line := redact(esc.OneLine(strings.ReplaceAll(p.Prompt, "\r", " ")))
+	line := redact.Text(esc.OneLine(strings.ReplaceAll(p.Prompt, "\r", " ")))
 	if r := []rune(line); len(r) > rewindPrompt {
 		line = string(r[:rewindPrompt]) + "..."
 	}

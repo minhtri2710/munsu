@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/minhtri2710/munsu/internal/esc"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
@@ -122,7 +123,7 @@ func (t *Task) verdictSummary(seat string) string {
 		}
 	}
 	// Redacted before the cut, which could otherwise leave a part of a key.
-	text = strings.TrimSpace(redact(esc.Strip(text)))
+	text = strings.TrimSpace(redact.Text(esc.Strip(text)))
 	if len(text) > cardSummary {
 		n := cardSummary
 		for n > 0 && !utf8.RuneStart(text[n]) {

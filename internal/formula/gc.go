@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -175,7 +176,7 @@ func (r *Run) collectable(ctx context.Context, e task.Env, c *Collected, keep fu
 		return err
 	}
 	if !p.Held && tip != "" {
-		return keep(fmt.Sprintf("once you need its work no more run git -C %s branch -D %s, then munsu gc", task.ShellArg(p.Path), r.Branch), "%s does not hold its head %s, as after a squash merge or with none", task.Quote(r.BaseBranch), r.Head)
+		return keep(fmt.Sprintf("once you need its work no more run git -C %s branch -D %s, then munsu gc", task.ShellArg(p.Path), r.Branch), "%s does not hold its head %s, as after a squash merge or with none", redact.Shown(r.BaseBranch), r.Head)
 	} else if !p.Held {
 		c.Lost = r.Head
 	}

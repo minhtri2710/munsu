@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
@@ -31,10 +32,6 @@ type StepRecords struct {
 	Partial []string
 }
 
-// Quote is s as a reader of a run is shown text munsu did not write: without terminal controls
-// and without what reads as a secret.
-func Quote(s string) string { return shown(s) }
-
 // StepRecordsOf reads the records of run uuid of task id. It holds no lock, so its parts may be
 // of different moments; Sha says which hand-in they were read for.
 func StepRecordsOf(ctx context.Context, e Env, id, uuid string) (StepRecords, error) {
@@ -50,7 +47,7 @@ func StepRecordsOf(ctx context.Context, e Env, id, uuid string) (StepRecords, er
 	}
 	if r.Sha == "" {
 		r.Reply, err = t.reply()
-		r.Reply = shown(r.Reply)
+		r.Reply = redact.Shown(r.Reply)
 		return r, err
 	}
 	_, v, err := handInRecords(e, id, uuid, r.Sha)
@@ -59,8 +56,8 @@ func StepRecordsOf(ctx context.Context, e Env, id, uuid string) (StepRecords, er
 	}
 	r.Checks, r.Partial = v.Evidence.Results, v.Evidence.Partial
 	r.Summary, err = t.handInBody(seat, r.Sha)
-	if r.Summary = shown(r.Summary); err != nil {
-		r.Partial = append(r.Partial, "hand-in text: "+shown(err.Error()))
+	if r.Summary = redact.Shown(r.Summary); err != nil {
+		r.Partial = append(r.Partial, "hand-in text: "+redact.Shown(err.Error()))
 	}
 	if n := len(v.Rounds); n > 0 && v.Rounds[n-1].Outcome == taskdir.RoundFail {
 		for _, rd := range t.Readers(v.Rounds[n-1].N) {
@@ -77,23 +74,23 @@ func StepRecordsOf(ctx context.Context, e Env, id, uuid string) (StepRecords, er
 				r.Partial = append(r.Partial, rd+": FAIL with no text that can be read")
 				continue
 			}
-			r.Reasons = append(r.Reasons, shown(string(b)))
+			r.Reasons = append(r.Reasons, redact.Shown(string(b)))
 		}
 	}
 	g, err := t.changeGit(ctx, e, r.Sha)
 	if err != nil {
-		r.Partial = append(r.Partial, "files: "+shown(err.Error()))
+		r.Partial = append(r.Partial, "files: "+redact.Shown(err.Error()))
 		return r, nil
 	}
 	files, cut, err := changedFiles(ctx, g, t.BaseSha, r.Sha)
 	if err != nil {
-		r.Partial = append(r.Partial, "files: "+shown(err.Error()))
+		r.Partial = append(r.Partial, "files: "+redact.Shown(err.Error()))
 	} else if cut != "" {
 		r.Partial = append(r.Partial, "files: "+cut)
 	}
 	r.Files = len(files)
 	for _, f := range files {
-		r.Paths = append(r.Paths, shown(f.Path))
+		r.Paths = append(r.Paths, redact.Shown(f.Path))
 	}
 	return r, nil
 }

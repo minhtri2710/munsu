@@ -22,6 +22,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -1383,7 +1384,7 @@ func (e Env) adopt(host pane.Host) (pane.Addr, error) {
 	a, err := host.Adopt()
 	if errors.Is(err, pane.ErrNoPane) {
 		if err != pane.ErrNoPane {
-			e.warn("the lead's pane: " + esc.OneLine(redact(err.Error())))
+			e.warn("the lead's pane: " + esc.OneLine(redact.Text(err.Error())))
 		}
 		return pane.Addr{}, nil
 	}

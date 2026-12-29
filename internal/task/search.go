@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/minhtri2710/munsu/internal/esc"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -28,7 +29,7 @@ import (
 // The kinds of text Search reads. A kind is the record a text is in, not who first wrote it: a
 // headless reply handed in is a hand-in or review. SearchConversation is what an agent said or
 // showed: transcripts, a headless run's output, saved screens and last replies, the headless
-// exit notice, and in any record what follows the first ScreenFrame.
+// exit notice, and in any record what follows the first redact.ScreenFrame.
 const (
 	SearchBrief        = "brief"
 	SearchMail         = "mail"
@@ -235,14 +236,11 @@ func (s *searcher) note(format string, a ...any) {
 	}
 }
 
-// fold is r as matching reads it: letters that differ only in case fold to one rune.
-func fold(r rune) rune { return unicode.ToLower(unicode.ToUpper(r)) }
-
 func search(ctx context.Context, e Env, q SearchQuery, b searchBounds) (SearchPage, error) {
 	if err := q.check(); err != nil {
 		return SearchPage{}, err
 	}
-	s := &searcher{ctx: ctx, q: q, bounds: b, limit: q.Limit, fq: strings.Map(fold, q.Text), seen: map[string]bool{}, notes: map[string]bool{},
+	s := &searcher{ctx: ctx, q: q, bounds: b, limit: q.Limit, fq: strings.Map(redact.Fold, q.Text), seen: map[string]bool{}, notes: map[string]bool{},
 		page: SearchPage{Hits: []SearchHit{}}}
 	if s.limit <= 0 {
 		s.limit = SearchLimit
@@ -439,16 +437,16 @@ func (s *searcher) match(raw string) (string, bool) {
 	// A CR parts a terminal's redraws; stripped, it would glue one to the next, hiding the
 	// start of a key from redact.
 	line := esc.Strip(strings.ReplaceAll(raw, "\r", " "))
-	if s.prefilter && !strings.Contains(strings.Map(fold, line), s.fq) {
+	if s.prefilter && !strings.Contains(strings.Map(redact.Fold, line), s.fq) {
 		return "", false
 	}
-	line = redact(line)
-	f := strings.Map(fold, line)
+	line = redact.Text(line)
+	f := strings.Map(redact.Fold, line)
 	i := strings.Index(f, s.fq)
 	if i < 0 {
 		return "", false
 	}
-	// fold maps rune for rune, so the match starts at the same rune of line.
+	// redact.Fold maps rune for rune, so the match starts at the same rune of line.
 	at := 0
 	for range utf8.RuneCountInString(f[:i]) {
 		_, n := utf8.DecodeRuneInString(line[at:])
@@ -703,11 +701,11 @@ type searchItem struct {
 	read      func() []searchLine
 }
 
-// lines splits text from byte from on into lines of kind, those after its first ScreenFrame of
+// lines splits text from byte from on into lines of kind, those after its first redact.ScreenFrame of
 // SearchConversation. base is the position of text's first byte.
 func lines(text string, from int, base int64, kind string, at time.Time) []searchLine {
-	text = maskSpanning(text)
-	frame := strings.Index(text, ScreenFrame)
+	text = redact.MaskSpanning(text)
+	frame := strings.Index(text, redact.ScreenFrame)
 	var out []searchLine
 	for i := from; i < len(text); {
 		end := strings.IndexByte(text[i:], '\n')

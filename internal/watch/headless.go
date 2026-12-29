@@ -14,6 +14,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -430,7 +431,7 @@ func (w *watcher) headlessEnd(t *task.Task, s string, st *taskdir.Seat, why stri
 	if f := st.Failed(); f != nil {
 		tail = strings.Split(f.Text, "\n")
 	}
-	text := fmt.Sprintf("headless seat %s ended with no %s: %s.", tag, what, why) + task.Evidence(tail) + "\n" + w.e.RestartStep(t, s, "Restart it with munsu restart "+tag)
+	text := fmt.Sprintf("headless seat %s ended with no %s: %s.", tag, what, why) + redact.Screen(tail) + "\n" + w.e.RestartStep(t, s, "Restart it with munsu restart "+tag)
 	k := t.NoticeKey(task.NoticeExit, s, st.Gen)
 	w.toLead(t, k, text)
 	if lb, err := w.leadBox(t); err != nil || !w.unposted(lb, k) {

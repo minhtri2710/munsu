@@ -13,6 +13,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/plan"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
@@ -78,7 +79,7 @@ func (u *unfinished) add(id, about string) {
 		return
 	}
 	if len(u.ids) == 0 {
-		u.about = oneLine(task.Redacted(about))
+		u.about = oneLine(redact.Shown(about))
 	}
 	u.ids = append(u.ids, id)
 }

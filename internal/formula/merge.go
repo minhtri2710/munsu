@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -74,7 +75,7 @@ func (r *Run) branched() error {
 // known refuses a run whose project left config.yaml: git would then run where munsu was called.
 func (r *Run) known(e task.Env) error {
 	if e.Config.Projects[r.Project].Path == "" {
-		return &refusal.Refusal{Why: "project " + task.Quote(r.Project) + " of formula run " + r.ID + " is not in config.yaml, so its branch cannot be read", Step: "add it there again"}
+		return &refusal.Refusal{Why: "project " + redact.Shown(r.Project) + " of formula run " + r.ID + " is not in config.yaml, so its branch cannot be read", Step: "add it there again"}
 	}
 	return nil
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
@@ -55,7 +56,7 @@ func (b RunBranch) Land(ctx context.Context, e Env, run, base, from, head string
 			if n := len(paths) - 10; n > 0 {
 				paths, more = paths[:10], fmt.Sprintf(" and %d more", n)
 			}
-			return "", &refusal.Refusal{Why: fmt.Sprintf("the result conflicts with %s in %s%s", Quote(base), Tail(strings.Join(paths, ", "), 1000), more),
+			return "", &refusal.Refusal{Why: fmt.Sprintf("the result conflicts with %s in %s%s", redact.Shown(base), Tail(strings.Join(paths, ", "), 1000), more),
 				Step: "nothing was changed; ask the agent to resolve it, or run the merge command in a terminal"}
 		}
 		return "", &refusal.Refusal{Why: "git, or a hook of yours, refused the merge: " + Tail(err.Error(), 1000), Step: "nothing was changed; fix what it says and merge again, or run the merge command in a terminal"}
@@ -78,9 +79,9 @@ func (b RunBranch) Land(ctx context.Context, e Env, run, base, from, head string
 	case p.Held:
 		return merge, nil // whatever a hook said after it
 	case p.Dirty > 0:
-		return "", fmt.Errorf("the merge into %s stopped partway and left changed files in %s; look with git -C %[2]s status: %w", Quote(base), ShellArg(p.Path), err)
+		return "", fmt.Errorf("the merge into %s stopped partway and left changed files in %s; look with git -C %[2]s status: %w", redact.Shown(base), ShellArg(p.Path), err)
 	case err == nil:
-		return "", fmt.Errorf("git merged nothing into %s", Quote(base))
+		return "", fmt.Errorf("git merged nothing into %s", redact.Shown(base))
 	}
 	return "", &refusal.Refusal{Why: "git refused the merge: " + Tail(err.Error(), 1000), Step: "nothing was changed; fix what it says and merge again"}
 }
@@ -92,7 +93,7 @@ func (b RunBranch) landable(ctx context.Context, e Env, base, from, head string)
 	if err != nil {
 		return err
 	}
-	name, git := Quote(base), "git -C "+ShellArg(p.Path)
+	name, git := redact.Shown(base), "git -C "+ShellArg(p.Path)
 	g := b.git(e)
 	for _, u := range underway {
 		at, err := g.Run(ctx, "rev-parse", "--path-format=absolute", "--git-path", u[0])
@@ -111,7 +112,7 @@ func (b RunBranch) landable(ctx context.Context, e Env, base, from, head string)
 	case p.On == "":
 		return &refusal.Refusal{Why: p.Path + " is on no branch", Step: fmt.Sprintf("a switch would leave commits made there behind: put them on one with %s switch -c NAME, then run %[1]s switch %[2]s and merge again", git, ShellArg(base))}
 	case p.On != base:
-		return &refusal.Refusal{Why: fmt.Sprintf("%s is on %s, not %s", p.Path, Quote(p.On), name), Step: fmt.Sprintf("run %s switch %s, then merge again", git, ShellArg(base))}
+		return &refusal.Refusal{Why: fmt.Sprintf("%s is on %s, not %s", p.Path, redact.Shown(p.On), name), Step: fmt.Sprintf("run %s switch %s, then merge again", git, ShellArg(base))}
 	case p.Dirty > 0:
 		return &refusal.Refusal{Why: fmt.Sprintf("%s has %d uncommitted or untracked files", p.Path, p.Dirty), Step: "commit or remove them, then merge again"}
 	}

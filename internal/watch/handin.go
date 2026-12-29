@@ -20,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -351,12 +352,12 @@ func (w *watcher) tail(t *task.Task, s string, r *paneRead) string {
 	if a, err := harness.Load(st.Harness, w.e.Home.Harnesses()); err == nil {
 		w.kept(t, s, a, w.seenOf(t, s, st.Gen), rd)
 	}
-	screen, ok := strings.CutPrefix(task.Evidence(rd.Shown()), task.ScreenFrame)
+	screen, ok := strings.CutPrefix(redact.Screen(rd.Shown()), redact.ScreenFrame)
 	if !ok {
 		return ""
 	}
 	if len(screen) <= task.Preview {
-		return task.ScreenFrame + screen
+		return redact.ScreenFrame + screen
 	}
 	n := len(screen) - task.Preview
 	if i := strings.IndexByte(screen[n-1:len(screen)-1], '\n'); i >= 0 {
@@ -366,7 +367,7 @@ func (w *watcher) tail(t *task.Task, s string, r *paneRead) string {
 			n++
 		}
 	}
-	return task.ScreenFrame + "[" + task.CutAt(task.Preview) + " to the screen's last lines; munsu ls " + tag + " shows the rest]\n" + screen[n:]
+	return redact.ScreenFrame + "[" + task.CutAt(task.Preview) + " to the screen's last lines; munsu ls " + tag + " shows the rest]\n" + screen[n:]
 }
 
 // body is a seat's body as notices and other seats get it: its `## Remember` section reaches

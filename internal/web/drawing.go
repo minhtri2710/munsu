@@ -12,6 +12,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/plan"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
@@ -42,14 +43,14 @@ func drawingOf(chat string, d plan.Diagram) drawingView {
 	lines, words := make([][]string, len(d.Boxes)), make([]string, len(d.Boxes))
 	for i, b := range d.Boxes {
 		steps[i].ID, index[b.ID] = b.ID, i
-		words[i] = cmp.Or(oneLine(task.Redacted(b.Text)), task.Redacted(b.ID))
+		words[i] = cmp.Or(oneLine(redact.Shown(b.Text)), redact.Shown(b.ID))
 		lines[i] = broken(words[i], drawnCols)
 	}
 	arrows, next := map[[2]int]plan.Arrow{}, make([][]int, len(d.Boxes))
 	for _, a := range d.Arrows {
 		from, to := index[a.From], index[a.To]
 		next[from] = append(next[from], to)
-		a.Text = oneLine(task.Redacted(a.Text))
+		a.Text = oneLine(redact.Shown(a.Text))
 		arrows[[2]int{from, to}] = a
 	}
 	// Whoever reads it begins at what nothing leads to, or else at the first box. An arrow that comes
@@ -103,7 +104,7 @@ func drawingOf(chat string, d plan.Diagram) drawingView {
 	}
 	for i := range v.Nodes {
 		n := &v.Nodes[i]
-		n.ID, n.Lines, n.New = task.Redacted(d.Boxes[i].ID), lines[i], slices.Contains(d.NewBoxes, d.Boxes[i].ID)
+		n.ID, n.Lines, n.New = redact.Shown(d.Boxes[i].ID), lines[i], slices.Contains(d.NewBoxes, d.Boxes[i].ID)
 		says(words[i], n.New)
 	}
 	for i, e := range g.Edges {

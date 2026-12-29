@@ -16,6 +16,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -555,7 +556,7 @@ func treeSeatOf(t snapshot.Task, sv snapshot.Seat, reports func(harness string) 
 		out.Headless, out.Model, out.Effort = ro.Headless, ro.Model, ro.Effort
 	}
 	out.State, out.Label = turnState(sv, out.Headless, reports)
-	out.Said = oneLine(task.Redacted(sv.Status))
+	out.Said = oneLine(redact.Shown(sv.Status))
 	if sv.Percent != nil {
 		out.Said = strings.TrimPrefix(out.Said+" · "+strconv.Itoa(*sv.Percent)+"%", " · ")
 	}

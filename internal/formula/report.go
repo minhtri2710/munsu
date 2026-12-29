@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/task"
 )
@@ -141,30 +142,30 @@ func (r *Run) report(ctx context.Context, e task.Env) *RunReport {
 			}
 			v.quote(rec, reportCap/len(r.Steps))
 		}
-		v.Error = cut(task.Quote(s.Error), errorCap)
+		v.Error = cut(redact.Shown(s.Error), errorCap)
 		// A retry's new attempt keeps the old one's integration until its own hand-in is merged.
 		v.Integration = nil
 		if in := s.Integration; in != nil && in.UUID == s.uuid() {
-			v.Merge = &MergeReport{Sha: in.Sha, By: in.By, From: in.From, Merge: in.Merge, State: in.State, Error: cut(task.Quote(in.Error), errorCap), At: in.At}
+			v.Merge = &MergeReport{Sha: in.Sha, By: in.By, From: in.From, Merge: in.Merge, State: in.State, Error: cut(redact.Shown(in.Error), errorCap), At: in.At}
 			if n := len(in.Conflicts); n > 0 {
 				v.Merge.Conflicts = &Files{Count: n, Quoted: []string{}, Cut: n >= conflictsKept}
 				for _, p := range in.Conflicts {
-					v.Merge.Conflicts.Quoted = append(v.Merge.Conflicts.Quoted, task.Quote(p))
+					v.Merge.Conflicts.Quoted = append(v.Merge.Conflicts.Quoted, redact.Shown(p))
 				}
 			}
 		}
 		if d := s.Dropped; d != nil {
-			v.Drop = &DropReport{d.Sha, d.Gate, d.Outcome, d.At, cut(task.Quote(d.Error), errorCap)}
+			v.Drop = &DropReport{d.Sha, d.Gate, d.Outcome, d.At, cut(redact.Shown(d.Error), errorCap)}
 		}
 		if p := s.Repairing; p != nil {
-			v.Repair = &RepairReport{p.Used, p.Max, p.Sha, p.State, cut(task.Quote(p.Note), errorCap)}
+			v.Repair = &RepairReport{p.Used, p.Max, p.Sha, p.State, cut(redact.Shown(p.Note), errorCap)}
 		}
 		out.Steps[i] = v
 	}
 	if out.State == StateAwaiting || out.State == StateDone {
 		m, err := r.MergeCommand(ctx, e)
 		if err != nil {
-			m.Notes = append(m.Notes, cut(task.Quote("munsu cannot read the project's repository: "+err.Error()), errorCap).Quoted)
+			m.Notes = append(m.Notes, cut(redact.Shown("munsu cannot read the project's repository: "+err.Error()), errorCap).Quoted)
 		}
 		out.Merge = &m
 	}
@@ -199,7 +200,7 @@ func (v *StepReport) quote(rec task.StepRecords, room int) {
 	}
 	v.Sha, v.Checks, v.Handed = rec.Sha, rec.Checks, rec.Handed
 	for _, why := range rec.Partial {
-		v.Unread = append(v.Unread, *cut(task.Quote(why), unreadCap))
+		v.Unread = append(v.Unread, *cut(redact.Shown(why), unreadCap))
 	}
 	v.Summary = take(rec.Summary, summaryCap)
 	left := reasonsCap

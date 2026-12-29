@@ -20,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -498,7 +499,7 @@ func (t *Task) Collect(e Env, name string, st *taskdir.Seat) (res harness.Result
 	st.Usage = taskdir.Sum(st.Usage, &u)
 	st.Collected, st.Collecting = st.Gen, nil
 	if f, ok := errors.AsType[harness.RunFailed](perr); ok {
-		st.Failure = &taskdir.Failure{Gen: st.Gen, Class: f.Class(), Text: capText(redact(esc.Strip(f.Error())), failureCap)}
+		st.Failure = &taskdir.Failure{Gen: st.Gen, Class: f.Class(), Text: capText(redact.Text(esc.Strip(f.Error())), failureCap)}
 	}
 	return res, data, perr, t.dir.WriteYAML(sd.SeatYAML(), st)
 }

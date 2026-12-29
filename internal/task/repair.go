@@ -16,6 +16,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -239,7 +240,7 @@ var lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u2028", "\n", "
 // Quoted is untrusted text as a brief quotes it: stripped, redacted, its start and end kept
 // within n bytes, and every line marked with "> ", which no line munsu writes around it has.
 func Quoted(s string, n int) string {
-	s = lineBreaks.Replace(redact(esc.Strip(s)))
+	s = lineBreaks.Replace(redact.Text(esc.Strip(s)))
 	ends := &proc.Ends{N: n / 2}
 	_, _ = ends.Write([]byte(s))
 	s = strings.ToValidUTF8(string(ends.Bytes()), "")
@@ -330,7 +331,7 @@ func lockRepair(e Env, ref TaskRef, workflow string) (*Task, *store.Lock, error)
 
 // Tail is the last n bytes of the untrusted s, without control characters or secrets.
 func Tail(s string, n int) string {
-	s = redact(esc.Strip(s))
+	s = redact.Text(esc.Strip(s))
 	return strings.TrimSpace(strings.ToValidUTF8(s[max(0, len(s)-n):], ""))
 }
 
@@ -481,7 +482,7 @@ func RepairHandIn(ctx context.Context, e Env, a RepairAsk) error {
 		return nil
 	}, nil)
 	if err != nil && claimed {
-		why := redact(esc.Strip(err.Error()))
+		why := redact.Text(esc.Strip(err.Error()))
 		why = strings.ToValidUTF8(why[:min(len(why), 400)], "")
 		return &RepairEnded{fmt.Sprintf("its restart failed and is not replayed: %s; run %s", why, again)}
 	}

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/task"
 )
@@ -150,7 +151,7 @@ func (r *Run) MergeCommand(ctx context.Context, e task.Env) (m MergeCommand, err
 		return m, err
 	}
 	m.Base, m.Held = p.Base, p.Held
-	git, base, name := "git -C "+task.ShellArg(p.Path), task.ShellArg(r.BaseBranch), task.Quote(r.BaseBranch)
+	git, base, name := "git -C "+task.ShellArg(p.Path), task.ShellArg(r.BaseBranch), redact.Shown(r.BaseBranch)
 	if p.Held {
 		m.Lost = slices.Clone(m.Notes)
 		note("%s holds %s, so there is nothing to merge", name, r.Head)
@@ -168,7 +169,7 @@ func (r *Run) MergeCommand(ctx context.Context, e task.Env) (m MergeCommand, err
 	if p.On == "" {
 		note("%s is on no branch, so a switch would leave commits made there behind; put them on one with %s switch -c NAME, or leave them with %s switch %s, then munsu gives the merge command", p.Path, git, git, base)
 	} else if p.On != r.BaseBranch {
-		note("%s is on %s, not %s; the command switches it", p.Path, task.Quote(p.On), name)
+		note("%s is on %s, not %s; the command switches it", p.Path, redact.Shown(p.On), name)
 	}
 	if p.Dirty > 0 {
 		note("%s has %d uncommitted or untracked files; commit them first", p.Path, p.Dirty)

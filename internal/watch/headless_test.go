@@ -23,6 +23,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -493,7 +494,7 @@ func TestHeadlessWriter(t *testing.T) {
 				t.Fatalf("exit notice %q, want %q; logs %q", exit, tc.exit, f.logs)
 			}
 			// The provider's words come only in the evidence frame, with no key.
-			head, said, _ := strings.Cut(exit, task.ScreenFrame)
+			head, said, _ := strings.Cut(exit, redact.ScreenFrame)
 			failed := f.seat("t1", "soldier-1").Failed()
 			if limit := tc.mode == "limit"; limit != strings.Contains(said, "over the limit") || strings.Contains(head, "over the limit") || strings.Contains(exit, "0123456789abcdef") || limit != (failed != nil) ||
 				limit && (failed.Class != harness.FailedLimit || len(failed.Text) != 2<<10 || strings.Contains(failed.Text, "0123456789abcdef") || !strings.Contains(failed.Text, "over the limit") || strings.Contains(exit, "\x1b") || strings.Contains(said, "Bash")) {

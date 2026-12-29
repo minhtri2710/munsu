@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/formula"
-	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/redact"
 )
 
 // workflowsPage lists the newest formula runs, each with its state and the decisions it awaits.
@@ -156,11 +156,11 @@ templ runChangesPage(v runChangesView) {
 			<ul class="rows">
 				for _, f := range v.Files {
 					<li class="row">
-						<a class="link mono" href={ templ.SafeURL(v.href(f.Path)) }>{ task.Quote(f.Path) }</a>
+						<a class="link mono" href={ templ.SafeURL(v.href(f.Path)) }>{ redact.Shown(f.Path) }</a>
 						<span class="muted">
 							{ f.Status }
 							if f.Old != "" {
-								from { task.Quote(f.Old) }
+								from { redact.Shown(f.Old) }
 							}
 							+{ strconv.Itoa(f.Add) } −{ strconv.Itoa(f.Del) }
 						</span>
@@ -170,7 +170,7 @@ templ runChangesPage(v runChangesView) {
 		</section>
 		if d := v.Diff; d != nil {
 			<section class="panel" data-diff>
-				<h2 class="mono">{ task.Quote(d.File.Path) }</h2>
+				<h2 class="mono">{ redact.Shown(d.File.Path) }</h2>
 				if d.File.Binary {
 					<p class="muted">A binary file.</p>
 				}
@@ -368,7 +368,7 @@ templ workflowFormPage(v workflowForm) {
 		if v.Definition.Plan != nil {
 			<section class="panel" data-goal>
 				<h2>Goal</h2>
-				<p class="msg-text">{ task.Quote(v.Definition.Plan.Goal) }</p>
+				<p class="msg-text">{ redact.Shown(v.Definition.Plan.Goal) }</p>
 			</section>
 		}
 		<section class="panel">
@@ -399,7 +399,7 @@ templ workflowFormPage(v workflowForm) {
 								<div><dt>when</dt><dd>{ st.When.Step+" is "+string(st.When.Outcome) }</dd></div>
 							}
 							if st.Layout != "" {
-								<div><dt>layout</dt><dd>{ task.Quote(st.Layout) }</dd></div>
+								<div><dt>layout</dt><dd>{ redact.Shown(st.Layout) }</dd></div>
 							}
 							if st.Profile != "" {
 								<div><dt>profile</dt><dd>{ st.Profile }</dd></div>
@@ -414,7 +414,7 @@ templ workflowFormPage(v workflowForm) {
 						if st.Brief != "" {
 							<details class="brief" open?={ len(st.Brief) <= briefOpen }>
 								<summary>Brief of { st.ID }</summary>
-								<pre class="msg-text" tabindex="0">{ task.Quote(st.Brief) }</pre>
+								<pre class="msg-text" tabindex="0">{ redact.Shown(st.Brief) }</pre>
 							</details>
 						}
 					</li>

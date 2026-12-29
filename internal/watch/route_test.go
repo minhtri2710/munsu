@@ -24,6 +24,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -2407,7 +2408,7 @@ func TestReportUp(t *testing.T) {
 				os.WriteFile(f.e.Home.Layouts(name+".yaml"), []byte(tc.layout), 0o600)
 			}
 			f.start("t1", name)
-			screen, tail, cut := []string{"did it", "token: abc123secret"}, task.ScreenFrame+"did it\ntoken: [redacted]", false
+			screen, tail, cut := []string{"did it", "token: abc123secret"}, redact.ScreenFrame+"did it\ntoken: [redacted]", false
 			switch tc.screen {
 			case "dead":
 				f.host.state["t1/helper-1"], tail = proc.Dead, ""
@@ -2418,15 +2419,15 @@ func TestReportUp(t *testing.T) {
 					screen = append(screen, fmt.Sprintf("%02d", i+1)+strings.Repeat("𝐀", 70))
 				}
 				screen = append(screen[2:], "END-OF-WIDE")
-				tail, cut = task.ScreenFrame+strings.Join(screen[7:], "\n"), true
+				tail, cut = redact.ScreenFrame+strings.Join(screen[7:], "\n"), true
 			case "cut":
 				// One line, so the cut lands in it at a rune start: inside [redacted], as redaction
 				// runs first; cut first, inside abc123secret.
-				screen, tail, cut = []string{"token: abc123secret " + strings.Repeat("- ", 1019)}, task.ScreenFrame+"redacted] "+strings.Repeat("- ", 1019), true
+				screen, tail, cut = []string{"token: abc123secret " + strings.Repeat("- ", 1019)}, redact.ScreenFrame+"redacted] "+strings.Repeat("- ", 1019), true
 			case "wide":
 				// 600 4-byte runes then 3 ASCII bytes: the 2 KiB cut lands 3 bytes into rune 89, so
 				// the tail starts at rune 90.
-				screen, tail, cut = []string{strings.Repeat("𝐀", 600) + "END"}, task.ScreenFrame+strings.Repeat("𝐀", 511)+"END", true
+				screen, tail, cut = []string{strings.Repeat("𝐀", 600) + "END"}, redact.ScreenFrame+strings.Repeat("𝐀", 511)+"END", true
 			}
 			f.host.screen["t1/helper-1"] = screen
 			tk, _ := task.Load(f.e, "t1")
@@ -2453,12 +2454,12 @@ func TestReportUp(t *testing.T) {
 			}
 			body := f.read(f.path("t1", "seats", n[0]))
 			if cut {
-				head, rest, _ := strings.Cut(body, task.ScreenFrame+"[")
+				head, rest, _ := strings.Cut(body, redact.ScreenFrame+"[")
 				note, rest, _ := strings.Cut(rest, "]\n")
 				if !strings.Contains(note, task.CutAt(task.Preview)) || !strings.Contains(note, "last lines") || !strings.Contains(note, "munsu ls t1/helper-1") || strings.Contains(body, "munsu attach") {
 					t.Fatalf("cut note %q in %q", note, body)
 				}
-				body = head + task.ScreenFrame + rest
+				body = head + redact.ScreenFrame + rest
 				if got := f.read(f.sd("t1", "helper-1").Last()); got != strings.Join(screen, "\n")+"\n" {
 					t.Fatalf("last.txt %q", got)
 				}
@@ -2545,7 +2546,7 @@ func TestRemember(t *testing.T) {
 		// The 2 KiB cap counts the section's raw bytes, 27 before the long run.
 		lesson := "- tests need tmux\n" + long[:task.Preview-27] + "\n[end of " + id + "/" + s + "'s ## Remember, cut at 2 KiB; whole text: " + f.sd(id, s).Files()
 		if !strings.Contains(raw, lesson) || !strings.Contains(raw, "did it") || strings.Contains(raw, "\x1b") || strings.Contains(raw, "merge\n[end") || strings.Count(raw, "need tmux") != 1 ||
-			!strings.Contains(raw, "git fetch origin munsu/"+id) || !strings.Contains(raw, curate+task.ScreenFrame) || !strings.HasSuffix(raw, "on screen\n") {
+			!strings.Contains(raw, "git fetch origin munsu/"+id) || !strings.Contains(raw, curate+redact.ScreenFrame) || !strings.HasSuffix(raw, "on screen\n") {
 			t.Fatalf("the lead's notice: %q", raw)
 		}
 		within(t, raw, map[string]int{f.e.Home.Root: 2})
@@ -2630,7 +2631,7 @@ func TestRemember(t *testing.T) {
 		f.vote("t1", "reviewer-2.r1", "FAIL")
 		f.files()
 		f.notice("t1", f.key("decide", "t1", "1"), []string{block("reviewer-1.r1", "reader lesson"), block("soldier-1", "writer lesson")}, []string{"t1/reviewer-2.r1's ## Remember"})
-		screen := "\n\nreviewer-1.r1:" + task.ScreenFrame + "on screen\n"
+		screen := "\n\nreviewer-1.r1:" + redact.ScreenFrame + "on screen\n"
 		if s := f.read(filepath.Join(f.sd("t1", "soldier-1").Inbox(), f.key("decide", "t1", "1"))); !strings.Contains(s, "broken") || strings.Contains(s, "reader lesson") || strings.Contains(s, "writer lesson") || strings.Contains(s, "## Remember") || !strings.HasSuffix(s, screen) {
 			t.Fatalf("the hand-in seat's FAIL: %q", s)
 		}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
@@ -104,7 +105,7 @@ func (t *Task) evidence(e Env, v HandInView, rs []taskdir.Round) EvidenceReport 
 		if d.Err != nil {
 			r.Partial = append(r.Partial, "unreadable delivery: "+d.Plugin)
 		} else if d.SHA == v.Sha {
-			r.Deliveries = append(r.Deliveries, DeliveryEvidence{d.Plugin, redact(d.Status), d.Complete, d.Uncertain, d.InFlight})
+			r.Deliveries = append(r.Deliveries, DeliveryEvidence{d.Plugin, redact.Text(d.Status), d.Complete, d.Uncertain, d.InFlight})
 		}
 	}
 	if len(r.Deliveries) == 0 && e.Plugins != nil && len(e.Plugins.ActiveForHook(t.Project, hook.Delivery)) > 0 {
@@ -232,8 +233,8 @@ func (t *Task) reviewEvidence(rd taskdir.Round, seat string, gaps *[]string) Rev
 		all := len(items) > 0
 		for _, item := range items {
 			f := ReviewFinding{Finding: item, Key: findingKey(seat, rd.N, item), State: "unresolved"}
-			f.Text = redact(esc.Strip(f.Text))
-			f.Path = redact(esc.Strip(f.Path))
+			f.Text = redact.Text(esc.Strip(f.Text))
+			f.Path = redact.Text(esc.Strip(f.Path))
 			x, err := d.ReadFindingDismissal(item.ID)
 			if rev.Dismissed || err == nil && x.Finding == item.ID && t.validDismissal(rd, seat, m, x) {
 				f.State = "dismissed"

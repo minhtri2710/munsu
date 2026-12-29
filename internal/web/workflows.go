@@ -19,6 +19,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plan"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/redact"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -180,7 +181,7 @@ func formulasOf(e task.Env) (formulas, plans []formulaRow, err error) {
 			row.Err = err.Error()
 		}
 		if d.Plan != nil {
-			row.Goal = task.Quote(oneLine(d.Plan.Goal))
+			row.Goal = redact.Shown(oneLine(d.Plan.Goal))
 			if errors.Is(d.Ran(e.Home), formula.ErrPlanRan) {
 				row.Run = d.Plan.ID
 			}
@@ -251,9 +252,9 @@ func (s *server) workflow(w http.ResponseWriter, r *http.Request) {
 			m.Notes = append(m.Notes, "munsu cannot read the project's repository: "+oneLine(err.Error()))
 		}
 		for _, n := range m.Notes {
-			v.Notes = append(v.Notes, task.Quote(n))
+			v.Notes = append(v.Notes, redact.Shown(n))
 		}
-		v.Merge, v.After = m.Command, task.Quote(m.After)
+		v.Merge, v.After = m.Command, redact.Shown(m.After)
 	}
 	defs := make([]formula.Step, len(run.Steps))
 	for i, s := range run.Steps {
@@ -270,9 +271,9 @@ func planView(d formula.Definition) workflowView {
 		run.Steps = append(run.Steps, formula.RunStep{Step: s, State: formula.StateWaiting})
 	}
 	v := workflowOf(&run, "")
-	v.Goal, v.State, v.Tone = task.Quote(d.Plan.Goal), notStarted, "quiet"
+	v.Goal, v.State, v.Tone = redact.Shown(d.Plan.Goal), notStarted, "quiet"
 	for i := range v.Steps {
-		v.Steps[i].Shown, v.Steps[i].Brief = notStarted, task.Quote(d.Steps[i].Brief)
+		v.Steps[i].Shown, v.Steps[i].Brief = notStarted, redact.Shown(d.Steps[i].Brief)
 	}
 	v.draw(d.Steps)
 	return v
@@ -320,7 +321,7 @@ func (v runChangesView) href(path string) string {
 func diffText(d *task.FileDiff) string {
 	var b strings.Builder
 	for _, l := range d.Lines {
-		b.WriteString(map[string]string{"add": "+", "del": "-", "ctx": " "}[l.K] + task.Quote(l.T) + "\n")
+		b.WriteString(map[string]string{"add": "+", "del": "-", "ctx": " "}[l.K] + redact.Shown(l.T) + "\n")
 	}
 	return b.String()
 }
@@ -391,7 +392,7 @@ func (s *server) mergeResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.treeMoved()
-	s.respond(w, r, http.StatusOK, title, back, outcome{Kind: kindDone, Title: "Result merged", Lines: []line{{Subject: short(sha), Text: " is in " + task.Redacted(run.BaseBranch) + " on this machine; nothing was pushed"}},
+	s.respond(w, r, http.StatusOK, title, back, outcome{Kind: kindDone, Title: "Result merged", Lines: []line{{Subject: short(sha), Text: " is in " + redact.Shown(run.BaseBranch) + " on this machine; nothing was pushed"}},
 		Warnings: ws.all(), Link: back, LinkText: "Back to the run"})
 }
 
@@ -590,7 +591,7 @@ func workflowOf(run *formula.Run, note string) workflowView {
 			kind = formula.KindTask
 		}
 		sv := stepView{ID: s.ID, Kind: string(kind), State: string(s.State), Outcome: string(s.Outcome), Tone: stepTone(s.State, s.Outcome),
-			Needs: strings.Join(s.Needs, ", "), Of: s.Of, Task: s.Task, Sha: s.Sha, Why: task.Quote(s.Error),
+			Needs: strings.Join(s.Needs, ", "), Of: s.Of, Task: s.Task, Sha: s.Sha, Why: redact.Shown(s.Error),
 			Warn: s.State == formula.StateFailed || s.State == formula.StateBlocked}
 		if s.Join == formula.JoinAny {
 			sv.Needs += " (any)"
@@ -633,7 +634,7 @@ func workflowOf(run *formula.Run, note string) workflowView {
 				sv.Merge = "not merged"
 			}
 			for _, p := range in.Conflicts {
-				sv.Conflicts = append(sv.Conflicts, task.Quote(p))
+				sv.Conflicts = append(sv.Conflicts, redact.Shown(p))
 			}
 		}
 		if d := s.Dropped; d != nil {
