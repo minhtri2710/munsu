@@ -42,6 +42,8 @@ successful reload use the new ones. Ctrl-C or `SIGTERM` stops serve.
 | `GET /v1/tasks` | `200` with `tasks` (live only) and `skipped` (unreadable live task records). |
 | `GET /v1/tasks/{id}` | `200` with the live task, or its newest stopped record. |
 | `GET /v1/tasks/{id}/events` | `200` with the task's journal (see [Task events](#task-events)). |
+| `GET /v1/activity` | `200` with the events of every task's journal, newest first (see [Activity](#activity)). |
+| `GET /v1/cost` | `200` with what headless runs spent, by task, project, harness or seat (see [Cost](#cost)). |
 | `GET /v1/tasks/{id}/seats/{seat}` | `200` with one seat's run, generations, hold and capabilities (see [Seat sessions](#seat-sessions)). |
 | `POST /v1/tasks` | Start from `{"id":"fix.login","project":"app","brief":"Fix the redirect"}` (optional `layout` and `harness`); `201` with the live task and its `Location`, or `202` with the queued task when capacity is full. |
 | `POST /v1/tasks/{id}/stop` | Stop with `{"uuid":"<current task UUID>"}`; `200` with the stopped task. No discard or child overrides. |
@@ -119,6 +121,65 @@ journal existed has no events.
 
 `after` or `Last-Event-ID` that is not a whole number of 0 or more, `limit` outside 1 to 1000,
 or `follow` other than `1`, gets `400`; an id with no live task or record gets `404`.
+
+### Activity
+
+`GET /v1/activity` reads the journals of many runs as one list. It covers every live task and the
+newest 20 stopped runs, at most 64 runs in all; with `task`, that id's live run and its newest 20
+stopped ones. Each event is a [task event](#task-events) with `task`, `uuid`, `project` and `live`
+beside it. Within one run `seq` orders events; across runs they are by time, which is not cause.
+
+| Parameter | Keeps |
+| --- | --- |
+| `project` | Events of that project, a name of at most 100 bytes. |
+| `task` | Events of that task id. |
+| `kind` | Events of those kinds: repeat it or separate them with commas. |
+| `q` | Events whose task, kind, seat, exchange or detail holds that text, case aside, at most 200 bytes. |
+
+- Without `follow`, the response is one JSON page, `{"events": [...], "before"?, "after", "gaps"?,
+  "notes"?}`: up to `limit` events (1 to 200, default 50), newest first. Read the next older page
+  with `before` set to the page's `before`, which is absent on the last. A page reads at most 500
+  journal events of each run, so one can hold few events or none and still have a `before`.
+- `after` is where a follow starts that neither repeats nor skips what the page saw.
+- `gaps` says which events a cursor points at are gone, or which journal cannot be read. `notes`
+  says what the read leaves out.
+- With `follow=1`, it is a `text/event-stream` from `Last-Event-ID`, else `after`, else from now,
+  read once a second: each event as `id: <cursor>`, `event: activity` and `data: <event JSON>`, with
+  a `: keep-alive` comment every 15 seconds while quiet. `event: gap` says which events were lost,
+  and `event: resync` that the cursor was not one of munsu's for these filters and the stream goes
+  on from now; the data of both is `{"note", "cursor"}`. The stream ends when the client disconnects.
+
+A cursor belongs to the filters it was given for. A bad filter, `limit` or `follow`, `after` without
+`follow=1`, a `before` that is not a cursor of these filters, and a `before` or `after` over 8 KiB
+get `400`.
+
+### Cost
+
+`GET /v1/cost` adds up what headless runs reported, over every live task and the newest 100 stopped
+runs, or with `task` that id's. A pane seat reports nothing: its spend is unknown, never zero.
+
+| Parameter | Value |
+| --- | --- |
+| `project`, `task`, `harness` | Only the spend of that project, task id or harness. |
+| `window` | `all` (default), `24h`, `7d` or `30d`: only what the journals say ended in it, and runs not counted yet. |
+| `by` | What `groups` are of: `task` (default), `project`, `harness` or `seat`. |
+
+The response is `{"filter", "at", "from"?, "total", "unmetered"?, "unplaced"?, "groups", "runs",
+"notes"?}`:
+
+- A usage, as `total` is, has `input_tokens`, `output_tokens`, `cost_usd` and `runs`, the headless
+  runs in it. `tokens_incomplete` and `cost_incomplete` count the runs that did not report all of
+  theirs, and `uncollected` those not counted yet; with any of them the sums are a floor.
+- `unmetered` counts the pane seats. `unplaced` counts runs that no journal event places in the
+  window, which are left out of it.
+- `groups` are `{"key", "uuid"?, "usage", "unmetered"?, "unplaced"?}`, by cost, the highest first.
+- `runs` has each run with `task`, `uuid`, `project`, `live`, `stopped`, `usage`, what the filter
+  selects of it, and `spent`, all of it, with `max_cost_usd`, `max_tokens` and `budget`, where
+  `spent` stands against them, when its layout sets a cap. Its `unmetered` names the pane seats, and
+  `unreadable` says why some of its spend is not in `usage`.
+- `notes` says what the report leaves out.
+
+A bad parameter gets `400`.
 
 ### Idempotent retries
 
