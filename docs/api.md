@@ -1,6 +1,7 @@
 # HTTP API and webhooks
 
-`munsu serve` is an opt-in foreground process for one munsu home. It does not replace
+`munsu serve` is an opt-in process for one munsu home, in the foreground or as a
+[web service](deployment.md#web-service). It does not replace
 `munsu watch` or the watcher service, which must be ready to start tasks. Outside a seat,
 `munsu serve` makes the operator token on its first start: 32 random bytes as hex in
 `~/.munsu/secrets/api-token` (the dir mode 700, the file mode 600). It never replaces a file that is

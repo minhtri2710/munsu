@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -178,12 +180,31 @@ func TestIdentity(t *testing.T) {
 
 func TestRender(t *testing.T) {
 	t.Parallel()
+	// The watcher registrations of munsu c3837359, before a home could have a web service: a line
+	// with the file's path, then its bytes.
+	for goos, name := range map[string]string{"darwin": "watch.plist", "linux": "watch.service"} {
+		want, err := os.ReadFile(filepath.Join("testdata", name))
+		noErr(t, err)
+		u := unit{Label: "munsu.watch.0123456789abcdef", Home: store.Home{Root: "/Users/a b/.munsu"}, Argv: []string{"/opt/bin/munsu", "watch"},
+			Env: [][2]string{{"HOME", "/Users/a b"}, {"LANG", "C.UTF-8"}, {"MUNSU_SERVICE", "munsu.watch.0123456789abcdef"}, {"PATH", "/opt/bin:/usr/bin"}}}
+		m := New(goos, "/h", uid, nil).m
+		if got := m.path(u.Label) + "\n" + string(m.render(u)); got != string(want) {
+			t.Errorf("%s: the watcher's registration changed:\n%s", goos, got)
+		}
+	}
 	h, environ := home(t)
 	odd := filepath.Join(filepath.Dir(h.Root), "a b%c$d\"e\\f\ng", ".munsu")
-	for _, goos := range []string{"darwin", "linux"} {
+	for i := range 4 {
+		goos, command, log := []string{"darwin", "linux"}[i%2], "watch", "watch.log"
 		s := New(goos, t.TempDir(), uid, nil)
+		if i > 1 {
+			s, command, log = s.Web(), "serve", "serve.log"
+		}
 		u, err := s.unit(h, environ)
 		noErr(t, err)
+		if !slices.Equal(u.Argv[1:], []string{command}) {
+			t.Errorf("%s: argv %q, want munsu %s alone", goos, u.Argv, command)
+		}
 		wantEnv := map[string]string{"HOME": filepath.Dir(odd), "PATH": "/opt/bin:/usr/bin", "LANG": "C.UTF-8", "LC_ALL": "C", "MUNSU_SERVICE": u.Label,
 			"HERDR_SOCKET_PATH": "/tmp/h.sock", "REX_SERVER": "unix:///tmp/a%20b/rex.sock"}
 		i := slices.IndexFunc(u.Env, func(kv [2]string) bool { return kv[0] == "HOME" })
@@ -212,7 +233,7 @@ func TestRender(t *testing.T) {
 			}
 		}
 		want := map[string]string{"AbandonProcessGroup": "true", "ExitTimeOut": "60", "KeepAlive": "true", "RunAtLoad": "true",
-			"StandardOutPath": filepath.Join(odd, "watch.log"), "StandardErrorPath": filepath.Join(odd, "watch.log"), "Label": u.Label}
+			"StandardOutPath": filepath.Join(odd, log), "StandardErrorPath": filepath.Join(odd, log), "Label": u.Label}
 		if goos == "linux" {
 			want = map[string]string{"KillMode": "process", "TimeoutStopSec": "60", "Restart": "always", "Type": "simple", "WantedBy": "default.target"}
 		}
@@ -735,6 +756,123 @@ func TestRefusals(t *testing.T) {
 			t.Fatal("gone = true when watch.beat is corrupt (WatcherUnknown), want false")
 		}
 	})
+}
+
+// TestWeb: the web service takes its port only when no other munsu serve of the home and no other
+// program holds it, is ready only by its own answer there, leaves nothing behind when an install
+// fails, and never touches the watcher's service.
+func TestWeb(t *testing.T) {
+	t.Parallel()
+	for _, goos := range []string{"darwin", "linux"} {
+		for _, tc := range []struct {
+			name string
+			// before runs with the port free; up is what the manager's start does.
+			before func(t *testing.T, h store.Home, addr string)
+			up     func(t *testing.T, h store.Home, label, addr string)
+			want   string
+			called bool
+		}{
+			{"another serve of the home runs", func(t *testing.T, h store.Home, _ string) {
+				lk, err := os.OpenFile(h.ChatsLock(), os.O_CREATE|os.O_RDWR, 0o600)
+				noErr(t, err)
+				t.Cleanup(func() { lk.Close() })
+				noErr(t, syscall.Flock(int(lk.Fd()), syscall.LOCK_EX))
+			}, nil, "another munsu serve of this home…stop it…munsu service install web", false},
+			{"another program has the port", func(t *testing.T, _ store.Home, addr string) { answer(t, addr) }, nil,
+				"cannot listen on 127.0.0.1:…address already in use…lsof…munsu service install web", false},
+			{"it never answers", nil, func(t *testing.T, h store.Home, label, addr string) { webBeat(t, h, label, addr, child(t)) },
+				"web server…not ready within 30s (it is stale)…serve.log…munsu service status web", true},
+			{"another program answers", nil, func(t *testing.T, h store.Home, label, addr string) {
+				id := child(t)
+				id.Start = id.Start.Add(-time.Hour)
+				webBeat(t, h, label, addr, id)
+				answer(t, addr)
+			}, "not ready within 30s (it is stopped)", true},
+			{"it answers", nil, func(t *testing.T, h store.Home, label, addr string) {
+				answer(t, addr)
+				webBeat(t, h, label, addr, child(t))
+			}, "", true},
+		} {
+			t.Run(goos+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				h, environ := home(t)
+				ln, err := net.Listen("tcp4", "127.0.0.1:0")
+				noErr(t, err)
+				addr := ln.Addr().String()
+				noErr(t, ln.Close())
+				m := &fake{down: func() { os.Remove(h.ServeBeat()) }}
+				watcher := New(goos, t.TempDir(), uid, m.run)
+				clock := time.Now()
+				watcher.now, watcher.sleep, watcher.addr = func() time.Time { return clock }, func(d time.Duration) { clock = clock.Add(d) }, addr
+				s := watcher.Web()
+				u, err := s.unit(h, environ)
+				noErr(t, err)
+				wreg, err := watcher.Registration(h, environ)
+				noErr(t, err)
+				noErr(t, os.MkdirAll(filepath.Dir(wreg), 0o700))
+				noErr(t, os.WriteFile(wreg, []byte("the watcher's"), 0o600))
+				m.up = func() { tc.up(t, h, u.Label, addr) }
+				if tc.before != nil {
+					tc.before(t, h, addr)
+				}
+				in, err := s.Install(h, environ)
+				rest, ok := fmt.Sprint(err), (err == nil) == (tc.want == "")
+				for _, tok := range strings.Split(tc.want, "…") {
+					i := strings.Index(rest, tok)
+					if ok = ok && i >= 0; !ok {
+						t.Fatalf("err %v, want %q", err, tc.want)
+					}
+					rest = rest[i+len(tok):]
+				}
+				if (len(m.calls) > 0) != tc.called {
+					t.Errorf("calls %q", m.calls)
+				}
+				if tc.want != "" {
+					if m.loaded || s.Registered(h, environ) {
+						t.Errorf("a failed install left loaded %v, registered %v", m.loaded, s.Registered(h, environ))
+					}
+				} else {
+					st, err := s.Status(h, environ)
+					if err != nil || st.State != "ready" || st.Watcher != "" || st.PID != in.PID || !st.Current || st.RestartNeeded || st.Next != "" {
+						t.Errorf("status %+v, %v", st, err)
+					}
+					b, err := beat.ReadServe(h)
+					noErr(t, err)
+					b.Exe.Ino++
+					noErr(t, store.WriteYAML(h.ServeBeat(), b))
+					if st, err := s.Status(h, environ); err != nil || !st.RestartNeeded || st.Next != "munsu service restart web" {
+						t.Errorf("status on a new binary %+v, %v", st, err)
+					}
+					if out, err := s.Uninstall(h, environ); err != nil || !out.Removed || s.Registered(h, environ) {
+						t.Errorf("uninstall %+v, %v", out, err)
+					}
+				}
+				if data, err := os.ReadFile(wreg); string(data) != "the watcher's" {
+					t.Errorf("the watcher's registration reads %q, %v", data, err)
+				}
+				if label := Label(uid, h.Root); slices.ContainsFunc(m.calls, func(c string) bool { return strings.Contains(c, label) || strings.Contains(c, "munsu-watch-") }) {
+					t.Errorf("calls name the watcher's service: %q", m.calls)
+				}
+			})
+		}
+	}
+}
+
+// answer answers HTTP at addr until the test ends.
+func answer(t *testing.T, addr string) {
+	ln, err := net.Listen("tcp4", addr)
+	noErr(t, err)
+	srv := &http.Server{Handler: http.NotFoundHandler()}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+}
+
+func webBeat(t *testing.T, h store.Home, label, addr string, id proc.Ident) {
+	exe, err := os.Executable()
+	noErr(t, err)
+	x, err := beat.ExeOf(exe)
+	noErr(t, err)
+	noErr(t, store.WriteYAML(h.ServeBeat(), beat.Beat{Ident: id, Service: label, Time: time.Now(), Exe: x, Addr: addr}))
 }
 
 func noErr(t testing.TB, err error) {

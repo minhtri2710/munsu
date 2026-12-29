@@ -59,7 +59,7 @@ func TestRunLogsWarnings(t *testing.T) {
 			v, _ := os.ReadFile(f.e.Home.Verified())
 			os.WriteFile(f.e.Home.Verified(), bytes.ReplaceAll(v, []byte(`version: "1.0"`), []byte(`version: "0.9"`)), 0o600)
 			os.WriteFile(filepath.Join(f.sd("boss", "captain-1").ReqIn(), m1+".yaml"), []byte("kind: start\nid: c2\nlayout: duo\ntext: go\n"), 0o600)
-			out, err := openLog(f.e.Home)
+			out, err := openLog(f.e.Home.WatchLog())
 			if err == nil {
 				_, err = out.Write(bytes.Repeat([]byte("x"), size))
 			}

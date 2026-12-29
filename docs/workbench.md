@@ -17,6 +17,8 @@ munsu serve
 # Open the workbench: http://127.0.0.1:7373/
 ```
 
+`munsu service install web` starts it at login instead (see [Deployment](deployment.md#web-service)).
+
 The workbench opens no seat pane without a ready watcher; run it as `munsu service install` or
 `munsu watch` does (see [Deployment](deployment.md#watcher)). To use it from a phone, see
 [Phones on the LAN](deployment.md#phones-on-the-lan).

@@ -66,6 +66,8 @@ func (h Home) WatchBeat() string          { return h.join("watch.beat") }
 func (h Home) WatchLog() string           { return h.join("watch.log") }
 func (h Home) WatchNeeds() string         { return h.join("watch.needs") }
 func (h Home) WatchWake() string          { return h.join("watch.wake") }
+func (h Home) ServeBeat() string          { return h.join("serve.beat") }
+func (h Home) ServeLog() string           { return h.join("serve.log") }
 func (h Home) Devices() string            { return h.join("devices.yaml") }
 func (h Home) ConversationAccess() string { return h.join("conversations.yaml") }
 func (h Home) DevicesLock() string        { return h.join("devices.lock") }

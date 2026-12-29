@@ -3,6 +3,7 @@ package beat
 import (
 	"errors"
 	"io/fs"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -24,6 +25,8 @@ type Beat struct {
 	Exe     Exe
 	// Hosts is what the watcher's own process last found of each pane host a project uses.
 	Hosts map[string]Host `yaml:",omitempty"`
+	// Addr is where the munsu serve of serve.beat listens; watch.beat has none.
+	Addr string `yaml:",omitempty"`
 }
 
 // Host is a pane host as the watcher found it at At: reached, or why not and the step.
@@ -56,11 +59,16 @@ func ExeOf(path string) (Exe, error) {
 	return Exe{Dev: uint64(st.Dev), Ino: st.Ino, Size: fi.Size(), MTime: fi.ModTime().UnixNano()}, nil
 }
 
-func ReadBeat(h store.Home) (Beat, error) {
+func ReadBeat(h store.Home) (Beat, error) { return read(h.WatchBeat()) }
+
+// ReadServe is serve.beat, which a munsu serve run by a service writes.
+func ReadServe(h store.Home) (Beat, error) { return read(h.ServeBeat()) }
+
+func read(path string) (Beat, error) {
 	var b Beat
-	err := store.ReadYAML(h.WatchBeat(), 4<<10, &b)
+	err := store.ReadYAML(path, 4<<10, &b)
 	if err == nil && b.Exe == (Exe{}) {
-		err = errors.New("watch.beat names no executable")
+		err = errors.New(path + " names no executable")
 	}
 	return b, err
 }
@@ -69,7 +77,7 @@ const Interval = 30 * time.Second
 
 const StaleAfter = 3 * Interval
 
-// ServiceEnv names the service that runs a watcher, set in its env by that service.
+// ServiceEnv names the service that runs a watcher or a munsu serve, set in its env by that service.
 const ServiceEnv = "MUNSU_SERVICE"
 
 // Holder is the pid in watch.pid, which names the watcher that holds watch.lock; ok is false
@@ -91,8 +99,10 @@ const (
 	WatcherUnknown  = "unknown"
 )
 
-func Readiness(h store.Home, probe func(pid int) (proc.Ident, error), now time.Time) (string, Beat) {
-	b, err := ReadBeat(h)
+// writer is the beat at path and whether the process that wrote it runs still: "" when it does, else
+// WatcherStopped or WatcherUnknown.
+func writer(path string, probe func(pid int) (proc.Ident, error)) (string, Beat) {
+	b, err := read(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return WatcherStopped, b
 	} else if err != nil {
@@ -106,6 +116,32 @@ func Readiness(h store.Home, probe func(pid int) (proc.Ident, error), now time.T
 		return WatcherUnknown, b
 	case !got.SameStart(b.Ident) || got.Program != b.Ident.Program:
 		return WatcherStopped, b
+	}
+	return "", b
+}
+
+// Serve is the readiness of the munsu serve a service runs, by serve.beat, which it writes once it
+// listens: ready when it answers there, and stale when it runs and does not. The address is its own
+// while it runs, so no other process answers for it.
+func Serve(h store.Home, probe func(pid int) (proc.Ident, error)) (string, Beat) {
+	w, b := writer(h.ServeBeat(), probe)
+	if w != "" {
+		return w, b
+	}
+	c := http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := c.Get("http://" + b.Addr + "/")
+	if err != nil {
+		return WatcherStale, b
+	}
+	res.Body.Close()
+	return WatcherReady, b
+}
+
+func Readiness(h store.Home, probe func(pid int) (proc.Ident, error), now time.Time) (string, Beat) {
+	w, b := writer(h.WatchBeat(), probe)
+	if w != "" {
+		return w, b
 	}
 	if held, err := store.Held(h.WatchLock(), 0); err != nil {
 		return WatcherUnknown, b

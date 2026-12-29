@@ -16,7 +16,7 @@ import (
 
 const (
 	callWait = 10 * time.Second
-	// restartGap is the least time the manager leaves between two spawns of the watcher:
+	// restartGap is the least time the manager leaves between two spawns of a service:
 	// launchd's ThrottleInterval and systemd's RestartSec.
 	restartGap = 10 * time.Second
 	// startWait is for the calls that wait for the watcher to start: such a call waits out a
@@ -97,8 +97,8 @@ func (l launchd) loaded(label string) bool {
 	return l.run(callWait, "launchctl", "print", l.target(label)) == nil
 }
 
-// render is the plist. AbandonProcessGroup keeps launchd from killing what the watcher started
-// when it stops, the seats' pane server included; ExitTimeOut is the stop bound.
+// render is the plist. AbandonProcessGroup keeps launchd from killing what the service started
+// when it stops, the seats' pane server and the agents of chats included; ExitTimeOut is the stop bound.
 func (l launchd) render(u unit) []byte {
 	var b strings.Builder
 	esc := func(s string) string {
@@ -130,8 +130,9 @@ func (l launchd) render(u unit) []byte {
 	key("ExitTimeOut", fmt.Sprintf("<integer>%d</integer>", stopBound/time.Second))
 	key("AbandonProcessGroup", "<true/>")
 	key("ProcessType", str("Interactive"))
-	key("StandardOutPath", str(u.Home.WatchLog()))
-	key("StandardErrorPath", str(u.Home.WatchLog()))
+	log := kindOf(u.Label).log(u.Home)
+	key("StandardOutPath", str(log))
+	key("StandardErrorPath", str(log))
 	b.WriteString("</dict>\n</plist>\n")
 	return []byte(b.String())
 }
@@ -185,7 +186,7 @@ type systemd struct {
 func (d systemd) name() string { return "systemd" }
 
 func (d systemd) unitName(label string) string {
-	return "munsu-watch-" + strings.TrimPrefix(label, "munsu.watch.") + ".service"
+	return strings.ReplaceAll(label, ".", "-") + ".service"
 }
 
 func (d systemd) path(label string) string {
@@ -237,8 +238,8 @@ func (d systemd) loaded(label string) bool {
 	return d.run(callWait, "systemctl", "--user", "is-active", "--quiet", d.unitName(label)) == nil
 }
 
-// render is the unit. KillMode=process stops only the watcher, so the seats' pane server,
-// started from it and so in its cgroup, outlives a stop; TimeoutStopSec is the stop bound.
+// render is the unit. KillMode=process stops only the service's own process, so the seats' pane
+// server and a chat's agent in a turn, started from it and so in its cgroup, outlive a stop; TimeoutStopSec is the stop bound.
 // Each value is double-quoted with C escapes, % doubled against specifiers and, in ExecStart,
 // $ doubled against expansion.
 func (d systemd) render(u unit) []byte {

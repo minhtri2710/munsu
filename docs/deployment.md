@@ -34,6 +34,26 @@ for one that is not ready. `munsu doctor` checks tools, the host, the provider, 
 state. With `munsu serve` running, `GET /v1/health` reports `watcher` and its last heartbeat
 `watcher_beat`, for a probe from outside (see [HTTP API](api.md)).
 
+## Web service
+
+`munsu service install web` registers `munsu serve` with the same user manager, so the
+[workbench](workbench.md) comes up at login and after a crash. It is a service of its own: a home
+gets it only by this command, and it needs no watcher service. `status`, `restart` and `uninstall` take
+`web` too. Without it, `status` shows both, `restart` restarts the watcher and then the web, and
+`uninstall` removes the watcher only.
+
+- **Loopback only.** It runs `munsu serve` with no flags, on `127.0.0.1:7373`. For `--lan`, webhooks or
+  another port, run `munsu serve` yourself instead.
+- **One at a time.** Install refuses while another `munsu serve` of the home runs or another program
+  has the port, and says how to find it. munsu ends neither. At login the service waits for the port
+  and logs that to `serve.log`.
+- **Chats go on.** An agent in a turn outlives a restart, a crash or a kill of the service, and the next
+  serve takes it back. One between turns is ended, and started again when it is needed.
+- **What it gets from your shell.** The registration holds `HOME`, `PATH`, `LANG`, `LC_*`,
+  `HERDR_SOCKET_PATH` and `REX_SERVER`, as the watcher's does, and no other variable. An API key or
+  another setting that only your shell exports is therefore missing in a chat's agent: sign the agent
+  in so that it keeps its login in its own files. After `PATH` changes, install again.
+
 ## Local desktop bundles
 
 From the repository root, run `sh scripts/package-desktop.sh` with Go and the module cache
@@ -95,9 +115,9 @@ queue. Worktrees under `trees/` hold writers' uncommitted changes.
 
 - **What to copy.** All of `~/.munsu`, without following symlinks. Leave out sockets
   (`tmux.sock`), host-local locks and process records (`watch.lock`, `watch.pid`, `watch.beat`,
-  `watch.needs`, `spawn.lock`, `queue.lock`, `verify.lock`, `herdr.yaml`, `rex.yaml`), temporary
+  `watch.needs`, `serve.beat`, `spawn.lock`, `queue.lock`, `verify.lock`, `herdr.yaml`, `rex.yaml`), temporary
   paths (`t/`) and rebuildable caches (`cache/`): they describe processes or caches of this host
-  and mean nothing after a restore. `watch.log` is optional. `secrets/` holds API and plugin
+  and mean nothing after a restore. `watch.log` and `serve.log` are optional. `secrets/` holds API and plugin
   credentials (`api-token`, `webhook-secret`, `notify/ntfy-token`), as do `tls/` and `devices.yaml` (serve's LAN pairing): either encrypt the backup
   accordingly or omit `secrets/` and recreate fresh secrets on restore.
 - **Consistency.** The watcher and seats write the home all the time, and a copy taken while they

@@ -1,0 +1,15 @@
+/h/.config/systemd/user/munsu-watch-0123456789abcdef.service
+[Service]
+Type=simple
+ExecStart="/opt/bin/munsu" "watch"
+Environment="HOME=/Users/a b"
+Environment="LANG=C.UTF-8"
+Environment="MUNSU_SERVICE=munsu.watch.0123456789abcdef"
+Environment="PATH=/opt/bin:/usr/bin"
+Restart=always
+RestartSec=10
+KillMode=process
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

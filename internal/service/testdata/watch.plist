@@ -1,0 +1,41 @@
+/h/Library/LaunchAgents/munsu.watch.0123456789abcdef.plist
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>munsu.watch.0123456789abcdef</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/opt/bin/munsu</string>
+		<string>watch</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>HOME</key>
+		<string>/Users/a b</string>
+		<key>LANG</key>
+		<string>C.UTF-8</string>
+		<key>MUNSU_SERVICE</key>
+		<string>munsu.watch.0123456789abcdef</string>
+		<key>PATH</key>
+		<string>/opt/bin:/usr/bin</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>ExitTimeOut</key>
+	<integer>60</integer>
+	<key>AbandonProcessGroup</key>
+	<true/>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>StandardOutPath</key>
+	<string>/Users/a b/.munsu/watch.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/a b/.munsu/watch.log</string>
+</dict>
+</plist>

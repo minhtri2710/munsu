@@ -69,7 +69,7 @@ Each section is a topic `munsu skill <topic>` prints, its name in lower case. Th
 When something is off:
 - `munsu doctor` names what is missing or stuck, each with its fix. `munsu check` validates the files in `~/.munsu` (config, formulas, layouts, prompts, adapters), and is the one to run after you edit one.
 - `no_watcher`, or a watcher called stopped or stale: run the step it names; `munsu service status` says why. The log is `~/.munsu/watch.log`. munsu signals no watcher, so end one you started yourself by the exact pid it gives.
-- `restart_needed`, as after you install a new munsu: `munsu service restart`.
+- `restart_needed`, as after you install a new munsu: `munsu service restart`, which restarts the web service too when there is one.
 - `stray_entry`: move a stray out of `~/.munsu/tasks`. If it is a task whose file does not load, fix the file, and move its directory only once its seats no longer run.
 
 Change config with `munsu config edit`, or off a terminal write the whole new file and run `munsu config edit --file PATH`. Both run `munsu check` before they write. A refused file is kept in `~/.munsu/edits/` and the refusal names the retry.

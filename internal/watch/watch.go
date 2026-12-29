@@ -298,7 +298,7 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 	}
 	svc, _ := store.LookupEnv(e.Environ, beat.ServiceEnv)
 	if svc != "" {
-		if err := logTo(h, s.log); err != nil {
+		if err := LogTo(h.WatchLog(), s.log); err != nil {
 			return Held, err
 		}
 	}
@@ -383,7 +383,7 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 		beating := !t.Before(next)
 		if beating {
 			next = t.Add(panePoll)
-			rotate(h, s.log)
+			Rotate(h.WatchLog(), s.log)
 		}
 		active, contended := false, false
 		if loaded {
@@ -578,12 +578,13 @@ func (w *watcher) unloaded(err error) bool {
 	return false
 }
 
-func openLog(h store.Home) (*os.File, error) {
-	return os.OpenFile(h.WatchLog(), os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
+func openLog(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
 }
 
-func logTo(h store.Home, l *log.Logger) error {
-	out, err := openLog(h)
+// LogTo sends what l logs, and a crash, to a service's log at path.
+func LogTo(path string, l *log.Logger) error {
+	out, err := openLog(path)
 	if err != nil {
 		return err
 	}
@@ -592,8 +593,8 @@ func logTo(h store.Home, l *log.Logger) error {
 	return nil
 }
 
-func rotate(h store.Home, l *log.Logger) {
-	p := h.WatchLog()
+// Rotate moves the log at p, which l writes, to p.1 once it is over logCap.
+func Rotate(p string, l *log.Logger) {
 	out, ok := l.Writer().(*os.File)
 	fi, err := os.Lstat(p)
 	if !ok || err != nil || fi.Size() < logCap {
@@ -604,7 +605,7 @@ func rotate(h store.Home, l *log.Logger) {
 	}
 	next, err := (*os.File)(nil), os.Rename(p, p+".1")
 	if err == nil {
-		next, err = openLog(h)
+		next, err = openLog(p)
 	}
 	if err != nil {
 		l.Printf("rotate %s: %v", p, err)

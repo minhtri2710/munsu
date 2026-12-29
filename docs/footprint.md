@@ -18,6 +18,7 @@ yours, that repacks while seats commit still carries that risk.
 | --- | --- | --- | --- | --- |
 | `munsu init`, or the first `munsu start` in an unrecorded repository | `config.yaml` with the project, host, worktree provider, layout and enabled plugins. The home dir is made 0700 and flocked while config is written. | `~/.munsu/` | The project record every later command reads | `munsu config edit`. After every task is stopped and the service is uninstalled, `rm -rf ~/.munsu` |
 | `munsu service install` | A launchd plist `munsu.watch.<hash>.plist` that is `launchctl enable`d and bootstrapped into `gui/<uid>`. On Linux it is a systemd user unit `munsu-watch-<hash>.service` that is `systemctl --user enable --now`d, which adds its `default.target.wants` link. The path is under the user database's home, never `$HOME`. | `~/Library/LaunchAgents/` or `~/.config/systemd/user/` | Keeps one watcher per home running across logins | `munsu service uninstall` unloads it and removes the file. Tasks, panes and config stay. |
+| `munsu service install web` | The same for `munsu serve`: `munsu.web.<hash>.plist`, or `munsu-web-<hash>.service`. While it runs it writes `serve.beat`, and `serve.log` with its rotated `serve.log.1`, in `~/.munsu/`. | as above | Keeps the workbench up across logins | `munsu service uninstall web` |
 | The watcher runs, from the service or the background watcher `munsu start` launches when none is registered | `watch.lock`, `watch.pid`, `watch.beat`, `watch.wake`, `watch.needs`, and `watch.log` with its rotated `watch.log.1`. It also delivers mail, handles requests and records rounds inside `tasks/`. | `~/.munsu/` | Liveness, the wake signal, the service log and the sidebar count | Stop the watcher (`munsu service uninstall`, or `kill` the pid that start printed), then remove the files |
 | `munsu start` or `munsu spawn` | The task dir `tasks/<id>/` holds the task, layout, brief and role files and the seat dirs. Also `queue.yaml` and `queue.lock` for a start that waits, and `spawn.lock`. | `~/.munsu/` | The task's state, which the watcher and every command read | `munsu stop <id>`, then `munsu gc` |
 | | The pane host's record. tmux uses the socket `tmux.sock` with a tmux server whose session is `munsu`. herdr uses `herdr.yaml` and Rex uses `rex.yaml`, the workspace or session munsu owns. | `~/.munsu/` | Seats run in panes munsu can find again after a crash | Stopping the tasks closes the seats' panes. Remove the record once no munsu seat runs. |
@@ -79,6 +80,8 @@ Every top-level entry of the home, as `store.Home` names it. You write some of t
 | `watch.pid` | the watcher |
 | `watch.beat` | the watcher |
 | `watch.log` | the service or the background watcher |
+| `serve.beat` | the web service |
+| `serve.log` | the web service |
 | `watch.needs` | the watcher |
 | `watch.wake` | any command the watcher must act on |
 | `api-receipts.yaml` | serve |

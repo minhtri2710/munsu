@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/api"
+	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/device"
 	"github.com/minhtri2710/munsu/internal/harness"
@@ -32,6 +33,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
+	"github.com/minhtri2710/munsu/internal/testwait"
 	"github.com/minhtri2710/munsu/internal/web"
 )
 
@@ -220,6 +222,53 @@ func TestChatIdentityEnds(t *testing.T) {
 			tc.run(t, r)
 			if got, err := os.ReadFile(filepath.Join(r.home, "told")); string(got) != "chat="+tc.want {
 				t.Errorf("the hook was told %q (%v), want chat=%s", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// TestServeAsService: the munsu serve a web service runs waits for its port instead of ending, logs
+// to serve.log, is found by its beat once it answers, and tells nothing it starts of the service. A
+// serve by hand, or one whose environment names the watcher's service, writes no beat.
+func TestServeAsService(t *testing.T) {
+	const label = "munsu.web.0123456789abcdef"
+	for _, tc := range []struct{ name, svc string }{{"by hand", ""}, {"beside the watcher's label", "munsu.watch.0123456789abcdef"}, {"by the web service", label}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			t.Setenv(beat.ServiceEnv, tc.svc)
+			ln, err := net.Listen("tcp4", "127.0.0.1:0")
+			noErr(t, err)
+			defer ln.Close()
+			args := []string{"--listen", ln.Addr().String()}
+			if tc.svc != label {
+				noErr(t, ln.Close())
+				startServe(t, r, args...)
+				if w, _ := beat.Serve(r.h, proc.Probe); w != beat.WatcherStopped || os.Getenv(beat.ServiceEnv) != "" {
+					t.Errorf("web %s, with %q left in the environment", w, os.Getenv(beat.ServiceEnv))
+				}
+				return
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			a := *r.a
+			a.out, a.err, a.ctx, a.environ = io.Discard, &lockedBuf{}, ctx, os.Environ()
+			done := make(chan int, 1)
+			go func() { done <- a.run(append([]string{"serve"}, args...)) }()
+			logged := func(want string) func() bool {
+				return func() bool { b, _ := os.ReadFile(r.h.ServeLog()); return strings.Contains(string(b), want) }
+			}
+			testwait.Until(t, 10*time.Second, 10*time.Millisecond, logged("waits for it"), "it never waited for its port: %s", a.err)
+			if w, _ := beat.Serve(r.h, proc.Probe); w != beat.WatcherStopped {
+				t.Errorf("web %s while another program has its port", w)
+			}
+			noErr(t, ln.Close())
+			testwait.Until(t, 10*time.Second, 10*time.Millisecond, func() bool { w, _ := beat.Serve(r.h, proc.Probe); return w == beat.WatcherReady }, "it never got ready")
+			b, err := beat.ReadServe(r.h)
+			if err != nil || b.Service != label || b.Ident.PID != os.Getpid() || b.Addr != args[1] || !logged("listening on")() || os.Getenv(beat.ServiceEnv) != "" {
+				t.Errorf("beat %+v, %v; %q left in the environment", b, err, os.Getenv(beat.ServiceEnv))
+			}
+			cancel()
+			if code := <-done; code != 0 {
+				t.Errorf("exit %d", code)
 			}
 		})
 	}

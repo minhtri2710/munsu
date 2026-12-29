@@ -18,19 +18,24 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/api"
+	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/chat"
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/device"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/qr"
+	"github.com/minhtri2710/munsu/internal/service"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/watch"
 	"github.com/minhtri2710/munsu/internal/web"
 	"github.com/spf13/cobra"
 )
@@ -41,14 +46,14 @@ func (a *app) serveCmd() *cobra.Command {
 	var endpoints []string
 	c := &cobra.Command{
 		Use: "serve", Short: "Serve the local HTTP API and outbound webhooks", GroupID: "admin",
-		Long: "Serve the bearer-authenticated HTTP API under /v1/ and the browser workbench at / on loopback until Ctrl-C or SIGTERM. serve makes the API token in ~/.munsu/secrets/api-token on its first start (a private file; one that exists is never replaced) and prints the workbench's address. The workbench asks for no sign-in: any browser on this machine that opens that address controls munsu, and so does any other program here that reaches the port. Each --webhook is an outbound receiver for task lifecycle events; with any receiver, also store a signing secret in ~/.munsu/secrets/webhook-secret. SIGHUP rereads both; serve keeps the old ones if the new ones are invalid. Run the watcher separately.\n\n" +
+		Long: "Serve the bearer-authenticated HTTP API under /v1/ and the browser workbench at / on loopback until Ctrl-C or SIGTERM. serve makes the API token in ~/.munsu/secrets/api-token on its first start (a private file; one that exists is never replaced) and prints the workbench's address. The workbench asks for no sign-in: any browser on this machine that opens that address controls munsu, and so does any other program here that reaches the port. Each --webhook is an outbound receiver for task lifecycle events; with any receiver, also store a signing secret in ~/.munsu/secrets/webhook-secret. SIGHUP rereads both; serve keeps the old ones if the new ones are invalid. Run the watcher separately. munsu service install web runs serve at login instead.\n\n" +
 			"--lan serves the workbench to phones and other devices on the LAN, over HTTPS only, on 0.0.0.0:7373 unless --listen says otherwise. serve keeps a self-signed certificate in ~/.munsu/tls/, made on first use, and prints its SHA-256 fingerprint and a one-time pairing code as a QR code that works for 5 minutes; the workbench's Devices page on this machine mints more. A paired device gets its own sign-in; munsu device list shows them and munsu device revoke ends one. The API token and /v1/ still answer only on loopback.",
 		Example: `munsu serve
 munsu serve --listen 127.0.0.1:7374 --webhook https://example.com/munsu
 munsu serve --lan
 munsu serve --lan --lan-host 192.168.1.20`,
 		Args: args(0, 0), Annotations: opens(openHome),
-		RunE: func(c *cobra.Command, _ []string) error {
+		RunE: func(c *cobra.Command, _ []string) (err error) {
 			if a.e.Task != "" || a.e.Seat != "" {
 				return errors.New("munsu serve runs outside a seat")
 			}
@@ -75,6 +80,24 @@ munsu serve --lan --lan-host 192.168.1.20`,
 			}
 			h := a.e.Home
 			logger := log.New(a.err, "munsu serve: ", log.LstdFlags)
+			svc := a.takeWebService()
+			var rotate <-chan time.Time
+			if svc != "" {
+				if err := os.MkdirAll(h.Root, 0o700); err != nil {
+					return err
+				}
+				if err := watch.LogTo(h.ServeLog(), logger); err != nil {
+					return err
+				}
+				defer func() {
+					if err != nil {
+						logger.Print(err)
+					}
+				}()
+				tick := time.NewTicker(time.Minute)
+				defer tick.Stop()
+				rotate = tick.C
+			}
 			if err := ensureAPIToken(h, logger); err != nil {
 				return err
 			}
@@ -130,6 +153,8 @@ munsu serve --lan --lan-host 192.168.1.20`,
 						return
 					case <-hup:
 						reloadKeys(h, len(endpoints) > 0, creds, logger)
+					case <-rotate:
+						watch.Rotate(h.ServeLog(), logger)
 					}
 				}
 			}()
@@ -139,6 +164,19 @@ munsu serve --lan --lan-host 192.168.1.20`,
 				network = "tcp4"
 			}
 			ln, err := net.Listen(network, addr.String())
+			// A service waits for its port, as the watcher does for its lock, so a serve someone runs
+			// by hand does not make the manager start it again without end.
+			for waited := false; svc != "" && errors.Is(err, syscall.EADDRINUSE); ln, err = net.Listen(network, addr.String()) {
+				if !waited {
+					waited = true
+					logger.Printf("%v; this one waits for it", err)
+				}
+				select {
+				case <-ctx.Done():
+					return nil
+				case <-time.After(time.Second):
+				}
+			}
 			if errors.Is(err, syscall.EADDRINUSE) {
 				return fmt.Errorf("%w; another munsu serve may be running there: stop it, or pass --listen with another port", err)
 			}
@@ -155,6 +193,12 @@ munsu serve --lan --lan-host 192.168.1.20`,
 				ln.Close()
 				return err
 			}
+			if svc != "" {
+				if err := serveBeat(h, svc, ln.Addr()); err != nil {
+					ln.Close()
+					return err
+				}
+			}
 			chatCtx, endChats := context.WithCancel(ctx)
 			ended := make(chan struct{})
 			go func() { defer close(ended); chats.Run(chatCtx) }()
@@ -163,12 +207,40 @@ munsu serve --lan --lan-host 192.168.1.20`,
 			return serveHTTP(ctx, ln, tlsCfg, handler, hooks, logger)
 		},
 	}
-	c.Flags().StringVar(&listen, "listen", "127.0.0.1:7373", "listen on a literal loopback address and port; with --lan, any literal address (default 0.0.0.0:7373)")
+	c.Flags().StringVar(&listen, "listen", service.WebAddr, "listen on a literal loopback address and port; with --lan, any literal address (default 0.0.0.0:7373)")
 	c.Flags().BoolVar(&parentStdin, "parent-stdin", false, "stop when the parent closes the pipe on stdin (desktop launcher)")
 	c.Flags().BoolVar(&lan, "lan", false, "serve the workbench over HTTPS to devices on the LAN that pair with a one-time code")
 	c.Flags().StringVar(&lanHost, "lan-host", "", "with --lan, the address or name devices reach this machine at (default: its private IPv4 address)")
 	c.Flags().StringArrayVar(&endpoints, "webhook", nil, "send task events to this URL (repeatable)")
 	return c
+}
+
+// takeWebService is the web service that runs this serve, "" for none. It leaves the environment, so
+// no munsu that a chat's agent runs takes itself for the service.
+func (a *app) takeWebService() string {
+	svc, _ := store.LookupEnv(a.environ, beat.ServiceEnv)
+	os.Unsetenv(beat.ServiceEnv)
+	a.environ = slices.DeleteFunc(slices.Clone(a.environ), func(kv string) bool { return strings.HasPrefix(kv, beat.ServiceEnv+"=") })
+	if !service.IsWeb(svc) {
+		return ""
+	}
+	return svc
+}
+
+// serveBeat records that this process is svc's munsu serve and listens at.
+func serveBeat(h store.Home, svc string, at net.Addr) error {
+	b := beat.Beat{Service: svc, Time: time.Now(), Addr: at.String()}
+	exe, err := os.Executable()
+	if err == nil {
+		b.Exe, err = beat.ExeOf(exe)
+	}
+	if err == nil {
+		b.Ident, err = proc.Probe(os.Getpid())
+	}
+	if err != nil {
+		return err
+	}
+	return store.WriteYAML(h.ServeBeat(), b)
 }
 
 // lanListen is --listen's default with --lan.

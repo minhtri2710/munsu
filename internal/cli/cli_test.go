@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -510,7 +512,7 @@ func register(t *testing.T, r *rig) {
 	write(t, reg, []byte{})
 }
 
-func serviceAt(t *testing.T, r *rig, pid, next int) (string, int) {
+func serviceAt(t *testing.T, r *rig, pid, next int, web ...func()) (string, int) {
 	root, err := filepath.EvalSymlinks(r.h.Root)
 	noErr(t, err)
 	label := service.Label(os.Getuid(), root)
@@ -526,6 +528,8 @@ func serviceAt(t *testing.T, r *rig, pid, next int) (string, int) {
 			switch {
 			case argv[1] == "print":
 				return errors.New("exit status 113")
+			case argv[1] == "bootstrap" && strings.Contains(argv[3], "/munsu.web."):
+				web[0]()
 			case argv[1] == "bootstrap" && next != 0:
 				beats(next)
 			}
@@ -533,6 +537,25 @@ func serviceAt(t *testing.T, r *rig, pid, next int) (string, int) {
 		}), nil
 	}
 	return label, os.Getpid()
+}
+
+// webAt registers a web service whose serve is this process's parent, and after a restart this one.
+func webAt(t *testing.T, r *rig) (label string, restart func()) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	s, err := r.a.svc()
+	noErr(t, err)
+	reg, err := s.Web().Registration(r.h, os.Environ())
+	noErr(t, err)
+	write(t, reg, []byte{})
+	label = strings.TrimSuffix(filepath.Base(reg), ".plist")
+	beats := func(pid int) {
+		id, err := proc.Probe(pid)
+		noErr(t, err)
+		write(t, r.h.ServeBeat(), beat.Beat{Ident: id, Service: label, Time: time.Now(), Exe: beat.Exe{Ino: 1}, Addr: srv.Listener.Addr().String()})
+	}
+	beats(os.Getppid())
+	return label, func() { beats(os.Getpid()) }
 }
 
 func pinOut(t *testing.T, r *rig, want string) {
@@ -633,6 +656,8 @@ func TestRefusals(t *testing.T) {
 			write(t, filepath.Join(r.h.Tasks("fix.login"), "layout.yaml"), l)
 		}},
 		{"service status in a seat", "tmux", "soldier-1", []string{"service", "status"}, "", nil},
+		{"service install web in a seat", "tmux", "soldier-1", []string{"service", "install", "web"}, "a seat cannot manage the web service; ask the lead…munsu send lead TEXT", nil},
+		{"service install of a service there is not", "tmux", "", []string{"service", "install", "wbe"}, "no service \\\"wbe\\\"…or name web", nil},
 		{"service install from the lead", "tmux", "", []string{"service", "install"}, "", func(t *testing.T, r *rig) {
 			label, self := serviceAt(t, r, os.Getpid(), 0)
 			reg := filepath.Join(r.home, "Library", "LaunchAgents", label+".plist")
@@ -641,6 +666,21 @@ func TestRefusals(t *testing.T) {
 		{"service restart from the lead", "tmux", "", []string{"service", "restart"}, "", func(t *testing.T, r *rig) {
 			label, self := serviceAt(t, r, os.Getppid(), os.Getpid())
 			pinOut(t, r, fmt.Sprintf("{\n  \"pid\": %d,\n  \"previous_pid\": %d,\n  \"service\": %q,\n  \"state\": \"ready\"\n}\n", self, os.Getppid(), label))
+		}},
+		{"service restart with the web registered", "tmux", "", []string{"service", "restart"}, "", func(t *testing.T, r *rig) {
+			web, restart := webAt(t, r)
+			label, self := serviceAt(t, r, os.Getppid(), os.Getpid(), restart)
+			pinOut(t, r, fmt.Sprintf("{\n  \"pid\": %d,\n  \"previous_pid\": %d,\n  \"service\": %q,\n  \"state\": \"ready\",\n  \"web\": {\n    \"pid\": %[1]d,\n    \"previous_pid\": %[2]d,\n    \"service\": %[4]q,\n    \"state\": \"ready\"\n  }\n}\n", self, os.Getppid(), label, web))
+		}},
+		{"service status with the web registered", "tmux", "", []string{"service", "status"}, "", func(t *testing.T, r *rig) {
+			serviceAt(t, r, os.Getpid(), 0)
+			web, _ := webAt(t, r)
+			t.Cleanup(func() {
+				var st service.Status
+				if err := json.Unmarshal(r.out.Bytes(), &st); err != nil || st.Watcher != "ready" || st.Web == nil || st.Web.Service != web || st.Web.PID != os.Getppid() {
+					t.Errorf("status %s, %v", r.out.String(), err)
+				}
+			})
 		}},
 		{"start with no ready watcher of a registered service", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x"}, "restart its service with munsu service restart", registeredStopped},
 		{"start with no watcher and no service", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x"}, "", func(t *testing.T, r *rig) {

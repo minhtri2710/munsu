@@ -28,6 +28,8 @@ Representative paths are shown below; not every host, seat or task creates every
   watch.pid
   watch.beat
   watch.log                      # service log
+  serve.beat                     # the web service's munsu serve: process, address, executable
+  serve.log                      # its log
   watch.needs                    # hosts showing a sidebar needs-you count
   spawn.lock
   foreign.lock                   # one observe or adopt claim at a time

@@ -388,7 +388,7 @@ func TestPath(t *testing.T) {
 	for _, tc := range [][2]string{
 		{h.Config(), "config.yaml"}, {h.Verified(), "verified.yaml"}, {h.TmuxSock(), "tmux.sock"}, {h.HerdrRecord(), "herdr.yaml"},
 		{h.RexRecord(), "rex.yaml"}, {h.SpawnLock(), "spawn.lock"}, {h.ForeignLock(), "foreign.lock"}, {h.VerifyLock(), "verify.lock"}, {h.WatchLock(), "watch.lock"},
-		{h.WatchPID(), "watch.pid"}, {h.WatchBeat(), "watch.beat"}, {h.WatchLog(), "watch.log"}, {h.WatchNeeds(), "watch.needs"}, {h.WatchWake(), "watch.wake"},
+		{h.WatchPID(), "watch.pid"}, {h.WatchBeat(), "watch.beat"}, {h.WatchLog(), "watch.log"}, {h.WatchNeeds(), "watch.needs"}, {h.WatchWake(), "watch.wake"}, {h.ServeBeat(), "serve.beat"}, {h.ServeLog(), "serve.log"},
 		{h.Done("a.1"), "tasks/.done/a.1"}, {h.Trees("a"), "trees/a"}, {h.Tmp("a"), "t/a"}, {h.Cache("a"), "cache/a"},
 		{h.Verify("a"), "verify/a"}, {h.Layouts("a"), "layouts/a"}, {h.Harnesses("a"), "harnesses/a"}, {h.Plugins("a"), "plugins/a"},
 		{h.Prompts("a"), "prompts/a"}, {h.Secrets("a"), "secrets/a"}, {h.Edits("a"), "edits/a"}, {h.APIReceipts(), "api-receipts.yaml"}, {h.APILock(), "api.lock"},

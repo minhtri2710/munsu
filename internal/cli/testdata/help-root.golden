@@ -91,7 +91,7 @@
     schedule [command] [--flags]        Cron scheduled automations
     serve [--flags]                     Serve the local HTTP API and outbound
                                         webhooks
-    service [command] [--flags]         The home's watcher service
+    service [command] [--flags]         The home's watcher and web services
     skill [<topic>] [--flags]           Print a SKILL.md that teaches an agent
                                         to lead munsu tasks
     watch [--flags]                     Run the watcher

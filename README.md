@@ -275,10 +275,11 @@ name. `munsu config show` prints the config as munsu reads it, `munsu config edi
 
 ## Uninstall
 
-Run `munsu stop` on every task, then remove the watcher service, munsu's home and the binary
+Run `munsu stop` on every task, then remove munsu's services, munsu's home and the binary
 `go install` placed:
 
 ```sh
+munsu service uninstall web        # when you installed the web service
 munsu service uninstall
 rm -rf ~/.munsu
 rm "$(go env GOBIN)/munsu"         # when GOBIN is set

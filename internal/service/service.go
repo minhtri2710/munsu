@@ -1,5 +1,5 @@
-// Package service registers a home's watcher with the OS user manager: launchd on
-// macOS, systemd --user on Linux.
+// Package service registers a home's watcher, and its web when asked, with the OS user manager:
+// launchd on macOS, systemd --user on Linux.
 package service
 
 import (
@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net"
 	"os"
 	"os/exec"
 	"os/user"
@@ -35,8 +36,41 @@ const (
 
 type Run func(timeout time.Duration, argv ...string) error
 
+// WebAddr is where the web service's munsu serve listens, and any other without --listen.
+const WebAddr = "127.0.0.1:7373"
+
+// kind is what a service runs. A home has one service of each at most.
+type kind struct {
+	prefix, command string
+	// what names its process in a text.
+	what  string
+	log   func(store.Home) string
+	ready func(store.Home, time.Time) (string, beat.Beat)
+}
+
+var (
+	watchKind = kind{"munsu.watch.", "watch", "watcher", store.Home.WatchLog,
+		func(h store.Home, now time.Time) (string, beat.Beat) { return beat.Readiness(h, proc.Probe, now) }}
+	webKind = kind{"munsu.web.", "serve", "web server", store.Home.ServeLog,
+		func(h store.Home, _ time.Time) (string, beat.Beat) { return beat.Serve(h, proc.Probe) }}
+)
+
+func kindOf(label string) kind {
+	if IsWeb(label) {
+		return webKind
+	}
+	return watchKind
+}
+
+// IsWeb is whether label, as beat.ServiceEnv holds it, names a web service.
+func IsWeb(label string) bool { return strings.HasPrefix(label, webKind.prefix) }
+
+// Service is a home's watcher service, and Web its web service.
 type Service struct {
-	m     manager
+	m    manager
+	kind kind
+	// addr is WebAddr; tests take a free port.
+	addr  string
 	uid   int
 	now   func() time.Time
 	sleep func(time.Duration)
@@ -58,8 +92,17 @@ func New(goos, home string, uid int, run Run) *Service {
 	if goos == "darwin" {
 		m = launchd{run, home, uid}
 	}
-	return &Service{m: m, uid: uid, now: time.Now, sleep: time.Sleep, exe: os.Executable}
+	return &Service{m: m, kind: watchKind, addr: WebAddr, uid: uid, now: time.Now, sleep: time.Sleep, exe: os.Executable}
 }
+
+// Web is the service that runs the home's munsu serve on WebAddr.
+func (s *Service) Web() *Service {
+	w := *s
+	w.kind = webKind
+	return &w
+}
+
+func (s *Service) web() bool { return s.kind.prefix == webKind.prefix }
 
 func execRun(timeout time.Duration, argv ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -89,7 +132,7 @@ type manager interface {
 	reload() error
 	bound(label string) bool
 	stop(label string) error
-	// settle returns once a stopped watcher exited, as exited, which waits up to d, reports;
+	// settle returns once a stopped service's process exited, as exited, which waits up to d, reports;
 	// errStuck when it did not.
 	settle(label string, exited func(d time.Duration) bool) error
 	start(label string) error
@@ -100,11 +143,13 @@ func failed(argv []string, err error) error {
 	return fmt.Errorf("%s failed: %v; see munsu service status", strings.Join(argv, " "), err)
 }
 
-// Label names the service of uid for the home at root: one per uid and canonical root, so an
-// alias or a symlinked HOME names the same one.
-func Label(uid int, root string) string {
+// Label names the watcher service of uid for the home at root: one per uid and canonical root, so
+// an alias or a symlinked HOME names the same one.
+func Label(uid int, root string) string { return watchKind.label(uid, root) }
+
+func (k kind) label(uid int, root string) string {
 	sum := sha256.Sum256([]byte(strconv.Itoa(uid) + "\x00" + root))
-	return "munsu.watch." + hex.EncodeToString(sum[:8])
+	return k.prefix + hex.EncodeToString(sum[:8])
 }
 
 func (s *Service) unit(h store.Home, environ []string) (unit, error) {
@@ -119,7 +164,7 @@ func (s *Service) unit(h store.Home, environ []string) (unit, error) {
 	if err != nil {
 		return unit{}, err
 	}
-	u := unit{Label: Label(s.uid, root), Home: store.Home{Root: root}, Argv: []string{exe, "watch"}}
+	u := unit{Label: s.kind.label(s.uid, root), Home: store.Home{Root: root}, Argv: []string{exe, s.kind.command}}
 	for _, kv := range environ {
 		k, _, _ := strings.Cut(kv, "=")
 		if k == "HOME" || k == "PATH" || k == "LANG" || strings.HasPrefix(k, "LC_") || slices.Contains(pane.ServerEnvKeys(), k) {
@@ -177,6 +222,8 @@ const (
 type Step struct {
 	Verb Verb
 	PID  int
+	// Web is a step for the web service, whose verb is an install or Restart.
+	Web bool
 }
 
 // NextStep is the step for a watcher in state that is not ready: a registered service is
@@ -198,6 +245,12 @@ func NextStep(state string, pid int, registered bool) Step {
 // String is the step as a command. Install names a foreground munsu watch too, since install
 // installs the service with the real user's manager whatever HOME is.
 func (s Step) String() string {
+	switch {
+	case s.Web && s.Verb == Restart:
+		return "munsu service restart web"
+	case s.Web:
+		return "munsu service install web"
+	}
 	switch s.Verb {
 	case Reinstall:
 		return "munsu service install"
@@ -292,8 +345,34 @@ type Installed struct {
 	PID          int    `json:"pid"`
 	Registration string `json:"registration"`
 	Service      string `json:"service"`
-	// State is ready, which the watcher is once install returns.
+	// State is ready, which the service is once install returns.
 	State string `json:"state"`
+}
+
+// free refuses what would keep h's web service, label, from its place: another munsu serve of the
+// home, or another program on its port. The service's own running process does not, and munsu ends
+// none it did not start.
+func (s *Service) free(h store.Home, label string) error {
+	if !s.web() {
+		return nil
+	}
+	if w, b := s.kind.ready(h, s.now()); b.Service == label && (w == beat.WatcherReady || w == beat.WatcherStale) {
+		return nil
+	}
+	step := "stop it where it was started, then run " + Step{Web: true}.String()
+	held, err := store.Held(h.ChatsLock(), 0)
+	if err != nil {
+		return err
+	}
+	if held {
+		return errors.New("another munsu serve of this home runs already, which pgrep -fl 'munsu serve' names; " + step)
+	}
+	ln, err := net.Listen("tcp4", s.addr)
+	if err != nil {
+		_, port, _ := net.SplitHostPort(s.addr)
+		return fmt.Errorf("the web service cannot listen on %s: %w; lsof -nP -iTCP:%s -sTCP:LISTEN names what does: %s", s.addr, err, port, step)
+	}
+	return ln.Close()
 }
 
 func (s *Service) Install(h store.Home, environ []string) (Installed, error) {
@@ -302,6 +381,9 @@ func (s *Service) Install(h store.Home, environ []string) (Installed, error) {
 	}
 	u, err := s.unit(h, environ)
 	if err != nil {
+		return Installed{}, err
+	}
+	if err := s.free(h, u.Label); err != nil {
 		return Installed{}, err
 	}
 	p, data := s.m.path(u.Label), s.m.render(u)
@@ -327,15 +409,20 @@ func (s *Service) Install(h store.Home, environ []string) (Installed, error) {
 		// The old registration goes back, so a rerun swaps again instead of calling this one current.
 		err = errors.Join(err, store.WriteFile(p, old, 0o600))
 	}
+	if err != nil && s.web() && !exists {
+		// Left registered, the manager would start a web that cannot run again without end.
+		_, uerr := s.Uninstall(h, environ)
+		err = errors.Join(err, uerr)
+	}
 	return in, err
 }
 
 // swap loads the registration at p, unloading the loaded job first when it changed, and waits
-// for its watcher.
+// until it is ready.
 func (s *Service) swap(h store.Home, label, p string, changed bool, in *Installed) error {
 	loaded, prev := s.m.loaded(label), 0
 	if loaded && changed {
-		if _, b := beat.Readiness(h, proc.Probe, s.now()); b.Service == label {
+		if _, b := s.kind.ready(h, s.now()); b.Service == label {
 			prev = b.Ident.PID
 		}
 		if err := s.unload(label); err != nil {
@@ -358,8 +445,10 @@ type Restarted struct {
 	PID         int    `json:"pid"`
 	PreviousPID int    `json:"previous_pid"`
 	Service     string `json:"service"`
-	// State is ready, which the next watcher is once restart returns.
+	// State is ready, which the next process is once restart returns.
 	State string `json:"state"`
+	// Web is the web service restarted after the watcher's.
+	Web *Restarted `json:"web,omitempty"`
 }
 
 func (s *Service) Restart(h store.Home, environ []string) (Restarted, error) {
@@ -367,8 +456,11 @@ func (s *Service) Restart(h store.Home, environ []string) (Restarted, error) {
 	if err != nil {
 		return Restarted{}, err
 	}
+	if err := s.free(h, u.Label); err != nil {
+		return Restarted{}, err
+	}
 	r := Restarted{Service: u.Label, State: beat.WatcherReady}
-	_, b := beat.Readiness(h, proc.Probe, s.now())
+	_, b := s.kind.ready(h, s.now())
 	if b.Service == u.Label {
 		r.PreviousPID = b.Ident.PID
 	}
@@ -384,7 +476,7 @@ func (s *Service) Restart(h store.Home, environ []string) (Restarted, error) {
 	return r, err
 }
 
-// A stop that fails with no watcher running, as launchd's kill of a crash-looping job with no
+// A stop that fails with no process running, as launchd's kill of a crash-looping job with no
 // process does, still starts the next.
 func (s *Service) stopStart(h store.Home, label string, old int) error {
 	gone := func() bool { return s.gone(h, label, old) }
@@ -393,7 +485,7 @@ func (s *Service) stopStart(h store.Home, label string, old int) error {
 	}
 	switch err := s.m.settle(label, func(d time.Duration) bool { return s.wait(d, gone) == nil }); {
 	case errors.Is(err, errStuck):
-		return fmt.Errorf("watcher pid %d of service %s did not exit after its stop; see munsu service status", old, label)
+		return fmt.Errorf("%s pid %d of service %s did not exit after its stop; see munsu service status", s.kind.what, old, label)
 	case err != nil:
 		return err
 	}
@@ -419,7 +511,7 @@ func (s *Service) Uninstall(h store.Home, environ []string) (Uninstalled, error)
 		}
 	}
 	if err := s.wait(exitWait, func() bool { return s.gone(h, u.Label, 0) }); err != nil {
-		return out, fmt.Errorf("the watcher of service %s did not exit within %s; see munsu service status", u.Label, exitWait)
+		return out, fmt.Errorf("the %s of service %s did not exit within %s; see munsu service status", s.kind.what, u.Label, exitWait)
 	}
 	err = os.Remove(out.Registration)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -438,22 +530,24 @@ type Status struct {
 	Registration string `json:"registration"`
 	Registered   bool   `json:"registered"`
 	Loaded       bool   `json:"loaded"`
-	// State is unregistered, registered (not loaded), failed (loaded, with no live watcher of
+	// State is unregistered, registered (not loaded), failed (loaded, with no live process of
 	// its own), running (not ready yet), ready or stale.
 	State string `json:"state"`
-	// Watcher is the home's watcher's readiness, whatever runs it; PID and Beat are set while one
-	// runs.
-	Watcher string    `json:"watcher"`
+	// Watcher is the home's watcher's readiness, whatever runs it, and "" for a web service; PID and
+	// Beat are set while one runs, and PID while the web service's own munsu serve does.
+	Watcher string    `json:"watcher,omitempty"`
 	PID     int       `json:"pid,omitempty"`
 	Beat    time.Time `json:"beat,omitzero"`
 	// Current is whether the registration is what install would write now.
 	Current bool `json:"current"`
 	// Differs is what it differs in when it is not.
 	Differs []Diff `json:"differs,omitempty"`
-	// RestartNeeded is whether munsu's executable is another file than the one the watcher
+	// RestartNeeded is whether munsu's executable is another file than the one the process
 	// started from.
 	RestartNeeded bool   `json:"restart_needed"`
 	Next          string `json:"next,omitempty"`
+	// Web is the web service, when one is registered.
+	Web *Status `json:"web,omitempty"`
 }
 
 func (s *Service) Status(h store.Home, environ []string) (Status, error) {
@@ -472,10 +566,15 @@ func (s *Service) Status(h store.Home, environ []string) (Status, error) {
 		st.Differs, drops = s.differ(data, u)
 	}
 	st.Loaded = st.Registered && s.m.loaded(u.Label)
-	w, b := beat.Readiness(h, proc.Probe, s.now())
-	st.Watcher = w
+	w, b := s.kind.ready(h, s.now())
 	if w == beat.WatcherStarting || w == beat.WatcherReady || w == beat.WatcherStale {
-		st.PID, st.Beat = b.Ident.PID, b.Time.UTC()
+		st.PID = b.Ident.PID
+	}
+	if !s.web() {
+		st.Watcher = w
+		if st.PID != 0 {
+			st.Beat = b.Time.UTC()
+		}
 	}
 	switch {
 	case !st.Registered:
@@ -497,19 +596,21 @@ func (s *Service) Status(h store.Home, environ []string) (Status, error) {
 		// A registration that differs by more than dropped servers may be what keeps the watcher
 		// down, and restart loads it as it is, so install is named for a watcher that is not stale.
 		if w != beat.WatcherStale && len(st.Differs) > 0 && !drops {
-			st.Next = Step{Verb: Reinstall}.String()
+			st.Next = Step{Verb: Reinstall, Web: s.web()}.String()
 		} else {
-			st.Next = NextStep(w, b.Ident.PID, st.Registered).String()
+			next := NextStep(w, b.Ident.PID, st.Registered)
+			next.Web = s.web()
+			st.Next = next.String()
 		}
 		if len(st.Differs) > 0 {
 			st.Next += "; the registration differs: " + Names(st.Differs)
 		}
 	case st.State == "unregistered":
-		st.Next = Step{Verb: Install}.String()
+		st.Next = Step{Verb: Install, Web: s.web()}.String()
 	// Every shell has its own PATH, and install would only write this one's over it, so a ready
 	// watcher whose registration differs in nothing else needs no step.
 	case st.State == "registered" || st.State == "failed" || !st.Current && !slices.Equal(st.Differs, []Diff{{Key: "PATH"}}):
-		st.Next = Step{Verb: Reinstall}.String()
+		st.Next = Step{Verb: Reinstall, Web: s.web()}.String()
 		if drops {
 			pairs := make([]string, len(st.Differs))
 			for i, d := range st.Differs {
@@ -518,7 +619,10 @@ func (s *Service) Status(h store.Home, environ []string) (Status, error) {
 			st.Next = "use a shell with " + strings.Join(pairs, " and ") + "; this one would drop it from the registration"
 		}
 	case st.RestartNeeded:
-		st.Next = Step{Verb: Restart}.String()
+		st.Next = Step{Verb: Restart, Web: s.web()}.String()
+	}
+	if err := s.free(h, u.Label); err != nil {
+		st.Next = err.Error()
 	}
 	return st, nil
 }
@@ -539,11 +643,14 @@ func (s *Service) ready(h store.Home, label string, old int) (beat.Beat, error) 
 	var w string
 	var b beat.Beat
 	err := s.wait(readyWait, func() bool {
-		w, b = beat.Readiness(h, proc.Probe, s.now())
+		w, b = s.kind.ready(h, s.now())
 		return w == beat.WatcherReady && b.Service == label && (old == 0 || b.Ident.PID != old)
 	})
 	if err == nil {
 		return b, nil
+	}
+	if s.web() {
+		return b, fmt.Errorf("the web server of service %s was not ready within %s (it is %s); read %s, then see munsu service status web", label, readyWait, w, h.ServeLog())
 	}
 	if old != 0 && b.Service == label && b.Ident.PID == old {
 		return b, fmt.Errorf("no new watcher of service %s was ready within %s: pid %d, the one before, still runs; see munsu service status", label, readyWait, old)
@@ -555,7 +662,7 @@ func (s *Service) ready(h store.Home, label string, old int) (beat.Beat, error) 
 }
 
 func (s *Service) gone(h store.Home, label string, old int) bool {
-	w, b := beat.Readiness(h, proc.Probe, s.now())
+	w, b := s.kind.ready(h, s.now())
 	return w == beat.WatcherStopped || w != beat.WatcherUnknown && (b.Service != label || old != 0 && b.Ident.PID != old)
 }
 
