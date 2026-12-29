@@ -101,6 +101,15 @@ func TestLeadChat(t *testing.T) {
 		noErr(t, err)
 		post("/ui/chats/"+chat.ID+"/send", string(b), nil)
 	}
+	// idle waits for the end of the turn a wake began: an agent in a turn goes on without serve. The
+	// log is ahead of serve, which may still have the turn before.
+	idle := func() {
+		t.Helper()
+		r.waitFor("the end of the turn", time.Minute, func() bool {
+			c, err := corelib.LoadChat(munsuOf(r.home), chat.ID)
+			return err == nil && c.Turn.Said == corelib.ChatWake && c.Turn.State == corelib.TurnDone
+		})
+	}
 	agents := func() (ids []proc.Ident) {
 		for _, m := range regexp.MustCompile(`start pid (\d+)`).FindAllStringSubmatch(said(), -1) {
 			pid, _ := strconv.Atoi(m[1])
@@ -134,6 +143,7 @@ soldier-bell: munsu send lead "word two"'`)
 	if n := len(agents()); n != 1 {
 		t.Fatalf("%d agents, want 1", n)
 	}
+	idle()
 	stop()
 	if left := agents(); len(left) != 0 {
 		t.Fatalf("serve left agents behind: %+v", left)
@@ -181,11 +191,7 @@ soldier-bell: munsu send lead "word two"'`)
 	before := wakes()
 	r.must("stop", id, "--discard")
 	r.waitFor("the run's news read by the chat", time.Minute, func() bool { return wakes() > before })
-	// An agent in a turn would go on without serve.
-	r.waitFor("the end of that turn", time.Minute, func() bool {
-		c, err := corelib.LoadChat(munsuOf(r.home), chat.ID)
-		return err == nil && c.Turn.State == corelib.TurnDone
-	})
+	idle()
 	stop()
 	if left := agents(); len(left) != 0 {
 		t.Fatalf("serve left agents behind: %+v", left)
