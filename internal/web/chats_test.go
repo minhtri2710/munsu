@@ -390,7 +390,7 @@ func TestChatWork(t *testing.T) {
 	}{
 		{"another site's page merges", "sha=" + head + "&base=" + base, form(map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}), 403, "cross-origin"},
 		{"a merge of no base", "sha=" + head, form(map[string]string{}), 400, "lacks the commits"},
-		{"a merge from where main is not", "sha=" + head + "&base=" + head, form(map[string]string{}), 409, "moved from"},
+		{"a merge from where main is not", "sha=" + head + "&base=" + head, form(map[string]string{}), 409, "moved since you were shown"},
 	} {
 		if code, body := r.ask(r.srv, "POST", "/workflows/merge/"+run, c.form, c.header); code != c.code || !strings.Contains(body, c.want) {
 			t.Errorf("%s: %d %s", c.name, code, body)

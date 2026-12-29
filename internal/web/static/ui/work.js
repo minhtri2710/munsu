@@ -104,6 +104,8 @@ export function ResultCard({ chat, result }) {
   };
   // The card itself says that it is approved, or merged.
   const told = said?.kind === "done" && !said.warnings?.length ? null : said;
+  // A note that opens with the reason of the refusal below it says no more than that does.
+  const notes = more?.notes?.filter((n) => !told?.why || !n.startsWith(told.why));
   const files = more?.files || [], waits = !result.approved && !yes, merged = more?.merged;
   const sum = (k) => files.reduce((n, f) => n + Math.max(f[k], 0), 0);
   return html`<section class=${"card result-card " + (waits ? "warn-edge" : "ok-edge")} aria-label=${"Result of " + result.name}>
@@ -116,7 +118,7 @@ export function ResultCard({ chat, result }) {
       <ul class="files-changed">${files.slice(0, SHOWN).map((f) => html`<li key=${f.path}><code>${f.path}</code><span class="muted">${f.binary ? "binary" : "+" + Math.max(f.add, 0) + " −" + Math.max(f.del, 0)}</span></li>`)}${files.length > SHOWN && html`<li class="muted">and ${files.length - SHOWN} more</li>`}</ul>
       ${more.cut && html`<p class="warn">${more.cut}</p>`}
       ${merged && html`<p>It is merged into <code>${result.base}</code>.</p>`}
-      ${more.notes.map((n) => html`<p class="muted">${n}</p>`)}
+      ${notes.map((n) => html`<p class="muted">${n}</p>`)}
       ${more.spare && html`<details class="fold"><summary><${Icon} name="chev" />Delete the run's branch in a terminal</summary><pre class="wrap" tabindex="0" aria-label="Cleanup command">${more.spare}</pre></details>`}
       ${more.merge && html`<details class="fold"><summary><${Icon} name="chev" />Merge it in a terminal instead</summary><pre class="wrap" tabindex="0" aria-label="Merge command">${more.merge}</pre><p class="muted">${more.after}</p></details>`}`}
     <${Outcome} data=${told} take />

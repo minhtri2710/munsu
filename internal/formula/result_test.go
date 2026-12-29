@@ -276,7 +276,7 @@ func TestMergeCommand(t *testing.T) {
 	git(t, m.repo, "checkout", "-q", "--detach")
 	merge(false, dropped, "on no branch")
 	git(t, m.repo, "checkout", "-q", "-b", "token=side123secret")
-	on := "is on token=[redacted], "
+	on := "is on token=[redacted], not "
 	merge(true, dropped, on)
 	main := git(t, m.repo, "rev-parse", "main")
 	git(t, m.repo, "branch", "-q", "-D", "main")

@@ -1,13 +1,16 @@
 package formula
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 )
@@ -63,33 +66,35 @@ func TestMergeRun(t *testing.T) {
 		block func(m *mergeRig, sha string) (undo func())
 		// stale is asked for the base he was shown before block.
 		stale, unapproved bool
+		// noted: a note of the merge command opens with the refusal's reason, which the card shows once.
+		noted bool
 	}{
 		{name: "not approved", want: "is not approved", unapproved: true, block: func(m *mergeRig, sha string) func() { return func() { noErr(m, m.approve(m.e, sha)) } }},
 		{name: "the run's branch moved", want: "update-ref", block: func(m *mergeRig, sha string) func() {
 			run(m, "update-ref", "refs/heads/"+m.run().Branch, m.run().Base)()
 			return run(m, "update-ref", "refs/heads/"+m.run().Branch, sha)
 		}},
-		{name: "the base moved", want: "moved from", stale: true, block: func(m *mergeRig, _ string) func() {
+		{name: "the base moved", want: "moved since you were shown", stale: true, block: func(m *mergeRig, _ string) func() {
 			commit(m, "more.txt", "more\n")
 			return func() {}
 		}},
-		{name: "the base is gone", want: "is gone", block: func(m *mergeRig, _ string) func() {
+		{name: "the base is gone", want: "is gone", noted: true, block: func(m *mergeRig, _ string) func() {
 			run(m, "branch", "-q", "-m", "main", "old")()
 			return run(m, "branch", "-q", "-m", "old", "main")
 		}},
-		{name: "no branch", want: "is on no branch", block: func(m *mergeRig, _ string) func() {
+		{name: "no branch", want: "is on no branch", noted: true, block: func(m *mergeRig, _ string) func() {
 			run(m, "switch", "-q", "--detach")()
 			return run(m, "switch", "-q", "main")
 		}},
-		{name: "another branch", want: "is on side", block: func(m *mergeRig, _ string) func() {
+		{name: "another branch", want: "is on side", noted: true, block: func(m *mergeRig, _ string) func() {
 			run(m, "switch", "-q", "-c", "side")()
 			return run(m, "switch", "-q", "main")
 		}},
-		{name: "a changed file", want: "1 uncommitted", block: func(m *mergeRig, _ string) func() {
+		{name: "a changed file", want: "1 uncommitted", noted: true, block: func(m *mergeRig, _ string) func() {
 			write(m, "base.txt", "mine\n", 0o600)
 			return run(m, "checkout", "-q", "base.txt")
 		}},
-		{name: "an untracked file", want: "1 uncommitted", block: func(m *mergeRig, _ string) func() { return write(m, "mine.txt", "mine\n", 0o600) }},
+		{name: "an untracked file", want: "1 uncommitted", noted: true, block: func(m *mergeRig, _ string) func() { return write(m, "mine.txt", "mine\n", 0o600) }},
 		{name: "a bisect", want: "a bisect is in progress", block: func(m *mergeRig, _ string) func() {
 			run(m, "bisect", "start")()
 			return run(m, "bisect", "reset")
@@ -138,6 +143,14 @@ func TestMergeRun(t *testing.T) {
 			before := m.checkout()
 			_, err := MergeRun(t.Context(), m.e, m.id, sha, shown)
 			m.refused(err, tc.want)
+			if tc.noted {
+				var rf *refusal.Refusal
+				c, cerr := m.run().MergeCommand(t.Context(), m.e)
+				noErr(t, cerr)
+				if !errors.As(err, &rf) || !slices.ContainsFunc(c.Notes, func(n string) bool { return strings.HasPrefix(n, rf.Why) }) {
+					t.Fatalf("no note of %q opens with the reason of %v", c.Notes, err)
+				}
+			}
 			if now := m.checkout(); now != before {
 				t.Fatalf("refused, and the checkout changed from\n%s\nto\n%s", before, now)
 			}

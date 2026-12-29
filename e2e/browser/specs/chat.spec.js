@@ -668,6 +668,8 @@ test("a plan is approved in the chat, its work shows beside it, and its result i
   await merge.click();
   await expect(result).toContainText("1 uncommitted or untracked files", { timeout: 15_000 });
   await expect(result).toContainText("then merge again");
+  // The note it had of that gives way, so the reason is read once.
+  await expect.poll(async () => (await result.innerText()).split("uncommitted or untracked files").length - 1).toBe(1);
   await checkView(page, info, "chat-result-refused");
   expect(tip()).toBe(was);
   fs.rmSync(dirty);

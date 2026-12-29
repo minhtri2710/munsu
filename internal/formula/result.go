@@ -168,7 +168,7 @@ func (r *Run) MergeCommand(ctx context.Context, e task.Env) (m MergeCommand, err
 	if p.On == "" {
 		note("%s is on no branch, so a switch would leave commits made there behind; put them on one with %s switch -c NAME, or leave them with %s switch %s, then munsu gives the merge command", p.Path, git, git, base)
 	} else if p.On != r.BaseBranch {
-		note("%s is on %s, and the command switches it to %s", p.Path, task.Quote(p.On), name)
+		note("%s is on %s, not %s; the command switches it", p.Path, task.Quote(p.On), name)
 	}
 	if p.Dirty > 0 {
 		note("%s has %d uncommitted or untracked files; commit them first", p.Path, p.Dirty)

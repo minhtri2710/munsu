@@ -85,7 +85,8 @@ func (b RunBranch) Land(ctx context.Context, e Env, run, base, from, head string
 	return "", &refusal.Refusal{Why: "git refused the merge: " + Tail(err.Error(), 1000), Step: "nothing was changed; fix what it says and merge again"}
 }
 
-// landable refuses a merge of head into base at from that the checkout is not ready for.
+// landable refuses a merge of head into base at from that the checkout is not ready for. Where a note
+// of formula.MergeCommand says the same, it opens with the Why here, by which the card shows it once.
 func (b RunBranch) landable(ctx context.Context, e Env, base, from, head string) error {
 	p, err := b.Primary(ctx, e, base, head)
 	if err != nil {
@@ -106,9 +107,9 @@ func (b RunBranch) landable(ctx context.Context, e Env, base, from, head string)
 	case p.Base == "":
 		return &refusal.Refusal{Why: fmt.Sprintf("branch %s is gone from %s", name, p.Path), Step: "make it again, then merge"}
 	case p.Base != from:
-		return &refusal.Refusal{Why: fmt.Sprintf("%s moved from %s to %s since you were shown the result", name, from, p.Base), Step: "look at the card again, then merge"}
+		return &refusal.Refusal{Why: name + " moved since you were shown the result", Step: "look at the card again, then merge"}
 	case p.On == "":
-		return &refusal.Refusal{Why: p.Path + " is on no branch", Step: fmt.Sprintf("run %s switch %s, then merge again", git, ShellArg(base))}
+		return &refusal.Refusal{Why: p.Path + " is on no branch", Step: fmt.Sprintf("a switch would leave commits made there behind: put them on one with %s switch -c NAME, then run %[1]s switch %[2]s and merge again", git, ShellArg(base))}
 	case p.On != base:
 		return &refusal.Refusal{Why: fmt.Sprintf("%s is on %s, not %s", p.Path, Quote(p.On), name), Step: fmt.Sprintf("run %s switch %s, then merge again", git, ShellArg(base))}
 	case p.Dirty > 0:
