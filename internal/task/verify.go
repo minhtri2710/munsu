@@ -350,7 +350,8 @@ func scratchEnv(e Env, project, repo string) Env {
 	cfg := *e.Config
 	cfg.Projects = maps.Clone(cfg.Projects)
 	proj := cfg.Projects[project]
-	proj.Path, proj.Base = repo, scratchBranch
+	// The scratch repo holds none of the project's files.
+	proj.Path, proj.Base, proj.CopyIgnored = repo, scratchBranch, nil
 	cfg.Projects[project] = proj
 	e.Config = &cfg
 	return e

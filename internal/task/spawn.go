@@ -697,6 +697,7 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat, ad
 		return clearLocks(e, gitDir)
 	}
 	spec := worktree.Spec{Primary: proj.Path, Dest: dest, Branch: seatBranch(t.ID, name), Base: t.BaseSha, Fresh: fresh && !adopt && s.Tree.Path == ""}
+	var local []worktree.Local
 	if r.Access == layout.AccessRead {
 		rd, ok, err := t.ReaderRound(name)
 		if err != nil {
@@ -704,6 +705,10 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat, ad
 		}
 		if !ok {
 			return fmt.Errorf("reader %s/%s is not in the open round", t.ID, name)
+		}
+		// Before the tree it has goes, so a file that cannot be copied costs it nothing.
+		if local, err = e.Copied(ctx, t.Project, rd.Sha); err != nil {
+			return err
 		}
 		if s.Tree.Path != "" {
 			tree, err := t.owned(ctx, e, name, s)
@@ -736,6 +741,11 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat, ad
 		if s.Fork != nil {
 			spec.Base = s.Fork.Tip
 		}
+		if !inPrimary {
+			if local, err = e.Copied(ctx, t.Project, spec.Base); err != nil {
+				return err
+			}
+		}
 	}
 	// trees/ is munsu's own; the dirs below it are in a seat-writable root.
 	if err := cmp.Or(os.MkdirAll(filepath.Dir(t.trees), 0o700), taskdir.MkdirIn(filepath.Dir(t.trees), filepath.Dir(dest))); err != nil {
@@ -748,6 +758,12 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat, ad
 		if _, err := store.Inside(s.Tree.Path, t.trees); err != nil {
 			return refusal.Lead(fmt.Sprintf("seat %s/%s: worktree provider %s returned a tree munsu cannot release: ", t.ID, name, prov), err, fmt.Sprintf("nothing recorded; remove that tree by hand, and have %s place it at %s", prov, dest))
 		}
+	}
+	if err := worktree.Place(s.Tree.Path, local); err != nil {
+		// Nothing records the tree yet, so it goes, and the next spawn makes it again.
+		err = errors.Join(err, p.Release(ctx, s.Tree))
+		s.Tree = worktree.Tree{}
+		return refusal.Lead(fmt.Sprintf("seat %s/%s: copy_ignored of project %s: ", t.ID, name, t.Project), err, fmt.Sprintf("take the file out of projects.%s.copy_ignored with %s, or free its place in the branch", t.Project, EditConfig))
 	}
 	// Persisted without fsync so a mid-spawn failure still records s.Tree for cleanup;
 	// spawn's own WriteYAML performs the full fsynced commit.

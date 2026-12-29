@@ -165,7 +165,7 @@ func (t *Task) forkPlan(ctx context.Context, e Env, name string, dryRun bool) (*
 	} else if err != nil {
 		return nil, nil, t.gone(e, err)
 	}
-	g := e.Git(p.Path, proj.CacheEnv)
+	g := e.treeGit(t.Project, p.Path)
 	branch, detached, err := g.Branch(ctx)
 	if err != nil && !detached {
 		return nil, nil, err

@@ -448,7 +448,7 @@ func RepairHandIn(ctx context.Context, e Env, a RepairAsk) error {
 	if err != nil {
 		return err
 	}
-	g := e.Git(owned.Path, e.Config.Projects[t.Project].CacheEnv)
+	g := e.treeGit(t.Project, owned.Path)
 	if dirty, err := g.Changes(ctx); err != nil {
 		return err
 	} else if dirty != "" {

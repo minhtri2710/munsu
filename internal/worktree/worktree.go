@@ -133,6 +133,9 @@ type Git struct {
 	Env []string
 	// Hooks has git run the repo's hooks, as the Human's own git there does.
 	Hooks bool
+	// Local are the files munsu copied into the tree at Dir, which Changes and Files leave out even
+	// when the tree's branch no longer ignores them.
+	Local []string
 }
 
 // NoMaintenance is the git setting under which a commit, merge or fetch starts no repack. git runs
@@ -314,7 +317,19 @@ func NoRef(err error) bool {
 }
 
 func (g Git) Changes(ctx context.Context) (string, error) {
-	return g.Run(ctx, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
+	return g.Run(ctx, append([]string{"--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"}, g.others()...)...)
+}
+
+// others is the pathspec of every file but g.Local.
+func (g Git) others() []string {
+	if len(g.Local) == 0 {
+		return nil
+	}
+	spec := []string{"--"}
+	for _, n := range g.Local {
+		spec = append(spec, ":(top,exclude,literal)"+n)
+	}
+	return spec
 }
 
 // Files lists every file with an uncommitted change or untracked, and with ignored every ignored
@@ -325,6 +340,8 @@ func (g Git) Files(ctx context.Context, ignored bool) ([]string, error) {
 	args := []string{"--no-optional-locks", "status", "--porcelain", "-z", "--branch", "--untracked-files=all"}
 	if ignored {
 		args = append(args, "--ignored")
+	} else {
+		args = append(args, g.others()...)
 	}
 	out, err := g.Run(ctx, args...)
 	if err != nil {

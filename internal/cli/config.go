@@ -130,6 +130,7 @@ type configProject struct {
 	Base            string                `json:"base,omitempty"`
 	Roles           map[string]configRole `json:"roles"`
 	CacheEnv        []string              `json:"cache_env"`
+	CopyIgnored     []string              `json:"copy_ignored"`
 	Plugins         []string              `json:"plugins"`
 	DisabledPlugins []string              `json:"disabled_plugins"`
 	PluginKeys      []string              `json:"plugin_keys"`
@@ -212,6 +213,7 @@ func (a *app) effectiveConfig(path string) configDoc {
 			Base:            pc.Base,
 			Roles:           configRoles(pc.Roles),
 			CacheEnv:        names(pc.CacheEnv),
+			CopyIgnored:     names(pc.CopyIgnored),
 			Plugins:         names(a.e.Plugins.Active(name)),
 			DisabledPlugins: names(pc.DisabledPlugins),
 			PluginKeys:      names(slices.Sorted(maps.Keys(pc.PluginKeys))),
@@ -285,6 +287,9 @@ func (a *app) configView(d configDoc) string {
 		rows = append(rows, roles(pc.Roles)...)
 		if len(pc.CacheEnv) > 0 {
 			rows = append(rows, set("cache env", list(pc.CacheEnv)))
+		}
+		if len(pc.CopyIgnored) > 0 {
+			rows = append(rows, set("copy ignored", list(pc.CopyIgnored)))
 		}
 		on := ui.Mark(ui.Unset, "none")
 		if len(pc.Plugins) > 0 {

@@ -9,12 +9,14 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"go.yaml.in/yaml/v3"
 
@@ -160,6 +162,7 @@ type Project struct {
 	Budget                             Budget                    `yaml:",omitempty"`
 	Path, Base, Host, Worktree, Layout string                    `yaml:",omitempty"`
 	CacheEnv                           []string                  `yaml:"cache_env,omitempty"`
+	CopyIgnored                        []string                  `yaml:"copy_ignored,omitempty"`
 	Plugins                            []string                  `yaml:",omitempty"`
 	DisabledPlugins                    []string                  `yaml:"disabled_plugins,omitempty"`
 	PluginKeys                         map[string]map[string]any `yaml:"plugin_keys,omitempty"`
@@ -272,6 +275,21 @@ func validateRequiredChecks(path, where string, checks []RequiredCheck) error {
 	return nil
 }
 
+// copyIgnored is what keeps f from naming one file of a checkout, "" for nothing.
+func copyIgnored(f string) string {
+	switch {
+	case filepath.IsAbs(f) || !filepath.IsLocal(f):
+		return "is not a path inside the checkout"
+	case f == "." || filepath.Clean(f) != f:
+		return "is not the path of a file"
+	case strings.ContainsAny(f, "*?[\\") || strings.ContainsFunc(f, unicode.IsControl):
+		return "holds a character of a pattern or a control character"
+	case slices.ContainsFunc(strings.Split(f, "/"), func(p string) bool { return strings.EqualFold(p, ".git") }):
+		return "is in a git dir"
+	}
+	return ""
+}
+
 func Parse(h store.Home, data []byte) (*Config, error) {
 	if len(data) > MaxSize {
 		return nil, badConfig{fmt.Errorf("%s is over %d bytes", h.Config(), MaxSize), false}
@@ -307,6 +325,15 @@ func Parse(h store.Home, data []byte) (*Config, error) {
 		}
 		if err := validateRequiredChecks(h.Config(), "projects."+name+".required_checks", p.RequiredChecks); err != nil {
 			return nil, err
+		}
+		for i, f := range p.CopyIgnored {
+			why := copyIgnored(f)
+			if why == "" && slices.Contains(p.CopyIgnored[:i], f) {
+				why = "is there twice"
+			}
+			if why != "" {
+				return nil, badConfig{fmt.Errorf("%s: projects.%s.copy_ignored %q %s; name one file by its exact path from the project's checkout, such as .env", h.Config(), name, f, why), true}
+			}
 		}
 	}
 	for name, p := range c.Profiles {

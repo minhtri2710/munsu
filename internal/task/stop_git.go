@@ -177,7 +177,7 @@ func (p *stopping) clean(ctx context.Context, e Env) error {
 			continue
 		}
 		at := fmt.Sprintf("%s/%s's tree %s", t.ID, name, tree.Path)
-		out, err := e.Git(tree.Path, proj.CacheEnv).Changes(ctx)
+		out, err := e.treeGit(t.Project, tree.Path).Changes(ctx)
 		if err != nil {
 			// A clone's release removes its dir without git; a git-worktree's runs git there.
 			clone := worktree.CapsOf(cmp.Or(s.Provider, t.defaultProvider(e, role))).Fetch

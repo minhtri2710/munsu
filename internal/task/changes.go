@@ -273,7 +273,7 @@ func (t *Task) uncommitted(ctx context.Context, e Env) []Uncommitted {
 		}
 		if err == nil {
 			var files []string
-			files, err = e.Git(tree, e.Config.Projects[t.Project].CacheEnv).Files(ctx, false)
+			files, err = e.treeGit(t.Project, tree).Files(ctx, false)
 			u.Count = len(files)
 		}
 		if err != nil {

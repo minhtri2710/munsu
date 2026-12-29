@@ -522,6 +522,27 @@ func (f *fixture) seat(id, s string) *taskdir.Seat {
 	return st
 }
 
+// commitLocal hands in for a seat of a project whose copy_ignored names .env, with a commit that adds
+// it and one that removes it when add is set, and returns the seat.
+func (f *fixture) commitLocal(id, seat string, add bool) string {
+	p := f.e.Config.Projects["p"]
+	p.CopyIgnored = []string{".env"}
+	f.e.Config.Projects["p"] = p
+	noErr(f.t, store.WriteYAML(f.e.Home.Config(), f.e.Config))
+	noErr(f.t, os.WriteFile(filepath.Join(f.primary, ".git/info/exclude"), []byte(".env\n"), 0o600))
+	tree := f.seat(id, seat).Tree.Path
+	for _, dir := range []string{f.primary, tree} {
+		noErr(f.t, os.WriteFile(filepath.Join(dir, ".env"), []byte("TOKEN=sesame"), 0o600))
+	}
+	if add {
+		git(f.t, tree, "add", "-f", ".env")
+		git(f.t, tree, "commit", "-q", "-m", "env")
+		git(f.t, tree, "rm", "-q", ".env")
+	}
+	f.handInAs(id, seat)
+	return seat
+}
+
 func (f *fixture) handIn(id string) string { return f.handInAs(id, "soldier-1") }
 
 func (f *fixture) handInAs(id, seat string) string { return f.handInWith(id, seat, "summary of "+seat) }

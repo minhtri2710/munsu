@@ -211,6 +211,19 @@ func TestDoctorExit(t *testing.T) {
 			t.Fatalf("enable: %s", r.err.String())
 		}
 	}
+	ignoring := func(file string) func(*testing.T, *rig) {
+		return func(t *testing.T, r *rig) {
+			repo := t.TempDir()
+			write(t, filepath.Join(repo, ".gitignore"), []byte("*.env\n"))
+			write(t, filepath.Join(repo, ".env"), []byte("TOKEN=sesame"))
+			for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "a"}} {
+				if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %v: %s", args, err, out)
+				}
+			}
+			config("app: {path: "+repo+", copy_ignored: ["+file+"]}")(t, r)
+		}
+	}
 	for _, c := range []struct {
 		name  string
 		args  []string
@@ -238,6 +251,8 @@ func TestDoctorExit(t *testing.T) {
 				return pane.New(name, store.Home{Root: "/" + strings.Repeat("h", 200)})
 			}
 		}}, false, 1, "set host with", 0, "home path too long"},
+		{"copy_ignored of a file git ignores", []string{"doctor"}, "", []func(*testing.T, *rig){ignoring(".env")}, true, 0, "copy_ignored app", 0, ""},
+		{"copy_ignored of a file that is gone", []string{"doctor"}, "", []func(*testing.T, *rig){ignoring("gone.env")}, true, 1, "gone.env: ", 1, "doctor found 1 failed check;"},
 		{"provider core", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, worktree: clone}")}, true, 0, "✓ ok  app  clone", 0, ""},
 		{"plugin doctor fails", []string{"doctor"}, "", []func(*testing.T, *rig){enable(`{"refuse": "token missing"}`)}, true, 1,
 			"→ fix it, then run munsu plugin doctor p1", 1, "doctor found 1 failed check;"},

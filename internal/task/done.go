@@ -74,6 +74,9 @@ func Done(ctx context.Context, e Env, verdict string, body []byte) error {
 			}
 			return fmt.Errorf("your tree %s has no commit yet; commit your work there, then run munsu done again", s.Tree.Path)
 		}
+		if e.Config != nil {
+			g.Local = e.Config.Projects[t.Project].CopyIgnored
+		}
 		left, _ = g.Files(ctx, false)
 		// The run's own generation, which a restart that rewrote seat.yaml meanwhile leaves as it was.
 		h.Gen, _ = strconv.Atoi(e.getenv(harness.GenEnv))

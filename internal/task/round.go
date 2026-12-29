@@ -512,6 +512,10 @@ func reviewSha(ctx context.Context, e Env, id, by string) (*Task, string, error)
 		if sha == t.BaseSha {
 			return nil, "", &refusal.Refusal{Why: fmt.Sprintf("the head of %s is still the task's base sha %s, so there is nothing to review", t.tag(s), sha), Step: fmt.Sprintf("have it commit its work (munsu send %s TEXT), then run munsu review %s again", t.tag(s), id)}
 		}
+		// This tip may be one no hand-in checked.
+		if err := t.HoldsLocal(ctx, e, sha); err != nil {
+			return nil, "", err
+		}
 	}
 	rs, err := t.dir.Rounds()
 	if err != nil {
@@ -642,6 +646,17 @@ func (t *Task) Strangers(ctx context.Context, e Env, seat, sha string) error {
 		return nil
 	}
 	return fmt.Errorf("hand-in %s: commits %s were not committed by %s, and in a direct task only the hand-in seat commits; redo that work as the lead decides, then run munsu done again", sha, strings.Join(odd, ", "), t.tag(seat))
+}
+
+// HoldsLocal refuses sha while a commit of it since the base touches a file copy_ignored names, which
+// may hold secrets, one that a later commit removed again included.
+func (t *Task) HoldsLocal(ctx context.Context, e Env, sha string) error {
+	p := e.Config.Projects[t.Project]
+	cs, err := e.Git(p.Path, p.CacheEnv).Commits(ctx, t.BaseSha+".."+sha, p.CopyIgnored)
+	if err != nil || len(cs) == 0 {
+		return err
+	}
+	return fmt.Errorf("hand-in %s: commits %s touch a file of copy_ignored (%s), which stays out of git; rewrite those commits without it, keeping the file, then run munsu done again", sha, strings.Join(cs, ", "), strings.Join(p.CopyIgnored, ", "))
 }
 
 // Bounds of the review context: how many changed paths it lists, and how many runes of a path's

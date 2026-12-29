@@ -524,7 +524,7 @@ func TestConfigShowGolden(t *testing.T) {
 		"machines: {runner: app-runner, builder: app-builder}\n" +
 		"prompts: [{file: rules.md, roles: [soldier]}]\nprojects:\n  app: {path: $HOME/src/app}\n" +
 		"  scratch: {path: /private/var/folders/ld/_87cbjv92b97mzw2z2g_z0dr0000gp/T/tmp.RgCs6zv0bd, base: dev, roles: {soldier: {model: opus}}, " +
-		"layout: isolated, cache_env: [GOCACHE]}\n"
+		"layout: isolated, cache_env: [GOCACHE], copy_ignored: [.env]}\n"
 	for _, c := range []struct {
 		name  string
 		tty   bool

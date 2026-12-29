@@ -271,6 +271,25 @@ func (e Env) Git(dir string, strip []string) worktree.Git {
 	return worktree.Git{Dir: dir, Env: append(env, "PATH="+store.FilteredPATH(path, e.Home.SeatRoots()))}
 }
 
+// treeGit is Git in the tree at dir of a seat of project.
+func (e Env) treeGit(project, dir string) worktree.Git {
+	p := e.Config.Projects[project]
+	g := e.Git(dir, p.CacheEnv)
+	g.Local = p.CopyIgnored
+	return g
+}
+
+// Copied reads the files project's copy_ignored names, for a tree of it at sha.
+func (e Env) Copied(ctx context.Context, project, sha string) ([]worktree.Local, error) {
+	p := e.Config.Projects[project]
+	ls, err := worktree.ReadLocal(ctx, e.Git(p.Path, p.CacheEnv), sha, p.CopyIgnored)
+	if err != nil {
+		return nil, refusal.Lead(fmt.Sprintf("copy_ignored of project %s names a file munsu cannot copy from %s: ", project, p.Path), err,
+			fmt.Sprintf("make it a file git ignores there, or take it out of projects.%s.copy_ignored with %s", project, EditConfig))
+	}
+	return ls, nil
+}
+
 // AgentEnv is e's environment for an agent munsu runs in a project beside its seats: its git starts
 // no maintenance there.
 func (e Env) AgentEnv() []string {

@@ -79,6 +79,7 @@
       },
       "roles": {},
       "cache_env": [],
+      "copy_ignored": [],
       "plugins": [],
       "disabled_plugins": [],
       "plugin_keys": []
@@ -106,6 +107,9 @@
       },
       "cache_env": [
         "GOCACHE"
+      ],
+      "copy_ignored": [
+        ".env"
       ],
       "plugins": [],
       "disabled_plugins": [],

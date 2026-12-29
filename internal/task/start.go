@@ -422,6 +422,12 @@ func createStart(ctx context.Context, e Env, o StartOpts, p *startPlan, council 
 	if o.fork != nil {
 		t.BaseSha = o.fork.baseSha
 	}
+	if _, err := e.Copied(ctx, t.Project, t.BaseSha); err != nil {
+		return nil, err
+	}
+	if n := len(e.Config.Projects[t.Project].CopyIgnored); direct && n > 0 {
+		e.warn(fmt.Sprintf("copy_ignored of project %s copies nothing for a writer in the primary checkout, which has the files itself", t.Project))
+	}
 	if council != nil {
 		if err := retire(ctx, e, council, o.DryRun); err != nil {
 			return nil, err

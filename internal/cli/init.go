@@ -386,6 +386,14 @@ munsu doctor --json`,
 		RunE:        func(cmd *cobra.Command, _ []string) error { return a.doctor(cmd.Context(), false, "") }}
 }
 
+// whyStep is the why and the step of the refusal err holds, "" for none.
+func whyStep(err error) (why, step string) {
+	if r := (*refusal.Refusal)(nil); errors.As(err, &r) {
+		return r.Why, r.Step
+	}
+	return errText(err), ""
+}
+
 func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 	cs, notes := []check{}, []string{}
 	var refusal error
@@ -454,6 +462,11 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 			}
 			if task.GoneProject(c, p) {
 				continue // its project path check is the one finding
+			}
+			if len(c.Projects[p].CopyIgnored) > 0 {
+				_, err := a.e.Copied(ctx, p, "HEAD")
+				why, step := whyStep(err)
+				cs = append(cs, check{Name: "copy_ignored for project " + p, OK: err == nil, Detail: esc.Strip(why), Fix: a.leadStep(step), group: groupConfig, label: "copy_ignored " + p})
 			}
 			_, ok := worktree.Core(wt, worktree.Git{}, "")
 			if !ok {

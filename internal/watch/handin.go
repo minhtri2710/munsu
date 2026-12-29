@@ -141,15 +141,19 @@ func (w *watcher) worker(k *task.Task, s, req string, h taskdir.Handin) {
 	var tip string
 	var behind bool
 	var r *paneRead
-	var err, cut error
+	var err, held, cut error
 	look := w.glance(t, s)
 	w.off(func() {
 		gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.sys.tipWait)
 		defer cancel()
 		if tip, err = t.Tip(gctx, e, s); err != nil && gctx.Err() != nil {
 			cut = err
-		} else if err == nil && tip == h.Sha && look != nil {
-			r = look()
+		} else if err == nil && tip == h.Sha {
+			if held = t.HoldsLocal(gctx, e, h.Sha); held != nil && gctx.Err() != nil {
+				cut = held
+			} else if held == nil && look != nil {
+				r = look()
+			}
 		} else if err == nil && tip != h.Sha {
 			behind = t.Behind(gctx, e, h.Sha, tip)
 		}
@@ -160,8 +164,13 @@ func (w *watcher) worker(k *task.Task, s, req string, h taskdir.Handin) {
 	}
 	w.locked(ctx, t, func(t *task.Task) {
 		p := filepath.Join(w.seatDir(t, s).Handin(), req)
-		if err != nil || tip != h.Sha {
-			why := notTip(h.Sha, t.Branch(s), tip, err, behind)
+		if err != nil || tip != h.Sha || held != nil {
+			why := ""
+			if held != nil {
+				why = held.Error()
+			} else {
+				why = notTip(h.Sha, t.Branch(s), tip, err, behind)
+			}
 			w.record(t, p, taskdir.Answer{Handin: h, Result: "refused: " + why})
 			w.notice(box{t, s}, t.NoticeKey(task.NoticeRefused, s, req), why)
 			return
@@ -456,6 +465,10 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 		} else if err != nil || tip != h.Sha {
 			refusal = notTip(h.Sha, t.Branch(s), tip, err, err == nil && t.Behind(gctx, e, h.Sha, tip))
 		} else if err := t.Strangers(gctx, e, s, h.Sha); err != nil && gctx.Err() != nil {
+			cut = err
+		} else if err != nil {
+			refusal = err.Error()
+		} else if err := t.HoldsLocal(gctx, e, h.Sha); err != nil && gctx.Err() != nil {
 			cut = err
 		} else if err != nil {
 			refusal = err.Error()

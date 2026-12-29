@@ -174,6 +174,30 @@ A read role never reads the primary checkout, which a direct writer may move pas
 
 These are core providers, not plugins. Additional providers and external integrations can use plugins, installed under `~/.munsu/plugins/<name>/` with a `plugin.yaml` manifest and an executable. See [`worktree.Core`](../internal/worktree/worktree.go) and [`plugin.Manifest`](../internal/plugin/plugin.go).
 
+### Ignored files a seat needs
+
+A new tree holds what git tracks, so a file git ignores, such as `.env`, is not in it. Name each
+one a project's seats need, and munsu copies it into every tree it makes for a seat, a reader's
+included:
+
+```yaml
+projects:
+  app:
+    copy_ignored: [.env, config/local.json]
+```
+
+Each entry is the exact path of one file from the project's checkout, never a pattern or a
+directory. The file must be a regular one of at most 1 MiB that git ignores there and does not
+track, with no link on its path; otherwise `munsu start` refuses before it makes anything, and
+`munsu doctor` says why. The copy is the seat's own, readable by you alone, and is not updated
+when the original changes; a seat's next new tree takes the file as it is then. A `direct` writer
+works in the checkout and gets no copy. The temporary clone of a required check gets none either.
+
+**A seat can read what is in these files**, and its model with it, so name only what an agent may
+see. munsu does not count a copy as the seat's work, and refuses a hand-in or a review while any
+commit of the task touches one, even one a later commit removed. It cannot stop a seat from
+quoting a value in a message or in another file.
+
 ### Required checks
 
 `required_checks`, under a project or under `defaults` (a project's own list replaces the

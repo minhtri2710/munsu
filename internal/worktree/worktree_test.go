@@ -1,6 +1,7 @@
 package worktree
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -442,6 +443,80 @@ func TestAcquireInspectRelease(t *testing.T) {
 // all succeed and leave no registration behind. Without LockRepo about half the runs of this test
 // fail: one git worktree add reads another's half-made .git/worktrees entry ("failed to read
 // .git/worktrees/<name>/commondir").
+// TestLocal: a named file reaches a new tree as a private copy only while it is one that git ignores
+// and no link leads to, and Place replaces nothing the tree has.
+func TestLocal(t *testing.T) {
+	for _, tc := range []struct {
+		name, file string
+		set        func(t *testing.T, dir string)
+		want       string
+	}{
+		{"an ignored file", ".env", nil, ""},
+		{"an ignored file in a dir the tree lacks", "conf/l.env", nil, ""},
+		{"a missing file", "gone.env", nil, "gone.env: "},
+		{"a dir", "conf", nil, "conf: "},
+		{"a tracked file", "a.txt", nil, "a.txt: git tracks it"},
+		{"an untracked file git does not ignore", "new.txt", nil, "new.txt: git does not ignore it"},
+		{"a file the base alone tracks", ".env", func(t *testing.T, dir string) {
+			git(t, dir, "add", "-f", ".env")
+			git(t, dir, "commit", "-qm", "env")
+			git(t, dir, "rm", "-q", "--cached", ".env")
+		}, ".env: git tracks it"},
+		{"a link", "link.env", nil, "link.env is a link"},
+		{"a file in a linked dir", "to/l.env", nil, "to is a link"},
+		{"a file at the size bound", ".env", func(t *testing.T, dir string) { noErr(t, os.Truncate(filepath.Join(dir, ".env"), LocalMax)) }, ""},
+		{"a file over the size bound", ".env", func(t *testing.T, dir string) { noErr(t, os.Truncate(filepath.Join(dir, ".env"), LocalMax+1)) }, ".env: it is over"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, _, _ := primary(t)
+			put := func(name, text string, mode fs.FileMode) {
+				noErr(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755))
+				noErr(t, os.WriteFile(filepath.Join(dir, name), []byte(text), mode))
+			}
+			put(".gitignore", "*.env\nto\n", 0o644)
+			git(t, dir, "add", ".")
+			git(t, dir, "commit", "-qm", "a")
+			put(".env", "TOKEN=sesame", 0o644)
+			put("conf/l.env", "TOKEN=sesame", 0o750)
+			put("new.txt", "x", 0o644)
+			noErr(t, os.Symlink(".env", filepath.Join(dir, "link.env")))
+			noErr(t, os.Symlink("conf", filepath.Join(dir, "to")))
+			if tc.set != nil {
+				tc.set(t, dir)
+			}
+			ls, err := ReadLocal(context.Background(), Git{Dir: dir, Env: os.Environ()}, "HEAD", []string{tc.file})
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "sesame") {
+					t.Fatalf("err %v, want %q", err, tc.want)
+				}
+				return
+			}
+			noErr(t, err)
+			tree, out := t.TempDir(), t.TempDir()
+			noErr(t, Place(tree, ls))
+			src, _ := os.ReadFile(filepath.Join(dir, tc.file))
+			got, err := os.ReadFile(filepath.Join(tree, tc.file))
+			sf, _ := os.Stat(filepath.Join(dir, tc.file))
+			fi, serr := os.Lstat(filepath.Join(tree, tc.file))
+			if err != nil || serr != nil || !bytes.Equal(got, src) || fi.Mode() != sf.Mode()&^0o077 || os.SameFile(fi, sf) {
+				t.Fatalf("the copy: %v %v %v", fi, err, serr)
+			}
+			if err := Place(tree, ls); !errors.Is(err, fs.ErrExist) {
+				t.Errorf("a second copy over the first: %v, want ErrExist", err)
+			}
+			first, _, _ := strings.Cut(tc.file, "/")
+			linked := t.TempDir()
+			noErr(t, os.Symlink(out, filepath.Join(linked, first)))
+			if err := Place(linked, ls); err == nil || !strings.Contains(err.Error(), "is a link") {
+				t.Errorf("a copy through a link in the tree: %v", err)
+			}
+			if ents, _ := os.ReadDir(out); len(ents) != 0 {
+				t.Errorf("a copy left the tree: %v", ents)
+			}
+		})
+	}
+}
+
 func TestGitWorktreeConcurrent(t *testing.T) {
 	ctx := context.Background()
 	prim, _, second := primary(t)

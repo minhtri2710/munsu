@@ -187,6 +187,13 @@ func TestHandinRefusals(t *testing.T) {
 			f.handInAs("tr", "helper-1")
 			return "helper-1"
 		}, "ok"},
+		{"a commit of a copy_ignored file, removed again", func(f *fixture) string { return f.commitLocal("t1", "soldier-1", true) },
+			"refused: hand-in *touch a file of copy_ignored (.env), which stays out of git; rewrite those commits without it"},
+		{"worker commit of a copy_ignored file", func(f *fixture) string {
+			f.start("tr", "trio")
+			return f.commitLocal("tr", "helper-1", true)
+		}, "refused: hand-in *touch a file of copy_ignored (.env)"},
+		{"no commit of the copy_ignored file in the tree", func(f *fixture) string { return f.commitLocal("t1", "soldier-1", false) }, "ok"},
 		{"direct sha is not the tip", func(f *fixture) string {
 			f.handIn("t1")
 			f.writeDone("t1", "soldier-1", taskdir.Handin{Sha: strings.Repeat("a", 40), Body: "x"})

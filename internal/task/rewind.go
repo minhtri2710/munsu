@@ -408,7 +408,7 @@ func (t *Task) sinceRewind(ctx context.Context, e Env, name string, s *taskdir.S
 	if err != nil || own.Path == "" {
 		return nil, err
 	}
-	g := e.Git(own.Path, e.Config.Projects[t.Project].CacheEnv)
+	g := e.treeGit(t.Project, own.Path)
 	out, err := g.Run(ctx, "log", "--format=%ct", t.BaseSha+"..HEAD", "--")
 	if err != nil {
 		return nil, t.gone(e, err)

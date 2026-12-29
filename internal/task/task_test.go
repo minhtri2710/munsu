@@ -1514,6 +1514,11 @@ func spentAs(u taskdir.Usage) func(*fixture, *Task) {
 func TestReviewRefusals(t *testing.T) {
 	t.Parallel()
 	duoBoard := strings.Replace(duo, "name: duo", "name: board", 1)
+	name := func(f *fixture, file string) {
+		p := f.e.Config.Projects["p"]
+		p.CopyIgnored = []string{file}
+		f.e.Config.Projects["p"] = p
+	}
 	scout := "name: board\nroles:\n  scout: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"
 	for _, tc := range []struct {
 		name, layout string
@@ -1529,6 +1534,13 @@ func TestReviewRefusals(t *testing.T) {
 		{"readers only", scout, nil, "task t1 has no hand-in seat to review; end the task with munsu stop t1"},
 		{"hand-in head at the base sha", duoBoard, nil, "the head of t1/soldier-1 is still the task's base sha %s, so there is nothing to review; have it commit its work (munsu send t1/soldier-1 TEXT), then run munsu review t1 again"},
 		{"hand-in head committed before done", duoBoard, func(f *fixture, tk *Task) { f.work(tk) }, ""},
+		{"head with a commit of a copy_ignored file", duoBoard, func(f *fixture, tk *Task) { f.work(tk); name(f, "work.txt") }, "touch a file of copy_ignored (work.txt), which stays out of git"},
+		{"head with no commit of the copy_ignored file", duoBoard, func(f *fixture, tk *Task) {
+			f.work(tk)
+			noErr(f.t, os.WriteFile(filepath.Join(f.primary, ".git/info/exclude"), []byte("x.env\n"), 0o600))
+			noErr(f.t, os.WriteFile(filepath.Join(f.primary, "x.env"), nil, 0o600))
+			name(f, "x.env")
+		}, ""},
 		{"review on demand before a hand-in", duoBoard + "review_on_demand: true\n", func(f *fixture, tk *Task) { f.work(tk) }, "t1/soldier-1 has handed nothing in, so there is nothing to review; wait for its hand-in with munsu inbox t1 --wait"},
 		{"review on demand of a hand-in", duoBoard + "review_on_demand: true\n", handedIn, ""},
 		// Start runs no reader of it, so only review needs the reader's pass.
@@ -2315,6 +2327,89 @@ func TestCacheEnv(t *testing.T) {
 	}
 	if fi, err := os.Stat(env["GOMODCACHE"]); err != nil || !fi.IsDir() {
 		t.Fatalf("seat cache dir: %v", err)
+	}
+}
+
+// TestCopyIgnored: each tree munsu makes for a seat, a reader's included, holds the files copy_ignored
+// names, which never count as its work even once its branch stops ignoring them; a file that cannot be
+// copied refuses the start before it makes anything, and a direct writer gets a warning.
+func TestCopyIgnored(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, provider string
+		names          []string
+		refuse         string
+	}{
+		{"git-worktree", "git-worktree", []string{".env"}, ""},
+		{"clone", "clone", []string{".env"}, ""},
+		{"direct", "direct", []string{".env"}, ""},
+		{"a file that is not there", "git-worktree", []string{".env", "gone"}, "copy_ignored of project p names a file munsu cannot copy…gone: …projects.p.copy_ignored"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			noErr(t, os.WriteFile(filepath.Join(f.primary, ".gitignore"), []byte(".env\n"), 0o644))
+			git(t, f.primary, "add", ".gitignore")
+			git(t, f.primary, "commit", "-qm", "ignore")
+			noErr(t, os.WriteFile(filepath.Join(f.primary, ".env"), []byte("TOKEN=sesame"), 0o644))
+			p := f.e.Config.Projects["p"]
+			p.CopyIgnored, p.Worktree = tc.names, tc.provider
+			f.e.Config.Projects["p"] = p
+			before := f.snapshot()
+			tk, err := f.start("t1")
+			if tc.refuse != "" {
+				want(t, err, tc.refuse)
+				after := f.snapshot()
+				for p := range after {
+					if after[p] != before[p] && p != filepath.Join(f.e.Home.Root, "queue.lock") {
+						t.Errorf("a refused start changed %s", p)
+					}
+				}
+				return
+			}
+			noErr(t, err)
+			w, err := tk.seat("soldier-1")
+			noErr(t, err)
+			warned := slices.ContainsFunc(f.warns, func(s string) bool { return strings.Contains(s, "copies nothing for a writer in the primary") })
+			if warned != (tc.provider == "direct") {
+				t.Errorf("warnings %q", f.warns)
+			}
+			if tc.provider == "direct" {
+				return
+			}
+			has := func(tree string) {
+				t.Helper()
+				fi, err := os.Lstat(filepath.Join(tree, ".env"))
+				if err != nil || fi.Mode() != 0o600 {
+					t.Errorf("%s: .env %v, %v; want a private copy", tree, fi, err)
+				}
+			}
+			has(w.Tree.Path)
+			git(t, w.Tree.Path, "rm", "-q", ".gitignore")
+			git(t, w.Tree.Path, "commit", "-qm", "ignore nothing")
+			sha := git(t, w.Tree.Path, "rev-parse", "HEAD")
+			if out := git(t, w.Tree.Path, "status", "--porcelain"); out != "?? .env" {
+				t.Fatalf("the tree's status is %q, want .env untracked", out)
+			}
+			// As a hand-in does, which brings a clone's commit to the primary.
+			tip, err := tk.Tip(context.Background(), f.e, "soldier-1")
+			noErr(t, err)
+			_, _, err = tk.OpenRound(context.Background(), f.e, sha)
+			noErr(t, err)
+			r, err := tk.seat("reviewer-1.r1")
+			noErr(t, err)
+			has(r.Tree.Path)
+			if u := tk.uncommitted(context.Background(), f.e); len(u) != 0 {
+				t.Errorf("uncommitted %+v", u)
+			}
+			git(t, f.primary, "merge", "-q", "--ff-only", tip)
+			if _, err := Stop(context.Background(), f.e, "t1", StopOpts{}); err != nil {
+				t.Errorf("a stop with only .env untracked: %v", err)
+			}
+			if _, err := os.Lstat(w.Tree.Path); err == nil {
+				t.Errorf("the stop left %s", w.Tree.Path)
+			}
+		})
 	}
 }
 

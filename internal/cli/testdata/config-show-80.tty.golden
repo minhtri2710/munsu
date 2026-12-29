@@ -29,6 +29,7 @@
 │ base          dev         [set]                                              │
 │ role soldier  model opus  [set]                                              │
 │ cache env     GOCACHE     [set]                                              │
+│ copy ignored  .env        [set]                                              │
 │ plugins       · none                                                         │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Next steps ─────────────────────────────────────────────────────────────────╮
