@@ -209,9 +209,11 @@
     .kind button { min-height: 44px; }
   }
   .picks { max-height: 40vh; overflow: auto; }
-  .brief > summary { cursor: pointer; }
+  :is(.brief, .panel.start) > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; }
+  :is(.brief, .panel.start) > summary::before { content: ""; flex: none; width: 6px; height: 6px; margin: 0 2px; border: solid var(--text-3); border-width: 1.4px 1.4px 0 0; rotate: 45deg; }
+  :is(.brief, .panel.start)[open] > summary::before { rotate: 135deg; }
   .brief > pre { max-height: 50vh; overflow: auto; }
-  .panel.start > summary { min-height: 32px; display: flex; align-items: center; cursor: pointer; font-weight: 600; color: var(--strong); }
+  .panel.start > summary { min-height: 32px; font-weight: 600; color: var(--strong); }
   > * + * { margin-top: 10px; }
   .stats .stat-warn dd { color: var(--warn); }
   .stats dd a.link { color: inherit; }
