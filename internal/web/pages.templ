@@ -9,6 +9,12 @@ import (
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
+// themeColor is what the browser paints beside the page: --page of ui/base.css, in each scheme.
+templ themeColor() {
+	<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff"/>
+	<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#18181a"/>
+}
+
 // head is every page's head.
 templ head(title string) {
 	<head>
@@ -16,7 +22,7 @@ templ head(title string) {
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
 		<meta name="color-scheme" content="dark light"/>
 		<title>{ title } · munsu</title>
-		<meta name="theme-color" content="#121419"/>
+		@themeColor()
 		<link rel="manifest" href={ assetURL("app.webmanifest") }/>
 		<link rel="apple-touch-icon" href={ assetURL("icon-192.png") }/>
 		<link rel="icon" href={ assetURL("favicon.svg") } type="image/svg+xml"/>
@@ -37,7 +43,7 @@ templ workspacePage(principal string, device bool) {
 			<meta name="color-scheme" content="dark light"/>
 			<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"historyEnabled":false,"historyCacheSize":0,"defaultSettleDelay":0,"attributesToSettle":["class","width","height"]}'/>
 			<meta name="munsu-principal" content={ principal } data-device?={ device }/>
-			<meta name="theme-color" content="#121419"/>
+			@themeColor()
 			<title>munsu</title>
 			<link rel="manifest" href={ assetURL("app.webmanifest") }/>
 			<link rel="apple-touch-icon" href={ assetURL("icon-192.png") }/>

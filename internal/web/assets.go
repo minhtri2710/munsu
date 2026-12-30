@@ -60,7 +60,7 @@ var assets = sync.OnceValue(func() bundle {
 	out.hash = hex.EncodeToString(sum.Sum(nil))[:16]
 	manifest := fmt.Sprintf(`{
   "name": "munsu workbench", "short_name": "munsu", "display": "standalone",
-  "id": "/", "start_url": "/", "scope": "/", "theme_color": "#121214", "background_color": "#121214",
+  "id": "/", "start_url": "/", "scope": "/", "theme_color": "#18181a", "background_color": "#18181a",
   "icons": [
     {"src": %q, "sizes": "192x192", "type": "image/png"},
     {"src": %q, "sizes": "512x512", "type": "image/png"}

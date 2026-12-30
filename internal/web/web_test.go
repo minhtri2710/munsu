@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -168,6 +169,26 @@ func TestWorkbench(t *testing.T) {
 		if c.want == "" && (err != nil || h == nil) || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want) || h != nil) {
 			t.Errorf("%s: New = %v, %v; want %q", c.name, h, err, c.want)
 		}
+	}
+}
+
+// TestThemeColor: the browser's own bars and an installed app's first screen have the page's colour.
+func TestThemeColor(t *testing.T) {
+	css := string(assets().files["ui/base.css"].data)
+	page := regexp.MustCompile(`--page: (#\w+);`).FindAllStringSubmatch(css, -1)
+	if len(page) != 2 {
+		t.Fatalf("ui/base.css sets --page %d times, want once for dark, then for light", len(page))
+	}
+	dark, light := page[0][1], page[1][1]
+	srv, _ := workbench(t)
+	_, body := do(t, client(t), srv.URL, call{"GET", "/", map[string]string{"Sec-Fetch-Mode": "navigate"}, nil})
+	for scheme, want := range map[string]string{"dark": dark, "light": light} {
+		if m := `media="(prefers-color-scheme: ` + scheme + `)" content="` + want + `"`; !strings.Contains(body, m) {
+			t.Errorf("no theme-color with %s", m)
+		}
+	}
+	if m := string(assets().files["app.webmanifest"].data); strings.Count(m, `_color": "`+dark+`"`) != 2 {
+		t.Errorf("the manifest's colours are not %s: %s", dark, m)
 	}
 }
 
