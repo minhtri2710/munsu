@@ -153,7 +153,7 @@ function Panel({ run, sha, asked, visible, open, close, narrow }) {
     ${error && html`<${Outcome} data=${error} />`}
     ${b.blocked && html`<p class="need" role="status"><${Icon} name="alert" /><span>Hand-in <code title=${b.blocked.sha}>${short(b.blocked.sha)}</code> is blocked by required checks: ${b.blocked.checks.join(", ")}. It is not taken, so it has no diff here.</span></p>`}
     ${newer && html`<p class="need" role="status"><${Icon} name="alert" /><span>A newer hand-in, <code>${short(b.latest)}</code>, is in.</span><${Btn} kind="sm" onClick=${() => pick(b.latest)}>Show it<//></p>`}
-    ${b.uncommitted.map((u) => html`<p class="need" key=${u.seat}><${Icon} name="alert" /><span>${u.error ? (u.seat || "A tree") + ": uncommitted work cannot be read: " + u.error : u.seat + " has " + u.count + " uncommitted " + (u.count === 1 ? "file" : "files") + ". They are not part of this hand-in."}</span></p>`)}
+    ${b.uncommitted.map((u) => html`<p class="need" key=${u.seat}><${Icon} name="alert" /><span>${u.error ? (u.seat || "A tree") + ": uncommitted work cannot be read: " + u.error : u.seat + " has " + u.count + " uncommitted " + (u.count === 1 ? "file. It is" : "files. They are") + " not part of this hand-in."}</span></p>`)}
     ${b.decisions.map((d) => html`<section class="card warn-edge" aria-label="Approval" key=${d.run + d.step}>
       <div class="card-head"><b>Approval</b></div>
       <p class="prose">Step <b>${d.step}</b> of <button type="button" class="linkish" onClick=${() => open("/workflows/" + enc(d.run), "beside")}>its workflow run</button> awaits your decision on <code title=${d.sha}>${short(d.sha)}</code>.</p>

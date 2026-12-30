@@ -34,7 +34,12 @@ test("the changes panel shows a hand-in and decides it", async ({ page, rig }, i
   await page.goto(handin);
   await expect(panel.getByRole("button", { name: /notes\.txt/ })).toContainText("+2");
   await expect(panel.getByRole("button", { name: /blob\.bin/ })).toContainText("binary");
-  await expect(panel).toContainText("1 uncommitted file. They are not part of this hand-in.");
+  // What is not handed in is counted in words that fit one file and several.
+  const second = path.join(rig.munsuHome, "trees", id, "soldier-1", "second.txt");
+  fs.writeFileSync(second, "second\n");
+  await expect(panel).toContainText("2 uncommitted files. They are not part of this hand-in.");
+  fs.rmSync(second);
+  await expect(panel).toContainText("1 uncommitted file. It is not part of this hand-in.");
   await expect(panel).not.toContainText("draft.txt");
   // A file at the top has no directory line.
   await expect(panel.getByRole("button", { name: /README/ }).locator("small")).toHaveText("");
