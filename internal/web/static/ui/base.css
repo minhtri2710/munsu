@@ -133,15 +133,9 @@ button.linkish { color: var(--run); text-decoration: underline; text-underline-o
 @media (hover: hover) and (pointer: fine) { button.item:hover { background: var(--hover); } }
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .page-head > p { min-width: 0; }
-.mail { display: grid; gap: 6px; padding: 12px 14px; border-radius: 16px; background: var(--page); border: 1px solid var(--line); font-size: 13.5px; }
-.mail-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; }
-.mail-head b { color: var(--strong); overflow-wrap: anywhere; }
-.mail-head time { color: var(--text-3); }
-.mail .actions { margin-top: 2px; }
 a { color: inherit; text-decoration: none; }
 a.link { color: var(--run); font-weight: 500; }
 @media (hover: hover) and (pointer: fine) { a.link:hover { text-decoration: underline; } }
-.mail.acked, .mail.acked .mail-head b { color: var(--text-3); }
 .table > div { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
 .table time { color: var(--text-3); }
 .setting { display: flex; gap: 16px; align-items: flex-start; }
