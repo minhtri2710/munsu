@@ -50,6 +50,21 @@ test("a named run shows its name, its step readable", async ({ page, rig }, info
     expect((await step.locator(".dot-sep").boundingBox()).width > 2, "a drawn separator").toBe(!phone);
   }
   if (!phone) await expect(where).toHaveAttribute("title", name + " (" + id + ")");
+  // The filter's four words stay inside their bar at each width of the tree, with counts of two digits.
+  if (!phone) {
+    for (const width of [1440, 1100, 1000, 760]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await page.locator("#side > .seg").evaluate((bar) => {
+        const counts = [...bar.querySelectorAll(".n")], were = counts.map((n) => n.textContent);
+        counts.forEach((n, i) => { n.firstChild.data = ["12", "10", "12", "15+"][i]; });
+        const ends = [...bar.children].map((e) => e.getBoundingClientRect()), box = bar.getBoundingClientRect();
+        const room = Math.min(ends[0].left - box.left, box.right - ends.at(-1).right);
+        counts.forEach((n, i) => { n.firstChild.data = were[i]; });
+        return room;
+      }), "the filter's inner margin at " + width).toBeGreaterThanOrEqual(3);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
   if (phone) {
     await page.getByRole("button", { name: "Back", exact: true }).click();
     const card = page.locator(".t-card").filter({ hasText: reason });
