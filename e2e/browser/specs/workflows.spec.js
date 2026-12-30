@@ -76,6 +76,12 @@ test("a workflow run awaits the lead, who approves it", async ({ page, rig, allo
     return [agent.map((r) => (r.top + r.bottom) / 2), rows.slice(1).map((r, i) => r.top - rows[i].bottom)];
   });
   expect(Math.max(...middles) - Math.min(...middles), "an agent's line").toBeLessThan(2);
+  // The step's changes stand on that line wherever it has the room for them.
+  const [fits, beside] = await built.evaluate((step) => {
+    const of = (name) => step.querySelector('[aria-label="' + name + '"]').getBoundingClientRect(), last = of("Terminal of soldier-1"), box = of("Changes of build");
+    return [step.getBoundingClientRect().right - last.right >= 16 + box.width, Math.abs(box.top + box.bottom - last.top - last.bottom) < 4];
+  });
+  expect(beside, "the changes are on the agent's line: " + fits).toBe(fits);
   expect(Math.max(...gaps) - Math.min(...gaps), "gaps between a step's rows: " + gaps).toBeLessThan(13);
   await checkView(page, info, "workflow-run");
 

@@ -338,17 +338,22 @@ templ workflowState(v workflowView) {
 						if len(s.Conflicts) > 0 {
 							<p class="note warn" data-conflicts>Conflicts in <span class="mono">{ strings.Join(s.Conflicts, ", ") }</span></p>
 						}
-						for _, a := range s.Agents {
+						for i, a := range s.Agents {
 							<p class="links" data-agent={ a.Name }>
 								<span>{ a.Name } · { a.Harness } · { a.Label }</span>
 								<a class="link" href={ templ.SafeURL(a.Chat) } aria-label={ "Conversation of " + a.Name }>Conversation</a>
 								if a.Terminal != "" {
 									<a class="link" href={ templ.SafeURL(a.Terminal) } aria-label={ "Terminal of " + a.Name }>Terminal</a>
 								}
+								if i == len(s.Agents)-1 {
+									@changesLink(s)
+								}
 							</p>
 						}
-						if s.Changes != "" {
-							<p class="links"><a class="link" href={ templ.SafeURL(s.Changes) } aria-label={ "Changes of " + s.ID }>Changes</a></p>
+						if len(s.Agents) == 0 && s.Changes != "" {
+							<p class="links">
+								@changesLink(s)
+							</p>
 						}
 						if s.Why != "" {
 							<p class={ "note", templ.KV("warn", s.Warn) }>{ s.Why }</p>
@@ -364,6 +369,14 @@ templ workflowState(v workflowView) {
 			</ol>
 		</section>
 	</section>
+}
+
+// changesLink leads to the changes of a step's task. It ends the line of the step's last agent, or
+// has one of its own.
+templ changesLink(s stepView) {
+	if s.Changes != "" {
+		<a class="link" href={ templ.SafeURL(s.Changes) } aria-label={ "Changes of " + s.ID }>Changes</a>
+	}
 }
 
 templ workflowFormPage(v workflowForm) {
