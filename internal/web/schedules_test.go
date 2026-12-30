@@ -65,7 +65,7 @@ func TestSchedules(t *testing.T) {
 	post("resume", shown("paused"), 200, "Resumed")
 	post("pause", shown("active"), 200, "Paused")
 	before := shown("next fire")
-	post("preview", before, 200, "outcome-asks", "Confirm removal")
+	post("preview", before, 200, "Confirm removal")
 	r.down()
 	post("run", before, 409, "watcher")
 	r.up(t)
@@ -80,6 +80,9 @@ func TestSchedules(t *testing.T) {
 		t.Fatalf("fire: %+v", st)
 	}
 	preview := post("preview", shown("still live"), 200, "Confirm removal")
+	if !strings.Contains(preview, "outcome-asks") {
+		t.Error("the removal is asked in the colour of success")
+	}
 	post("remove", url.Values{"version": {hiddenField(t, preview, "version")}}, 200, "Removed")
 	if !task.IsTask(r.h, st.LastTask) {
 		t.Fatal("removal stopped the task")
