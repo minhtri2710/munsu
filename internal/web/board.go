@@ -342,7 +342,7 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 			said.Skipped = append(said.Skipped, k)
 		}
 	}
-	v.StoppedMail = heldMails(snap.StoppedMail)
+	v.StoppedMail = heldMails(snap.StoppedMail, v.Names)
 	for _, n := range snapshot.Needs(said) {
 		// What a live task waits for is in Runs.
 		if n.Task == "" {
@@ -744,14 +744,14 @@ type heldMail struct {
 	Title string `json:"title"`
 }
 
-func heldMails(held []task.Gone) []heldMail {
+func heldMails(held []task.Gone, names map[string]string) []heldMail {
 	out := make([]heldMail, len(held))
 	for i, g := range held {
 		n := strconv.Itoa(g.Unacked)
 		if g.Unreadable != "" {
 			n += ", maybe more"
 		}
-		out[i] = heldMail{g.Task + " (" + n + ")", pinned("/tasks/"+url.PathEscape(g.Task), g.UUID), "stopped " + whenAt(g.At)}
+		out[i] = heldMail{cmp.Or(names[g.UUID], g.Task) + " (" + n + ")", pinned("/tasks/"+url.PathEscape(g.Task), g.UUID), g.Task + ", stopped " + whenAt(g.At)}
 	}
 	return out
 }

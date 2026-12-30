@@ -326,8 +326,8 @@ func TestOverviewWaiting(t *testing.T) {
 		t.Fatalf("start: %d %s", res.StatusCode, body)
 	}
 	var two strings.Builder
-	noErr(t, stoppedMail(heldMails([]task.Gone{{Task: "a.one", Unacked: 1}, {Task: "b.two", Unacked: 2}})).Render(t.Context(), &two))
-	if got := oneLine(regexp.MustCompile("<[^>]*>").ReplaceAllString(two.String(), "")); !strings.Contains(got, "mail: a.one (1), b.two (2)") {
+	noErr(t, stoppedMail(heldMails([]task.Gone{{Task: "a.one", Unacked: 1}, {Task: "2ad583.1", UUID: "u2", Unacked: 2}}, map[string]string{"u2": "notes · write (2ad583)"})).Render(t.Context(), &two))
+	if got := oneLine(regexp.MustCompile("<[^>]*>").ReplaceAllString(two.String(), "")); !strings.Contains(got, "mail: a.one (1), notes · write (2ad583) (2)") {
 		t.Errorf("two stopped runs read %q", got)
 	}
 	const none = "Nothing waits on you"

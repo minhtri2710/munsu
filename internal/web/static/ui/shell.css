@@ -85,6 +85,8 @@
 .side-notes { flex: 0 1 auto; min-height: 33px; max-height: min(96px, 14vh); overflow-y: auto; list-style: none; padding: 8px 12px; border-radius: 14px; background: var(--warn-wash); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
 .side-notes li + li { margin-top: 6px; }
 .led.ok, .led.warn, .led.bad, .led.run, .led.quiet { flex: none; }
+.side-notes .linkish { display: flex; align-items: center; text-align: left; }
+@media (max-width: 759px), (pointer: coarse) { .side-notes .linkish { margin-block: -8px; } }
 
 /* ---------- top ---------- */
 .crumbs { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; font-size: 13.5px; font-weight: 400; color: var(--text-2); white-space: nowrap; overflow: hidden; }
