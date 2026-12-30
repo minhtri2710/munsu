@@ -98,6 +98,7 @@
   }
   .links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; font-size: 13px; }
   .links:empty { display: none; }
+  .links > .end { justify-content: flex-end; margin-left: auto; }
   .inbox-toggle { margin-left: auto; font-size: 13px; }
   .msgs { list-style: none; }
   .msg-ack { margin-left: auto; }

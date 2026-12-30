@@ -75,16 +75,19 @@ templ formulaRows(rows []formulaRow) {
 			<li class="row">
 				if f.Err != "" {
 					<p class="note warn">{ f.Name + ": " + f.Err }</p>
-				} else if f.Run != "" {
-					<a class="task-id link" href={ templ.SafeURL("/workflows/" + f.Run) }>Open the run of { f.Name }</a>
-				} else {
-					<a class="task-id link" href={ templ.SafeURL("/workflows/new/" + f.Name) }>Run { f.Name }</a>
 				}
+				<p class="links">
+					if f.Err == "" && f.Run != "" {
+						<a class="link" href={ templ.SafeURL("/workflows/" + f.Run) }>Open the run of { f.Name }</a>
+					} else if f.Err == "" {
+						<a class="link" href={ templ.SafeURL("/workflows/new/" + f.Name) }>Run { f.Name }</a>
+					}
+					if f.Edit && f.Run == "" {
+						<a class="link end" href={ templ.SafeURL("/workflows/edit/" + f.Name) } aria-label={ "Edit " + f.Name }>Edit</a>
+					}
+				</p>
 				if f.Goal != "" {
 					<p>{ f.Goal }</p>
-				}
-				if f.Edit && f.Run == "" {
-					<p class="links"><a class="link" href={ templ.SafeURL("/workflows/edit/" + f.Name) }>Edit { f.Name }</a></p>
 				}
 			</li>
 		}

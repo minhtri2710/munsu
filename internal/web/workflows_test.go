@@ -200,7 +200,7 @@ func TestWorkflows(t *testing.T) {
 	noErr(t, os.WriteFile(path, []byte(definition), 0600))
 	noErr(t, os.WriteFile(r.h.Formulas("broken.yaml"), []byte("["), 0600))
 	noErr(t, os.WriteFile(r.h.Formulas("plan-1.yaml"), []byte("name: plan-1\nplan: {id: 838a01ea-7517-4c05-a4f8-c92aba805da1, project: app, goal: 'fix <it>'}\nsteps: [{id: build, brief: b}, {id: ok, kind: approval, of: build}]\n"), 0600))
-	if _, list := do(t, browser, r.srv, call{"GET", "/workflows", nil, nil}); !strings.Contains(list[max(0, strings.Index(list, "data-plans")):], "Run plan-1</a> <p>fix &lt;it&gt;</p>") || strings.Count(list, "Run plan-1") != 1 {
+	if _, list := do(t, browser, r.srv, call{"GET", "/workflows", nil, nil}); !strings.Contains(list[max(0, strings.Index(list, "data-plans")):], "Run plan-1</a> <a class=\"link end\" href=\"/workflows/edit/plan-1\" aria-label=\"Edit plan-1\">Edit</a></p><p>fix &lt;it&gt;</p>") || strings.Count(list, "Run plan-1") != 1 {
 		t.Fatalf("plans are not listed apart: %s", list)
 	}
 	// One that had its run can be neither run again nor saved.
