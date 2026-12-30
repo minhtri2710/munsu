@@ -327,6 +327,8 @@ seen?.addEventListener("resize", fit);
 
 onSignedOut(clearDrafts);
 document.addEventListener("keydown", keys);
+// Safari on a phone shows :active only where something listens for a touch.
+document.addEventListener("touchstart", () => {}, { passive: true });
 start();
 render(html`<${Shell} />`, document.getElementById("app"));
 startStream();

@@ -5,7 +5,7 @@
 .msg small { display: block; font-size: 11px; color: var(--text-3); line-height: 18px; }
 .work { font-size: 13px; line-height: 20px; }
 .turn { align-self: flex-start; font: inherit; font-size: 13px; border: 0; background: none; text-align: left; }
-.turn:hover { background: var(--hover); }
+@media (hover: hover) and (pointer: fine) { .turn:hover { background: var(--hover); } }
 .turn > .i-chev { width: 12px; flex: none; color: var(--text-3); }
 .turn[aria-expanded=true] > .i-chev { transform: rotate(90deg); }
 .entry.did { margin-left: 15px; padding-left: 10px; border-left: 1px solid var(--line-2); }
@@ -13,7 +13,7 @@
 .work > div { margin: 4px 0 0 15px; padding-left: 10px; border-left: 1px solid var(--line-2); }
 .work details summary, .check summary { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 6px; border-radius: 8px; cursor: pointer; list-style: none; color: var(--text-2); }
 summary::-webkit-details-marker { display: none; }
-summary:hover { background: var(--hover); }
+@media (hover: hover) and (pointer: fine) { summary:hover { background: var(--hover); } }
 summary > .i-chev { width: 12px; color: var(--text-3); }
 details[open] > summary > .i-chev { transform: rotate(90deg); }
 summary code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

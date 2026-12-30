@@ -9,13 +9,12 @@
   h2 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--strong); }
   h3 { margin: 6px 0 0; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--text-3); }
   button { min-height: 32px; padding: 0 14px; border: 1px solid var(--line-2); border-radius: 99px; background: var(--raised); box-shadow: inset 0 1px 0 var(--hi), var(--soft); font-size: 13px; font-weight: 500; }
-  button:hover { filter: brightness(1.12); }
+  @media (hover: hover) and (pointer: fine) { button:hover { filter: brightness(1.12); } }
   button.primary { background: var(--solid); border-color: transparent; color: var(--on-solid); }
   button.quiet { color: var(--text-2); }
   button.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); background: color-mix(in srgb, var(--bad) 8%, var(--card)); }
 }
 .page {
-  input { -webkit-tap-highlight-color: transparent; }
   @media (pointer: coarse), (max-width: 759px) {
     input:not([type="checkbox"]), select, summary, .check { min-height: 44px; }
   }
@@ -30,10 +29,10 @@
   .pill .dot { width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
   .pill-live { background: color-mix(in srgb, var(--ok) 13%, transparent); color: var(--ok); }
   .pill-warn { background: color-mix(in srgb, var(--warn) 13%, transparent); color: var(--warn); }
-  .task-id:is(a):hover { text-decoration: underline; }
+  @media (hover: hover) and (pointer: fine) { .task-id:is(a):hover { text-decoration: underline; } }
   .mono { font: 12.5px/18px var(--mono); overflow-wrap: anywhere; }
   .link { color: var(--run); font-weight: 500; }
-  .link:hover { color: var(--run); text-decoration: underline; }
+  @media (hover: hover) and (pointer: fine) { .link:hover { color: var(--run); text-decoration: underline; } }
   .task-state { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
   .panel { background: var(--card); border-radius: 10px; padding: 12px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
   .outcome-slot + .panel { margin-top: 10px; }
@@ -176,7 +175,7 @@
   .dg-tag { position: absolute; top: -9px; right: 6px; padding: 0 4px; border-radius: 5px; background: var(--run); color: var(--stage); font: 600 9.5px/12px var(--sans); }
   .dg-dot { width: 44px; height: 44px; cursor: crosshair; touch-action: none; }
   .dg-dot::before { content: ""; position: absolute; left: 16px; top: 4px; width: 12px; height: 12px; border-radius: 99px; background: var(--run); box-shadow: 0 0 0 2px var(--stage); }
-  .dg-dot:hover::before { box-shadow: 0 0 0 4px color-mix(in srgb, var(--run) 30%, transparent); }
+  @media (hover: hover) and (pointer: fine) { .dg-dot:hover::before { box-shadow: 0 0 0 4px color-mix(in srgb, var(--run) 30%, transparent); } }
   .dg-drag { stroke: var(--run); stroke-width: 2; pointer-events: none; }
   .dg-over { outline: 2px solid var(--run); outline-offset: -2px; }
   .dg-picked { border: 2px solid var(--run); background: color-mix(in srgb, var(--run) 13%, transparent); }

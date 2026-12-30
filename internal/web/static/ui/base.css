@@ -35,6 +35,9 @@ select option { background: var(--stage); }
 .pick { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); }
 .pick select { flex: 1; min-width: 0; max-width: 200px; min-height: 28px; padding: 0 11px; border: 1px solid var(--line); border-radius: 99px; background-color: var(--field); color: var(--text); font-size: 12.5px; }
 button { cursor: pointer; border: 0; background: none; padding: 0; }
+/* A press shows on every control alike, laid over whatever fill it has: a touch has no hover, and in the
+   workspace the browser's own tap flash is off. A row is not pressed by the button in it. */
+:is(button, summary, a, [role=option], .tree .row):active:not(:disabled, [aria-disabled=true], :has(button:active)) { box-shadow: inset 0 0 0 99px var(--sel); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 code, pre, kbd, time { font-family: var(--mono); font-size: 12px; }
 code { overflow-wrap: anywhere; }
@@ -53,18 +56,18 @@ kbd { color: var(--text-3); font-size: 11px; }
 
 /* ---------- buttons: primary, secondary, quiet, danger, icon ---------- */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--line-2); background: var(--raised); box-shadow: inset 0 1px 0 var(--hi), var(--soft); font-size: 13px; font-weight: 500; white-space: nowrap; transition: filter .12s, background-color .12s, transform .06s; }
-.btn:hover { filter: brightness(1.12); }
+@media (hover: hover) and (pointer: fine) { .btn:hover { filter: brightness(1.12); } }
 .btn:active, .ib:active, .send:active, .stop:active { transform: translateY(1px); }
 .btn.primary { background: var(--solid); border-color: transparent; color: var(--on-solid); }
 .btn.ghost { background: transparent; border-color: transparent; box-shadow: none; color: var(--text-2); }
-.btn.ghost:hover { background: var(--hover); color: var(--strong); filter: none; }
+@media (hover: hover) and (pointer: fine) { .btn.ghost:hover { background: var(--hover); color: var(--strong); filter: none; } }
 .btn.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); background: color-mix(in srgb, var(--bad) 8%, var(--card)); }
 .btn.sm { min-height: 26px; padding: 0 10px; font-size: 12px; }
 .ib { display: inline-grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 99px; color: var(--text-2); }
-.ib:hover { background: var(--sel); color: var(--strong); }
+@media (hover: hover) and (pointer: fine) { .ib:hover { background: var(--sel); color: var(--strong); } }
 .ib[aria-expanded=true].panel-btn { background: var(--sel); color: var(--strong); }
-button:disabled, .btn:disabled:hover, .btn[aria-disabled=true], button[aria-disabled=true] { cursor: default; opacity: .42; filter: none; transform: none; }
-.ib:disabled:hover { background: none; }
+button:disabled, .btn:disabled, .btn[aria-disabled=true], button[aria-disabled=true] { cursor: default; opacity: .42; filter: none; transform: none; }
+@media (hover: hover) and (pointer: fine) { .ib:disabled:hover { background: none; } }
 button.linkish { color: var(--run); text-decoration: underline; text-underline-offset: 2px; }
 
 /* a way back to the newest; the view that shows it places it */
@@ -73,7 +76,7 @@ button.linkish { color: var(--run); text-decoration: underline; text-underline-o
 /* segmented control */
 .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 99px; background: var(--field); border: 1px solid var(--line); }
 .seg button { display: flex; flex: 1 0 auto; align-items: center; justify-content: center; gap: 5px; min-height: 26px; padding: 0 10px; border-radius: 99px; font-size: 12px; font-weight: 500; color: var(--text-2); white-space: nowrap; }
-.seg button:hover { color: var(--strong); }
+@media (hover: hover) and (pointer: fine) { .seg button:hover { color: var(--strong); } }
 .seg button[aria-pressed=true] { background: var(--raised); color: var(--strong); box-shadow: inset 0 1px 0 var(--hi), 0 0 0 1px var(--line-2), var(--soft); }
 
 /* chips, counts */
@@ -111,7 +114,7 @@ button.linkish { color: var(--run); text-decoration: underline; text-underline-o
 .item { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: inset 0 1px 0 var(--hi); text-align: left; font-size: 13.5px; }
 .item b { white-space: nowrap; }
 .item > span.grow { flex: 1; min-width: 0; color: var(--text-2); font-size: 12.5px; }
-button.item:hover { border-color: var(--line-2); background: var(--raised); }
+@media (hover: hover) and (pointer: fine) { button.item:hover { border-color: var(--line-2); background: var(--raised); } }
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .page-head > p { min-width: 0; }
 .mail { display: grid; gap: 6px; padding: 12px 14px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); box-shadow: inset 0 1px 0 var(--hi); font-size: 13.5px; }
@@ -122,7 +125,7 @@ button.item:hover { border-color: var(--line-2); background: var(--raised); }
 .mail.acked { background: transparent; box-shadow: none; }
 a { color: inherit; text-decoration: none; }
 a.link { color: var(--run); font-weight: 500; }
-a.link:hover { text-decoration: underline; }
+@media (hover: hover) and (pointer: fine) { a.link:hover { text-decoration: underline; } }
 .mail.acked, .mail.acked .mail-head b { color: var(--text-3); }
 .table > div { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
 .table time { color: var(--text-3); }
@@ -161,13 +164,15 @@ dialog.palette .dlg-head { display: none; }
 .pal li { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 12px; border-radius: 12px; cursor: pointer; font-size: 13.5px; }
 .pal li > span:not(.mark) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pal li small { flex: none; max-width: 45%; margin-left: auto; color: var(--text-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pal li[aria-selected=true], .pal li[role=option]:hover { background: var(--sel); }
+.pal li[aria-selected=true] { background: var(--sel); }
+@media (hover: hover) and (pointer: fine) { .pal li[role=option]:hover { background: var(--sel); } }
 .pal li.group { min-height: 28px; cursor: default; font-size: 12px; font-weight: 600; color: var(--text-3); }
 .kv div { display: grid; grid-template-columns: 100px 1fr; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
 .kv dt { color: var(--text-3); }
 #menu { position: fixed; inset: auto; margin: 0; color: var(--text); display: grid; min-width: 236px; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; padding: 6px; border: 1px solid var(--line-2); border-radius: 18px; background: var(--card); box-shadow: var(--shadow); }
 #menu button { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 32px; padding: 0 12px; border-radius: 12px; text-align: left; font-size: 13px; }
-#menu button:not(:disabled):hover, #menu button:focus-visible { background: var(--sel); }
+#menu button:focus-visible { background: var(--sel); }
+@media (hover: hover) and (pointer: fine) { #menu button:not(:disabled):hover { background: var(--sel); } }
 #menu .side-label { padding: 6px 12px 2px; }
 #menu small { font-size: 11px; color: var(--text-2); }
 #menu hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
@@ -191,7 +196,7 @@ dialog.palette .dlg-head { display: none; }
 .asks .i { margin-top: 2px; }
 .card-actions .options { display: grid; gap: 4px; width: 100%; margin-bottom: 4px; }
 .options .btn { display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; gap: 0; padding: 6px 12px; border-radius: 12px; border-color: var(--line); background: var(--field); box-shadow: none; color: var(--strong); font-size: 13px; text-align: start; }
-.options .btn:hover { border-color: var(--line-2); background: var(--sel); filter: none; }
+@media (hover: hover) and (pointer: fine) { .options .btn:hover { border-color: var(--line-2); background: var(--sel); filter: none; } }
 .options .muted { font-weight: 400; }
 .card pre { margin: 0; padding: 8px 12px; border-radius: 12px; background: var(--canvas); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
 
