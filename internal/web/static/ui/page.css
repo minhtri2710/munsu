@@ -5,7 +5,7 @@
 .page:has(> .split, > .board) { max-width: 1400px; }
 .page-wait { display: grid; gap: 12px; justify-items: start; padding: 18px 20px; }
 .page, .login {
-  code { font-size: 12.5px; background: var(--well); border-radius: 5px; padding: 1px 5px; }
+  code { font-size: 12.5px; background: var(--well); border-radius: 5px; padding: 1px 5px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
   h2 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--strong); }
   h3 { margin: 6px 0 0; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--text-3); }
   button { min-height: 32px; padding: 0 14px; border-radius: 99px; background: var(--sel); font-size: 13px; font-weight: 500; }
