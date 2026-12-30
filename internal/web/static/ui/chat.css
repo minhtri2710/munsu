@@ -10,7 +10,7 @@
 .led.live { animation: breathe 1.6s ease-in-out infinite; }
 @keyframes breathe { 50% { opacity: .35; } }
 .waits { display: grid; gap: 6px; justify-items: end; }
-.msg.you.waiting { opacity: .7; border-style: dashed; }
+.msg.you.waiting { opacity: .7; border: 1px dashed var(--edge); }
 .answer > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; }
 .answer > summary > span { min-width: 0; }
 /* The box stands where it is, whatever comes under it later. */
@@ -22,7 +22,7 @@
 .openers .item > .muted { flex: none; }
 .new-chat .composer.column { max-width: none; padding: 0; }
 .new-chat .item > span.grow { overflow: hidden; text-overflow: ellipsis; }
-pre.copy { padding: 10px 12px; border-radius: 12px; background: var(--well); border: 1px solid var(--line); }
+pre.copy { padding: 10px 12px; border-radius: 12px; background: var(--well); }
 pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chats { display: grid; gap: 1px; flex: none; }
 .chats .nav { min-width: 0; }
@@ -80,7 +80,6 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .tracks .badge { right: auto; bottom: auto; transform: translate(-50%, -50%); }
 .now-line > p { display: flex; align-items: center; gap: 6px; min-height: 30px; }
 .now-line b { color: var(--strong); }
-.now-line > p::after { content: ""; flex: 1; min-width: 12px; border-top: 1px solid var(--line-2); }
 .work-step, .work-agent { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 30px; }
 .work-step > .nav, .work-agent > .nav { flex: 1; }
 /* A name goes on as many lines as it needs, and its first is the line of its mark and its state. */
@@ -124,11 +123,10 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The chooser has the name, and the chat the project. What says nothing gives its room to the diagram. */
 .canvas-view .page :is([data-title], [data-facts], [data-goal], .form:has(> [data-title]), .panel:has(> [data-none]), [data-about]:not(:has(.note:not([hidden]), input:not([type=hidden])))) { display: none; }
 .canvas-btn { gap: 5px; }
-.canvas-btn[aria-expanded=true] { background: var(--sel); color: var(--strong); }
+.canvas-btn[aria-expanded=true] { background: var(--line-2); color: var(--strong); }
 @container (max-width: 560px) {
   .canvas-btn span { display: none; }
   .canvas-btn:not([aria-expanded=true]) { background: transparent; }
-  .canvas-btn { border-color: transparent; }
   .chat-head { gap: 2px; padding-inline: 4px; }
   .head-side { gap: 5px; }
 }

@@ -61,13 +61,14 @@ kbd { color: var(--text-3); font-size: 11px; }
 .ok { color: var(--ok); --wash: var(--ok-wash); } .warn { color: var(--warn); --wash: var(--warn-wash); } .bad { color: var(--bad); --wash: var(--bad-wash); } .run { color: var(--run); --wash: var(--run-wash); } .quiet { color: var(--text-3); --wash: var(--well); }
 
 /* ---------- buttons: primary, secondary, quiet, danger, icon ---------- */
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--edge); background: var(--raised); font-size: 13px; font-weight: 500; white-space: nowrap; transition: filter .12s, background-color .12s, transform .06s; }
-@media (hover: hover) and (pointer: fine) { .btn:hover { filter: brightness(1.12); } }
+/* A fill marks what has a label. A line is for an empty field, for what waits on you and for what floats. */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 0 14px; border-radius: 99px; border: 1px solid transparent; background: var(--sel); font-size: 13px; font-weight: 500; white-space: nowrap; transition: filter .12s, background-color .12s, transform .06s; }
+@media (hover: hover) and (pointer: fine) { .btn:hover { background-image: linear-gradient(var(--hover), var(--hover)); } .btn.primary:hover { filter: brightness(1.12); } }
 .btn:active, .ib:active, .send:active, .stop:active { transform: translateY(1px); }
-.btn.primary { background: var(--solid); border-color: transparent; color: var(--on-solid); }
-.btn.ghost { background: transparent; border-color: transparent; color: var(--text-2); }
-@media (hover: hover) and (pointer: fine) { .btn.ghost:hover { background: var(--hover); color: var(--strong); filter: none; } }
-.btn.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); background: var(--bad-wash); }
+.btn.primary { background: var(--solid); color: var(--on-solid); }
+.btn.ghost { background: transparent; color: var(--text-2); }
+@media (hover: hover) and (pointer: fine) { .btn.ghost:hover { background: var(--hover); color: var(--strong); } }
+.btn.danger { color: var(--bad); background: var(--bad-wash); }
 .btn.sm { min-height: 26px; padding: 0 10px; font-size: 12px; }
 .ib { display: inline-grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 99px; color: var(--text-2); }
 @media (hover: hover) and (pointer: fine) { .ib:hover { background: var(--sel); color: var(--strong); } }
@@ -77,13 +78,13 @@ button:disabled, .btn:disabled, .btn[aria-disabled=true], button[aria-disabled=t
 button.linkish { color: var(--run); text-decoration: underline; text-underline-offset: 2px; }
 
 /* a way back to the newest; the view that shows it places it */
-.jump-latest { box-shadow: var(--shadow); }
+.jump-latest { border-color: var(--line-2); background: var(--raised); box-shadow: var(--shadow); }
 
 /* segmented control */
-.seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 99px; background: var(--well); border: 1px solid var(--line); }
+.seg { display: inline-flex; gap: 2px; padding: 4px; border-radius: 99px; background: var(--well); }
 .seg button { display: flex; flex: 1 0 auto; align-items: center; justify-content: center; gap: 5px; min-height: 26px; padding: 0 10px; border-radius: 99px; font-size: 12px; font-weight: 500; color: var(--text-2); white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) { .seg button:hover { color: var(--strong); } }
-.seg button[aria-pressed=true] { background: var(--raised); color: var(--strong); box-shadow: 0 0 0 1px var(--line-2); }
+.seg button[aria-pressed=true] { background: var(--sel); color: var(--strong); }
 
 /* chips, counts */
 .chip { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; border-radius: 99px; font-size: 11px; line-height: 19px; font-weight: 500; background: var(--wash, var(--well)); white-space: nowrap; }
@@ -93,7 +94,7 @@ button.linkish { color: var(--run); text-decoration: underline; text-underline-o
 .count.plain { color: var(--text-2); background: var(--well); }
 
 /* agent marks and state badges */
-.mark { position: relative; display: inline-grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 7px; background: color-mix(in srgb, var(--tint) 22%, var(--page)); border: 1px solid color-mix(in srgb, var(--tint) 45%, transparent); color: var(--text); }
+.mark { position: relative; display: inline-grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 7px; background: color-mix(in srgb, var(--tint) 22%, var(--page)); color: var(--text); }
 .mark > .i { width: 12px; height: 12px; stroke-width: 1.7; }
 .mark.claude { --tint: #8b7cf6; } .mark.pi { --tint: #2bb8a8; } .mark.codex { --tint: #4f8df7; } .mark.task { --tint: #8a93a8; } .mark.other { --tint: #c07ab8; }
 /* state: a filled disc for waiting, done, failed and stopped; an open ring for running, idle, unknown and queued */
@@ -113,14 +114,14 @@ button.linkish { color: var(--run); text-decoration: underline; text-underline-o
 .column h2 { margin-top: 8px; font-size: 12px; font-weight: 600; color: var(--text-3); }
 .column h2.big { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 19px; line-height: 26px; color: var(--strong); }
 .column h2.big + p { margin-top: -10px; }
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
-.stats div { padding: 12px 14px; border-radius: 16px; background: var(--page); border: 1px solid var(--line); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 16px 24px; }
 .stats dt { font-size: 11.5px; color: var(--text-3); }
 .stats dd { font-size: 20px; line-height: 26px; font-weight: 600; color: var(--strong); }
-.item { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--page); text-align: left; font-size: 13.5px; }
+/* A row's fill, when it has one, stands out past the text it lines up with. */
+.item { display: flex; align-items: center; gap: 12px; width: calc(100% + 20px); margin-inline: -10px; min-height: 48px; padding: 6px 10px; border-radius: 12px; text-align: left; font-size: 13.5px; }
 .item b { white-space: nowrap; }
 .item > span.grow { flex: 1; min-width: 0; color: var(--text-2); font-size: 12.5px; }
-@media (hover: hover) and (pointer: fine) { button.item:hover { border-color: var(--line-2); background: var(--hover); } }
+@media (hover: hover) and (pointer: fine) { button.item:hover { background: var(--hover); } }
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .page-head > p { min-width: 0; }
 .mail { display: grid; gap: 6px; padding: 12px 14px; border-radius: 16px; background: var(--page); border: 1px solid var(--line); font-size: 13.5px; }
@@ -162,7 +163,7 @@ dialog.palette .dlg-head { display: none; }
 .pal-field { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 12px 0 16px; border: 1px solid var(--edge); border-radius: 16px; background: var(--page); }
 .pal-field:focus-within { border-color: var(--accent); }
 .pal-field .i { color: var(--text-3); }
-.pal-field kbd { padding: 0 7px; border: 1px solid var(--line-2); border-radius: 7px; line-height: 18px; }
+.pal-field kbd { padding: 0 7px; background: var(--well); border-radius: 7px; line-height: 18px; }
 .pal input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; font-size: 14px; }
 .pal input:focus-visible { outline: 0; }
 .pal ul { list-style: none; max-height: min(440px, 60vh); overflow-y: auto; margin-top: 6px; }
@@ -186,10 +187,8 @@ dialog.palette .dlg-head { display: none; }
 
 
 /* ---------- cards, refusals ---------- */
-.card { display: grid; gap: 8px; padding: 14px 16px; border-radius: 18px; background: var(--page); border: 1px solid var(--line); font-size: 13.5px; line-height: 20px; }
-.card.warn-edge { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
-.card.bad-edge { border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
-.card.ok-edge { border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
+.card { display: grid; gap: 8px; padding: 14px 16px; border-radius: 18px; background: var(--well); border: 1px solid transparent; font-size: 13.5px; line-height: 20px; }
+.card.warn-edge { background: var(--page); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 .card { color: var(--text); }
 .card-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
 .card-head b { color: var(--strong); font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
@@ -199,17 +198,16 @@ dialog.palette .dlg-head { display: none; }
 .card-head.asks { flex-wrap: nowrap; align-items: flex-start; }
 .asks b { white-space: pre-line; }
 .asks .i { margin-top: 2px; }
-.card-actions .options { display: grid; gap: 4px; width: 100%; margin-bottom: 4px; }
+.card-actions .options { display: grid; gap: 6px; width: 100%; margin-bottom: 4px; }
 .options .btn { display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; gap: 0; padding: 6px 12px; border-radius: 12px; color: var(--strong); font-size: 13px; text-align: start; }
-@media (hover: hover) and (pointer: fine) { .options .btn:hover { background: var(--sel); filter: none; } }
 .options .muted { font-weight: 400; }
-.card pre { margin: 0; padding: 8px 12px; border-radius: 12px; background: var(--well); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
+.card pre { margin: 0; padding: 8px 12px; border-radius: 12px; background: var(--well); white-space: pre-wrap; overflow-wrap: anywhere; }
 
-.refusal { padding: 10px 14px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--bad) 45%, transparent); background: var(--bad-wash); font-size: 12.5px; line-height: 18px; overflow-wrap: anywhere; }
+.refusal { padding: 10px 14px; border-radius: 14px; background: var(--bad-wash); font-size: 12.5px; line-height: 18px; overflow-wrap: anywhere; }
 .refusal p + p { margin-top: 4px; }
 .empty { display: grid; gap: 6px; justify-items: center; padding: 28px 12px; text-align: center; color: var(--text-3); font-size: 13px; }
 .empty-title { color: var(--strong); font-weight: 600; font-size: 14px; }
-.result { padding: 10px 14px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent); background: var(--ok-wash); font-size: 12.5px; line-height: 18px; overflow-wrap: anywhere; }
+.result { padding: 10px 14px; border-radius: 14px; background: var(--ok-wash); font-size: 12.5px; line-height: 18px; overflow-wrap: anywhere; }
 .result p + p { margin-top: 4px; }
 .banner { margin: 0 8px 8px; padding: 8px 14px; border-radius: 14px; background: var(--well); font-size: 12.5px; color: var(--text-2); }
 .view { display: flex; flex: 1; flex-direction: column; min-height: 0; container-type: inline-size; }

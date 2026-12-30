@@ -10,7 +10,7 @@
 .add { color: var(--ok); font-family: var(--mono); font-size: 12px; }
 .del { color: var(--bad); font-family: var(--mono); font-size: 12px; }
 
-.p-card { display: grid; gap: 4px; padding: 12px 14px; border-radius: 16px; background: var(--page); border: 1px solid var(--line); }
+.p-card { display: grid; gap: 4px; padding: 12px 14px; border-radius: 16px; background: var(--page); }
 .p-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .p-tabs, #panel > .seg { display: flex; }
 .p-tabs button { min-height: 28px; }
@@ -39,6 +39,6 @@
 .p-head > b { min-width: 0; overflow-wrap: anywhere; }
 .need > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .check .cmd { display: block; }
-.check pre { max-height: 240px; margin: 4px 0; padding: 8px 12px; overflow: auto; border-radius: 12px; background: var(--well); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
+.check pre { max-height: 240px; margin: 4px 0; padding: 8px 12px; overflow: auto; border-radius: 12px; background: var(--well); white-space: pre-wrap; overflow-wrap: anywhere; }
 .p-card p, .summary { overflow-wrap: anywhere; }
 .summary { white-space: pre-wrap; }

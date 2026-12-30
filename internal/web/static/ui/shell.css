@@ -38,7 +38,7 @@
 .tree { flex: 1; min-height: 60px; overflow-y: auto; margin: 0 -4px; padding: 2px 4px; }
 .tree .row { position: relative; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 6px; border-radius: 10px; cursor: pointer; font-size: 13.5px; line-height: 19px; user-select: none; }
 @media (hover: hover) and (pointer: fine) { .tree .row:hover { background: var(--hover); } }
-.tree .row.sel { background: var(--sel); box-shadow: inset 0 0 0 1px var(--line); }
+.tree .row.sel { background: var(--sel); }
 .tree .row.l1 { margin-top: 10px; font-weight: 600; color: var(--strong); }
 .tree .row.l1:first-child { margin-top: 0; }
 .tree .row.l2 { padding-left: 14px; }
@@ -68,7 +68,7 @@
   .tree .row:hover .acts { display: flex; }
   .tree .row:hover .acts ~ * { display: none; }
 }
-.tree-empty { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0 2px 26px; padding: 4px 4px 4px 12px; border: 1px dashed var(--line-2); border-radius: 12px; font-size: 12px; color: var(--text-3); }
+.tree-empty { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0 2px 26px; padding: 4px 4px 4px 12px; font-size: 12px; color: var(--text-3); }
 .side-foot { display: flex; align-items: center; flex: none; margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line); }
 .side-foot .nav { width: auto; color: var(--text-2); }
 /* Many that wait scroll, so the tree keeps its room. */
@@ -103,11 +103,11 @@
 .sep:focus-visible::after { background: var(--accent); }
 @media (hover: hover) and (pointer: fine) { .sep:hover::after { background: var(--accent); } }
 .panes { position: relative; flex: 1; min-width: 0; }
-.pane { position: absolute; container-type: inline-size; background: var(--page); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; }
+.pane { position: absolute; container-type: inline-size; background: var(--page); border: 1px solid transparent; border-radius: 18px; overflow: hidden; }
 @container (max-width: 330px) { .tabs .split-btn { display: none; } }
 .pane.focused { border-color: var(--line-2); box-shadow: 0 0 0 1px var(--line-2); }
 .pane.drop { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--page)); }
-.tabs { display: flex; align-items: center; gap: 4px; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+.tabs { display: flex; align-items: center; gap: 4px; padding: 5px 8px 6px; }
 .tablist { display: flex; flex: 1; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .tab { display: flex; align-items: center; min-width: 140px; max-width: 230px; flex: 0 1 auto; border-radius: 99px; color: var(--text-2); border: 1px solid transparent; padding-right: 2px; cursor: grab; }
 .tab:has(.nm) { max-width: 320px; }
@@ -132,18 +132,18 @@
 .tab-body > .empty { margin: auto; }
 
 /* attention banner */
-.attention { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin: 0 8px 4px; padding: 6px 8px 6px 14px; border-radius: 16px; background: var(--page); border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); font-size: 12.5px; }
+.attention { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin: 0 8px 4px; padding: 6px 8px 6px 14px; border-radius: 16px; background: var(--warn-wash); font-size: 12.5px; }
 .attention > p { flex: 1; min-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attention .dot { display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 99px; background: var(--warn); }
 
 
 /* ---------- the changes sheet ---------- */
-#sheet { margin: 0 0 0 auto; height: 100dvh; max-height: 100dvh; width: min(400px, 100vw); border-radius: 24px 0 0 24px; padding: 0; background: var(--page); }
+#sheet { margin: 0 0 0 auto; height: 100dvh; max-height: 100dvh; width: min(400px, 100vw); border-radius: 24px 0 0 24px; padding: 0; background: var(--frame); }
 .sheet-body { display: flex; flex-direction: column; gap: 8px; min-height: 100%; padding: 8px 12px 16px; }
 .sheet-body > * { flex: none; }
 .sheet-head { display: flex; align-items: center; justify-content: flex-end; position: relative; }
 .sheet-head .grab { position: absolute; left: calc(50% - 20px); top: 2px; }
-.setting-card { gap: 0; }
+.setting-card { gap: 0; padding: 0; background: none; }
 .keys-list div { grid-template-columns: 130px 1fr; }
 .brand-mark { border-radius: 6px; }
 .bm-bg { fill: var(--solid); }
@@ -178,7 +178,7 @@
   #panes { padding: 0; }
   .tab-body { border-radius: 0; }
   .hub-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .pill-bar { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 99px; background: var(--page); border: 1px solid var(--line-2); min-width: 0; }
+  .pill-bar { display: flex; align-items: center; gap: 2px; min-width: 0; }
   .pill-bar.title { flex: 1; }
   .brand { margin: 0; padding: 0 14px 0 12px; min-height: 44px; font-size: 15px; }
   .filter { height: 44px; font-size: 16px; }
@@ -186,14 +186,13 @@
   .chips.strip > button { flex: none; }
   #side > .seg { display: flex; }
   #side > .seg button { min-height: 44px; font-size: 13.5px; }
-  .cards { display: grid; gap: 10px; padding-bottom: 12px; }
-  .t-card { border-radius: 24px; border: 1px solid var(--line); overflow: hidden; }
-  .t-card.needs { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+  .cards { display: grid; grid-template-columns: minmax(0, 1fr); margin-inline: -12px; padding-bottom: 12px; }
+  .t-card + .t-card { border-top: 1px solid var(--line); }
   .t-main { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 76px; padding: 12px 16px; text-align: left; }
   .t-text { display: grid; gap: 3px; min-width: 0; flex: 1; }
   .t-text b { color: var(--strong); font-size: 15px; }
   .t-text .chips.strip { margin: 0; padding: 0; }
-  .t-agents { display: grid; gap: 6px; padding: 8px; border-top: 1px solid var(--line); }
+  .t-agents { display: grid; gap: 6px; padding: 0 4px 8px; }
   .t-agent { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 12px; border-radius: 16px; text-align: left; }
   .t-agent .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .t-agent.child { margin-left: 22px; width: auto; }
@@ -204,7 +203,7 @@
   .title-text { min-width: 0; text-align: left; }
   .title-text span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .title-text small { display: block; font-size: 11.5px; font-weight: 400; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #bar { grid-area: bar; display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; margin: 4px 8px calc(8px + env(safe-area-inset-bottom)); padding: 4px; border: 1px solid var(--line-2); border-radius: 99px; background: var(--page); }
+  #bar { grid-area: bar; display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; padding: 6px 10px calc(6px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
   #bar button { position: relative; display: grid; justify-items: center; align-content: center; gap: 1px; min-height: 48px; border-radius: 99px; font-size: 11px; font-weight: 500; color: var(--text-2); }
   #bar button[aria-current=page] { background: var(--sel); color: var(--strong); }
   #bar .count { position: absolute; top: 2px; left: calc(50% + 6px); background: var(--warn); color: var(--page); }

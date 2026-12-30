@@ -8,11 +8,11 @@
   code { font-size: 12.5px; background: var(--well); border-radius: 5px; padding: 1px 5px; }
   h2 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--strong); }
   h3 { margin: 6px 0 0; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--text-3); }
-  button { min-height: 32px; padding: 0 14px; border: 1px solid var(--edge); border-radius: 99px; background: var(--raised); font-size: 13px; font-weight: 500; }
-  @media (hover: hover) and (pointer: fine) { button:hover { filter: brightness(1.12); } }
-  button.primary { background: var(--solid); border-color: transparent; color: var(--on-solid); }
-  button.quiet { color: var(--text-2); }
-  button.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); background: var(--bad-wash); }
+  button { min-height: 32px; padding: 0 14px; border-radius: 99px; background: var(--sel); font-size: 13px; font-weight: 500; }
+  @media (hover: hover) and (pointer: fine) { button:hover { background-image: linear-gradient(var(--hover), var(--hover)); } button.primary:hover { filter: brightness(1.12); } }
+  button.primary { background: var(--solid); color: var(--on-solid); }
+  button.quiet { color: var(--text); }
+  button.danger { color: var(--bad); background: var(--bad-wash); }
 }
 .page {
   @media (pointer: coarse), (max-width: 759px) {
@@ -34,7 +34,7 @@
   .link { color: var(--run); font-weight: 500; }
   @media (hover: hover) and (pointer: fine) { .link:hover { color: var(--run); text-decoration: underline; } }
   .task-state { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-  .panel { background: var(--page); border-radius: 10px; padding: 12px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+  .panel { padding: 14px 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
   .outcome-slot + .panel { margin-top: 10px; }
   .rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
   .row { padding: 8px 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -64,10 +64,10 @@
     .dismiss .form-actions { grid-column: 1 / -1; }
   }
   .outcome-slot:not(:empty) { margin-top: 10px; }
-  .outcome { border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; background: var(--ok-wash); border-left: 3px solid var(--ok); min-width: 0; overflow-wrap: anywhere; }
+  .outcome { border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; background: var(--ok-wash); min-width: 0; overflow-wrap: anywhere; }
   .outcome { scroll-margin: 60px 0 12px; }
-  .outcome-refused { border-left-color: var(--warn); background: var(--warn-wash); }
-  .outcome-error { border-left-color: var(--bad); background: var(--bad-wash); }
+  .outcome-refused { background: var(--warn-wash); }
+  .outcome-error { background: var(--bad-wash); }
   .outcome-title { font-weight: 600; color: var(--strong); }
   .outcome-why, .outcome-step { display: flex; flex-direction: column; gap: 2px; }
   .label { font-size: 11px; line-height: 16px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; color: var(--text-3); }
@@ -108,7 +108,7 @@
   .split .outcome-slot:empty { display: none; }
   .split .outcome-slot:not(:empty), .split .outcome-slot + .panel { margin-top: 0; }
   @container (min-width: 900px) {
-    .split { display: grid; grid-template-columns: minmax(0, 3fr) minmax(360px, 2fr); align-items: start; }
+    .split { display: grid; grid-template-columns: minmax(0, 3fr) minmax(360px, 2fr); align-items: start; column-gap: 32px; }
     .split-side { position: sticky; top: 10px; }
     .split-side .journal-rows { max-height: 40vh; }
   }
@@ -133,7 +133,6 @@
   [id$=task-state], [id$=seats], [id$=rounds], [id$=inbox], [id$=send], [id$=journal] { scroll-margin-top: 64px; }
   .board { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
   .board > .notice { margin: 0; }
-  .attention { border-left: 3px solid var(--warn); }
   .attention h2 { margin: 0; }
   .attention-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; font-size: 12.5px; }
   .attention-list li { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; padding: 6px 0; overflow-wrap: anywhere; min-width: 0; }
@@ -192,8 +191,8 @@
   [id$=editor-fields] { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
   [id$=editor-fields] > .outcome-slot:not(:has(*)) { display: none; }
   [id$=editor-fields] > .outcome-slot:not(:empty) { margin-top: 0; }
-  .needs { border: 1px solid var(--line); border-radius: 8px; margin: 0; padding: 8px 10px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-  .needs legend { padding: 0 4px; font-size: 12.5px; color: var(--text-2); overflow-wrap: anywhere; max-width: 100%; }
+  .needs { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .needs legend { padding: 0; font-size: 12.5px; color: var(--text-2); overflow-wrap: anywhere; max-width: 100%; }
   .needs .check { flex-direction: row; align-items: center; overflow-wrap: anywhere; }
   .yaml { max-height: 50vh; }
   .kind { display: flex; align-items: flex-end; gap: 8px; min-width: 0; }
@@ -203,7 +202,6 @@
     .kind button { min-height: 44px; }
   }
   .picks { max-height: 40vh; overflow: auto; }
-  .panel { padding: 14px 16px; border-radius: 18px; border: 1px solid var(--line); }
   .brief > summary { cursor: pointer; }
   .brief > pre { max-height: 50vh; overflow: auto; }
   .panel.start > summary { min-height: 32px; display: flex; align-items: center; cursor: pointer; font-weight: 600; color: var(--strong); }
@@ -216,7 +214,7 @@
 
 /* ---------- sign-in and pairing ---------- */
 .login-body { display: grid; place-items: center; padding: 16px; }
-.login { width: 100%; max-width: 400px; padding: 26px; border-radius: 24px; border: 1px solid var(--line); display: flex; flex-direction: column; gap: 14px; }
+.login { width: 100%; max-width: 400px; padding: 26px; display: flex; flex-direction: column; gap: 14px; }
 .login h1 { font-size: 18px; line-height: 24px; color: var(--strong); }
 .login .brand { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 650; color: var(--strong); }
 .login .brand-mark { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; background: var(--solid); color: var(--on-solid); font: 600 14px/1 var(--mono); }
