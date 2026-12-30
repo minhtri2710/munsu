@@ -48,6 +48,7 @@
   .actions + :is(.actions, .rewind), .fork { margin-top: 10px; }
   .check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); cursor: pointer; }
   .check input { width: 18px; height: 18px; margin: 0; }
+  .actions .check + .check { margin-left: 8px; }
   .pill-bad { background: var(--bad-wash); color: var(--bad); }
   .pill-stopped, .pill-quiet { color: var(--text-3); }
   .form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
@@ -106,7 +107,7 @@
   .pill-notice { background: var(--run-wash); color: var(--run); }
   [id$=send-outcome]:not(:empty) { margin-top: 4px; }
   .form-actions { gap: 8px; flex-wrap: wrap; }
-  .form label.check { flex-direction: row; align-items: center; }
+  .form label.check { flex-direction: row; align-items: center; gap: 6px; }
   .form .check input { width: 18px; height: 18px; min-height: 0; padding: 0; flex: none; }
   .split, .split-main, .split-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
   .split .outcome-slot:empty { display: none; }
