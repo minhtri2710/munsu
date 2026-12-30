@@ -929,12 +929,10 @@ templ stoppedMail(held []heldMail) {
 		<p class="notice" data-stopped-mail>
 			Stopped tasks hold unacked mail:
 			for i, m := range held {
-				<span>
-					<a class="link" href={ templ.SafeURL(m.Href) } title={ m.Title }>{ m.Text }</a>
-					if i < len(held)-1 {
-						{ "," }
-					}
-				</span>
+				if i > 0 {
+					{ " " }
+				}
+				<span><a class="link" href={ templ.SafeURL(m.Href) } title={ m.Title }>{ m.Text }</a>{ ","[:min(1, len(held)-1-i)] }</span>
 			}
 		</p>
 	}
