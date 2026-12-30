@@ -225,7 +225,7 @@ dialog.palette .dlg-head { display: none; }
 .card textarea { width: 100%; min-height: 56px; resize: vertical; padding: 10px 14px; border-radius: 14px; border: 1px solid var(--edge); background: var(--page); font-size: 14px; }
 .card p { overflow-wrap: anywhere; }
 
-/* A phone, or any touch screen, gets 44 px targets; a phone's fields are 16 px so it does not zoom. */
+/* A phone, or any touch screen, gets 44 px targets, and 16 px fields so it does not zoom. */
 @media (max-width: 759px), (pointer: coarse) {
   button, input, select, summary, .btn, .btn.sm, .nav, #menu button, .pal li[role=option], .seg button { min-height: 44px; }
   .ib { width: 44px; height: 44px; }
@@ -237,11 +237,11 @@ dialog.palette .dlg-head { display: none; }
   .form label.check-row { min-height: 44px; }
   .form input, .form select { min-height: 44px; }
   .pick select { min-height: 44px; font-size: 16px; }
+  .form input, .form select, .form textarea, .pal input, .card textarea { font-size: 16px; }
 }
 @media (max-width: 759px) {
   .column { padding: 0 12px; }
   .view-head { padding: 4px 10px; }
-  .form input, .form select, .form textarea, .pal input, .card textarea { font-size: 16px; }
   .pal-field kbd { display: none; }
   #toast { bottom: 84px; }
   dialog.palette { margin-top: 12px; }

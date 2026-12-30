@@ -225,5 +225,5 @@
 .login-form input { min-height: 44px; padding: 8px 14px; border-radius: 14px; border: 1px solid var(--edge); background: var(--page); font: 16px/22px var(--mono); }
 .login-form button { min-height: 44px; margin-top: 6px; }
 .login .error { padding: 8px 12px; border-radius: 12px; background: var(--bad-wash); color: var(--bad); }
-@media (max-width: 759px), (pointer: coarse) { .page button, .page summary, .page .panel.start > summary, .page .brand { min-height: 44px; } .page { padding: 12px; } }
+@media (max-width: 759px), (pointer: coarse) { .page :is(.form, .board-filters) :is(input, select, textarea) { font-size: 16px; } .page button, .page summary, .page .panel.start > summary, .page .brand { min-height: 44px; } .page { padding: 12px; } }
 @media (max-width: 759px), (pointer: coarse) { .page a.task-id { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; } }
