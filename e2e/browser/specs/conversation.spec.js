@@ -114,6 +114,10 @@ test("the head of a group of steps counts what failed, in red only where the wor
     const box = e.querySelector(".composer .box").getBoundingClientRect(), log = e.querySelector(".log > .column"), r = log.getBoundingClientRect(), pad = parseFloat(getComputedStyle(log).paddingLeft);
     return [Math.round(box.left - r.left - pad), Math.round(r.right - pad - box.right)];
   })).toEqual([0, 0]);
+  expect(await tab.locator(".how").evaluate((e) => {
+    const left = (n) => { const r = document.createRange(); r.selectNodeContents(n); return r.getClientRects()[0].left; };
+    return Math.round(left(e.firstChild) - left(e.querySelector("button").firstChild));
+  })).toBe(0);
   await checkView(page, info, "conversation-failed-steps");
   entry("assistant", [{ type: "text", text: "API Error: 500" }], { isApiErrorMessage: true, error: "server_error" });
   await expect(chip).toHaveClass(/\bbad\b/);
