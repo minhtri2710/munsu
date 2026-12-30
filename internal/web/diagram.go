@@ -97,7 +97,7 @@ func placeGraph(g formula.Graph, wide int, high, above func(int) int, ports []in
 			fmt.Fprintf(&p, "V %d H %d ", sy+8+4*(g.Boxes[e.From].Slot%3), to.X-gapX/2-4+4*k)
 		}
 		fmt.Fprintf(&p, "V %d H %d V %d", lane, tx, ty)
-		v.Edges = append(v.Edges, diagramEdge{Path: p.String(), LabelX: tx + 4, LabelY: ty - 6})
+		v.Edges = append(v.Edges, diagramEdge{Path: p.String(), LabelX: tx + 7, LabelY: ty - 6})
 	}
 	return v
 }
