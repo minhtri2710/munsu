@@ -920,7 +920,8 @@ test("a step whose agent ended needs you, and a failed one says what it holds up
   await expect(work.getByRole("button", { name: /^Work/ })).toHaveAttribute("aria-expanded", "false");
   await expect(work.getByRole("button", { name: /^Work/ })).toContainText("1 failed");
   await expect(work.locator(".progress")).toHaveText("One that fails1 failed: check0 of 2 done · 1 blocked");
-  // Beside the chat its counts break where the board ends.
+  // Beside the chat its counts break where the board ends, and none from its word.
+  expect(await work.locator(".counts").evaluate((e) => e.textContent.split(" · ").every((c) => !c.includes(" ")))).toBe(true);
   if (info.project.name !== "phone") expect(await work.locator(".counts").evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
   await checkView(page, info, "board-failed-folded");
 });

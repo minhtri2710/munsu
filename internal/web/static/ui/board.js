@@ -95,7 +95,7 @@ function Progress({ run: r, live, named, sole }) {
   const counts = r.plan ? [plural(steps.length, "step")] : [n((s) => s.part === "done" && !state("skipped", "dropped")(s) && !r.failed.includes(s.id)) + " of " + steps.length + " done",
     ...[["running", n(state("running"))], ["blocked", n(state("blocked"))], ["skipped", n(state("skipped"))], ["dropped", n((s) => s.part === "done" && s.state === "dropped")]].filter(([, k]) => k).map(([what, k]) => k + " " + what)];
   const held = r.failed.length > 0 || yours.length > 0 || !!says;
-  return html`<span class=${"progress" + (sole ? " sole" : "") + (held ? " held" : "")}>${named && html`<span class="name">${r.name}</span>`}${stuck(r.failed, "failed", "bad")}${stuck(yours, yours.length === 1 ? "needs you" : "need you", "warn")}${says && html`<span class="stuck">${says}</span>`}<span class="counts">${counts.join(" · ")}</span></span>`;
+  return html`<span class=${"progress" + (sole ? " sole" : "") + (held ? " held" : "")}>${named && html`<span class="name">${r.name}</span>`}${stuck(r.failed, "failed", "bad")}${stuck(yours, yours.length === 1 ? "needs you" : "need you", "warn")}${says && html`<span class="stuck">${says}</span>`}<span class="counts">${counts.map((c) => c.replaceAll(" ", "\u00a0")).join(" · ")}</span></span>`;
 }
 
 function Step({ step: s, task, told }) {
