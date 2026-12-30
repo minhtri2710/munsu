@@ -3,7 +3,7 @@
 // the run page draws the same diagram from the run's steps with their states.
 import fs from "node:fs";
 import path from "node:path";
-import { test, expect, openHome, mark, checkView } from "../fixtures.js";
+import { test, expect, openHome, mark, checkView, room } from "../fixtures.js";
 
 const brief = [
   "Add made.txt.",
@@ -164,6 +164,7 @@ test("a workflow is created, edited and run from the browser", async ({ page, ri
 
   await page.locator("[id$=__preview]").click();
   await expect(page.locator(".yaml")).toContainText("when:");
+  expect(await room(page.locator("[id$=__step-kind]")), "the kind is cut").toBeGreaterThanOrEqual(0);
   await checkView(page, info, "editor-preview");
   expect(fs.existsSync(file), "written before Save").toBe(false);
   await page.locator("[id$=__save]").click();

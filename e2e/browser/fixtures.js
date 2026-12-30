@@ -88,3 +88,10 @@ export async function checkView(page, info, name) {
   fs.mkdirSync(dir, { recursive: true });
   await page.screenshot({ path: path.join(dir, name + ".png"), fullPage: true });
 }
+
+// room is what a select has left beside the option it shows, in CSS px: below zero its words are cut.
+export const room = (select) => select.evaluate((e) => {
+  const s = getComputedStyle(e), c = document.createElement("canvas").getContext("2d");
+  c.font = s.font;
+  return e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) - c.measureText(e.selectedOptions[0].text).width;
+});
