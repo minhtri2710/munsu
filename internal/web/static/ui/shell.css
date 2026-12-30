@@ -1,5 +1,6 @@
 /* The workspace's frame: the tree, the top bar, the panes, the changes panel and the phone's screens. */
-#app { height: 100dvh; -webkit-tap-highlight-color: transparent; }
+/* A phone on its side has its camera and its round corners in the page's ends. */
+#app { height: 100dvh; padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px); -webkit-tap-highlight-color: transparent; }
 .frame { display: grid; height: 100%; grid-template: "side top top" 44px "side panes panel" minmax(0, 1fr) / 296px minmax(0, 1fr) 0; }
 /* What comes and goes before the panes has a parent of its own: else Preact takes the panes out of
    the page and puts them back, which loses every scroll place in them. */
