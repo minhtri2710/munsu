@@ -62,6 +62,9 @@
   @container (min-width: 560px) {
     .form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .form .wide { grid-column: 1 / -1; }
+    /* What has no label over it stands on the line of the field beside it. */
+    .form > label.check:not(.wide) { align-self: end; min-height: 40px; }
+    .form > .actions { align-items: flex-end; }
     .dismiss { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
     .dismiss .form-actions { grid-column: 1 / -1; }
   }
