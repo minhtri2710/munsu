@@ -65,6 +65,18 @@ test("a workflow run awaits the lead, who approves it", async ({ page, rig, allo
   await expect(page).toHaveURL(rig.base + "/workflows/" + run.id);
   const decision = page.locator('[data-decision="go"]');
   await expect(decision).toContainText(build);
+  // An agent's words and links share a line, and a step's rows stand evenly, with a link or without.
+  const built = page.locator('[data-step="build"]');
+  await expect(built.getByRole("link", { name: "Conversation of soldier-1" })).toBeVisible();
+  const [middles, gaps] = await built.evaluate((step) => {
+    const box = (n) => { const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect(); };
+    const agent = [...step.querySelector("[data-agent]").children].map(box);
+    const rows = [];
+    for (const t of [...step.querySelectorAll(".task-id, dd, .links > *")].map(box)) if (t.top > (rows.at(-1)?.bottom ?? -1e9)) rows.push(t);
+    return [agent.map((r) => (r.top + r.bottom) / 2), rows.slice(1).map((r, i) => r.top - rows[i].bottom)];
+  });
+  expect(Math.max(...middles) - Math.min(...middles), "an agent's line").toBeLessThan(2);
+  expect(Math.max(...gaps) - Math.min(...gaps), "gaps between a step's rows: " + gaps).toBeLessThan(13);
   await checkView(page, info, "workflow-run");
 
   // A confirmation whose revision moved since the page showed it is refused in place, and the

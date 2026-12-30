@@ -90,11 +90,13 @@
   .seat-links { margin-left: auto; display: flex; gap: 14px; font-size: 13px; }
   @media (pointer: coarse), (max-width: 759px) {
     a.link { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; }
+    /* Its height reaches past its row, so a row with a link stands as close as one without. */
+    :where(a.link, .brief > summary) { margin-block: -8px; }
     /* Padding, not the minimum width, makes a short link wide enough, so the gaps stay even. */
     .seat-links { gap: 0; margin-right: -7px; }
     .seat-links a.link { padding-inline: 7px; }
   }
-  .links { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; }
+  .links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; font-size: 13px; }
   .links:empty { display: none; }
   .inbox-toggle { margin-left: auto; font-size: 13px; }
   .msgs { list-style: none; }
