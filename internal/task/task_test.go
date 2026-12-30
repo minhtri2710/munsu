@@ -1081,6 +1081,41 @@ func TestSeatsReadStartingWhileSpawned(t *testing.T) {
 	}
 }
 
+// TestComposerStarting: while a start holds the task's flock each of its seats reads starting, one
+// that is up beside one still being spawned too, so the workbench offers no send that the flock
+// would refuse. Once it returns, neither does and a send goes through.
+func TestComposerStarting(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	noErr(t, os.WriteFile(f.e.Home.Layouts("trio.yaml"), []byte(trio), 0o600))
+	uuid := NewUUID()
+	read := func(seat string) (starting, busy bool) {
+		c, err := ComposerOf(f.e, "t1", seat, uuid)
+		noErr(t, err)
+		_, err = SendAt(f.e, "t1", seat, uuid, []byte("hello"), nil, false)
+		return c.Starting, err != nil && strings.Contains(err.Error(), "is busy")
+	}
+	var spawned []string
+	f.host.spawning = func(tag string) {
+		spawned = append(spawned, tag)
+		for _, seat := range []string{"soldier-1", "helper-1"} {
+			if starting, busy := read(seat); !starting || !busy {
+				t.Errorf("%s while %s is spawned: starting %v, a send refused %v, want both", seat, tag, starting, busy)
+			}
+		}
+	}
+	_, err := Start(context.Background(), f.e, StartOpts{ID: "t1", UUID: uuid, Brief: "do it", Project: "p", Layout: "trio"})
+	noErr(t, err)
+	if len(spawned) != 2 {
+		t.Fatalf("spawned %q, want two seats", spawned)
+	}
+	for _, seat := range []string{"soldier-1", "helper-1"} {
+		if starting, busy := read(seat); starting || busy {
+			t.Errorf("%s after the start: starting %v, a send refused %v, want neither", seat, starting, busy)
+		}
+	}
+}
+
 // TestSeatServerFence: the seat env carries <tmp>/herdr.sock, and Rex endpoints and a Rex
 // runtime dir where no server can listen, whatever the spawner's values are, even when the
 // adapter passes them through or sets others.

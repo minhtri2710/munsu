@@ -41,29 +41,38 @@ export function Composer({ run, seat, visible, show }) {
     return () => boxes.delete(gone);
   }, [run.uuid, seat.name]);
 
-  // An answer about another generation of the seat is not used to steer or stop: this box is of
-  // seat.gen, and is mounted again once the tree says the seat restarted.
+  // An answer about another generation of the seat is not used to steer or stop, and a choice to
+  // steer ends with the generation it was made for.
+  useEffect(() => setSteer(false), [seat.gen]);
   const current = state && state.gen === seat.gen ? state : null;
   // Busy is what the seat's hook or its session says; only the session proves a turn to stop.
   const running = seat.state === "running" || state?.turn?.state === "running";
   const steerable = running && !!current?.steer.ok;
 
+  // A spawn holds the task's lock, so a send waits for its end. The tree says so until the first read.
+  const starting = state ? !!state.starting : seat.state === "starting";
+
   // The turn and the notes change on their own, so they are read again while the box shows, and
-  // sooner while a turn may be running.
+  // sooner while a turn may be running or the agent starts.
   useEffect(() => {
     if (!visible || !run.live) return;
     let done = false, timer = 0;
     const read = async () => {
+      let soon = false;
       if (!document.hidden) {
         const res = await api(base + "composer?uuid=" + encodeURIComponent(run.uuid));
         if (done) return;
         setState(res.ok ? res.data : { failed: res.data });
+        soon = res.ok && res.data.starting && !document.hidden;
       }
-      timer = setTimeout(read, running ? 2500 : 10000);
+      clearTimeout(timer);
+      timer = setTimeout(read, soon ? 500 : running ? 2500 : 10000);
     };
+    const shown = () => { if (!document.hidden) read(); };
     read();
-    return () => { done = true; clearTimeout(timer); };
-  }, [visible, run.live, run.uuid, seat.state, seat.hold, running, again]);
+    document.addEventListener("visibilitychange", shown);
+    return () => { done = true; clearTimeout(timer); document.removeEventListener("visibilitychange", shown); };
+  }, [visible, run.live, run.uuid, seat.gen, seat.state, seat.hold, running, again]);
 
   const type = (value, caret) => {
     setSent(false);
@@ -130,7 +139,7 @@ export function Composer({ run, seat, visible, show }) {
   const landing = steerable && steer;
 
   const send = async () => {
-    if (busy || uploading || (!text.trim() && !files.length)) return;
+    if (busy || starting || uploading || (!text.trim() && !files.length)) return;
     close();
     setBusy(true);
     setSaid(null);
@@ -232,18 +241,19 @@ export function Composer({ run, seat, visible, show }) {
           onPaste=${(e) => { if (e.clipboardData.files.length) { e.preventDefault(); attach(e.clipboardData.files); } }}></textarea>
         <div class="composer-row">
           <input ref=${picker} type="file" multiple hidden onChange=${(e) => { attach(e.target.files); e.target.value = ""; }} />
-          <${IconBtn} icon="clip" label="Attach files" class="clip" onClick=${() => picker.current.click()} />
+          <${IconBtn} icon="clip" label="Attach files" class="clip" disabled=${starting} onClick=${() => picker.current.click()} />
           ${steerable ? html`<div class="seg" role="group" aria-label="When it lands">
             <button type="button" aria-pressed=${String(!steer)} onClick=${() => setSteer(false)}>Queue</button>
             <button type="button" aria-pressed=${String(steer)} onClick=${() => setSteer(true)}>Steer</button>
           </div>` : null}
           <span class="spacer"></span>
           <span class="who"><${Mark} kind=${seat.harness} state=${seat.state} /><span>${seat.harness}</span>${seat.model && html`<span class="model">${seat.model}</span>`}${seat.effort ? html`<${Chip} tone="run">${seat.effort}<//>` : null}</span>
-          ${running ? html`<button type="button" class="stop" aria-label="Stop the turn" title=${current?.stop.why || "Stop the turn"} disabled=${busy || spent || !current?.stop.ok} onClick=${stop}><${Icon} name="stop" /></button>` : null}
-          <button type="submit" class="send" aria-label=${label} title=${label} disabled=${busy || uploading || (!text.trim() && !files.length)}><${Icon} name="send" /></button>
+          ${running ? html`<button type="button" class="stop" aria-label="Stop the turn" title=${current?.stop.why || "Stop the turn"} disabled=${busy || starting || spent || !current?.stop.ok} onClick=${stop}><${Icon} name="stop" /></button>` : null}
+          <button type="submit" class="send" aria-label=${label} title=${label} disabled=${busy || starting || uploading || (!text.trim() && !files.length)}><${Icon} name="send" /></button>
         </div>
       </div>
-      ${how ? html`<p class="how">${how}${running && current && !current.stop.ok && show ? html` <button type="button" class="btn sm ghost" onClick=${() => show("terminal")}>Open the terminal</button>` : null}</p>` : null}
+      ${starting ? html`<p class="how" role="status">The agent is starting. You can send in a moment.</p>`
+        : how ? html`<p class="how">${how}${running && current && !current.stop.ok && show ? html` <button type="button" class="btn sm ghost" onClick=${() => show("terminal")}>Open the terminal</button>` : null}</p>` : null}
     </form>
     <p class=${sent && !state?.shows ? "column muted" : "sr"} role="status">${sent ? "Sent." : ""}</p>
     ${said ? html`<div class="column"><${Outcome} data=${said} />${said.kind !== "done" && !said.files && show ? html`<p><button type="button" class="btn sm ghost" onClick=${() => show("terminal")}>Open the terminal</button></p>` : null}</div>` : null}

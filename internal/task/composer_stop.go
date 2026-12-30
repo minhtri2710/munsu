@@ -39,6 +39,9 @@ type Composer struct {
 	Headless        bool
 	Blocked, NoStop *refusal.Refusal
 	Turn            Turn
+	// Starting is true while a spawn holds the seat's marker. A start and a resume hold every
+	// seat's, and the task flock with it, which a send would be refused.
+	Starting bool
 	// StaleBusy is a turn the session shows interrupted while the seat's hook still reads busy,
 	// so the watcher rings no queued message into it.
 	StaleBusy bool
@@ -62,6 +65,9 @@ func ComposerOf(e Env, id, seat, uuid string) (Composer, error) {
 		return c, err
 	}
 	c.Gen, c.Headless = s.Gen, t.Headless(seat)
+	if c.Starting, err = Claimed(e.Home, id, seat); err != nil {
+		return c, err
+	}
 	if s.Retired {
 		step, _ := e.DeadStep(t, seat)
 		c.Blocked = &refusal.Refusal{Why: t.tag(seat) + " is retired, so nothing is queued for it", Step: step}

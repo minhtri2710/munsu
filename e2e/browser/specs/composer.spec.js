@@ -1,6 +1,7 @@
 // The composer of the workspace: a message with a file and an @ name reaches the seat once.
 import fs from "node:fs";
 import path from "node:path";
+import { spawn } from "node:child_process";
 import { test, expect, openHome, checkView, mark } from "../fixtures.js";
 
 test("the composer sends a message with a pasted-in file and an @ name", async ({ page, rig }, info) => {
@@ -255,5 +256,68 @@ test("a busy seat with no readable session takes a steer and no stop", async ({ 
   await expect(page.getByRole("button", { name: "Open the terminal" })).toBeVisible();
   await expect(page.getByText("model unknown")).toHaveCount(0);
   await expect(box).toHaveAttribute("placeholder", /queued after this turn/);
+  rig.munsu("stop", id, "--discard");
+});
+
+// A process of its own holds the seat's marker, as munsu start does, so its end is a real one.
+test("a message waits while the agent starts, and a start that dies does not hold it for ever", async ({ page, rig }, info) => {
+  const id = "wait." + info.project.name;
+  rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
+  await openHome(page, rig);
+  let reads = 0, sends = 0;
+  page.on("request", (r) => { if (r.url().includes("/composer?uuid=")) reads++; if (r.url().endsWith("/send")) sends++; });
+  const marker = path.join(rig.munsuHome, "tasks", id, "spawning", "soldier-1");
+  const start = spawn("/usr/bin/perl", ["-MFcntl=:flock", "-e", 'open F, "+<", shift or die; flock F, LOCK_EX or die; $| = 1; print "held"; sleep 120', marker], { stdio: ["ignore", "pipe", "inherit"] });
+  try {
+    await new Promise((resolve, reject) => { start.stdout.once("data", resolve); start.once("exit", reject); });
+    const box = await openChat(page, rig, id), send = page.getByRole("button", { name: "Send", exact: true });
+    const line = page.getByRole("status").filter({ hasText: "The agent is starting. You can send in a moment." });
+    await expect(line).toBeVisible();
+    await box.fill("hello there");
+    await box.evaluate((e) => e.setSelectionRange(5, 5));
+    await expect(send).toBeDisabled();
+    await box.press("Enter");
+    await box.press("ControlOrMeta+Enter");
+    const text = await box.inputValue(), caret = await box.evaluate((e) => e.selectionStart);
+    expect(sends).toBe(0);
+    await checkView(page, info, "composer-starting");
+    // It reads often only while it is shown.
+    const from = reads;
+    await expect.poll(() => reads - from).toBeGreaterThan(2);
+    await page.evaluate(() => { Object.defineProperty(document, "hidden", { configurable: true, value: true }); document.dispatchEvent(new Event("visibilitychange")); });
+    await page.waitForTimeout(700);
+    const hidden = reads;
+    await page.waitForTimeout(1500);
+    expect(reads).toBe(hidden);
+    await page.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event("visibilitychange")); });
+    await expect.poll(() => reads).toBeGreaterThan(hidden);
+
+    start.kill("SIGKILL");
+    await expect(line).toHaveCount(0);
+    await expect(send).toBeEnabled();
+    await expect(box).toBeFocused();
+    expect([await box.inputValue(), await box.evaluate((e) => e.selectionStart)]).toEqual([text, caret]);
+    const after = reads;
+    await page.waitForTimeout(1500);
+    expect(reads - after).toBeLessThanOrEqual(1);
+    await send.click();
+    await expect(box).toHaveValue("");
+    expect(sends).toBe(1);
+
+    // A restart, a new generation, keeps what was typed and attached, and where he types.
+    await box.fill("once it is back");
+    await page.locator(".composer input[type=file]").setInputFiles({ name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
+    await expect(send).toBeEnabled();
+    await box.focus();
+    const again = page.waitForResponse(async (r) => r.url().includes("/composer?uuid=") && (await r.json()).gen === 2);
+    rig.munsu("restart", id + "/soldier-1");
+    await again;
+    await expect(send).toBeEnabled();
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue("once it is back");
+    await expect(page.getByRole("button", { name: "Remove note.txt" })).toBeVisible();
+  } finally {
+    start.kill("SIGKILL");
+  }
   rig.munsu("stop", id, "--discard");
 });

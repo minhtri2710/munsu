@@ -57,12 +57,13 @@ function Seat({ run, seat, view, visible, banner, phone }) {
   const show = (v) => open(seatURL(run.id, seat.name, v, run.live ? "" : run.uuid));
   const props = { run, seat, visible, open, show };
   const pick = (v, icon, label) => html`<button type="button" aria-pressed=${String(view === v)} title=${label} aria-label=${label} onClick=${() => show(v)}><${Icon} name=${icon} /><span>${label}</span></button>`;
+  // Another generation mounts what it shows anew; the message box stays, with what was typed in it.
   return html`<div class="view">
     ${(!phone || view === "terminal") && html`<div class="view-head"><div class="seg" role="group" aria-label="View">${pick("chat", "chat", "Conversation")}${pick("terminal", "term", "Terminal")}</div><span class="spacer"></span>
       ${seat.hold && html`<${Chip} tone="warn">on hold<//>`}<span class="meta">${seat.label}</span>
       ${!phone && html`<${IconBtn} icon="more" label="Agent actions" aria-haspopup="menu" onClick=${(e) => openMenu(e.currentTarget, "Agent actions", seatItems(run, seat, view))} />`}</div>`}
     ${banner}
-    ${view === "terminal" ? html`<${Terminal} ...${props} />` : html`<${Conversation} ...${props} /><${Composer} ...${props} />`}
+    ${view === "terminal" ? html`<${Terminal} key=${seat.gen} ...${props} />` : html`<${Conversation} key=${seat.gen} ...${props} /><${Composer} ...${props} />`}
   </div>`;
 }
 
@@ -96,7 +97,7 @@ function Tab({ tab, style, visible, focused, on, phone }) {
     if (x.kind === "diff") return html`<${Diff} key=${run.uuid} run=${run} sha=${x.sha} file=${x.file} visible=${visible} front=${focused} open=${open} />`;
     const seat = run.seats.find((s) => s.name === x.seat);
     if (!seat) return html`<${Empty} title=${"No agent " + x.seat + " in " + run.id}><p><${Btn} kind="sm" onClick=${() => open(taskURL(x.task, x.uuid))}>Open ${run.id}<//></p><//>`;
-    return html`<${Seat} key=${[run.uuid, seat.name, seat.gen].join(" ")} run=${run} seat=${seat} view=${x.view} visible=${visible} phone=${phone} banner=${focused && visible && html`<${Banner} on=${on} />`} />`;
+    return html`<${Seat} key=${[run.uuid, seat.name].join(" ")} run=${run} seat=${seat} view=${x.view} visible=${visible} phone=${phone} banner=${focused && visible && html`<${Banner} on=${on} />`} />`;
   };
   // What had the focus here can go, as a message box does once its run stops; the tab keeps the focus.
   const left = ({ target }) => requestAnimationFrame(() => { if (!target.isConnected && document.activeElement === document.body) toTab(); });

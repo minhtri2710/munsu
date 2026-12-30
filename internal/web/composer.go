@@ -96,7 +96,9 @@ type composerState struct {
 	Notes   []line       `json:"notes"`
 	Stop    composerFlag `json:"stop"`
 	Turn    composerTurn `json:"turn"`
-	Stale   bool         `json:"stale,omitempty"`
+	// Starting is a seat being spawned, to which nothing can be sent yet.
+	Starting bool `json:"starting,omitempty"`
+	Stale    bool `json:"stale,omitempty"`
 	// Shows is whether this principal reads conversations, so sees there what it sent.
 	Shows bool `json:"shows"`
 }
@@ -151,7 +153,7 @@ func (s *server) composerGet(w http.ResponseWriter, r *http.Request) {
 		s.composerFail(w, r, "Read the composer", err)
 		return
 	}
-	v := composerState{UUID: c.UUID, Gen: c.Gen, Steer: composerFlag{OK: true}, Stop: composerFlag{OK: c.NoStop == nil}, Turn: composerTurn{c.Turn.ID, c.Turn.State}, Notes: append([]line{}, s.mailNotes(e, id+"/"+seat)...)}
+	v := composerState{UUID: c.UUID, Gen: c.Gen, Starting: c.Starting, Steer: composerFlag{OK: true}, Stop: composerFlag{OK: c.NoStop == nil}, Turn: composerTurn{c.Turn.ID, c.Turn.State}, Notes: append([]line{}, s.mailNotes(e, id+"/"+seat)...)}
 	v.Shows = s.conversationRefusal(whoOf(r)) == nil
 	if c.Headless {
 		v.Steer = composerFlag{Why: "a headless run takes no message mid-turn; it waits for the next run"}
