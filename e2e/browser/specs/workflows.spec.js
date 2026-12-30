@@ -166,6 +166,22 @@ test("a settled run awaits the one approval of its result", async ({ page, rig }
   }
   const waits = tab(page).locator(`[data-need="${run.id}"]`);
   await expect(waits).toContainText("the run's result awaits your approval");
+  // No comma of the unread mail begins a line, however wide the note is.
+  expect(await tab(page).locator("[data-stopped-mail]").evaluate((p) => {
+    const commas = [], walk = document.createTreeWalker(p, NodeFilter.SHOW_TEXT), first = [];
+    for (let t; (t = walk.nextNode());) if (t.data.trim() === ",") commas.push(t);
+    for (let w = 160; w <= 360; w += 5) {
+      p.style.width = w + "px";
+      for (const t of commas) {
+        const r = document.createRange();
+        r.setStart(t, t.data.indexOf(","));
+        r.setEnd(t, t.data.indexOf(",") + 1);
+        if (r.getBoundingClientRect().left - p.getBoundingClientRect().left < 14) first.push(w);
+      }
+    }
+    p.style.width = "";
+    return [commas.length > 0, first];
+  })).toEqual([true, []]);
   await checkView(page, info, "overview-result");
   await waits.getByRole("link").click();
   await expect(page).toHaveURL((u) => u.pathname === "/workflows/" + run.id);
