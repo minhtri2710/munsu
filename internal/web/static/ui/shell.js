@@ -113,11 +113,12 @@ function Strip({ pane, n, single }) {
   const all = L.leaves(ws.layout.root), full = all.length >= L.MAX_PANES, narrow = !canAddColumn();
   const list = single ? all.flatMap((p) => p.tabs.map((t, i) => [p, t, i])) : pane.tabs.map((t, i) => [pane, t, i]);
   const box = useRef(null), now = pane.tabs[pane.active].id;
-  // The active tab stays in view, also when its pane is made narrower.
+  // The active tab stays in view, also when its pane is made narrower or its title longer.
   useLayoutEffect(() => {
     const show = () => box.current?.querySelector(".tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" }), size = new ResizeObserver(show);
     show();
     size.observe(box.current);
+    size.observe(box.current.querySelector(".tab.on"));
     return () => size.disconnect();
   }, [now, list.length]);
   const keys = (e) => {

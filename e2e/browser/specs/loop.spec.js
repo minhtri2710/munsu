@@ -224,6 +224,11 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   await tab(page).getByRole("link", { name: "Lead inbox" }).click();
   const notice = tab(page).locator(".msg").filter({ hasText: "handed in" }).first();
   await expect(notice).toBeVisible();
+  // The tab on screen is whole with its close button, also once its title came and made it longer.
+  if (info.project.name === "desktop") await expect.poll(() => page.locator(".pane.focused .tab.on").evaluate((t) => {
+    const [strip, close] = [t.parentElement, t.querySelector(".ib")].map((e) => e.getBoundingClientRect());
+    return close.right - strip.right;
+  }), { message: "the active tab is cut" }).toBeLessThanOrEqual(0.5);
   await checkView(page, info, "lead-inbox");
   await notice.getByRole("button", { name: "Ack" }).click();
   await expect(tab(page).locator("[id$=__inbox-outcome]")).toContainText("Acked 1 message");
