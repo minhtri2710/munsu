@@ -643,6 +643,12 @@ test("a plan is approved in the chat, its work shows beside it, and its result i
   await expect(work.getByRole("button", { name: /^Talk to / }).first()).toBeVisible({ timeout: 60_000 });
   await expect(doing(page)).toContainText("its work goes on");
   await checkView(page, info, "chat-work");
+  // The words of the Work line stand on one line, those in its chip too.
+  expect(await work.locator(".work-head").evaluate((head) => {
+    const mark = document.createElement("i");
+    mark.style.display = "inline-block";
+    return new Set([...head.querySelectorAll(":scope > :is(b, .muted, .chip)")].map((e) => { e.prepend(mark); const y = mark.getBoundingClientRect().bottom; mark.remove(); return y; })).size;
+  })).toBe(1);
 
   // The card of the result is there before what it says of the files, which then makes it longer.
   let read;

@@ -42,7 +42,9 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .work-view .nav { min-width: 0; font-size: 12.5px; }
 .work-view .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .work-view .nav > .muted, .agent-says > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.work-view .chip { flex: none; }
+/* Beside 12 px words an odd line would stand half a pixel off theirs, and be drawn a whole one lower. */
+.work-view .nav > .muted { line-height: 18px; }
+:is(.head-side, .work-view) .chip { line-height: 18px; }
 .work-view .work-head { flex: none; flex-wrap: wrap; row-gap: 2px; padding-block: 5px; }
 /* How far a run is, in one line; its name gives way first, then the step that holds it up. */
 .progress { display: flex; gap: 6px; min-width: 0; color: var(--text-2); font-size: 12px; font-weight: 400; line-height: 17px; white-space: nowrap; }
