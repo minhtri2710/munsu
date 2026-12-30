@@ -8,7 +8,7 @@
 .frame.no-side { grid-template-columns: 0 minmax(0, 1fr) 0; }
 .frame.no-side.panel { grid-template-columns: 0 minmax(0, 1fr) 324px; }
 .frame.no-side :is(#top, #panes) { padding-left: 10px; }
-.skip { position: fixed; left: 8px; top: 8px; z-index: 30; min-height: 36px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--line-2); background: var(--raised); color: var(--strong); font-size: 13px; font-weight: 500; transform: translateY(-200%); }
+.skip { position: fixed; left: 8px; top: 8px; z-index: 30; min-height: 36px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--edge); background: var(--raised); box-shadow: var(--shadow); color: var(--strong); font-size: 13px; font-weight: 500; transform: translateY(-200%); }
 .skip:focus-visible { transform: none; }
 /* it scrolls itself in a window too low for it, so the page never has room to */
 #side { grid-area: side; display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; min-height: 0; min-width: 0; overflow-y: auto; }
@@ -17,11 +17,13 @@
 #panel { grid-area: panel; min-height: 0; overflow-y: auto; padding: 0 10px 10px 0; display: flex; flex-direction: column; gap: 8px; }
 #panel > * { flex: none; }
 
+@media (min-width: 760px) { #app { background: var(--frame); } }
+
 /* ---------- sidebar ---------- */
 .side-head { display: flex; align-items: center; gap: 4px; min-height: 28px; }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 650; color: var(--strong); margin-right: auto; padding: 0 6px; border-radius: 8px; min-height: 28px; }
 .brand-mark { width: 20px; height: 20px; flex: none; }
-.filter { width: 100%; height: 32px; flex: none; padding: 0 14px; border: 1px solid var(--line); border-radius: 99px; background: var(--field); font-size: 13px; }
+.filter { width: 100%; height: 32px; flex: none; padding: 0 14px; border: 1px solid var(--edge); border-radius: 99px; background: var(--page); font-size: 13px; }
 ::placeholder { color: var(--text-3); }
 .nav { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 32px; padding: 0 10px; border-radius: 10px; text-align: left; font-size: 13px; font-weight: 500; }
 @media (hover: hover) and (pointer: fine) { .nav:hover { background: var(--hover); } }
@@ -79,7 +81,7 @@
 .tree-wait { flex: 1; padding: 8px; }
 .tree-more { padding: 8px 0 4px 14px; }
 /* A long note scrolls, and in a low window gives up its room, down to a line, before the tree. */
-.side-notes { flex: 0 1 auto; min-height: 33px; max-height: min(96px, 14vh); overflow-y: auto; list-style: none; padding: 8px 12px; border-radius: 14px; background: color-mix(in srgb, var(--warn) 10%, transparent); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
+.side-notes { flex: 0 1 auto; min-height: 33px; max-height: min(96px, 14vh); overflow-y: auto; list-style: none; padding: 8px 12px; border-radius: 14px; background: var(--warn-wash); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
 .side-notes li + li { margin-top: 6px; }
 .led.ok, .led.warn, .led.bad, .led.run, .led.quiet { flex: none; }
 
@@ -100,10 +102,10 @@
 .sep:focus-visible::after { background: var(--accent); }
 @media (hover: hover) and (pointer: fine) { .sep:hover::after { background: var(--accent); } }
 .panes { position: relative; flex: 1; min-width: 0; }
-.pane { position: absolute; container-type: inline-size; background: var(--stage); border: 1px solid var(--line); border-radius: 18px; box-shadow: inset 0 1px 0 var(--hi), var(--soft); overflow: hidden; }
+.pane { position: absolute; container-type: inline-size; background: var(--page); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; }
 @container (max-width: 330px) { .tabs .split-btn { display: none; } }
-.pane.focused { border-color: var(--line-2); box-shadow: 0 0 0 1px var(--line-2), var(--shadow); }
-.pane.drop { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--stage)); }
+.pane.focused { border-color: var(--line-2); box-shadow: 0 0 0 1px var(--line-2); }
+.pane.drop { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--page)); }
 .tabs { display: flex; align-items: center; gap: 4px; padding: 5px 8px; border-bottom: 1px solid var(--line); }
 .tablist { display: flex; flex: 1; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .tab { display: flex; align-items: center; min-width: 140px; max-width: 230px; flex: 0 1 auto; border-radius: 99px; color: var(--text-2); border: 1px solid transparent; padding-right: 2px; cursor: grab; }
@@ -114,7 +116,7 @@
 /* On its own line the step needs no separator to the eye; a screen reader still reads it. */
 .title-text .nm .dot-sep { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (hover: hover) and (pointer: fine) { .tab:hover { background: var(--hover); } }
-.tab.on { flex-shrink: 0; background: var(--card); border-color: var(--line); color: var(--strong); box-shadow: inset 0 1px 0 var(--hi), var(--soft); }
+.tab.on { flex-shrink: 0; background: var(--sel); color: var(--strong); }
 .tab [role=tab] { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; height: 28px; padding: 0 4px 0 10px; border-radius: 99px; font-size: 13px; font-weight: 500; }
 .tab [role=tab] > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab .mark { width: 18px; height: 18px; border-radius: 6px; }
@@ -129,13 +131,13 @@
 .tab-body > .empty { margin: auto; }
 
 /* attention banner */
-.attention { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin: 0 8px 4px; padding: 6px 8px 6px 14px; border-radius: 16px; background: var(--card); border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--line)); box-shadow: var(--soft); font-size: 12.5px; }
+.attention { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin: 0 8px 4px; padding: 6px 8px 6px 14px; border-radius: 16px; background: var(--page); border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); font-size: 12.5px; }
 .attention > p { flex: 1; min-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attention .dot { display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 99px; background: var(--warn); }
 
 
 /* ---------- the changes sheet ---------- */
-#sheet { margin: 0 0 0 auto; height: 100dvh; max-height: 100dvh; width: min(400px, 100vw); border-radius: 24px 0 0 24px; padding: 0; }
+#sheet { margin: 0 0 0 auto; height: 100dvh; max-height: 100dvh; width: min(400px, 100vw); border-radius: 24px 0 0 24px; padding: 0; background: var(--page); }
 .sheet-body { display: flex; flex-direction: column; gap: 8px; min-height: 100%; padding: 8px 12px 16px; }
 .sheet-body > * { flex: none; }
 .sheet-head { display: flex; align-items: center; justify-content: flex-end; position: relative; }
@@ -174,7 +176,7 @@
   #panes { padding: 0; }
   .tab-body { border-radius: 0; }
   .hub-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .pill-bar { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 99px; background: var(--card); border: 1px solid var(--line); box-shadow: inset 0 1px 0 var(--hi), var(--shadow); min-width: 0; }
+  .pill-bar { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 99px; background: var(--page); border: 1px solid var(--line-2); min-width: 0; }
   .pill-bar.title { flex: 1; }
   .brand { margin: 0; padding: 0 14px 0 12px; min-height: 44px; font-size: 15px; }
   .filter { height: 44px; font-size: 16px; }
@@ -183,14 +185,14 @@
   #side > .seg { display: flex; }
   #side > .seg button { min-height: 44px; font-size: 13.5px; }
   .cards { display: grid; gap: 10px; padding-bottom: 12px; }
-  .t-card { border-radius: 24px; background: var(--card); border: 1px solid var(--line); box-shadow: inset 0 1px 0 var(--hi), var(--soft); overflow: hidden; }
+  .t-card { border-radius: 24px; border: 1px solid var(--line); overflow: hidden; }
   .t-card.needs { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
   .t-main { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 76px; padding: 12px 16px; text-align: left; }
   .t-text { display: grid; gap: 3px; min-width: 0; flex: 1; }
   .t-text b { color: var(--strong); font-size: 15px; }
   .t-text .chips.strip { margin: 0; padding: 0; }
-  .t-agents { display: grid; gap: 6px; padding: 8px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--canvas) 45%, transparent); }
-  .t-agent { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 12px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); text-align: left; }
+  .t-agents { display: grid; gap: 6px; padding: 8px; border-top: 1px solid var(--line); }
+  .t-agent { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 12px; border-radius: 16px; text-align: left; }
   .t-agent .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .t-agent.child { margin-left: 22px; width: auto; }
   .p-label { padding: 4px 4px 0; font-size: 13px; font-weight: 600; color: var(--text-3); }
@@ -200,10 +202,10 @@
   .title-text { min-width: 0; text-align: left; }
   .title-text span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .title-text small { display: block; font-size: 11.5px; font-weight: 400; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #bar { grid-area: bar; display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; margin: 4px 8px calc(8px + env(safe-area-inset-bottom)); padding: 4px; border: 1px solid var(--line-2); border-radius: 99px; background: var(--card); box-shadow: inset 0 1px 0 var(--hi), var(--shadow); }
+  #bar { grid-area: bar; display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; margin: 4px 8px calc(8px + env(safe-area-inset-bottom)); padding: 4px; border: 1px solid var(--line-2); border-radius: 99px; background: var(--page); }
   #bar button { position: relative; display: grid; justify-items: center; align-content: center; gap: 1px; min-height: 48px; border-radius: 99px; font-size: 11px; font-weight: 500; color: var(--text-2); }
   #bar button[aria-current=page] { background: var(--sel); color: var(--strong); }
-  #bar .count { position: absolute; top: 2px; left: calc(50% + 6px); background: var(--warn); color: var(--canvas); }
+  #bar .count { position: absolute; top: 2px; left: calc(50% + 6px); background: var(--warn); color: var(--page); }
   .frame #top { padding: 8px 10px 4px; }
   .changes-btn { position: relative; }
   .attention { padding: 3px 4px 3px 14px; gap: 4px; border-radius: 99px; }

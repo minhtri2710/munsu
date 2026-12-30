@@ -22,7 +22,7 @@
 .openers .item > .muted { flex: none; }
 .new-chat .composer.column { max-width: none; padding: 0; }
 .new-chat .item > span.grow { overflow: hidden; text-overflow: ellipsis; }
-pre.copy { padding: 10px 12px; border-radius: 12px; background: var(--canvas); border: 1px solid var(--line); }
+pre.copy { padding: 10px 12px; border-radius: 12px; background: var(--well); border: 1px solid var(--line); }
 pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chats { display: grid; gap: 1px; flex: none; }
 .chats .nav { min-width: 0; }
@@ -128,7 +128,7 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 @container (max-width: 560px) {
   .canvas-btn span { display: none; }
   .canvas-btn:not([aria-expanded=true]) { background: transparent; }
-  .canvas-btn { border-color: transparent; box-shadow: none; }
+  .canvas-btn { border-color: transparent; }
   .chat-head { gap: 2px; padding-inline: 4px; }
   .head-side { gap: 5px; }
 }
@@ -173,8 +173,6 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .files-changed li { display: flex; justify-content: space-between; gap: 10px; }
 .files-changed code { min-width: 0; overflow-wrap: anywhere; }
 .files-changed span { flex: none; }
-/* On a phone a pane is not painted, so the marks of a board stand on the page. */
-@media (max-width: 759px) { .work-view { --stage: var(--canvas); } }
 @media (max-width: 759px), (pointer: coarse) {
   .plan-steps summary, .plan-over > summary, .fold summary, .work-view .nav, .work-run li .nav, .canvas-head .nav { min-height: 44px; }
   .work-run:has(.side > .ib) .side:not(:has(> .ib)) { padding-right: 50px; }
