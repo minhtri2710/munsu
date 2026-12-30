@@ -150,6 +150,7 @@ test("the changes panel shows a hand-in and decides it", async ({ page, rig }, i
   await expect(panel.getByRole("button", { name: /notes\.txt/ })).toContainText("+2");
   await expect(panel).toContainText("stopped");
   await expect(panel).not.toContainText("uncommitted");
+  await expect(panel.locator(".p-head .chip")).toHaveText("Stopped");
   await checkView(page, info, "changes-stopped");
   // The tab without the run stays open beside it, with the same lines.
   const pinned = handin + "?uuid=" + uuid + "&file=notes.txt";
