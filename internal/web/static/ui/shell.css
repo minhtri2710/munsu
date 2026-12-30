@@ -143,7 +143,7 @@
 .sheet-body > * { flex: none; }
 .sheet-head { display: flex; align-items: center; justify-content: flex-end; position: relative; }
 .sheet-head .grab { position: absolute; left: calc(50% - 20px); top: 2px; }
-.setting-card { gap: 0; padding: 0; background: none; }
+.setting-card { gap: 0; padding: 0; border: 0; background: none; }
 .keys-list div { grid-template-columns: 130px 1fr; }
 .brand-mark { border-radius: 6px; }
 .bm-bg { fill: var(--solid); }

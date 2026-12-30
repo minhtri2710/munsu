@@ -64,6 +64,7 @@ test.describe("first visit", () => {
     }
     await openPage(page, info, "Settings");
     await checkView(page, info, "settings");
+    expect(await tab(page).locator("h2, .setting > div, .kv div").evaluateAll((all) => [...new Set(all.map((e) => e.getBoundingClientRect().left))]), "one left edge").toHaveLength(1);
     await expect(page.getByRole("button", { name: "Sign out" })).toHaveCount(0);
     expect(await inspect()).toEqual(assets);
   });
