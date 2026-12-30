@@ -108,6 +108,12 @@ test("the head of a group of steps counts what failed, in red only where the wor
   await group.locator("> summary").click();
   await expect(group.locator("details").filter({ hasText: "Second" }).locator(".chip.bad")).toHaveText("failed");
   await expect(group.locator("details .chip.bad")).toHaveCount(2);
+  // The message box stands under the conversation's own edges.
+  const tab = page.getByLabel("Conversation of " + id + "/soldier-1").locator("xpath=ancestor::*[.//form][1]");
+  expect(await tab.evaluate((e) => {
+    const box = e.querySelector(".composer .box").getBoundingClientRect(), log = e.querySelector(".log > .column"), r = log.getBoundingClientRect(), pad = parseFloat(getComputedStyle(log).paddingLeft);
+    return [Math.round(box.left - r.left - pad), Math.round(r.right - pad - box.right)];
+  })).toEqual([0, 0]);
   await checkView(page, info, "conversation-failed-steps");
   entry("assistant", [{ type: "text", text: "API Error: 500" }], { isApiErrorMessage: true, error: "server_error" });
   await expect(chip).toHaveClass(/\bbad\b/);
