@@ -186,6 +186,7 @@ test("a settled run awaits the one approval of its result", async ({ page, rig }
   await waits.getByRole("link").click();
   await expect(page).toHaveURL((u) => u.pathname === "/workflows/" + run.id);
   await page.emulateMedia({ colorScheme: "dark" });
+  expect(await page.locator('[data-box="go"] .dg-sub').evaluate((e) => [e.textContent, e.scrollWidth - e.clientWidth, e.scrollHeight - e.clientHeight])).toEqual(["approval · done approved", 0, 0]);
   await checkView(page, info, "workflow-result-dark");
   await page.emulateMedia({ colorScheme: "light" });
   await result.getByRole("link", { name: "Changes of the run" }).click();
