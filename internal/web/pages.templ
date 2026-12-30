@@ -727,7 +727,7 @@ templ taskState(v detailView) {
 
 // outcomeBlock is an action's result or refusal; a stop preview carries the form of the real stop.
 templ outcomeBlock(o outcome) {
-	<div class={ "outcome", "outcome-" + o.Kind } role={ outcomeRole(o.Kind) } data-stale?={ o.Kind != kindDone || o.Confirm != nil || o.Decide != nil }>
+	<div class={ "outcome", "outcome-" + o.Kind, templ.KV("outcome-asks", o.Confirm != nil || o.Decide != nil || o.Remove != nil) } role={ outcomeRole(o.Kind) } data-stale?={ o.Kind != kindDone || o.Confirm != nil || o.Decide != nil }>
 		<p class="outcome-title">{ o.Title }</p>
 		if o.Why != "" {
 			<div class="outcome-why"><span class="label">Why</span><p>{ o.Why }</p></div>

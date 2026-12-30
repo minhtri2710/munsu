@@ -65,7 +65,7 @@ func TestSchedules(t *testing.T) {
 	post("resume", shown("paused"), 200, "Resumed")
 	post("pause", shown("active"), 200, "Paused")
 	before := shown("next fire")
-	post("preview", before, 200, "Confirm removal")
+	post("preview", before, 200, "outcome-asks", "Confirm removal")
 	r.down()
 	post("run", before, 409, "watcher")
 	r.up(t)
