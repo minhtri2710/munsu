@@ -11,7 +11,7 @@ test("a form field with several values is posted once for each", async ({ page, 
 });
 
 // A workflow's task has its formula and step for a name. A long one is cut in the formula, never
-// in the step, and its title keeps the id.
+// in the step, and its title keeps the id. A long reason it waits for stays inside a phone's screen.
 test("a named run shows its name, its step readable", async ({ page, rig }, info) => {
   const id = "named." + info.project.name, name = "a-formula-with-a-very-long-name-that-cannot-fit-a-row · review #2 (abc123)";
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
@@ -21,17 +21,18 @@ test("a named run shows its name, its step readable", async ({ page, rig }, info
   await expect(page.getByRole("heading", { level: 1 })).toContainText(id);
   // The message box shows once the tree names the run.
   await expect(page.getByRole("textbox", { name: "Message to " + id + "/soldier-1" })).toBeVisible();
-  await page.evaluate(async ([src, id, name]) => {
+  const reason = "munsu: " + id + "/soldier-1 handed in 6e79f9bab975250c1d3a8f4e2b7c9d0a1e5f6b8c, which waits for your approval";
+  await page.evaluate(async ([src, id, name, reason]) => {
     const { ws, change } = await import(src);
     // Each new tree of the stream gets the name too.
     let tree = ws.tree;
     Object.defineProperty(ws, "tree", { get: () => tree, set: (t) => {
       const run = t.runs.find((r) => r.id === id);
-      if (run) run.name = name;
+      if (run) Object.assign(run, { name, needs: [reason] });
       tree = t;
     } });
     change(() => { ws.tree = tree; });
-  }, [src, id, name]);
+  }, [src, id, name, reason]);
   const phone = info.project.name === "phone";
   const where = phone ? page.locator(".title-btn") : page.getByRole("treeitem", { name: new RegExp("^a-formula") }).locator(".name");
   await expect(where).toContainText("review #2 (abc123)");
@@ -49,6 +50,24 @@ test("a named run shows its name, its step readable", async ({ page, rig }, info
     expect((await step.locator(".dot-sep").boundingBox()).width > 2, "a drawn separator").toBe(!phone);
   }
   if (!phone) await expect(where).toHaveAttribute("title", name + " (" + id + ")");
+  if (phone) {
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    const card = page.locator(".t-card").filter({ hasText: reason });
+    await expect(card).toBeVisible();
+    for (const width of [320, 390, 430]) {
+      await page.setViewportSize({ width, height: 844 });
+      // The strip of what waits scrolls sideways by design.
+      expect(await page.evaluate(() => [...document.querySelectorAll("body *")]
+        .filter((e) => !e.closest(".strip") && e.getBoundingClientRect().right > innerWidth + 0.5)
+        .map((e) => e.tagName + "." + e.getAttribute("class"))), "past the screen at " + width).toEqual([]);
+      const [end, cut] = await card.locator(".t-main").evaluate((row) => {
+        const chip = row.querySelector(".chip");
+        return [row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight) - chip.getBoundingClientRect().right, chip.scrollWidth > chip.clientWidth && getComputedStyle(chip).textOverflow];
+      });
+      expect(end, "the chip's end inside the row at " + width).toBeGreaterThanOrEqual(-0.5);
+      expect(cut, "a cut reason ends in an ellipsis at " + width).toBe("ellipsis");
+    }
+  }
   rig.munsu("stop", id, "--discard");
 });
 

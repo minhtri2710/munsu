@@ -189,7 +189,7 @@
   .cards { display: grid; grid-template-columns: minmax(0, 1fr); margin-inline: -12px; padding-bottom: 12px; }
   .t-card + .t-card { border-top: 1px solid var(--line); }
   .t-main { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 76px; padding: 12px 16px; text-align: left; }
-  .t-text { display: grid; gap: 3px; min-width: 0; flex: 1; }
+  .t-text { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; min-width: 0; flex: 1; }
   .t-text b { color: var(--strong); font-size: 15px; }
   .t-text .chips.strip { margin: 0; padding: 0; }
   .t-agents { display: grid; gap: 6px; padding: 0 4px 8px; }
