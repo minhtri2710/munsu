@@ -784,7 +784,7 @@ func TestWeb(t *testing.T) {
 				"web server…not ready within 30s (it is stale)…serve.log…munsu service status web", true},
 			{"another program answers", nil, func(t *testing.T, h store.Home, label, addr string) {
 				id := child(t)
-				id.Start = id.Start.Add(-time.Hour)
+				id.Start, id.Ticks = id.Start.Add(-time.Hour), id.Ticks-1
 				webBeat(t, h, label, addr, id)
 				answer(t, addr)
 			}, "not ready within 30s (it is stopped)", true},
