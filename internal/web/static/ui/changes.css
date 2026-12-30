@@ -12,6 +12,7 @@
 
 .p-card { display: grid; gap: 4px; padding: 12px 14px; border-radius: 16px; background: var(--page); }
 .p-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.p-card .pick select { max-width: none; }
 .p-tabs, #panel > .seg { display: flex; }
 .p-tabs button { min-height: 28px; }
 .p-tabs .chip { line-height: 18px; }

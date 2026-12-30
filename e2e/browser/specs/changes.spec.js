@@ -3,7 +3,7 @@
 // numbers, approves the awaiting step through its confirmation and opens a review round.
 import fs from "node:fs";
 import path from "node:path";
-import { test, expect, openHome, checkView } from "../fixtures.js";
+import { test, expect, openHome, checkView, room } from "../fixtures.js";
 import { tab } from "../workspace.js";
 
 const formulaYAML = `name: wfchanges
@@ -197,6 +197,7 @@ test("the changes panel moves only when a person asks", async ({ page, rig }, in
   await expect(panel).toContainText("Round 1 failed this hand-in.", { timeout: 60_000 });
   await expect(panel.getByRole("button", { name: /^Review/ }).first()).toContainText("FAIL");
   await expect(panel.locator(".p-head .chip")).toHaveText("Unreviewed");
+  expect(await room(shown), "the hand-in shown is cut").toBeGreaterThanOrEqual(0);
   await checkView(page, info, "changes-failed");
   await panel.getByRole("button", { name: "Read the review" }).click();
   await expect(panel).toContainText("one is not enough");
