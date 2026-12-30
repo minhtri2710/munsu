@@ -376,10 +376,13 @@ templ workflowFormPage(v workflowForm) {
 			<ol class="rows">
 				for _, st := range v.Definition.Steps {
 					<li class="row">
-						<strong>{ st.ID }</strong> { cmpOr(string(st.Kind),"task") }
-						if st.Kind == formula.KindApproval {
-							<span class="pill pill-warn">waits for your decision</span>
-						}
+						<div class="task-main">
+							<span class="task-id">{ st.ID }</span>
+							<span class="muted">{ cmpOr(string(st.Kind), "task") }</span>
+							if st.Kind == formula.KindApproval {
+								<span class="pill pill-warn">waits for your decision</span>
+							}
+						</div>
 						<dl class="task-meta">
 							if st.Of!="" {
 								<div><dt>gates</dt><dd>{ st.Of }</dd></div>

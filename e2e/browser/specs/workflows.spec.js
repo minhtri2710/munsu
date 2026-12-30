@@ -27,6 +27,14 @@ test("a workflow run awaits the lead, who approves it", async ({ page, rig, allo
   await page.getByRole("link", { name: "Run wfweb" }).click();
   await page.getByLabel("topic").fill("shipping");
   await page.getByRole("combobox", { name: "Project", exact: true }).selectOption("app");
+  // The chip of an approval is as wide as its words, beside the step's kind.
+  const waits = tab(page).getByText("waits for your decision").first();
+  expect(await waits.evaluate((e) => {
+    const words = document.createRange();
+    words.selectNodeContents(e);
+    const box = e.getBoundingClientRect(), kind = e.previousElementSibling.getBoundingClientRect();
+    return [Math.round(box.width - words.getBoundingClientRect().width) < 20, Math.abs(box.top + box.bottom - kind.top - kind.bottom) < 4];
+  }), "a chip its words' width, on its kind's line").toEqual([true, true]);
   await checkView(page, info, "workflow-form");
   const run = { id: await page.locator('input[name="id"]').inputValue() };
   await page.getByRole("button", { name: "Run workflow" }).click();
