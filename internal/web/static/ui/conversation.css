@@ -44,6 +44,11 @@ details pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 760px), (pointer: coarse) {
   .turn, .work > summary, .work details summary, .compaction summary { min-height: 44px; }
   .msg a, .card a { padding: 14px 0; }
-  .setting .switch { width: 52px; height: 44px; }
-  .setting .switch::after { top: 11px; }
+  /* A finger gets 44px of height; the pill drawn in it is the one of base.css. */
+  .setting .switch, .setting .switch[aria-checked=true] { height: 44px; border: 0; background: none; }
+  .setting .switch::before { content: ""; position: absolute; inset: 9px 0; border: 1px solid var(--edge); border-radius: 99px; background: var(--well); }
+  .setting .switch[aria-checked=true]::before { border-color: transparent; background: var(--accent); }
+  .setting .switch::after { top: 13px; left: 4px; }
+  .setting .switch:focus-visible { outline: 0; }
+  .setting .switch:focus-visible::before { outline: 2px solid var(--accent); outline-offset: 1px; }
 }

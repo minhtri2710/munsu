@@ -73,8 +73,18 @@ test("a conversation is followed, redacted and drawn as text", async ({ page, ri
   await page.goto(rig.base + "/settings");
   const allow = page.getByRole("switch", { name: "Paired devices read conversations" });
   await expect(allow).toHaveAttribute("aria-checked", "false");
+  // The switch is drawn as the same pill at every size, its knob as far from the end it rests at as
+  // from the top and the bottom, whatever room a finger gets around it.
+  const drawn = () => allow.evaluate((e) => {
+    const px = (v) => parseFloat(v) || 0, own = getComputedStyle(e), before = getComputedStyle(e, "::before"), k = getComputedStyle(e, "::after");
+    const t = before.content === "none" ? { x: -px(own.borderLeftWidth), y: -px(own.borderTopWidth), w: e.offsetWidth, h: e.offsetHeight } : { x: px(before.left), y: px(before.top), w: px(before.width), h: px(before.height) };
+    const x = px(k.left) + new DOMMatrix(k.transform).m41 - t.x, y = px(k.top) - t.y;
+    return { w: t.w, h: t.h, left: x, right: t.w - x - px(k.width), top: y, bottom: t.h - y - px(k.height) };
+  });
+  await expect.poll(drawn).toMatchObject({ w: 44, h: 26, left: 4, top: 4, bottom: 4 });
   await allow.press("Space");
   await expect(allow).toHaveAttribute("aria-checked", "true");
+  await expect.poll(drawn).toMatchObject({ w: 44, h: 26, right: 4, top: 4, bottom: 4 });
   await checkView(page, info, "conversation-access");
   await allow.press("Space");
   await expect(allow).toHaveAttribute("aria-checked", "false");
