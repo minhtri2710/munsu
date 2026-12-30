@@ -106,6 +106,19 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   await expect(tab(page).locator(".next")).toContainText("unreviewed");
   expect(await live.same(), "the task page reloaded").toBe(true);
   await checkView(page, info, "task-handed-in");
+  if (info.project.name === "phone") {
+    // The row of sections goes to the screen's edges, each of them can be read whole, and what scrolls
+    // under it keeps clear of it.
+    const row = tab(page).getByRole("navigation", { name: "On this page" });
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      expect(await row.evaluate((e) => [e.getBoundingClientRect().left, innerWidth - e.getBoundingClientRect().right])).toEqual([0, 0]);
+      const last = await row.evaluate((e) => { e.scrollLeft = e.scrollWidth; const l = e.lastElementChild.getBoundingClientRect(); return { right: innerWidth - l.right, below: e.getBoundingClientRect().bottom - l.bottom }; });
+      expect(last.right, "the last section on screen at " + width).toBeGreaterThanOrEqual(8);
+      expect(last.below, "room under the sections").toBeGreaterThanOrEqual(10);
+    }
+    await row.evaluate((e) => { e.scrollLeft = 0; });
+  }
 
   // The seat's inbox shows the message it read, acked.
   await soldier.getByRole("link", { name: "Inbox" }).click();

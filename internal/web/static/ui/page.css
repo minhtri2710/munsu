@@ -122,9 +122,11 @@
   .jump { display: flex; gap: 4px; overflow-x: auto; margin: 0 0 10px; scrollbar-width: none; }
   .jump a { flex: none; min-height: 36px; padding: 0 12px; display: inline-flex; align-items: center; border-radius: 999px; background: var(--well); color: var(--text-2); font-size: 13px; font-weight: 500; }
   @container (max-width: 899px) {
-    .jump { position: sticky; top: 0; z-index: 4; padding: 6px 0; background: var(--page); }
+    /* To the tab's edges, and with room of its own over what scrolls under it. */
+    .jump { position: sticky; top: 0; z-index: 4; margin: 0 -20px; padding: 6px 20px 12px; scroll-padding-inline: 20px; background: var(--page); }
   }
   @media (pointer: coarse), (max-width: 759px) {
+    .jump { margin-inline: -12px; padding-inline: 12px; scroll-padding-inline: 12px; }
     .jump a { min-height: 44px; }
   }
   @container (min-width: 900px) {
