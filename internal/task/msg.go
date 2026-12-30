@@ -214,7 +214,8 @@ func (e Env) sendGone(id string, err error) error {
 // DeadNote is what becomes of the lead's message just sent to to while that seat reads dead: it
 // is rung once a restart revives the seat, else named to the lead once the seat ends. A headless
 // seat's run never reads mail, so its message waits for the next run, alive or dead. It is ""
-// for a seat's own send, a pane seat that is not dead, and one whose state cannot be read.
+// for a seat's own send, a pane seat that is not dead or is being spawned, and one whose state
+// cannot be read.
 func (e Env) DeadNote(to string) string {
 	id, seat, err := ResolveSend(e, to)
 	if err != nil || e.Seat != "" || seat == taskdir.Lead {
@@ -227,6 +228,10 @@ func (e Env) DeadNote(to string) string {
 	if t.Headless(seat) {
 		step, _ := e.DeadStep(t, seat)
 		return fmt.Sprintf("seat %s runs headless, so no run reads mail while it lives; the message waits in its inbox for its next run: %s", t.tag(seat), step)
+	}
+	// Read before the process: a start or restart that holds the seat is about to give it one.
+	if held, err := Claimed(e.Home, id, seat); err != nil || held {
+		return ""
 	}
 	ident, ierr := t.ident(seat)
 	host, herr := e.PaneHost(t, t.InPane(seat))

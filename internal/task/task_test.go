@@ -1041,7 +1041,12 @@ func TestSeatsReadStartingWhileSpawned(t *testing.T) {
 	}
 	f.host.spawning = func(tag string) { claimed("spawn " + tag) }
 	f.host.adopting = func() { claimed("adopt") }
-	f.host.killing = func(tag string) { claimed("kill " + tag) }
+	f.host.killing = func(tag string) {
+		claimed("kill " + tag)
+		if note := f.e.DeadNote(tag); note != "" {
+			t.Errorf("%s is told dead while it is spawned: %s", tag, note)
+		}
+	}
 	// A direct writer makes the create take spawn.lock inside written; held here, the create waits
 	// there, after the seat records exist, and the seat must already read claimed.
 	f.e.Config.Defaults.Worktree = ""
@@ -1064,6 +1069,9 @@ func TestSeatsReadStartingWhileSpawned(t *testing.T) {
 	}
 	tk := c.tk
 	f.host.state["t1/soldier-1"] = proc.Dead
+	if f.e.DeadNote("t1/soldier-1") == "" {
+		t.Error("a dead seat no spawn holds is not told dead")
+	}
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
 		t.Fatal(err)
 	}
