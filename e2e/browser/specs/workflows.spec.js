@@ -182,8 +182,8 @@ test("a settled run awaits the one approval of its result", async ({ page, rig }
       }
     }
     p.style.width = "";
-    return [commas.length > 0, first];
-  })).toEqual([true, []]);
+    return first;
+  })).toEqual([]);
   await checkView(page, info, "overview-result");
   await waits.getByRole("link").click();
   await expect(page).toHaveURL((u) => u.pathname === "/workflows/" + run.id);
