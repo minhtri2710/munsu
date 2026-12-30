@@ -154,6 +154,14 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   await expect(round.locator(".task-main .pill").first()).toHaveText("FAIL", { timeout: 120_000 });
   await expect(tab(page).locator(".next")).toContainText("dismiss");
   await expect(round.locator(".note").first()).toContainText("hello.txt says hello");
+  if (info.project.name === "desktop") {
+    // The bar that stays at the top of a narrow tab lies inside the frame of its pane, not over it.
+    expect(await tab(page).locator(".jump").evaluate((bar) => {
+      const b = bar.getBoundingClientRect(), pane = [...document.querySelectorAll(".pane")].find((p) => p.getBoundingClientRect().right > b.left);
+      const p = pane.getBoundingClientRect(), edge = parseFloat(getComputedStyle(pane).borderLeftWidth);
+      return [getComputedStyle(bar).position, b.left >= p.left + edge, b.right <= p.right - edge];
+    }), "the bar leaves its pane's frame whole").toEqual(["sticky", true, true]);
+  }
   await checkView(page, info, "task-round-fail");
 
   // The review center shows the failed round on its exact sha and opens that hand-in; the task

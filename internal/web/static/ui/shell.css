@@ -130,8 +130,9 @@
 .tab .ib { width: 22px; height: 22px; }
 .tab .ib .i { width: 12px; }
 
-/* A tab's body lies over its pane, below the pane's tabs. It is the box its content measures. */
-.tab-body { position: absolute; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border-radius: 0 0 17px 17px; container-type: size; }
+/* A tab's body lies over its pane, below the pane's tabs and inside its frame, which nothing in the
+   body then covers. It is the box its content measures. */
+.tab-body { position: absolute; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border: solid transparent; border-width: 0 1px 1px; border-radius: 0 0 18px 18px; container-type: size; }
 .tab-body > .empty { margin: auto; }
 
 /* attention banner */
@@ -180,7 +181,7 @@
   #side { grid-area: top-start / top-start / panes-end / panes-end; gap: 10px; padding: 10px 12px 0; overflow-y: auto; }
   #side > * { flex: none; }
   #panes { padding: 0; }
-  .tab-body { border-radius: 0; }
+  .tab-body { border: 0; border-radius: 0; }
   .hub-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .pill-bar { display: flex; align-items: center; gap: 2px; min-width: 0; }
   .pill-bar.title { flex: 1; }
