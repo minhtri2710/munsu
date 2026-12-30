@@ -8,7 +8,7 @@ import { screen, keyBytes } from "./terminal-screen.js";
 // BATCH is the most bytes one post types; serve refuses more.
 const BATCH = 16 << 10;
 const BATCH_MS = 25;
-const KEYS = [["Ctrl", "ctrl"], ["Esc", "\x1b"], ["Tab", "\t"], ["^C", "\x03"], ["↑", "\x1b[A"], ["↓", "\x1b[B"], ["←", "\x1b[D"], ["→", "\x1b[C"], ["Enter", "\r"]];
+const KEYS = [["Ctrl", "ctrl"], ["Esc", "\x1b"], ["Tab", "\t"], ["^C", "\x03"], ["Enter", "\r"], ["←", "\x1b[D"], ["↑", "\x1b[A"], ["↓", "\x1b[B"], ["→", "\x1b[C"]];
 const mac = /Mac|iP(hone|ad|od)/.test(navigator.platform);
 const utf8 = new TextEncoder();
 
