@@ -41,7 +41,7 @@
   .row + .row { border-top: 1px solid var(--line); }
   .note { font-size: 12.5px; color: var(--text-2); overflow-wrap: anywhere; }
   .note.warn, li.warn { color: var(--warn); }
-  .verdicts { list-style: none; margin: 0; padding: 0 0 0 10px; border-left: 2px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+  .verdicts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
   .verdict { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .actions form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
