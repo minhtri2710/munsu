@@ -88,7 +88,7 @@ button.linkish { color: var(--run); text-decoration: underline; text-underline-o
 .seg button[aria-pressed=true] { background: var(--sel); color: var(--strong); }
 
 /* chips, counts */
-.chip { display: inline-block; min-width: 0; max-width: 100%; overflow: clip; text-overflow: ellipsis; padding: 0 8px; border-radius: 99px; font-size: 11px; line-height: 19px; font-weight: 500; background: var(--wash, var(--well)); white-space: nowrap; }
+.chip { display: inline-block; flex: none; max-width: 100%; overflow: clip; text-overflow: ellipsis; padding: 0 8px; border-radius: 99px; font-size: 11px; line-height: 19px; font-weight: 500; background: var(--wash, var(--well)); white-space: nowrap; }
 .chip.mono { font-family: var(--mono); font-weight: 400; }
 .count { min-width: 18px; padding: 0 5px; border-radius: 99px; font-size: 11px; line-height: 18px; text-align: center; font-weight: 600; color: var(--warn); background: var(--warn-wash); }
 .count:empty { display: none; }

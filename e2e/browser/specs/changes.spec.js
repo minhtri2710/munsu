@@ -49,6 +49,14 @@ test("the changes panel shows a hand-in and decides it", async ({ page, rig }, i
   await expect(panel.locator("pre")).toContainText("readme ok");
   await expect(panel.getByRole("region", { name: "Required checks" }).locator(".chip")).toHaveText("passed");
   await checkView(page, info, "changes-review");
+  // Beside a long name a state is whole: the name gives way.
+  expect(await panel.locator(".p-head").first().evaluate((head) => {
+    const name = head.querySelector("b").firstChild, kept = name.data, chip = head.querySelector(".chip");
+    name.data = "the quarterly report · read it once more";
+    const cut = chip.scrollWidth > chip.clientWidth;
+    name.data = kept;
+    return cut;
+  })).toBe(false);
   // A required command changed since the record: the chip says what the gate says, not the record.
   const config = path.join(rig.munsuHome, "config.yaml");
   const kept0 = fs.readFileSync(config, "utf8");
