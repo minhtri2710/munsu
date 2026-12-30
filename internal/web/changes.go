@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -135,7 +136,7 @@ func (s *server) changes(w http.ResponseWriter, r *http.Request) {
 		s.jsonFail(w, r, err)
 		return
 	}
-	b := changesBody{Task: c.ID, UUID: c.UUID, Live: c.Live, Sha: c.Sha, Base: c.Base, Latest: c.Latest, Next: v.Next(), Blocked: v.Blocked,
+	b := changesBody{Task: c.ID, UUID: c.UUID, Live: c.Live, Sha: c.Sha, Base: c.Base, Latest: c.Latest, Blocked: v.Blocked,
 		Notes: append([]string{}, v.Notes...), Shas: c.Shas, Files: c.Files, FilesCut: c.FilesCut,
 		Rounds: []roundBody{}, Uncommitted: append([]task.Uncommitted{}, c.Uncommitted...), Decisions: []decisionBody{}}
 	for _, rd := range v.Rounds {
@@ -153,6 +154,9 @@ func (s *server) changes(w http.ResponseWriter, r *http.Request) {
 			b.Decisions = append(b.Decisions, d...)
 		}
 	}
+	// A card of the panel asks for the decision and says what to read first.
+	v.Asked = slices.ContainsFunc(b.Decisions, func(d decisionBody) bool { return d.Step == v.Decide })
+	b.Next = v.Next()
 	s.writeJSON(w, http.StatusOK, b)
 }
 

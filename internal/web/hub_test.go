@@ -404,6 +404,7 @@ func TestUndone(t *testing.T) {
 		{detailView{}, exited, exited},
 		{detailView{Unreviewed: "abcdef0123"}, exited, "open a review round."},
 		{detailView{Unreviewed: "abcdef0123", Decide: "go"}, "Step go of a workflow", exited},
+		{detailView{Unreviewed: "abcdef0123", Decide: "go", Asked: true}, exited, exited},
 		{detailView{Rounds: []roundRow{{N: 1, Outcome: string(taskdir.RoundFail)}}, Failed: true}, "Round 1 failed", exited},
 		{detailView{Rounds: []roundRow{{N: 1, Outcome: string(taskdir.RoundFail)}}, Failed: true, Repair: "0 of 2 used, due"}, exited, "munsu repairs it, 0 of 2 used, due."},
 	} {

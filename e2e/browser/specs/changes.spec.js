@@ -53,6 +53,9 @@ test("the changes panel shows a hand-in and decides it", async ({ page, rig }, i
   await panel.locator("summary").filter({ hasText: "readme" }).click();
   await expect(panel.locator("pre")).toContainText("readme ok");
   await expect(panel.getByRole("region", { name: "Required checks" }).locator(".chip")).toHaveText("passed");
+  // What the decision waits on is said once, by its card, with what to read before it.
+  await expect(panel.getByText("awaits your decision on")).toHaveCount(1);
+  await expect(panel.getByRole("region", { name: "Approval" })).toContainText("read its diff and checks");
   await checkView(page, info, "changes-review");
   // Beside a long name a state is whole: the name gives way.
   expect(await panel.locator(".p-head").first().evaluate((head) => {

@@ -66,8 +66,10 @@ type detailView struct {
 	// Observed are the panes munsu reads and did not launch, which it never types into.
 	Observed []observedRow
 	Rounds   []roundRow
-	// Decide is the workflow step that awaits a decision on HandedIn, "" for none.
+	// Decide is the workflow step that awaits a decision on HandedIn, "" for none. Asked says that a
+	// card beside the next step asks for it, so that line does not.
 	Decide string
+	Asked  bool
 	// Brief is what the run was asked to do; BriefCut says there is more.
 	Brief    string
 	BriefCut bool
@@ -255,7 +257,7 @@ func (v detailView) Next() string {
 	lead := strings.Join(v.Undone, ", ") + " exited: restart it under Inspect, below."
 	switch {
 	case v.Decide != "" || v.Repair == "" && (v.Blocked != nil || v.Failed): // the tree's order
-		return v.step() + " " + lead
+		return strings.TrimSpace(v.step() + " " + lead)
 	case v.Unreviewed == "" && len(v.Rounds) == 0:
 		return lead
 	}
@@ -271,6 +273,9 @@ func (v detailView) step() string {
 		return upperFirst(b.Why()) + ". Send the writer what to fix, then it hands in a new commit."
 	}
 	if v.Decide != "" {
+		if v.Asked {
+			return ""
+		}
 		return "Step " + v.Decide + " of a workflow awaits your decision on " + short(v.HandedIn) + ": read its diff and checks, then approve or reject it."
 	}
 	if n := len(v.Rounds); v.Repair != "" && n > 0 {
