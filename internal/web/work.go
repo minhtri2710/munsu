@@ -247,10 +247,11 @@ func planOf(p plan.Proposal, state string) planCard {
 }
 
 // chatRunOf is run as the board shows it, by goal, that of the plan it came from, or its formula, and
-// whether something of it waits on the Human.
+// whether something of it waits on the Human. Its tone is that of its state, which its chip prints:
+// the steps that wait say so themselves.
 func chatRunOf(run *formula.Run, goal string) (r chatRun, waits bool) {
 	v := workflowOf(run, "")
-	r = chatRun{ID: v.ID, At: run.At, Name: goal, State: v.State, Tone: v.Tone, Failed: append([]string{}, v.Failed...)}
+	r = chatRun{ID: v.ID, At: run.At, Name: goal, State: v.State, Tone: stepTone(run.State(), ""), Failed: append([]string{}, v.Failed...)}
 	if goal == "" {
 		r.Name = oneLine(v.Formula)
 	}

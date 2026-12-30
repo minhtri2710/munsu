@@ -85,6 +85,10 @@ func TestBoard(t *testing.T) {
 			t.Errorf("%s: %q, waits %v, want %q, %v", c.name, got, waits, c.want, c.waits)
 		}
 	}
+	// The run's chip prints its state, in that state's tone, whatever of it waits on the Human.
+	if r, waits := chatRunOf(&formula.Run{Steps: []formula.RunStep{step("build", now), gate("go", formula.KindApproval, now, "", sha)}}, ""); r.State != "running" || r.Tone != "live" || !waits {
+		t.Errorf("a run that waits: %q in tone %q, waits %v", r.State, r.Tone, waits)
+	}
 
 	for _, c := range []struct {
 		s    formula.Step

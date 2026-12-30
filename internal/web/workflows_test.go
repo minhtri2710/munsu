@@ -118,6 +118,7 @@ func TestWorkflows(t *testing.T) {
 	}{
 		{"the list counts what awaits the lead", call{"GET", "/workflows", nil, nil}, 200,
 			[]string{"data-workflow=\"" + run.ID + "\"", "1 awaiting you"}, nil},
+		{"beside its state, in that state's tone", call{"GET", "/workflows", nil, nil}, 200, []string{"pill-live\">running<"}, []string{"pill-warn\">running<", ">needs you<"}},
 		{"the run page shows the graph and the bound confirmation", call{"GET", page, nil, nil}, 200,
 			[]string{"data-step=\"build\"", "data-box=\"go\"", "aria-label=\"go, approval, awaiting you\"", "data-run-state=\"running\">awaiting you<", "data-step=\"go\" data-state=\"running\" data-outcome=\"\"", "gates</dt><dd>build", "href=\"/tasks/build.1?uuid=u1\"",
 				"href=\"/tasks/build.1/handin/" + sha + "?uuid=u1\"", "name=\"revision\" value=\"0\"", "name=\"task\" value=\"build.1\"", "Approve aaaaaaa", "Reject aaaaaaa", "data-sig="}, nil},
@@ -531,6 +532,13 @@ func TestStepsNowSettled(t *testing.T) {
 	v := workflowOf(&formula.Run{Steps: []formula.RunStep{{Step: formula.Step{ID: "build"}, State: formula.StateHeld, Error: "it\nconflicts"}}}, "")
 	if len(v.Needs) != 1 || v.Needs[0].Step != "build" || v.Needs[0].Text != "it conflicts" || v.Tone != "warn" || v.Steps[0].Shown != "needs you" || v.Steps[0].Tone != "warn" {
 		t.Errorf("held step: %+v", v)
+	}
+	// It is not counted as awaiting: the run's row prints its state in that state's tone, and says
+	// beside it that the run needs the Human.
+	var listed strings.Builder
+	noErr(t, workflowsPage(workflowsView{Runs: []workflowRow{v.row()}}).Render(t.Context(), &listed))
+	if l := listed.String(); !strings.Contains(l, "pill-live\">running<") || !strings.Contains(l, "pill-warn\">needs you<") {
+		t.Errorf("the row of a run with a held step: %s", l[max(0, strings.Index(l, "data-workflow")):])
 	}
 	// What munsu merged, could not merge or dropped of a run, and which steps fail it.
 	sha, merge := strings.Repeat("a", 40), strings.Repeat("d", 40)

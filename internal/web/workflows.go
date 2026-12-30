@@ -35,9 +35,12 @@ type workflowsView struct {
 	Total, Awaiting int
 }
 
+// workflowRow is a run in the list. Tone is that of its State, which the row prints; Awaiting counts
+// the decisions and the result that wait on the Human, and Needs says that something else does.
 type workflowRow struct {
 	ID, Formula, Project, State, Tone, Err string
 	Done, Steps, Awaiting                  int
+	Needs                                  bool
 }
 
 type workflowView struct {
@@ -156,13 +159,7 @@ func (s *server) workflows(w http.ResponseWriter, r *http.Request) {
 		if l.Err != nil {
 			row.State, row.Tone, row.Err = "unreadable", "bad", oneLine(l.Err.Error())
 		} else {
-			wv := workflowOf(l.Run, "")
-			row.Formula, row.Project, row.State, row.Tone, row.Steps, row.Awaiting = wv.Formula, wv.Project, wv.State, wv.Tone, len(wv.Steps), wv.awaiting()
-			for _, st := range wv.Steps {
-				if st.State == string(formula.StateDone) || st.State == string(formula.StateSkipped) || st.State == string(formula.StateDropped) {
-					row.Done++
-				}
-			}
+			row = workflowOf(l.Run, "").row()
 		}
 		v.Awaiting += row.Awaiting
 		v.Runs = append(v.Runs, row)
@@ -664,6 +661,18 @@ func workflowOf(run *formula.Run, note string) workflowView {
 const resultWaits = "the run's result awaits your approval"
 
 // awaiting counts what of the run only the Human's decision ends.
+// row is v as the list of runs shows it.
+func (v workflowView) row() workflowRow {
+	row := workflowRow{ID: v.ID, Formula: v.Formula, Project: v.Project, State: v.State, Tone: stepTone(formula.State(v.State), ""), Steps: len(v.Steps), Awaiting: v.awaiting()}
+	row.Needs = row.Awaiting == 0 && len(v.Needs) > 0
+	for _, st := range v.Steps {
+		if st.State == string(formula.StateDone) || st.State == string(formula.StateSkipped) || st.State == string(formula.StateDropped) {
+			row.Done++
+		}
+	}
+	return row
+}
+
 func (v workflowView) awaiting() int {
 	n := len(v.Decisions)
 	if v.Result && !v.Approved {

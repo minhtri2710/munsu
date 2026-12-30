@@ -49,6 +49,8 @@ templ workflowsPage(v workflowsView) {
 								<span class={ "pill", "pill-" + w.Tone }>{ w.State }</span>
 								if w.Awaiting > 0 {
 									<span class="pill pill-warn">{ strconv.Itoa(w.Awaiting) } awaiting you</span>
+								} else if w.Needs {
+									<span class="pill pill-warn">needs you</span>
 								}
 							</div>
 							<dl class="task-meta">
