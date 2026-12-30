@@ -167,7 +167,9 @@ test("a settled run awaits the one approval of its result", async ({ page, rig }
   const waits = tab(page).locator(`[data-need="${run.id}"]`);
   await expect(waits).toContainText("the run's result awaits your approval");
   // No comma of the unread mail begins a line, however wide the note is.
-  expect(await tab(page).locator("[data-stopped-mail]").evaluate((p) => {
+  // The note is found and measured in one step, since the page may draw itself anew between two.
+  expect(await page.evaluate(() => {
+    const p = [...document.querySelectorAll("[data-stopped-mail]")].find((e) => e.getClientRects().length);
     const commas = [], walk = document.createTreeWalker(p, NodeFilter.SHOW_TEXT), first = [];
     for (let t; (t = walk.nextNode());) if (t.data.trim() === ",") commas.push(t);
     for (let w = 160; w <= 360; w += 5) {
