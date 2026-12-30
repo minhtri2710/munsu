@@ -44,7 +44,8 @@
   .verdicts { list-style: none; margin: 0; padding: 0 0 0 10px; border-left: 2px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
   .verdict { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .actions form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .actions form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+  .actions + :is(.actions, .rewind), .fork { margin-top: 10px; }
   .check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); cursor: pointer; }
   .check input { width: 18px; height: 18px; margin: 0; }
   .pill-bad { background: var(--bad-wash); color: var(--bad); }

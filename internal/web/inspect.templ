@@ -91,8 +91,9 @@ templ seatState(v seatView) {
 					<p class="note" data-no-rewind>No rewind: { why }.</p>
 				}
 				if ok, why := v.can("fork"); ok {
-					<form id={ domID("fork", v.UUID, strconv.Itoa(v.Gen)) } hx-preserve class="form" method="post" action={ templ.SafeURL(v.path("/fork")) } hx-post={ v.path("/fork") } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+					<form id={ domID("fork", v.UUID, strconv.Itoa(v.Gen)) } hx-preserve class="form fork" method="post" action={ templ.SafeURL(v.path("/fork")) } hx-post={ v.path("/fork") } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
 						@pinInputs(v)
+						<h3 class="wide">Fork into a new task</h3>
 						<label>
 							<span>New task id</span>
 							<input name="new" required maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false"/>
