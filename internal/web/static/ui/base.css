@@ -53,6 +53,14 @@ kbd { color: var(--text-3); font-size: 11px; }
 .nm.nm { display: inline-flex; max-width: 100%; min-width: 0; vertical-align: bottom; white-space: pre; }
 .nm.nm > span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .nm.nm > .step { flex-shrink: 0; max-width: 100%; }
+/* Where the step leaves the formula no room, the formula wraps out of sight above it, and the
+   separator, which lies in the formula's end, is cut with it. */
+.nm.nm:not(.title-text *, :has(> .step + span)) {
+  flex-wrap: wrap; align-content: flex-end; height: 1lh; overflow: hidden;
+  > span:first-child { flex: 1 1 5ch; max-width: max-content; padding-right: 12px; }
+  > .step { margin-left: -12px; max-width: calc(100% + 12px); }
+  .dot-sep { display: inline-block; width: 12px; text-align: center; }
+}
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .muted { color: var(--text-3); font-size: 12px; line-height: 17px; }
 .spacer { flex: 1; }

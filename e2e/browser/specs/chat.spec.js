@@ -859,6 +859,11 @@ test("the board beside a chat follows its work from the plan to the end", async 
   // What it reported is under its name, not beside it.
   expect(await at(wide[0]).locator(".said").evaluate((e) => e.getBoundingClientRect().top - e.previousElementSibling.getBoundingClientRect().bottom)).toBeGreaterThanOrEqual(-1);
   await aligned(work);
+  // A row whose step takes all the room shows no separator with no formula before it.
+  if (info.project.name === "desktop") expect(await page.locator(".tree .nm").evaluateAll((names) => names.map((n) => {
+    const seen = (e, end) => { const a = n.getBoundingClientRect(), b = e.getBoundingClientRect(); return b.top < a.bottom - 2 && b.bottom > a.top + 2 && b.right - end > a.left + 2; };
+    return [n.textContent, seen(n.firstElementChild, 12), seen(n.querySelector(".dot-sep"), 0)];
+  }).filter(([, formula, dot]) => formula !== dot))).toEqual([]);
   await checkView(page, info, "board-wide");
   const fold = work.getByRole("button", { name: "2 steps finished" });
   await expect(fold).toHaveAttribute("aria-expanded", "false");
